@@ -362,7 +362,7 @@ private struct DeletedDocumentsSheet: View {
         do {
             items = try await center.deleted(library.id)
         } catch {
-            self.error = String(describing: error)
+            self.error = HostDevice.current.says(String(describing: error))
         }
         loading = false
     }

@@ -27,6 +27,15 @@ import Testing
         }
     }
 
+    /// OPN-54: the iPad's and the iPhone's system shortcuts are all ones the Mac keeps too,
+    /// so no profile's defaults take them either.
+    @Test func iPadAndIPhoneShortcutsAreTheMacsToo() {
+        #expect(!SystemShortcuts.reservedOnIPad.isEmpty)
+        #expect(SystemShortcuts.reservedOnIPad.keys.allSatisfy { SystemShortcuts.reserved[$0] != nil })
+        #expect(Set(SystemShortcuts.reservedOnIPhone.keys).isSubset(of: SystemShortcuts.reservedOnIPad.keys))
+        #expect(SystemShortcuts.reservedOnIPhone[KeyChord([.command], .space)] == "Spotlight")
+    }
+
     @Test func xmindKeysUnchanged() {
         func key(_ id: CommandID) -> String? { registry.primaryBinding(for: id)?.glyphs }
         #expect(key(.addChild) == "⇥")

@@ -159,4 +159,21 @@ public enum SystemShortcuts {
         KeyChord([.command], .character(",")): "Settings",
         KeyChord([.command, .option], .character("d")): "Dock",
     ]
+
+    /// The ones iPadOS keeps with a hardware keyboard (Apple's "Learn iPad keyboard
+    /// shortcuts", iPadOS 26 and 27). Its Globe-key shortcuts can't be recorded, so they
+    /// aren't listed. Each is in `reserved` too, so the defaults avoid them already.
+    public static let reservedOnIPad: [KeyChord: String] = [
+        KeyChord([.command], .space): "Spotlight",
+        KeyChord([.command], .tab): "App Switcher",
+        KeyChord([.command, .shift], .character("3")): "Screenshot",
+        KeyChord([.command, .shift], .character("4")): "Screenshot and Markup",
+        KeyChord([.command], .character("w")): "Close Window",
+        KeyChord([.command], .character("m")): "Minimize",
+    ]
+
+    /// The iPhone's: the iPad's, less the window shortcuts (an iPhone app has one window).
+    public static let reservedOnIPhone: [KeyChord: String] = reservedOnIPad.filter {
+        !["Close Window", "Minimize"].contains($0.value)
+    }
 }

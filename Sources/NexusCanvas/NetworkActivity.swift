@@ -2,10 +2,12 @@ import Foundation
 import NexusFormat
 import NexusScene
 
-/// What can leave this Mac, in words, for Settings › Privacy & Data (D275, D313). OpenNexus
-/// itself has no network entitlement. Two separate services may connect, each only once
-/// you turn it on: Sparkle's Downloader for updates, and OpenNexusNet for share links, which
-/// reaches only the destinations you set up and logs every request.
+/// What can leave this device, in words, for Settings › Privacy & Data (D275, D313). On the
+/// Mac, OpenNexus itself has no network entitlement. Two separate services may connect, each
+/// only once you turn it on: Sparkle's Downloader for updates, and OpenNexusNet for share
+/// links, which reaches only the destinations you set up and logs every request. On the iPad
+/// and the iPhone there is neither (M47b): the app connects itself, through `NexusNet` in its
+/// own process, behind the same switches and the same log, and the App Store updates it.
 @MainActor
 public enum NetworkActivity {
     /// Where updates come from (the feed and the downloads).
@@ -27,12 +29,27 @@ public enum NetworkActivity {
     /// while update checks are on, that they're the only traffic; with them off, "0 requests"
     /// until someone chooses Check for Updates…, then that checks happen on request.
     public static func headline(_ prefs: Preferences, log: [NetLogEntry] = []) -> (value: String, unit: String) {
+        headline(prefs, log: log, on: .current)
+    }
+
+    /// The headline as `device` shows it: with no update checks off the Mac, only the log counts.
+    public static func headline(_ prefs: Preferences, log: [NetLogEntry], on device: HostDevice) -> (
+        value: String, unit: String
+    ) {
         if !log.isEmpty { return ("\(log.count)", log.count == 1 ? Loc.t("request") : Loc.t("requests")) }
+        guard device == .mac else { return ("0", Loc.t("requests")) }
         if updateChecksOn(prefs) { return (Loc.t("Updates"), Loc.t("only")) }
         return lastCheck(prefs) == nil ? ("0", Loc.t("requests")) : (Loc.t("Updates"), Loc.t("on request"))
     }
 
     public static func summary(_ prefs: Preferences, log: [NetLogEntry] = []) -> String {
+        summary(prefs, log: log, on: .current)
+    }
+
+    /// The summary as `device` says it (OPN-54): the Mac's names its separate services; the
+    /// iPad's and the iPhone's say the app connects itself, and for what.
+    public static func summary(_ prefs: Preferences, log: [NetLogEntry], on device: HostDevice) -> String {
+        guard device == .mac else { return appSummary(prefs, log: log, on: device) }
         var s = Loc.t(
             "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus itself has no network permission, so macOS blocks any connection it might try."
         )
@@ -67,6 +84,44 @@ public enum NetworkActivity {
         }
         if let d = lastCheck(prefs) {
             s += " " + Loc.f("Last update check: %@.", d.formatted(date: .abbreviated, time: .shortened))
+        }
+        return s
+    }
+
+    /// The iPad's and the iPhone's summary. There's no separate service and no network
+    /// entitlement to withhold, so it says what the app connects for, and that the log holds
+    /// every request; there are no update checks (the App Store updates the app).
+    static func appSummary(_ prefs: Preferences, log: [NetLogEntry], on device: HostDevice) -> String {
+        var s = device.says(
+            Loc.t(
+                "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus connects only for what you turn on under Network, and logs every request it makes."
+            ))
+        let uses = [
+            prefs.bool("network.sharing") ? Loc.t("share links") : nil,
+            prefs.bool("network.sync") ? Loc.t("library sync") : nil,
+            prefs.bool("network.collab") ? Loc.t("live co-editing") : nil,
+        ]
+        .compactMap { $0 }
+        if !networkOn(prefs) {
+            s += " " + Loc.t("The network is off (Privacy & Data › Network), so OpenNexus connects to nothing.")
+        } else if uses.isEmpty {
+            s +=
+                " "
+                + Loc.t(
+                    "The network is on, but share links, library sync and live co-editing are off, so OpenNexus connects to nothing."
+                )
+        } else {
+            let list = ListFormatter.localizedString(byJoining: uses)
+            s +=
+                " "
+                + (log.isEmpty
+                    ? Loc.f(
+                        "The network is on for %@, which reach only the servers and buckets you set up. OpenNexus has made no requests in the last 7 days.",
+                        list)
+                    : Loc.f(
+                        "The network is on for %@, which reach only the servers and buckets you set up. In the last 7 days OpenNexus made %@ to %@.",
+                        list, Loc.n("%lld request", "%lld requests", log.count),
+                        Set(log.map(\.host)).sorted().joined(separator: ", ")))
         }
         return s
     }
