@@ -174,4 +174,77 @@ import Testing
         let props = export?["inputSchema"]?["properties"]
         #expect(props?["branch"] != nil && props?["zone"] != nil && props?["zones"]?["enum"] == ["each", "pages"])
     }
+
+    /// OPN-285: the MCP export never replaces a file: one already there (refused before
+    /// anything is asked), one that arrives while the user is asked, and among zones "each",
+    /// one zone's file, already there or arriving, so that none of the export's is left.
+    @Test func mcpExportNeverReplacesAFile() throws {
+        let box = try sandbox()
+        defer { box.remove() }
+        let fm = FileManager.default
+        let p = JSONValue.string(box.plan.path)
+        let theirs = Data("# Theirs\n".utf8)
+        func refusal(_ tools: MapTools, _ args: [String: JSONValue]) -> String {
+            do {
+                _ = try tools.call("export", args)
+                return ""
+            } catch { return "\(error)" }
+        }
+        func hidden(_ dir: URL) -> [String] {
+            ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasPrefix(".") }
+        }
+        // A file that's there: refused, the user isn't asked, the file is untouched.
+        let mine = box.maps.appending(path: "plan.md")
+        try theirs.write(to: mine)
+        var asked = 0
+        let counting = MapTools(policy: box.policy(files: .ask)) { _ in
+            asked += 1
+            return true
+        }
+        #expect(
+            refusal(counting, ["path": p, "format": "md", "out": "plan.md"])
+                == "plan.md already exists; export never replaces a file. Choose another “out”, or remove it first.")
+        #expect(asked == 0, "nothing to approve")
+        #expect(try Data(contentsOf: mine) == theirs)
+        // A file that appears while the user is asked is kept, not replaced.
+        let late = box.maps.appending(path: "late.svg")
+        let asking = MapTools(policy: box.policy(files: .ask)) { _ in
+            try? theirs.write(to: late)
+            return true
+        }
+        #expect(refusal(asking, ["path": p, "format": "svg", "out": "late.svg"]).hasPrefix("late.svg already exists"))
+        #expect(try Data(contentsOf: late) == theirs, "the file that arrived is untouched")
+        #expect(hidden(box.maps).isEmpty, "no temporary file is left: \(hidden(box.maps))")
+        // zones "each" with one zone's file already in the folder: none is written.
+        let doc = try MapFiles.read(box.plan)
+        let names = CLIFormat.png.zoneFiles(doc, canvas: nil).map(\.name)
+        #expect(names.count == 2)
+        let tools = MapTools(policy: box.policy())
+        let zones = box.maps.appending(path: "zones")
+        try fm.createDirectory(at: zones, withIntermediateDirectories: true)
+        try theirs.write(to: zones.appending(path: names[0]))
+        #expect(
+            refusal(tools, ["path": p, "format": "png", "zones": "each", "out": "zones"])
+                == "\(names[0]) already exists in zones; export never replaces a file. Choose another “out”, or remove it first."
+        )
+        #expect(try fm.contentsOfDirectory(atPath: zones.path) == [names[0]])
+        #expect(try Data(contentsOf: zones.appending(path: names[0])) == theirs)
+        // The last zone's file arrives while the user is asked: it's kept, and the files this
+        // export had already moved in are taken back out.
+        let racing = box.maps.appending(path: "racing")
+        let racer = MapTools(policy: box.policy(files: .ask)) { _ in
+            try? fm.createDirectory(at: racing, withIntermediateDirectories: true)
+            try? theirs.write(to: racing.appending(path: names[1]))
+            return true
+        }
+        #expect(
+            refusal(racer, ["path": p, "format": "png", "zones": "each", "out": "racing"])
+                .hasPrefix("\(names[1]) already exists in racing"))
+        #expect(try fm.contentsOfDirectory(atPath: racing.path) == [names[1]])
+        #expect(try Data(contentsOf: racing.appending(path: names[1])) == theirs)
+        // With nothing in the way, every zone is written, as before.
+        #expect(refusal(tools, ["path": p, "format": "png", "zones": "each", "out": "fresh"]) == "")
+        let fresh = box.maps.appending(path: "fresh")
+        #expect(try Set(fm.contentsOfDirectory(atPath: fresh.path)) == Set(names))
+    }
 }

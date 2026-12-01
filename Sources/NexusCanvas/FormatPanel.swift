@@ -217,11 +217,13 @@ struct StyleTab: View {
 
     /// The picker's choices: the nine structures in ⌥⌘1…9 order, each named from the
     /// structure it applies, then the extras (D249), and the current one first when it's
-    /// another direction.
-    static func structureOptions(current: LayoutStructure) -> [(LayoutStructure, String)] {
+    /// another direction, or a technical canvas's own, named after its type (OPN-288).
+    static func structureOptions(current: LayoutStructure, on type: DiagramType = .mindmap)
+        -> [(LayoutStructure, String)]
+    {
         let offered = CanvasController.structureCycle + CanvasController.structureExtras
         let all = offered.contains(current) ? offered : [current] + offered
-        return all.map { ($0, CanvasController.structureName($0)) }
+        return all.map { ($0, CanvasController.structureName($0, on: type)) }
     }
 
     /// The picker's title for a structure that also comes mirrored ("Logic Chart → right",
@@ -242,7 +244,7 @@ struct StyleTab: View {
                     Loc.t("Structure"),
                     selection: Binding(get: { current }, set: { controller.setStructure($0) })
                 ) {
-                    ForEach(Self.structureOptions(current: current), id: \.0) { s, name in
+                    ForEach(Self.structureOptions(current: current, on: controller.canvas.type), id: \.0) { s, name in
                         Text(Self.directed(s, name)).tag(s)
                     }
                 }
