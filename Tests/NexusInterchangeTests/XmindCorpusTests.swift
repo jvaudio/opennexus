@@ -208,7 +208,9 @@ import Testing
     /// `logic-chart.right` and `.left`, the older spelling, were mind maps.
     @Test func olderLogicChartClassesAreLogicCharts() throws {
         let im = try Self.imported("zen-structure-variants.xmind")
-        func structure(_ title: String) -> LayoutStructure? { im.canvases.first { $0.title == title }?.layout.structure }
+        func structure(_ title: String) -> LayoutStructure? {
+            im.canvases.first { $0.title == title }?.layout.structure
+        }
         #expect(structure("logic-chart.right") == .logicRight)
         #expect(structure("logic-chart.left") == .logicLeft)
         #expect(im.canvases.allSatisfy { $0.type != .mindmap || $0.title.hasPrefix("map") }, "only maps are mind maps")

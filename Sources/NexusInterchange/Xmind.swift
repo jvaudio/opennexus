@@ -465,8 +465,9 @@ public enum XmindFormat {
                 let text = XmindFormat.plainText(html: html)
                 return text.isEmpty ? nil : text
             }
-            let paragraphs = (((notes["html"] as? [String: Any])?["content"] as? [String: Any])?["paragraphs"]
-                as? [[String: Any]]) ?? []
+            let paragraphs =
+                (((notes["html"] as? [String: Any])?["content"] as? [String: Any])?["paragraphs"]
+                    as? [[String: Any]]) ?? []
             let text = paragraphs.map { p in
                 ((p["spans"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined()
             }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
