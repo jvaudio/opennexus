@@ -696,7 +696,8 @@ public final class CollabSession: CollabBinding {
     /// "“Plan (edited while closed)”", and where it is when that isn't beside the file.
     func placeName(_ url: URL) -> String {
         let name = "“\(url.deletingPathExtension().lastPathComponent)”"
-        let beside = url.deletingLastPathComponent().standardizedFileURL
+        let beside =
+            url.deletingLastPathComponent().standardizedFileURL
             == fileURL?.deletingLastPathComponent().standardizedFileURL
         guard !beside, let folder = center?.copiesFolderName else { return name }
         return Loc.f("%@ in %@", name, folder)
