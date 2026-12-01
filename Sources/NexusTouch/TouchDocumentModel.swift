@@ -204,13 +204,9 @@ public final class TouchDocumentModel {
     /// Reopening a document that's in a session reconnects it.
     public func resumeSession() {
         guard case .string(let id)? = document.store.model.manifestExtra["documentID"],
-            let s = CollabCenter.shared.resume(store: document.store, documentID: id)
+            // View only: edits made to the file while it was closed are kept beside it.
+            let s = CollabCenter.shared.resume(store: document.store, documentID: id, fileURL: document.fileURL)
         else { return }
-        // View only: edits made to the file while it was closed are kept as a document of their own.
-        if s.reopened?.keptAside != nil {
-            let url = document.fileURL
-            s.keepCopy(in: url.deletingLastPathComponent(), stem: url.deletingPathExtension().lastPathComponent)
-        }
         controller.attach(s)
     }
 

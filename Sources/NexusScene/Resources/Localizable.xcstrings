@@ -41,6 +41,10 @@
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
+    "This session is view only, and edits made while it was closed couldn’t be copied · this window left the session to keep them" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "· · Dotted" : {
       "comment" : "UI text (FormatPanelElements.swift)",
       "extractionState" : "migrated"
@@ -12599,10 +12603,6 @@
     },
     "This session is view only: edits made while it was closed are in “%@”" : {
       "comment" : "Text with values filled in (Collab.swift)",
-      "extractionState" : "migrated"
-    },
-    "This session is view only: edits made while it was closed couldn’t be kept" : {
-      "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
     "This session is view only: your changes aren’t kept" : {
