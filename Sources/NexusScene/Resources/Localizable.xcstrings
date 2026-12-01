@@ -37,6 +37,10 @@
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
     },
+    "edited while closed" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "· · Dotted" : {
       "comment" : "UI text (FormatPanelElements.swift)",
       "extractionState" : "migrated"
@@ -5053,6 +5057,14 @@
       "comment" : "Settings row detail",
       "extractionState" : "migrated"
     },
+    "Edits Made While Closed" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "Edits made while this was closed clashed · kept both versions of %@" : {
+      "comment" : "Text with values filled in (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "Edit…" : {
       "comment" : "UI text (ShareViews.swift)",
       "extractionState" : "migrated"
@@ -8009,6 +8021,10 @@
       "comment" : "UI text (SyncViews.swift)",
       "extractionState" : "migrated"
     },
+    "Merged edits made while this was closed" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "Mermaid" : {
       "comment" : "UI text (CanvasController+Files.swift)",
       "extractionState" : "migrated"
@@ -10633,6 +10649,10 @@
       "comment" : "UI text (FormatPanelElements.swift)",
       "extractionState" : "migrated"
     },
+    "Revert" : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
     "Revert To Last Saved" : {
       "comment" : "UI text (AppDelegate.swift)",
       "extractionState" : "migrated"
@@ -12405,6 +12425,10 @@
       "comment" : "UI text (Schedule.swift)",
       "extractionState" : "migrated"
     },
+    "The theme changed here and in the session · kept the session’s" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "The timeline scale follows the Gantt view (⌘= and ⌘- while it shows)." : {
       "comment" : "UI text (FileViews.swift)",
       "extractionState" : "migrated"
@@ -12571,6 +12595,14 @@
     },
     "This map’s colours" : {
       "comment" : "UI text (FormatPanelMap.swift)",
+      "extractionState" : "migrated"
+    },
+    "This session is view only: edits made while it was closed are in “%@”" : {
+      "comment" : "Text with values filled in (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "This session is view only: edits made while it was closed couldn’t be kept" : {
+      "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
     "This session is view only: your changes aren’t kept" : {

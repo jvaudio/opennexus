@@ -85,6 +85,8 @@ extension NexusDocument {
     /// other people's edits mark the document edited so autosave keeps them.
     func attachSession(_ s: CollabSession) {
         undoManager?.removeAllActions()
+        // What's in the file now: edits made to it elsewhere while closed are found from this.
+        s.fileWritten(diskBase)
         s.onRemoteChange = { [weak self] in self?.updateChangeCount(.changeDone) }
         s.onEnded = { [weak self] why in
             (self?.windowControllers.first as? DocumentWindowController)?.controller.collabEnded(why)
@@ -98,6 +100,15 @@ extension NexusDocument {
             let s = CollabCenter.shared.resume(store: store, documentID: id),
             let wc = windowControllers.first as? DocumentWindowController
         else { return }
+        // View only: edits made to the file while it was closed can't join the session, so
+        // they're kept as a document of their own, beside it or with the sessions' copies.
+        if s.reopened?.keptAside != nil {
+            let stem = fileURL?.deletingPathExtension().lastPathComponent ?? displayName
+            let kept =
+                fileURL.flatMap { s.keepCopy(in: $0.deletingLastPathComponent(), stem: stem) }
+                ?? s.keepCopy(in: CollabJoin.folder, stem: stem)
+            if let kept { NSDocumentController.shared.openDocument(withContentsOf: kept, display: true) { _, _, _ in } }
+        }
         wc.controller.attach(s)
     }
 

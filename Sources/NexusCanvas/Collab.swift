@@ -152,8 +152,9 @@ public final class CollabCenter {
     @discardableResult
     public func resume(store: DocumentStore, documentID: String) -> CollabSession? {
         if let s = sessions[documentID] {
-            // A joined session's copy opening: it catches up with what came since it was written.
-            if s.store == nil { s.adopt(store) }
+            // A joined session's copy opening: it catches up with what came since it was written
+            // (from the session's state a moment ago, so nothing in it was edited elsewhere).
+            if s.store == nil { s.adopt(store, base: store.model) }
             return s
         }
         guard networkOn, let record = record(documentID),
@@ -178,11 +179,15 @@ public final class CollabCenter {
             center: self, documentID: documentID, invite: invite, endSecret: secrets.end, isHost: record.host,
             replica: replica, saved: saved)
         sessions[documentID] = session
+        // What the session last knew was in the file: edits made to it while it was closed
+        // are what differs from this (OPN-63).
+        let base = (try? Data(contentsOf: file(documentID, "base"))).flatMap(Reopening.decodeBase)
         if lost {
             session.bind(store)
+            session.pending = (store.model, base)
             session.pullOnLive = true
         } else {
-            session.adopt(store)
+            session.adopt(store, base: base)
         }
         session.client.start()
         return session
@@ -232,7 +237,9 @@ public final class CollabCenter {
         session.unbind()
         sessions[session.documentID] = nil
         share.secrets.deleteSecret(Self.account(session.documentID))
-        for ext in ["json", "replica"] { try? FileManager.default.removeItem(at: file(session.documentID, ext)) }
+        for ext in ["json", "replica", "base"] {
+            try? FileManager.default.removeItem(at: file(session.documentID, ext))
+        }
     }
 
     // MARK: Files
@@ -256,6 +263,9 @@ public final class CollabCenter {
             replica: s.client.replica.id, saved: s.client.saved, started: s.started)
         if let d = try? ShareStore.encoder.encode(r) { try? d.write(to: file(s.documentID, "json"), options: .atomic) }
         if let d = try? s.client.replica.encoded() { try? d.write(to: file(s.documentID, "replica"), options: .atomic) }
+        if let base = s.fileBase {
+            try? Reopening.encodeBase(base).write(to: file(s.documentID, "base"), options: .atomic)
+        }
     }
 }
 
@@ -298,10 +308,21 @@ public final class CollabSession: CollabBinding {
     @ObservationIgnored public var onEnded: ((String) -> Void)?
     /// An edit was turned away (view only, here or by the relay): why.
     @ObservationIgnored public var onRefused: ((String) -> Void)?
+    /// Reopening found edits made to the file while it was closed (`reopened` says what).
+    @ObservationIgnored public var onReopened: (() -> Void)?
     @ObservationIgnored var saveTask: Task<Void, Never>?
     @ObservationIgnored var readySent = false
     /// The replica was lost: the store takes the session's state once it arrives.
     @ObservationIgnored var pullOnLive = false
+    /// With a lost replica: the file as it opened and what the session knew was in it, to
+    /// merge with the session's state once it arrives.
+    @ObservationIgnored var pending: (file: DocumentModel, base: DocumentModel?)?
+    /// What the session last knew was in the document's file (read or written there), kept
+    /// beside the replica: on reopening, what differs from it was edited elsewhere (OPN-63).
+    @ObservationIgnored public private(set) var fileBase: DocumentModel?
+    /// What reopening found: edits made to the file while it was closed, merged in or kept
+    /// beside the session's (nil when there were none).
+    public private(set) var reopened: Reopened?
     /// The join page's read-only view (the host's): the document as a viewer bundle. Sent
     /// when the session goes live and at most every `viewDelay` while it changes.
     @ObservationIgnored public var makeView: (() -> JSONValue)?
@@ -351,11 +372,114 @@ public final class CollabSession: CollabBinding {
     }
 
     /// Binds a document opened from its file. The replica is the session's truth: it's saved
-    /// a second after every change, the file less often, so the replica's state replaces the
-    /// file's where they differ (outside undo).
-    func adopt(_ store: DocumentStore) {
+    /// a second after every change, the file less often, so where the file is only behind,
+    /// the replica's state replaces the file's (outside undo, D372). Where the file was
+    /// edited elsewhere while closed (it differs from `base`, what the session last knew was
+    /// in it), those edits are merged in and sent as this participant's edit (OPN-63).
+    func adopt(_ store: DocumentStore, base: DocumentModel?) {
+        let file = store.model
         bind(store)
         pullReplica()
+        fileBase = file
+    }
+
+    /// What reopening did with edits made to the file elsewhere while it was closed.
+    public struct Reopened: Equatable, Sendable {
+        public var kind: Reopening.Kind
+        /// The things both changed (the session's side kept, the file's beside it): their labels.
+        public var clashes: [String]
+        public var themeClash: Bool
+        /// View only: the file's edits can't join the session, so the file as it was is
+        /// handed back to be kept as a document of its own (`keepCopy`).
+        public var keptAside: DocumentModel?
+        /// Where `keepCopy` wrote it.
+        public var keptAt: URL?
+    }
+
+    /// Merges the file's edits made while closed into the session (the store holds the
+    /// replica's state). Never silently: the result is in `reopened`, and the canvas says so.
+    func reconcile(file: DocumentModel, base: DocumentModel?) {
+        fileBase = file
+        guard let store else { return }
+        let r = Reopening(
+            file: file, base: base, replica: client.replica.doc, copySuffix: Loc.t("edited while closed"))
+        guard r.kind != .unchanged else {
+            reopened = nil
+            return
+        }
+        let clashes = r.clashes.map(\.label)
+        guard client.canEdit else {
+            // A view-only copy has to stay the session's: the file's version is kept apart.
+            var aside = file
+            aside.manifestExtra["documentID"] = nil
+            aside.idSuffix = ""
+            reopened = Reopened(kind: r.kind, clashes: clashes, themeClash: r.themeClash, keptAside: aside)
+            onReopened?()
+            return
+        }
+        let focus = r.model.canvasOrder.first { store.model.canvases[$0] != nil } ?? r.model.canvasOrder.first ?? "c1"
+        store.commitDocument(Loc.t("Edits Made While Closed"), focus: focus) { d in
+            d.canvases = r.model.canvases
+            d.canvasOrder = r.model.canvasOrder
+            d.theme = r.model.theme
+            for (k, v) in r.model.assets where d.assets[k] == nil { d.assets[k] = v }
+        }
+        // Undo starts with the session (D376): the merge isn't a step to take back.
+        client.clearHistory()
+        reopened = Reopened(kind: r.kind, clashes: clashes, themeClash: r.themeClash, keptAside: nil)
+        onReopened?()
+    }
+
+    /// What's in the document's file now, read or just written (the app calls this after
+    /// every save and every read): the base for finding edits made elsewhere while closed.
+    public func fileWritten(_ model: DocumentModel?) {
+        guard let model else { return }
+        fileBase = model
+        saveNow()
+    }
+
+    /// Words for what reopening did, for a toast (nil when nothing was edited elsewhere).
+    public var reopenedText: String? {
+        guard let r = reopened, r.kind != .unchanged else { return nil }
+        if r.keptAside != nil || r.keptAt != nil {
+            guard let at = r.keptAt else {
+                return Loc.t("This session is view only: edits made while it was closed couldn’t be kept")
+            }
+            let name = at.deletingPathExtension().lastPathComponent
+            return Loc.f("This session is view only: edits made while it was closed are in “%@”", name)
+        }
+        if r.kind == .merged { return Loc.t("Merged edits made while this was closed") }
+        var parts: [String] = []
+        if !r.clashes.isEmpty {
+            let what = r.clashes.prefix(3).joined(separator: ", ") + (r.clashes.count > 3 ? "…" : "")
+            parts.append(Loc.f("Edits made while this was closed clashed · kept both versions of %@", what))
+        }
+        if r.themeClash { parts.append(Loc.t("The theme changed here and in the session · kept the session’s")) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// View only: writes the file's version, as it was before reopening took the session's,
+    /// into `folder` as "<stem> (edited while closed).nexus". Returns where, or nil.
+    @discardableResult
+    public func keepCopy(in folder: URL, stem: String) -> URL? {
+        guard let doc = reopened?.keptAside else { return reopened?.keptAt }
+        let fm = FileManager.default
+        let suffix = Loc.t("edited while closed")
+        var out = folder.appending(path: "\(stem) (\(suffix)).nexus")
+        var i = 2
+        while fm.fileExists(atPath: out.path(percentEncoded: false)) {
+            out = folder.appending(path: "\(stem) (\(suffix)) \(i).nexus")
+            i += 1
+        }
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try NexusPackage.write(doc, to: out)
+        } catch {
+            return nil
+        }
+        reopened?.keptAside = nil
+        reopened?.keptAt = out
+        return out
     }
 
     /// Makes the store's canvases, tab order, theme and assets the replica's.
@@ -419,6 +543,10 @@ public final class CollabSession: CollabBinding {
             if s == .live, pullOnLive {
                 pullOnLive = false
                 pullReplica()
+                if let p = pending {
+                    pending = nil
+                    reconcile(file: p.file, base: p.base)
+                }
             }
             if s == .live { sendViewNow() }
             readyIfPossible()

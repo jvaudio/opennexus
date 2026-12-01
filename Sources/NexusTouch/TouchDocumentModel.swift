@@ -195,6 +195,8 @@ public final class TouchDocumentModel {
     /// other people's edits mark the document edited so autosave keeps them.
     func attach(_ s: CollabSession) {
         document.undoManager?.removeAllActions()
+        // What's in the file now: edits made to it elsewhere while closed are found from this.
+        s.fileWritten(document.diskBase)
         s.onRemoteChange = { [weak self] in self?.document.updateChangeCount(.done) }
         s.onEnded = { [weak self] why in self?.controller.collabEnded(why) }
     }
@@ -204,6 +206,11 @@ public final class TouchDocumentModel {
         guard case .string(let id)? = document.store.model.manifestExtra["documentID"],
             let s = CollabCenter.shared.resume(store: document.store, documentID: id)
         else { return }
+        // View only: edits made to the file while it was closed are kept as a document of their own.
+        if s.reopened?.keptAside != nil {
+            let url = document.fileURL
+            s.keepCopy(in: url.deletingLastPathComponent(), stem: url.deletingPathExtension().lastPathComponent)
+        }
         controller.attach(s)
     }
 

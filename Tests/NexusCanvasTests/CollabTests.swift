@@ -119,6 +119,36 @@ final class CollabMac {
     }
 
     func text(_ id: NodeID) -> String? { store.model.canvases["c1"]?.nodes[id]?.text }
+
+    /// Autosave: the document's file now holds what's in the window (the app tells the
+    /// session after every save). Returns what was written.
+    @discardableResult
+    func saveFile() -> DocumentModel {
+        var m = store.model
+        m.idSuffix = ""
+        session?.fileWritten(m)
+        return m
+    }
+
+    /// Closes the document and opens it again from `file`, as the app does.
+    func reopen(_ file: DocumentModel) throws -> CollabSession {
+        center.suspend(documentID)
+        return try reopenClosed(file)
+    }
+
+    func reopenClosed(_ file: DocumentModel) throws -> CollabSession {
+        open(file)
+        let s = try #require(center.resume(store: store, documentID: documentID))
+        controller.attach(s)
+        return s
+    }
+}
+
+/// A document as an agent or the CLI leaves it: `id`'s text changed in place.
+func editedFile(_ d: DocumentModel, _ id: NodeID, _ text: String) -> DocumentModel {
+    var d = d
+    d.canvases["c1"]?.nodes[id]?.text = text
+    return d
 }
 
 @MainActor
@@ -372,6 +402,112 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         relay.offline = false
         try await waitUntil("Ben gets the offline edit") { b.text(goals) == "Channels (offline)" }
         #expect(sharedCanonical(a.store.model) == sharedCanonical(b.store.model))
+    }
+
+    // MARK: Edits made to the file while it was closed (OPN-63)
+
+    /// An agent edits the file while Ana's window is closed; Ben edits in the session
+    /// meanwhile. Reopening merges the agent's edit in and sends it to Ben: before, the
+    /// replica's state replaced the file's and the edit was lost without a word.
+    @Test func editsMadeToTheFileWhileClosedReachTheSession() async throws {
+        let (a, b) = try await pair()
+        let pricing = try topic(a, "Pricing")
+        let channels = try topic(a, "Channels")
+        let timeline = try topic(a, "Timeline")
+        a.rename(channels, "Channels (Ana)")
+        try await waitUntil("saved") { a.center.record(a.documentID)?.saved.outbox.isEmpty == true }
+        let file = a.saveFile()
+        a.center.suspend(a.documentID)
+        b.rename(timeline, "Timeline (Ben)")
+        try await waitUntil("Ben's edit is in") { relay.room(b.session!.invite.room)?.seq ?? 0 >= 3 }
+        let resumed = try a.reopenClosed(editedFile(file, pricing, "Pricing (agent)"))
+        #expect(a.text(pricing) == "Pricing (agent)")
+        #expect(a.text(channels) == "Channels (Ana)")
+        #expect(resumed.reopened?.kind == .merged)
+        #expect(a.controller.toast?.text == "Merged edits made while this was closed")
+        try await waitUntil("Ben gets the agent's edit") { b.text(pricing) == "Pricing (agent)" }
+        try await waitUntil("Ana gets Ben's") { a.text(timeline) == "Timeline (Ben)" }
+        try await waitUntil("converged") { sharedCanonical(a.store.model) == sharedCanonical(b.store.model) }
+        // ⌘Z doesn't take the merge back: undo starts with the session (D376).
+        #expect(!resumed.client.canUndo)
+    }
+
+    /// The file was edited elsewhere and the session changed the same topic since the file
+    /// was last written: the session's side stays, and the file's is kept beside it as a
+    /// conflict copy that everyone gets. Nothing is picked silently.
+    @Test func clashingEditsMadeWhileClosedKeepBoth() async throws {
+        let (a, b) = try await pair()
+        let pricing = try topic(a, "Pricing")
+        let file = a.saveFile()
+        // Ana renames, and the app quits before the file is written again.
+        a.rename(pricing, "Pricing (Ana)")
+        try await waitUntil("saved") { a.center.record(a.documentID)?.saved.outbox.isEmpty == true }
+        let resumed = try a.reopen(editedFile(file, pricing, "Pricing (agent)"))
+        #expect(resumed.reopened?.kind == .keptBoth)
+        #expect(a.text(pricing) == "Pricing (Ana)")
+        let copy = try #require(a.store.model.canvases.values.first { $0.title == "Launch plan (edited while closed)" })
+        #expect(copy.nodes.values.contains { $0.text == "Pricing (agent)" })
+        let toast = "Edits made while this was closed clashed · kept both versions of “Pricing (Ana)”"
+        #expect(a.controller.toast?.text == toast)
+        try await waitUntil("Ben gets the copy") { b.store.model.canvasOrder.count == 2 }
+        try await waitUntil("converged") { sharedCanonical(a.store.model) == sharedCanonical(b.store.model) }
+    }
+
+    /// A file that's only behind the replica (the app quit before saving its last edits)
+    /// still takes the replica's state, quietly (D372).
+    @Test func aFileBehindTheReplicaTakesTheReplicasState() async throws {
+        let (a, _) = try await pair()
+        let pricing = try topic(a, "Pricing")
+        let file = a.saveFile()
+        a.rename(pricing, "Pricing (Ana)")
+        try await waitUntil("saved") { a.center.record(a.documentID)?.saved.outbox.isEmpty == true }
+        let resumed = try a.reopen(file)
+        #expect(resumed.reopened == nil)
+        #expect(a.text(pricing) == "Pricing (Ana)")
+        #expect(a.controller.toast == nil)
+    }
+
+    /// A view-only copy has to stay the session's: the file's edits are kept as a document
+    /// of their own, and the person is told where.
+    @Test func aViewOnlyCopyKeepsTheFilesEditsApart() async throws {
+        let a = CollabMac("Ana", relay: relay)
+        a.open(launchPlanDocument())
+        _ = try await a.start()
+        let v = CollabMac("Vic", relay: relay)
+        try await v.join(try #require(a.controller.inviteLink(canEdit: false)))
+        let pricing = try topic(v, "Pricing")
+        let file = v.saveFile()
+        v.center.suspend(v.documentID)
+        v.open(editedFile(file, pricing, "Pricing (Vic's agent)"))
+        let resumed = try #require(v.center.resume(store: v.store, documentID: v.documentID))
+        #expect(v.text(pricing) == "Pricing")
+        let folder = FileManager.default.temporaryDirectory.appending(path: "kept-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let kept = try #require(resumed.keepCopy(in: folder, stem: "Launch plan"))
+        #expect(kept.lastPathComponent == "Launch plan (edited while closed).nexus")
+        let back = try NexusPackage.read(from: kept)
+        #expect(back.canvases["c1"]?.nodes[pricing]?.text == "Pricing (Vic's agent)")
+        #expect(back.manifestExtra["documentID"] == nil)
+        v.controller.attach(resumed)
+        let name = "“Launch plan (edited while closed)”"
+        let toast = "This session is view only: edits made while it was closed are in \(name)"
+        #expect(v.controller.toast?.text == toast)
+        #expect(a.text(pricing) == "Pricing")
+    }
+
+    /// Revert To Saved (or a version restored) during a session goes to the others, and new
+    /// ids keep the session's suffix.
+    @Test func revertingInASessionReachesTheOthers() async throws {
+        let (a, b) = try await pair()
+        let pricing = try topic(a, "Pricing")
+        let saved = a.saveFile()
+        a.rename(pricing, "Pricing (Ana)")
+        try await waitUntil("Ben has it") { b.text(pricing) == "Pricing (Ana)" }
+        a.store.revert(to: saved)
+        #expect(a.text(pricing) == "Pricing")
+        #expect(a.store.model.idSuffix == a.session?.client.replica.idSuffix)
+        try await waitUntil("Ben sees the revert") { b.text(pricing) == "Pricing" }
+        try await waitUntil("converged") { sharedCanonical(a.store.model) == sharedCanonical(b.store.model) }
     }
 
     /// The host ends the session: the server's data goes, everyone keeps their copy.

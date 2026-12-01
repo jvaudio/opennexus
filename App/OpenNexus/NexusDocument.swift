@@ -92,6 +92,7 @@ final class NexusDocument: NSDocument {
         // A document that was never unlocked is written back exactly as it was read.
         if let lockedFiles { return NexusPackage.directoryWrapper(from: lockedFiles) }
         if typeName == Self.jsonType {
+            diskBase = store.model
             let json = ViewerCopy.json(
                 modelForSaving(), pretty: prefs.string("files.jsonLayout") != "compact", prefs: prefs)
             return FileWrapper(regularFileWithContents: Data(json.utf8))
@@ -113,6 +114,11 @@ final class NexusDocument: NSDocument {
     ) {
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
             if error == nil, let self {
+                // A live session learns what its file now holds (OPN-63); a copy saved
+                // elsewhere isn't its file.
+                if saveOperation != .saveToOperation {
+                    (self.store.collab as? CollabSession)?.fileWritten(self.diskBase)
+                }
                 Integrations.shared.documentSaved(self)
                 SyncCenter.shared.documentSaved(url)
                 (self.windowControllers.first as? DocumentWindowController)?.documentSaved(to: url, saveOperation)
@@ -190,6 +196,7 @@ final class NexusDocument: NSDocument {
         let controller = (windowControllers.first as? DocumentWindowController)?.controller
         let conflicts = store.mergeExternal(disk, base: base, focus: controller?.canvasID ?? "c1")
         diskBase = disk
+        (store.collab as? CollabSession)?.fileWritten(disk)
         if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
             fileModificationDate = date
         }
@@ -225,8 +232,10 @@ final class NexusDocument: NSDocument {
             let doc = try DocumentJSON.parse(data, name: fileWrapper.filename ?? "document")
             MainActor.assumeIsolated {
                 isFreshBlank = false
-                store.replace(with: doc)
+                // Revert To Saved or a version restored in a live session goes to the others.
+                store.revert(to: doc)
                 diskBase = doc
+                (store.collab as? CollabSession)?.fileWritten(doc)
                 loadChatsFromMac()
             }
             return
@@ -243,8 +252,9 @@ final class NexusDocument: NSDocument {
                 MainActor.assumeIsolated {
                     cryptoKey = PackageCrypto.derive(password: pw, info: info)
                     isFreshBlank = false
-                    store.replace(with: doc)
+                    store.revert(to: doc)
                     diskBase = doc
+                    (store.collab as? CollabSession)?.fileWritten(doc)
                 }
                 return
             }
@@ -258,8 +268,9 @@ final class NexusDocument: NSDocument {
         // AppKit reads on the main thread unless concurrent reading is enabled (it is not).
         MainActor.assumeIsolated {
             isFreshBlank = false
-            store.replace(with: doc)
+            store.revert(to: doc)
             diskBase = doc
+            (store.collab as? CollabSession)?.fileWritten(doc)
             loadChatsFromMac()
             Integrations.shared.documentOpened(self)
         }

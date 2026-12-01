@@ -85,6 +85,22 @@ public final class DocumentStore {
         for o in observers.values { o(Patch(canvasID: model.canvasOrder.first ?? "c1")) }
     }
 
+    /// Reads `model` in place of this one: opening, Revert To Saved, a version restored. In
+    /// a live session the shared part (canvases, tab order, theme) changes as one edit, so
+    /// it goes to the others and new ids keep the session's suffix (OPN-63); a view-only
+    /// participant's is turned away, as every edit of theirs is. Outside a session it's
+    /// `replace(with:)`.
+    public func revert(to model: DocumentModel) {
+        guard collab == nil else { return replace(with: model) }
+        commitDocument(Loc.t("Revert"), focus: model.canvasOrder.first ?? self.model.canvasOrder.first ?? "c1") { d in
+            d.canvases = model.canvases
+            d.canvasOrder = model.canvasOrder
+            d.theme = model.theme
+            for (k, v) in model.assets where d.assets[k] == nil { d.assets[k] = v }
+        }
+        updateDocument { $0.chats = model.chats }
+    }
+
     /// A document-level edit (canvases added, removed or replaced, tab order) as one undo
     /// step. `focus` is the canvas to show afterwards. Assets the edit adds are kept even if
     /// it's undone (they're content-addressed and harmless).

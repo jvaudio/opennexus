@@ -118,8 +118,10 @@ public final class TouchDocument: UIDocument {
             lockedFiles = files
         case .open(let model):
             lockedFiles = nil
-            store.replace(with: model)
+            // A revert in a live session goes to the others (OPN-63).
+            store.revert(to: model)
             diskBase = model
+            (store.collab as? CollabSession)?.fileWritten(model)
             loadChatsFromDevice()
         }
     }
@@ -284,6 +286,7 @@ public final class TouchDocument: UIDocument {
         let wasClean = !hasUnsavedChanges
         let conflicts = store.mergeExternal(disk, base: base, focus: store.model.canvasOrder.first ?? "c1")
         diskBase = disk
+        (store.collab as? CollabSession)?.fileWritten(disk)
         if wasClean && conflicts.isEmpty { updateChangeCount(.done) }
         onMerged?(conflicts)
     }
