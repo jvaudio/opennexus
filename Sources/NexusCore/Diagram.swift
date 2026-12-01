@@ -69,13 +69,16 @@ public struct DiagramData: Hashable, Sendable, JSONRepresentable {
     /// The hierarchy structure in use before converting to a technical type, restored
     /// when converting back.
     public var previousStructure: LayoutStructure?
+    /// A swimlane's lanes when they aren't rows (`swimlane.columns`), kept while the canvas
+    /// is another type and restored when it's a swimlane again (OPN-289). Nothing else reads it.
+    public var swimlaneStructure: LayoutStructure?
     public var extra: [String: JSONValue] = [:]
 
     public init() {}
 
     public var isEmpty: Bool {
         lanes.isEmpty && ignoredRules.isEmpty && parent == nil && levelNumber == nil && view == "level" && !colorByRisk
-            && previousStructure == nil && extra.isEmpty
+            && previousStructure == nil && swimlaneStructure == nil && extra.isEmpty
     }
 
     public init(json: JSONValue, path: String) throws {
@@ -87,6 +90,7 @@ public struct DiagramData: Hashable, Sendable, JSONRepresentable {
         view = try r.optionalString("view") ?? "level"
         colorByRisk = try r.bool("colorByRisk", default: false)
         previousStructure = try r.optionalString("previousStructure").map(LayoutStructure.init(rawValue:))
+        swimlaneStructure = try r.optionalString("swimlaneStructure").map(LayoutStructure.init(rawValue:))
         extra = r.leftovers
     }
 
@@ -99,6 +103,7 @@ public struct DiagramData: Hashable, Sendable, JSONRepresentable {
         if view != "level" { w.set("view", view) }
         w.set("colorByRisk", colorByRisk, omitting: false)
         w.set("previousStructure", previousStructure?.rawValue)
+        w.set("swimlaneStructure", swimlaneStructure?.rawValue)
         return w.value
     }
 }
@@ -376,7 +381,8 @@ extension CanvasEditor {
     /// Changes the diagram type in one step. Content (nodes, text, hierarchy,
     /// relationships, elements) is never touched; confirmed node types are set only
     /// where given. Converting back to a hierarchy type restores the structure in use
-    /// before the first technical conversion.
+    /// before the first technical conversion, and back to a swimlane, its lanes' direction
+    /// (OPN-289).
     public mutating func convert(to type: DiagramType, nodeTypes: [NodeID: NodeType] = [:]) {
         let from = canvas.type
         guard from != type || !nodeTypes.isEmpty else { return }
@@ -389,8 +395,15 @@ extension CanvasEditor {
             if !wasTechnical && toTechnical {
                 c.diagram.previousStructure = c.layout.structure
             }
+            // Lanes in columns: kept aside while the canvas is another type.
+            if c.type == .swimlane && c.layout.structure != DiagramType.swimlane.defaultStructure {
+                c.diagram.swimlaneStructure = c.layout.structure
+            }
             c.type = type
-            if toTechnical {
+            if type == .swimlane, let lanes = c.diagram.swimlaneStructure {
+                c.layout.structure = lanes.family == type.defaultStructure.family ? lanes : type.defaultStructure
+                c.diagram.swimlaneStructure = nil
+            } else if toTechnical {
                 c.layout.structure = type.defaultStructure
             } else if let previous = c.diagram.previousStructure,
                 previous.family == type.defaultStructure.family
