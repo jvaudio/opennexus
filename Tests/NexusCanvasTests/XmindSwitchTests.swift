@@ -103,4 +103,61 @@ import Testing
         #expect(r.approximationLines == ["Marker “flag-purple” → blue flag ×2"] && r.approximations == 2)
         #expect(r.text.hasSuffix("2 approximated\n~ Marker “flag-purple” → blue flag ×2\n"))
     }
+
+    // MARK: OPN-57 · First-run note for Xmind users
+
+    /// OPN-113: the note's keys come from the registry and are ones that follow Xmind.
+    @Test func theNoteNamesKeysThatFollowXmind() {
+        let note = XmindSwitch.note()
+        for id in XmindSwitch.sameKeys {
+            let d = CommandRegistry.standard[id]
+            #expect(d?.isXmindDefault == true, "\(id) isn't marked as Xmind's key")
+            let glyph = CommandRegistry.standard.primaryBinding(for: id, profile: .xmind)?.glyphs ?? "∅"
+            #expect(note.keys.contains(glyph), "\(id): \(glyph) missing from \(note.keys)")
+        }
+        #expect(note.keys.contains("⇥ adds a child, ↩ a sibling"))
+        #expect(note.differs.contains { $0.contains("⇧⌘L") }, "Connect mode's key")
+        #expect(note.differs.contains { $0.contains("⇧⌘E") }, "Export's key")
+        #expect(note.files.contains("XMind 8") && note.files.contains("Xmind 2020"))
+    }
+
+    /// The note's "don't import" line matches what the importer reports.
+    @Test func theNoteMatchesWhatTheImporterDrops() throws {
+        let im = try Interchange.importFile(
+            name: "zen.xmind", data: try Data(contentsOf: Self.fixtures.appending(path: "zen.xmind")))
+        #expect(im.report.lines.contains { $0.hasPrefix("Audio note") })
+        #expect(im.report.lines.contains { $0.hasPrefix("Marker") && $0.contains("no equivalent") })
+        #expect(XmindSwitch.note().differs.contains { $0.contains("audio notes") && $0.contains("markers") })
+    }
+
+    /// OPN-114: the option sets the Xmind key profile, as Settings › Shortcuts would.
+    @Test func theOptionUsesTheXmindKeyProfile() {
+        let prefs = Preferences.isolated()
+        #expect(XmindSwitch.usesXmindKeys(prefs), "the default profile is Xmind's (D11)")
+        prefs.set("shortcuts.profile", "vim")
+        #expect(!XmindSwitch.usesXmindKeys(prefs))
+        XmindSwitch.useXmindKeys(prefs)
+        #expect(XmindSwitch.usesXmindKeys(prefs))
+        #expect(prefs.string("shortcuts.profile") == KeyProfile.xmind.id)
+
+        // A controller picks it up: Tab adds a child, Return a sibling.
+        let h = CanvasHarness(model: launchPlanDocument())
+        h.controller.prefs = prefs
+        h.controller.applyPreferences()
+        #expect(h.controller.profile.id == KeyProfile.xmind.id)
+        #expect(h.controller.registry.command(for: KeyChord("tab")!, in: .canvas, profile: .xmind) == .addChild)
+        #expect(
+            h.controller.registry.command(for: KeyChord("return")!, in: .canvas, profile: .xmind) == .addSiblingAfter)
+    }
+
+    /// The welcome screen takes the note without a new step: the same three choices.
+    @Test func theWelcomeOffersTheNote() {
+        var used = 0
+        let v = WelcomeView(
+            onTour: {}, onSkip: {}, onImport: {}, xmindNote: XmindSwitch.note(), xmindKeysOn: false,
+            onUseXmindKeys: { used += 1 })
+        #expect(v.xmindNote == XmindSwitch.note())
+        v.onUseXmindKeys()
+        #expect(used == 1)
+    }
 }

@@ -62,7 +62,11 @@ enum Onboarding {
                 onImport: {
                     finish()
                     (NSApp.delegate as? AppDelegate)?.openXmindFile(nil)
-                }),
+                },
+                // The note for Xmind users (OPN-57): a panel on this screen, not a step.
+                xmindNote: XmindSwitch.note(),
+                xmindKeysOn: XmindSwitch.usesXmindKeys(.shared),
+                onUseXmindKeys: { XmindSwitch.useXmindKeys(.shared) }),
             size: CGSize(width: 1180, height: 760))
         window?.appearance = NSAppearance(named: .darkAqua)
     }

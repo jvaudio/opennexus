@@ -669,4 +669,14 @@ extension KeyProfile {
         typingReplacesSelection: false)
 
     public static let all: [KeyProfile] = [.openNexus, .hyperFirst, .outliner, .vim]
+
+    /// The Xmind key profile (OPN-57): the default profile, whose keys are Xmind's, with the
+    /// Xmind alias set (D11). Settings › Shortcuts lists it as OpenNexus, "Xmind-compatible".
+    public static var xmind: KeyProfile { openNexus }
+
+    /// A profile by its stored id; "xmind" (Settings' search values) is the Xmind profile,
+    /// and an unknown id the default.
+    public static func named(_ id: String) -> KeyProfile {
+        id == "xmind" ? .xmind : (all.first(where: { $0.id == id }) ?? .openNexus)
+    }
 }
