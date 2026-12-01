@@ -68,6 +68,7 @@ struct StructureLayouts {
             switch structure {
             case .timelineVertical: timelineVertical(top, depth: depth, into: &l)
             case .timelineAlternating: timelineAlternating(top, depth: depth, side: side, into: &l)
+            case .timelineWrapped: timeline(top, depth: depth, side: side, wrap: Self.wrapWidth, into: &l)
             default: timeline(top, depth: depth, side: side, into: &l)
             }
         case "fishbone":
@@ -118,22 +119,43 @@ struct StructureLayouts {
 
     // MARK: Timeline
 
-    /// Events ride a horizontal axis from the root; details hang beneath each event.
-    func timeline(_ top: NodeID, depth: Int, side: Side, into l: inout LocalLayout) {
+    /// How far past the root's centre a wrapped timeline's rows reach before the next event
+    /// starts a new row: with the root, a row fits a document window at 100% (OPN-60).
+    static let wrapWidth: CGFloat = 1000
+    /// Room between the bottom of a wrapped timeline's row and the next row's events.
+    static let rowGap: CGFloat = 36
+
+    /// Events ride a horizontal axis from the root; details hang beneath each event. With
+    /// `wrap`, an event that would end more than `wrap` past the root's centre starts a new
+    /// row under the last, its first event in line with the first row's (`timeline.wrapped`:
+    /// a rail drops from the root's centre to each row's axis).
+    func timeline(_ top: NodeID, depth: Int, side: Side, wrap: CGFloat? = nil, into l: inout LocalLayout) {
         let root = l.frames[top]!.rect
         let dir: CGFloat = side == .left ? -1 : 1
-        l.families[top] = "timeline"
-        var cursor = dir > 0 ? root.maxX + 36 : root.minX - 36
-        for e in kids(top) {
+        l.families[top] = wrap == nil ? "timeline" : "timelineWrap"
+        let start = dir > 0 ? root.maxX + 36 : root.minX - 36
+        let events = kids(top)
+        let half = (events.map { size($0).height }.max() ?? 0) / 2
+        var cursor = start
+        var axis: CGFloat = 0
+        // The bottom of the row so far: its events and the details under them.
+        var bottom = max(root.maxY, half)
+        for e in events {
             let s = size(e)
+            if let wrap, cursor != start, dir * cursor + eventExtent(e) > wrap {
+                axis = bottom + Self.rowGap + half
+                cursor = start
+                bottom = axis + half
+            }
             let cx = cursor + dir * s.width / 2
-            l.frames[e] = NodeFrame(center: CGPoint(x: cx, y: 0), size: s, side: side, depth: depth + 1)
+            l.frames[e] = NodeFrame(center: CGPoint(x: cx, y: axis), size: s, side: side, depth: depth + 1)
+            bottom = max(bottom, axis + s.height / 2)
             var extent = s.width
             if !kids(e).isEmpty {
                 l.families[e] = "indent"
                 let er = l.frames[e]!.rect
                 let x = dir > 0 ? er.minX + 14 : er.maxX - 14
-                stack(kids(e), x: x, top: er.maxY + 16, depth: depth + 2, side: side, into: &l)
+                bottom = max(bottom, stack(kids(e), x: x, top: er.maxY + 16, depth: depth + 2, side: side, into: &l))
                 for d in subtree(e) where d != e {
                     if let f = l.frames[d] {
                         extent = max(extent, dir > 0 ? f.rect.maxX - er.minX : er.maxX - f.rect.minX)
@@ -142,6 +164,20 @@ struct StructureLayouts {
             }
             cursor += dir * (extent + 28)
         }
+    }
+
+    /// An event's width along a horizontal timeline: the event, or its details if they
+    /// reach further (they stack 14 pt in from its near edge, indented a level at a time).
+    func eventExtent(_ e: NodeID) -> CGFloat {
+        var extent = size(e).width
+        func walk(_ id: NodeID, inset: CGFloat) {
+            for k in kids(id) {
+                extent = max(extent, inset + size(k).width)
+                walk(k, inset: inset + Self.indent)
+            }
+        }
+        walk(e, inset: 14)
+        return extent
     }
 
     /// Vertical axis: events go down; details stack to the right of each event.

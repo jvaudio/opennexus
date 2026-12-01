@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import NexusCore
+import NexusKeys
 import SwiftUI
 import Testing
 
@@ -205,6 +206,235 @@ import Testing
         #expect(img.height <= Int(StarterThumbnails.size.height * 2) + 1)
         #expect(StarterThumbnails.cached(s, dark: false, scale: 2) === img)
         #expect(StarterThumbnails.cached(s, dark: true, scale: 2) == nil)
+    }
+
+    /// The starters that laid out as thin strips (OPN-60): three swimlanes now in columns, a
+    /// story map whose activities stack their steps, and four timelines wrapped onto rows.
+    static let wide = [
+        "gitBranching", "onboardingSwimlane", "purchaseApproval", "storyMap", "workshopAgenda", "studySchedule",
+        "valueStream", "killChain",
+    ]
+    static let today = TaskDate(year: 2026, month: 1, day: 5)!
+
+    /// Each lays out between 1:2 and 3:1 (they were 5.7:1 to 16.9:1), so its card, 1.77:1,
+    /// shows a picture rather than a strip; its thumbnail still fits the card.
+    @Test func wideStartersLayOutNearTheCardsShape() throws {
+        for id in Self.wide {
+            let s = try #require(StarterLibrary.starter(id))
+            let doc = s.document(today: Self.today)
+            let b = ImageExporter.controller(doc, canvas: doc.canvasOrder[0], ImageExporter.Options()).scene.bounds
+            let aspect = b.width / b.height
+            print("\(id): \(Int(b.width)) × \(Int(b.height)), \((aspect * 100).rounded() / 100):1")
+            #expect((0.5...3).contains(aspect), "\(id) is \(Int(b.width)) × \(Int(b.height))")
+            let img = try #require(StarterThumbnails.image(s, prefs: .isolated(), dark: false, scale: 2))
+            #expect(img.width <= Int(StarterThumbnails.size.width * 2) + 1, "\(id)'s thumbnail is \(img.width) wide")
+            #expect(img.height <= Int(StarterThumbnails.size.height * 2) + 1, "\(id)'s thumbnail is \(img.height) high")
+        }
+    }
+
+    /// A new document from each opens at 100% on the whole map, or for a swimlane (taller
+    /// than the window) on every lane from its first step, with no empty band past the map.
+    @Test func wideStartersOpenOnAReadableFirstView() throws {
+        for id in Self.wide {
+            let s = try #require(StarterLibrary.starter(id))
+            let h = CanvasHarness(model: s.document(today: Self.today))
+            let view = h.host.canvasView.bounds
+            let camera = h.host.canvasView.camera
+            let scene = h.controller.scene
+            let map = camera.toView(scene.bounds)
+            let root = try #require(scene.nodes[h.canvas.root]).frame.rect
+            #expect(camera.zoom == 1, "\(id) opens at 100%")
+            #expect(view.contains(camera.toView(root)), "\(id)'s first topic is in view")
+            #expect(map.minX >= view.minX && map.maxX <= view.maxX, "\(id): every lane or event across is in view")
+            if s.type == .swimlane {
+                #expect(map.minY >= view.minY && map.minY <= view.minY + 41, "\(id) opens at its top")
+                #expect(map.maxY >= view.maxY, "\(id) fills the view below")
+            } else {
+                #expect(map.minY >= view.minY && map.maxY <= view.maxY, "\(id) is whole at 100%")
+            }
+        }
+    }
+
+    /// A map taller than the window whose root is in its middle still opens on its root, as
+    /// before: the first view only moves off the root to close an empty band past the map.
+    @Test func aTallMindMapStillOpensOnItsRoot() throws {
+        var c = Canvas(id: "c1", title: "Tall", rootText: "Root")
+        var undo = UndoStack()
+        c.edit("Sample", undo: &undo) { e in
+            for m in 0..<6 {
+                let id = try! e.addChild(of: e.canvas.root, text: "Main \(m)")
+                for s in 0..<12 { try! e.addChild(of: id, text: "Topic \(m).\(s)") }
+            }
+        }
+        let h = CanvasHarness(model: DocumentModel(canvases: [c]))
+        let view = h.host.canvasView.bounds
+        let camera = h.host.canvasView.camera
+        #expect(camera.toView(h.controller.scene.bounds).height > view.height, "taller than the window")
+        let root = camera.toView(h.controller.scene.nodes[h.canvas.root]!.frame.center)
+        #expect(abs(root.x - view.midX) < 0.5 && abs(root.y - view.midY) < 0.5)
+
+        // A map that fits still opens centred on itself.
+        let small = CanvasHarness(model: try #require(StarterLibrary.starter("swot")).document())
+        let fits = small.host.canvasView.camera.toView(small.controller.scene.bounds)
+        let v = small.host.canvasView.bounds
+        #expect(v.contains(fits) && abs(fits.midX - v.midX) < 0.5 && abs(fits.midY - v.midY) < 0.5)
+    }
+
+    /// In columns each step sits inside its own lane, and the lanes stand side by side.
+    @Test func swimlaneColumnsKeepStepsInTheirLanes() throws {
+        let swimlanes = try Self.wide.map { try #require(StarterLibrary.starter($0)) }.filter { $0.type == .swimlane }
+        #expect(swimlanes.count == 3)
+        for s in swimlanes {
+            let id = s.id
+            let doc = s.document(today: Self.today)
+            let c = doc.orderedCanvases[0]
+            #expect(c.layout.structure == .swimlaneColumns)
+            let scene = ImageExporter.controller(doc, canvas: doc.canvasOrder[0], ImageExporter.Options()).scene
+            let bands = scene.decor.compactMap { d -> CGRect? in if case .band(let r, _, _) = d { r } else { nil } }
+            #expect(bands.count == c.diagram.lanes.count, "\(id)")
+            for (a, b) in zip(bands, bands.dropFirst()) {
+                #expect(abs(a.maxX - b.minX) < 0.5 && a.minY == b.minY && a.height == b.height, "\(id): side by side")
+            }
+            let parents = c.parentMap()
+            for (nid, node) in scene.nodes {
+                // A step without a lane takes its parent's, as the layout does.
+                var cur: NodeID? = nid
+                var lane: String?
+                while let x = cur, lane == nil {
+                    lane = c.nodes[x]?.lane
+                    cur = parents[x]
+                }
+                let i = try #require(c.diagram.lanes.firstIndex { $0.id == lane }, "\(id): \(node.displayText)")
+                #expect(bands[i].contains(node.frame.rect), "\(id): “\(node.displayText)” is in its lane")
+            }
+        }
+    }
+
+    func node(_ h: CanvasHarness, _ text: String) -> NodeID { h.canvas.nodes.first { $0.value.text == text }!.key }
+
+    /// The lane a step is in, its own or its parent's, as the layout reads it.
+    func lane(_ h: CanvasHarness, _ id: NodeID) -> String? {
+        var cur: NodeID? = id
+        while let x = cur {
+            if let l = h.canvas.nodes[x]?.lane { return l }
+            cur = h.canvas.parent(of: x)
+        }
+        return nil
+    }
+
+    /// Lanes in columns move a step with ⌥← and ⌥→ (“Move to Lane on the Left/Right”), and
+    /// ⌥↑ ⌥↓ are off; lanes in rows keep ⌥↑ ⌥↓ and turn ⌥← ⌥→ off. One undo step each.
+    @Test func laneMovesFollowTheLanesOrientation() throws {
+        let h = CanvasHarness(model: try #require(StarterLibrary.starter("gitBranching")).document(today: Self.today))
+        #expect(h.canvas.layout.structure == .swimlaneColumns)
+        let lanes = h.canvas.diagram.lanes.map(\.id)
+        let step = node(h, "Run tests and lint")
+        h.controller.select(step)
+        #expect(lane(h, step) == lanes[2])
+        #expect(h.controller.canPerform(.laneLeft) && h.controller.canPerform(.laneRight))
+        #expect(!h.controller.canPerform(.laneUp) && !h.controller.canPerform(.laneDown))
+        #expect(h.controller.registry[.laneLeft]?.title == "Move to Lane on the Left")
+        #expect(h.controller.bindings(for: .laneRight) == [KeyChord("opt+right")!])
+        h.press("opt+up")
+        h.press("opt+down")
+        #expect(lane(h, step) == lanes[2], "⌥↑ ⌥↓ leave a column alone")
+        h.press("opt+left")
+        #expect(lane(h, step) == lanes[1], "one lane to the left")
+        let band = { (i: Int) -> CGRect in
+            let bands = h.controller.scene.decor.compactMap { d -> CGRect? in
+                if case .band(let r, _, _) = d { r } else { nil }
+            }
+            return bands[i]
+        }
+        #expect(band(1).contains(h.controller.scene.nodes[step]!.frame.rect), "drawn in the Reviewer column")
+        h.press("opt+left")
+        h.press("opt+left")
+        #expect(lane(h, step) == lanes[0], "stops at the first lane")
+        h.press("opt+right")
+        #expect(lane(h, step) == lanes[1])
+        h.undo.undo(h.store)
+        #expect(lane(h, step) == lanes[0], "each move is one undo step")
+
+        // The same canvas with its lanes as rows.
+        h.controller.restructure("Rows") { e in e.updateMeta { $0.layout.structure = .swimlanes } }
+        h.controller.select(step)
+        #expect(!h.controller.canPerform(.laneLeft) && h.controller.canPerform(.laneDown))
+        h.press("opt+right")
+        #expect(lane(h, step) == lanes[0], "⌥← ⌥→ leave a row alone")
+        h.press("opt+down")
+        #expect(lane(h, step) == lanes[1], "one lane down")
+    }
+
+    /// The wrapped timeline (OPN-60) edits as the horizontal one: arrow keys move spatially
+    /// (along a row, down into the next, back to the root), a new event or detail lands in
+    /// outline order, a fold closes its branch, and moving an event across rows (what a drop
+    /// does) keeps the events in reading order.
+    @Test func aWrappedTimelineEditsLikeTheHorizontalOne() throws {
+        let h = CanvasHarness(model: try #require(StarterLibrary.starter("killChain")).document(today: Self.today))
+        #expect(h.canvas.layout.structure == .timelineWrapped)
+        let root = h.canvas.root
+        func frame(_ id: NodeID) -> CGRect { h.controller.scene.nodes[id]!.frame.rect }
+        /// The events by row, then left to right, are the outline's order.
+        func inReadingOrder() -> Bool {
+            let events = h.canvas.nodes[root]!.children
+            let read = events.sorted { a, b in
+                let (fa, fb) = (frame(a), frame(b))
+                return abs(fa.midY - fb.midY) > 0.5 ? fa.midY < fb.midY : fa.minX < fb.minX
+            }
+            return read == events
+        }
+        func noOverlaps() -> Bool {
+            let rects = h.controller.scene.nodes.values.map { $0.frame.rect.insetBy(dx: 1, dy: 1) }
+            return !rects.indices.contains { i in
+                rects.indices.contains { j in j > i && rects[i].intersects(rects[j]) }
+            }
+        }
+        #expect(inReadingOrder() && noOverlaps())
+        let rows = Set(h.canvas.nodes[root]!.children.map { frame($0).midY })
+        #expect(rows.count == 3, "three rows")
+
+        // Arrow keys.
+        h.controller.select(node(h, "Weaponisation"))
+        h.press("left")
+        #expect(h.controller.selection.primary == node(h, "Reconnaissance"), "along a row")
+        h.controller.select(node(h, "Break: quarantine attachments with macros"))
+        h.press("down")
+        let below = h.controller.selection.primary
+        #expect(frame(below).minY > frame(node(h, "Break: quarantine attachments with macros")).maxY)
+        #expect(
+            h.canvas.parent(of: below) == node(h, "Command and control") || h.canvas.parent(of: below) == root,
+            "down into the next row")
+        h.controller.select(node(h, "Exploitation"))
+        h.press("left")
+        #expect(h.controller.selection.primary == root, "back to the root, as from a first event")
+
+        // A new event after a wrapped row's event, and a detail under it.
+        h.controller.select(node(h, "Installation"))
+        #expect(h.controller.perform(.addSiblingAfter))
+        h.type("Lateral movement")
+        h.controller.commitEdit()
+        let added = node(h, "Lateral movement")
+        let events = h.canvas.nodes[root]!.children
+        #expect(events.firstIndex(of: added) == events.firstIndex(of: node(h, "Installation"))! + 1)
+        #expect(h.controller.perform(.addChild))
+        h.type("Watch: admin logins")
+        h.controller.commitEdit()
+        let detail = node(h, "Watch: admin logins")
+        #expect(h.canvas.parent(of: detail) == added && frame(detail).minY > frame(added).maxY)
+        #expect(inReadingOrder() && noOverlaps())
+
+        // Fold and unfold.
+        let before = frame(node(h, "Delivery"))
+        h.controller.restructure("Fold") { try $0.toggleFold(node(h, "Exploitation")) }
+        #expect(h.controller.scene.nodes[node(h, "Watch: office apps starting scripts")] == nil)
+        #expect(inReadingOrder() && noOverlaps())
+        h.controller.restructure("Unfold") { try $0.toggleFold(node(h, "Exploitation")) }
+        #expect(frame(node(h, "Delivery")) == before)
+
+        // Moving the last event to second place, across the rows.
+        h.controller.restructure("Move") { try $0.move(node(h, "Actions on objectives"), toParent: root, at: 1) }
+        #expect(h.canvas.nodes[root]!.children[1] == node(h, "Actions on objectives"))
+        #expect(inReadingOrder() && noOverlaps())
     }
 
     /// The setting that turns the picker off is on by default.

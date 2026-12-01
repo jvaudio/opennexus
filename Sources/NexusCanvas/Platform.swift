@@ -24,6 +24,44 @@ public typealias PlatformImage = UIImage
 @MainActor var onPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 #endif
 
+/// The device the app runs on, for text that names it (OPN-54). Settings rows and the
+/// chrome's sentences are written for the Mac; `says(_:)` puts one in this device's words.
+public enum HostDevice: String, Sendable, CaseIterable {
+    case mac = "Mac", iPad, iPhone
+
+    @MainActor public static var current: HostDevice {
+        #if os(macOS)
+        .mac
+        #else
+        onPhone ? .iPhone : .iPad
+        #endif
+    }
+
+    /// The system's name: macOS, iPadOS or iOS.
+    public var system: String {
+        switch self {
+        case .mac: "macOS"
+        case .iPad: "iPadOS"
+        case .iPhone: "iOS"
+        }
+    }
+
+    /// `text`, written for the Mac, as this device says it: "this Mac" and "the Mac" name
+    /// this device and "macOS" its system; "another Mac" (each, every, any, one) is "another
+    /// device", since a library or a session can span Macs, iPads and iPhones. Other mentions
+    /// ("present on a TV or a Mac") mean a Mac and stay. The Mac's text is unchanged.
+    public func says(_ text: String) -> String {
+        guard self != .mac, text.contains("Mac") || text.contains("macOS") else { return text }
+        func swap(_ s: String, _ pattern: String, _ template: String) -> String {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { return s }
+            return re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: template)
+        }
+        var s = swap(text, "\\bmacOS\\b", system)
+        s = swap(s, "\\b([Aa]nother|[Ee]ach|[Ee]very|[Aa]ny|[Oo]ne) Mac\\b", "$1 device")
+        return swap(s, "\\b([Tt]his|[Tt]he) Mac\\b", "$1 \(rawValue)")
+    }
+}
+
 extension Color {
     /// A color from the platform's own color type.
     public init(platform c: PlatformColor) {

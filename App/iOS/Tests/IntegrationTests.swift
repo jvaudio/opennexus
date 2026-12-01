@@ -74,7 +74,8 @@ extension HostedTests {
             let keys = SettingsSchema.shown.flatMap { $0.sections.flatMap { $0.rows.map(\.key) } }
             #expect(!keys.contains { SettingsSchema.macOnly.contains($0) })
             #expect(SettingsSchema.pane("general")?.sections.contains { $0.title == "Updates" } == false)
-            #expect(SettingsSchema.pane("integrations")?.sections.contains { $0.title == "iPadOS" } == true)
+            let system = HostDevice.current.system
+            #expect(SettingsSchema.pane("integrations")?.sections.contains { $0.title == system } == true)
             #expect(SettingsSchema.search("updates channel").isEmpty, "search finds only what's shown")
         }
 

@@ -19,7 +19,12 @@ public typealias WidgetImage = UIImage
 /// tests. The extension adds the WidgetKit container background and links.
 public struct InboxWidgetView: View {
     public static let background = Color(red: 0.13, green: 0.14, blue: 0.2)
+    /// Ideas listed in either size: a medium widget is as tall as a small one, so it takes
+    /// the same three and uses its width for longer titles. Five ran 178 points of content
+    /// into the Mac's 138 (OPN-64).
+    public static let shown = 3
     var snapshot: WidgetSnapshot?
+    /// The small widget. Both sizes list `shown` ideas.
     var compact: Bool
     /// A capture button's link (the iPhone's and iPad's medium widget, M47c).
     var capture: URL?
@@ -35,7 +40,7 @@ public struct InboxWidgetView: View {
             // The medium widget is as tall as the small one: its three newest ideas, and the
             // capture button as a tile beside them (M47c).
             HStack(alignment: .top, spacing: 12) {
-                list(shown: 3)
+                list(shown: Self.shown)
                 Link(destination: capture) {
                     VStack(spacing: 6) {
                         Image(systemName: "plus").font(.system(size: 22, weight: .semibold))
@@ -49,7 +54,7 @@ public struct InboxWidgetView: View {
                 }
             }
         } else {
-            list(shown: compact ? 3 : 5)
+            list(shown: Self.shown)
         }
     }
 

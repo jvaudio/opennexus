@@ -156,7 +156,7 @@ private func descendants(_ id: NodeID, _ nodes: [NodeID: LayoutNode]) -> [NodeID
 
     static let structures: [LayoutStructure] = [
         .mindmapBalanced, .logicRight, .logicLeft, .orgDown, .treeIndented, .timelineHorizontal, .timelineVertical,
-        .timelineAlternating, .fishboneLeft, .fishboneRight, .braceRight, .matrix, .treeTable,
+        .timelineAlternating, .fishboneLeft, .fishboneRight, .braceRight, .matrix, .treeTable, .timelineWrapped,
     ]
 
     /// Where the line to a topic's first child starts, read from the drawn path.

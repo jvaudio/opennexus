@@ -81,7 +81,7 @@ public enum BranchLines {
             p.addLine(to: CGPoint(x: (lean > 0 ? cr.maxX : cr.minX) + lean * fishboneOffset(child.size.height), y: y))
             p.addLine(to: CGPoint(x: lean > 0 ? cr.minX : cr.maxX, y: y))
             return p
-        case "timeline", "timelineAlt", "timelineV":
+        case "timeline", "timelineAlt", "timelineV", "timelineWrap":
             // The axis: siblings sit on one line, so segments join behind the events. It's
             // all trunk.
             if trunk, let axis = trunkPoints(from: parent, to: child, family: family, shape: shape) {
@@ -209,6 +209,15 @@ public enum BranchLines {
             ]
         case "timelineV":
             return [CGPoint(x: parent.center.x, y: pr.maxY), CGPoint(x: child.center.x, y: cr.minY)]
+        case "timelineWrap":
+            // On the root's row, the axis; on a later row, the rail down from the root's
+            // centre, then that row's axis (OPN-60).
+            let right = child.center.x >= parent.center.x
+            let end = CGPoint(x: right ? cr.minX : cr.maxX, y: child.center.y)
+            guard abs(child.center.y - parent.center.y) > 0.5 else {
+                return [CGPoint(x: right ? pr.maxX : pr.minX, y: parent.center.y), end]
+            }
+            return [CGPoint(x: parent.center.x, y: pr.maxY), CGPoint(x: parent.center.x, y: child.center.y), end]
         case "fishbone":
             return [
                 CGPoint(x: child.side == .left ? pr.minX : pr.maxX, y: parent.center.y),
@@ -281,7 +290,7 @@ public enum BranchLines {
             return BranchJunction(CGPoint(x: c.x, y: r.minY), .top)
         case "timelineDown", "timelineV", "org", "tree":
             return BranchJunction(CGPoint(x: c.x, y: r.maxY), .bottom)
-        case "logic", "mindmap", "timeline", "timelineAlt", "fishbone":
+        case "logic", "mindmap", "timeline", "timelineAlt", "timelineWrap", "fishbone":
             let y = baseline ? r.maxY : c.y
             return left
                 ? BranchJunction(CGPoint(x: r.minX, y: y), .left) : BranchJunction(CGPoint(x: r.maxX, y: y), .right)

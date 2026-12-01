@@ -9,6 +9,9 @@ An open-source, native **macOS 27**, **iPadOS 27** and **iOS 27** app for mind m
 Xmind's keyboard flow, plus flowcharts, data flow diagrams, threat models, architecture
 and sequence diagrams, and AI that runs on your Mac by default. Apple silicon only.
 
+Choosing between OpenNexus and Xmind? [OpenNexus and Xmind compared](docs/compare-xmind.md)
+shows, row by row, where each one is ahead.
+
 The full product brief, design artboards, tokens and build plan are in [`Handoff/`](Handoff/README.md).
 Milestone plans and results live in [`docs/plans/`](docs/plans), and design decisions in
 [`docs/DECISIONS.md`](docs/DECISIONS.md).

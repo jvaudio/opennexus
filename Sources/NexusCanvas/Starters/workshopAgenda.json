@@ -54,6 +54,7 @@
     "  13:00 Lunch and close",
     "    One-word check-out"
   ],
+  "structure": "timeline.wrapped",
   "summary": "Timed sessions, start to close",
   "title": "Guest journey workshop",
   "type": "timeline"

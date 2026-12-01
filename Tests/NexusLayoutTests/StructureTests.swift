@@ -20,7 +20,7 @@ private func overlaps(_ r: LayoutResult) -> [(NodeID, NodeID)] {
 @Suite struct StructureTests {
     static let all: [LayoutStructure] = [
         .mindmapBalanced, .logicRight, .orgDown, .timelineHorizontal, .timelineVertical, .fishboneLeft,
-        .fishboneRight, .matrix, .braceRight, .treeTable, .treeIndented,
+        .fishboneRight, .matrix, .braceRight, .treeTable, .treeIndented, .timelineWrapped,
     ]
 
     @Test(arguments: all) func noOverlaps(structure: LayoutStructure) {
@@ -41,6 +41,33 @@ private func overlaps(_ r: LayoutResult) -> [(NodeID, NodeID)] {
         for e in nodes[root]!.children {
             for d in nodes[e]!.children { #expect(r.frames[d]!.rect.minY > r.frames[e]!.rect.maxY) }
         }
+    }
+
+    /// A wrapped timeline (OPN-60) is our horizontal one until an event would end more than
+    /// `wrapWidth` past the root's centre; then the events go on in rows, each starting
+    /// in line with the first and below the last row's details.
+    @Test func wrappedTimelineGoesOnInRows() {
+        let (short, few) = uniformTree(mains: 4, subs: 2)
+        #expect(
+            TreeLayout.layout(root: short, nodes: few, structure: .timelineWrapped).frames
+                == TreeLayout.layout(root: short, nodes: few, structure: .timelineHorizontal).frames)
+        let (root, nodes) = uniformTree(mains: 12, subs: 2)
+        let r = TreeLayout.layout(root: root, nodes: nodes, structure: .timelineWrapped)
+        #expect(r.families[root] == "timelineWrap")
+        let events = nodes[root]!.children.map { r.frames[$0]! }
+        let rows = Dictionary(grouping: events) { $0.center.y }.sorted { $0.key < $1.key }.map(\.value)
+        #expect(rows.count == 2, "\(rows.map(\.count)) events a row")
+        #expect(rows[0].allSatisfy { abs($0.center.y - r.frames[root]!.center.y) < 0.5 }, "the first row is the root's")
+        #expect(events.allSatisfy { $0.rect.maxX - r.frames[root]!.center.x <= StructureLayouts.wrapWidth })
+        #expect(abs(rows[0][0].rect.minX - rows[1][0].rect.minX) < 0.5, "rows start in line")
+        let above = nodes[root]!.children.prefix(rows[0].count).flatMap { [$0] + nodes[$0]!.children }
+        let firstBottom = above.map { r.frames[$0]!.rect.maxY }.max()!
+        #expect(rows[1].allSatisfy { $0.rect.minY > firstBottom }, "the second row clears the first's details")
+        // Its axis leaves from the rail under the root, not across the first row.
+        let rail = BranchLines.trunk(from: r.frames[root]!, to: rows[1][0], family: "timelineWrap")!
+        #expect(rail.currentPoint == CGPoint(x: rows[1][0].rect.minX, y: rows[1][0].center.y))
+        #expect(rail.boundingBox.minX >= r.frames[root]!.center.x - 0.5)
+        #expect(rail.boundingBox.minY >= r.frames[root]!.rect.maxY - 0.5)
     }
 
     @Test func fishboneBonesAlternate() {

@@ -133,7 +133,7 @@ struct LiveTests {
         let (center, lib) = try Self.syncCenter()
         await center.syncNow(lib.id)
         #expect(Self.synced(center, lib), "\(String(describing: center.status[lib.id])) \(center.log.map(\.text))")
-        #expect(Self.said(center, since: 0) == ["Added Plan.nexus from another Mac"], "\(center.log.map(\.text))")
+        #expect(Self.said(center, since: 0) == ["Added Plan.nexus from another device"], "\(center.log.map(\.text))")
         let folder = DiskFolder(lib.folderURL)
         let files = try #require(try await folder.read("Plan.nexus"))
         var doc = try NexusPackage.read(files: files)

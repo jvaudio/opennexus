@@ -236,7 +236,7 @@ public struct MapTools {
                 ], required: ["path", "format"]), readOnly: true),
         tool(
             "list_starters", "List starters",
-            "Lists the starters a new map can begin from (M40): a Blank one for every diagram type, the built-in templates, and the user's own (M50), with id, type, category and summary. `nexus new \"<title>\" --starter <id>` creates a map from one.",
+            "Lists the starters a new map can begin from (M40): a Blank one for every diagram type, the built-in templates, and the user's own (M50), with id, type, category and summary. create_map makes a map from one.",
             schema(
                 [
                     "query": [
@@ -245,6 +245,21 @@ public struct MapTools {
                             "Only starters whose name, aliases, type, category or summary contain these words.",
                     ]
                 ], required: []), readOnly: true),
+        tool(
+            "create_map", "Create a map from a starter",
+            "Creates a new map file from a starter (an id from list_starters), as `nexus new --starter` does: a template keeps its topics and a Blank starter's central topic is the title. Never replaces a file.",
+            schema(
+                [
+                    "path": [
+                        "type": "string",
+                        "description":
+                            "Where to write the new .nexus or .nexusjson map: absolute, ~, or relative to the first allowed folder.",
+                    ],
+                    "starter": ["type": "string", "description": "A starter id from list_starters, e.g. \"swot\"."],
+                    "title": [
+                        "type": "string", "description": "The canvas title (default: the file's name).",
+                    ],
+                ], required: ["path", "starter"]), readOnly: false),
     ]
 
     static let types: [DiagramType] = DiagramDescriptor.all.map(\.type)
@@ -274,6 +289,7 @@ public struct MapTools {
         case "convert_type": return try convertType(args)
         case "export": return try export(args)
         case "list_starters": return listStarters(args)
+        case "create_map": return try createMap(args)
         default: throw ToolError("Unknown tool \(name).")
         }
     }
@@ -759,7 +775,56 @@ public struct MapTools {
         }
         guard !lines.isEmpty else { return Output(text: "No starter matches “\(q)”.") }
         return Output(
-            text: lines.joined(separator: "\n") + "\n\nCreate a map from one with: nexus new \"<title>\" --starter <id>"
+            text: lines.joined(separator: "\n")
+                + "\n\nCreate a map from one with create_map, or: nexus new \"<title>\" --starter <id>"
+        )
+    }
+
+    /// A new map from a starter, built as `nexus new --starter` builds it (OPN-66). It
+    /// creates a file, so Create & export applies; an existing file is never replaced. The
+    /// starter's topics aren't marked as AI: they're the starter's, not the agent's.
+    func createMap(_ args: [String: JSONValue]) throws -> Output {
+        let p = try string(args, "path")
+        let ref = try string(args, "starter")
+        guard !scope.roots.isEmpty else {
+            throw ToolError(
+                "No folders are allowed yet. Add one in OpenNexus › Settings › Integrations › Allowed folders.")
+        }
+        guard let url = scope.url(for: p), scope.contains(url) else {
+            throw ToolError("\(p) is outside the allowed folders.")
+        }
+        guard MapFiles.isMap(url) else { throw ToolError("\(url.lastPathComponent) isn't an OpenNexus map.") }
+        guard !FileManager.default.fileExists(atPath: url.path) else { throw ToolError("\(p) already exists.") }
+        guard let starter = StarterLibrary.starter(ref, mine: mine) else {
+            throw ToolError("No starter “\(ref)”. Use list_starters to see starter ids.")
+        }
+        try permit(policy.files, "create \(url.lastPathComponent)")
+        let given = args["title"]?.stringValue?.trimmingCharacters(in: .whitespaces) ?? ""
+        let title = given.isEmpty ? url.deletingPathExtension().lastPathComponent : given
+        var doc = starter.document(prefs: .isolated())
+        if let id = doc.canvasOrder.first, let root = doc.canvases[id]?.root {
+            if starter.isBlank { doc.canvases[id]?.nodes[root]?.text = title }
+            doc.canvases[id]?.title = title
+        }
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        } catch { throw ToolError("Couldn't write \(p): \(error)") }
+        // Approval can take a while, and a file may arrive meanwhile: write beside the target,
+        // then move it in, which fails rather than replace what's there.
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: url.path) else { throw ToolError("\(p) already exists.") }
+        let temp = url.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).\(url.pathExtension)")
+        defer { try? fm.removeItem(at: temp) }
+        try save(doc, temp)
+        do { try fm.moveItem(at: temp, to: url) } catch {
+            if fm.fileExists(atPath: url.path) { throw ToolError("\(p) already exists.") }
+            throw ToolError("Couldn't write \(p): \(error)")
+        }
+        let c = doc.orderedCanvases.first
+        return Output(
+            text:
+                "Created \(url.path) from “\(starter.name)”: \(c?.type.displayName ?? starter.type.rawValue), \(c?.nodes.count ?? 0) topics. Use read_map to see them."
         )
     }
 
