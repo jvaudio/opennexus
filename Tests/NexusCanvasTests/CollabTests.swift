@@ -431,8 +431,8 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
     }
 
     /// With the host away and Ben typing for four seconds, with the app's own timings: the
-    /// view goes while he types (within 3 s of his first edit) and has his last edit about a
-    /// second after he stops. Before, only the host sent it, at most every 30 s.
+    /// view goes while he types (within 3 s of his first edit) and reaches the relay with his
+    /// last edit about a second after it. Before, only the host sent it, at most every 30 s.
     @Test func theBrowserViewStaysWithinSecondsWhileSomeoneTypes() async throws {
         let (a, b) = try await pair()
         let session = try #require(b.session)
@@ -441,16 +441,18 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         a.center.suspend(a.documentID)
         let pricing = try topic(b, "Pricing")
         let before = views(session).count
+        var lastEdit = ContinuousClock.now
         for i in 1...16 {
             b.rename(pricing, "Pricing \(i)")
+            lastEdit = .now
             try await Task.sleep(for: .milliseconds(250))
         }
         #expect(views(session).count > before, "the view went while Ben kept typing")
-        let clock = ContinuousClock()
-        let stopped = clock.now
-        let expected = b.controller.collabViewBundle()
-        try await waitUntil("the view has Ben's last edit", seconds: 4) { self.view(session) == expected }
-        let behind = clock.now - stopped
+        // A view that reaches the relay after the last edit was made after it, so it has it.
+        func arrived() -> ContinuousClock.Instant? { relay.room(session.invite.room)?.viewTimes.last }
+        try await waitUntil("a view after the last edit", seconds: 4) { (arrived() ?? lastEdit) > lastEdit }
+        #expect(view(session) == b.controller.collabViewBundle())
+        let behind = try #require(arrived()) - lastEdit
         print("browser view behind the last edit: \(ms(behind)) ms")
         #expect(behind < .seconds(2))
         #expect(Set(views(session).dropFirst(before)) == [session.client.member ?? "?"])
