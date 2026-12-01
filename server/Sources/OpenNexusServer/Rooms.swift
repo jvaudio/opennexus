@@ -523,31 +523,19 @@ extension ShareAPI {
             // tag is a digest of the sealed bytes, which says nothing a reader couldn't fetch.
             let tag = Self.viewTag(data)
             if request.headers[Self.ifNoneMatch] == tag {
-                return Response(
-                    status: .notModified,
-                    headers: [Self.eTag: tag, Self.exposeHeaders: "ETag", .cacheControl: "no-store"])
+                return Response(status: .notModified, headers: [Self.eTag: tag, Self.exposeHeaders: "ETag"])
             }
-            return Response(
-                status: .ok,
-                headers: [
-                    .contentType: "application/octet-stream", .cacheControl: "no-store", Self.eTag: tag,
-                    Self.exposeHeaders: "ETag",
-                ],
+            var r = Response(
+                status: .ok, headers: [.contentType: "application/octet-stream", .cacheControl: "no-store"],
                 body: .init(byteBuffer: ByteBuffer(bytes: data)))
+            r.headers[Self.eTag] = tag
+            r.headers[Self.exposeHeaders] = "ETag"
+            return r
         } catch RoomHub.Refusal.notFound {
             return Self.fail(.notFound, "This session has ended.")
         } catch {
             return Self.fail(.forbidden, "That invite isn’t valid for this session.")
         }
-    }
-
-    static let eTag = HTTPField.Name("ETag")!
-    static let ifNoneMatch = HTTPField.Name("If-None-Match")!
-    static let exposeHeaders = HTTPField.Name("Access-Control-Expose-Headers")!
-
-    /// A view's entity tag: the first 16 bytes of its sealed bytes' SHA-256, quoted.
-    static func viewTag(_ data: Data) -> String {
-        "\"" + SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined() + "\""
     }
 
     static func isDigest(_ s: String) -> Bool { s.count == 64 && s.allSatisfy { $0.isHexDigit && !$0.isUppercase } }

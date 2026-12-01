@@ -467,6 +467,9 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         let expected = b.controller.collabViewBundle()
         try await waitUntil("Ben's view is the session's") { self.view(session) == expected }
         #expect(views(session).last == session.client.member)
+        // Sealed with the session's key like every other message: the relay never sees the text.
+        let traffic = relay.allTraffic()
+        #expect(!traffic.isEmpty && !traffic.contains { $0.contains("Pricing (Ben)") || $0.contains("Launch plan") })
     }
 
     /// Nothing goes while nothing changes (selections and the camera aren't changes), and

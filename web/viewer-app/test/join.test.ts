@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { appLink, parseInvite, viewURL, type Invite } from "../src/invite";
-import { DOWNLOAD, fetchView, startJoin } from "../src/join";
+import { DOWNLOAD, fetchView, POLL_MS, pollView, startJoin, stopJoin } from "../src/join";
 import { canonical, deflate, importKey, seal, VIEWER_TYPE, type Header } from "../src/sealed";
 
 const b64url = (b: Uint8Array | string): string => Buffer.from(b).toString("base64url");
@@ -40,7 +40,7 @@ function invite(f: string): Invite {
   return i;
 }
 
-async function sealedView(k = key): Promise<Uint8Array<ArrayBuffer>> {
+async function sealedView(k = key, body: object = minimal): Promise<Uint8Array<ArrayBuffer>> {
   const h: Header = {
     version: 1,
     algorithm: "AES-256-GCM",
@@ -51,7 +51,7 @@ async function sealedView(k = key): Promise<Uint8Array<ArrayBuffer>> {
   };
   // A copy on its own ArrayBuffer, as a Response body wants.
   return new Uint8Array(
-    await seal(await deflate(new TextEncoder().encode(canonical(minimal))), h, await importKey(k), range(12)),
+    await seal(await deflate(new TextEncoder().encode(canonical(body))), h, await importKey(k), range(12)),
   );
 }
 
@@ -66,6 +66,8 @@ function respond(answer: () => Response | Promise<Response>): RequestInit[] {
 }
 
 afterEach(() => {
+  stopJoin();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   delete document.documentElement.dataset.onxState;
@@ -164,5 +166,96 @@ describe("the join page", () => {
     await startJoin("#2.nope");
     expect(document.documentElement.dataset.onxState).toBe("damaged");
     expect(document.querySelector("h1")?.textContent).toBe("This invite is damaged");
+  });
+});
+
+describe("following the session (OPN-62)", () => {
+  const renamed = { ...minimal, title: "Launch plan v2" };
+  const headersOf = (init: RequestInit | undefined): Record<string, string> => (init?.headers ?? {}) as Record<string, string>;
+  /** Lets decryption (Web Crypto, outside the fake clock) finish. */
+  async function until(check: () => boolean): Promise<void> {
+    for (let i = 0; i < 500 && !check(); i++) await new Promise((r) => setImmediate(r));
+  }
+
+  it("asks with the last view's tag: a 304 costs nothing, a new view is drawn in place", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const first = await sealedView();
+    const second = await sealedView(key, renamed);
+    const answers: (() => Response)[] = [
+      () => new Response(first, { headers: { ETag: '"a"' } }),
+      () => new Response(null, { status: 304 }),
+      () => new Response(second, { headers: { ETag: '"b"' } }),
+    ];
+    const seen = respond(() => (answers.shift() ?? (() => new Response(null, { status: 304 })))());
+    await startJoin(`#${fragment}`);
+    expect(JSON.parse(window.OpenNexusJoin?.text ?? "{}")).toEqual(minimal);
+    expect(headersOf(seen[0])["If-None-Match"]).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(seen.length).toBe(2);
+    expect(headersOf(seen[1])["If-None-Match"]).toBe('"a"');
+    expect(JSON.parse(window.OpenNexusJoin?.text ?? "{}")).toEqual(minimal);
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(seen.length).toBe(3);
+    await until(() => window.OpenNexusJoin?.text.includes("v2") === true);
+    expect(JSON.parse(window.OpenNexusJoin?.text ?? "{}")).toEqual(renamed);
+    expect(document.title).toBe("Launch plan v2 · Live session · OpenNexus");
+    expect(document.querySelectorAll("#opennexus-viewer").length).toBe(1);
+    expect(document.documentElement.dataset.onxState).toBe("ready");
+    // Still only the read capability, never credentials or a referrer.
+    for (const init of seen) {
+      expect(init.credentials).toBe("omit");
+      expect(headersOf(init).Authorization).toBe(`Bearer ${read}`);
+    }
+  });
+
+  it("asks nothing while the page is hidden, and keeps a shown view when the server goes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const sealed = await sealedView();
+    let answer: () => Response = () => new Response(sealed);
+    const seen = respond(() => answer());
+    let hidden = false;
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => (hidden ? "hidden" : "visible"));
+    await startJoin(`#${fragment}`);
+    expect(seen.length).toBe(1);
+    hidden = true;
+    await vi.advanceTimersByTimeAsync(POLL_MS * 10);
+    expect(seen.length).toBe(1);
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen.length).toBe(2);
+    // The server can't be reached: the view stays, and the page asks less often.
+    answer = () => new Response("", { status: 503 });
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(seen.length).toBe(3);
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(seen.length).toBe(3);
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(seen.length).toBe(4);
+    expect(document.documentElement.dataset.onxState).toBe("ready");
+    expect(document.getElementById("opennexus-viewer")).not.toBeNull();
+  });
+
+  it("shows the first view once someone shares one, and stops when the invite is refused", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const sealed = await sealedView();
+    let answer: () => Response = () => new Response("", { status: 404 });
+    const seen = respond(() => answer());
+    await startJoin(`#${fragment}`);
+    expect(document.documentElement.dataset.onxState).toBe("none");
+    answer = () => new Response(sealed);
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await until(() => document.documentElement.dataset.onxState === "ready");
+    expect(document.documentElement.dataset.onxState).toBe("ready");
+    answer = () => new Response("", { status: 403 });
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    const asked = seen.length;
+    await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+    expect(seen.length).toBe(asked);
+  });
+
+  it("reads a 304 as unchanged", async () => {
+    respond(() => new Response(null, { status: 304 }));
+    expect(await pollView(invite(fragment), '"a"')).toBe("unchanged");
   });
 });
