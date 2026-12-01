@@ -180,4 +180,105 @@ import Testing
         }
         print(log.joined(separator: "\n"))
     }
+
+    // MARK: The top losses, fixed (OPN-119)
+
+    static func imported(_ name: String) throws -> Imported {
+        try Interchange.importFile(name: name, data: try corpus(name), timeZone: TimeZone(identifier: "UTC")!)
+    }
+
+    static func node(_ c: Canvas, _ text: String) throws -> Node {
+        try #require(c.nodes.values.first { $0.text == text }, "no topic “\(text)”")
+    }
+
+    /// A note in rich text only was dropped (silently from XMind 8); its text is kept now.
+    @Test func richTextOnlyNotesKeepTheirText() throws {
+        for name in ["zen-notes-labels-links.xmind", "xmind8-topic-contents.xmind"] {
+            let im = try Self.imported(name)
+            let c = try #require(im.canvases.first)
+            #expect(try Self.node(c, "Build").note?.text == "Only rich text", "\(name)")
+            #expect(try Self.node(c, "Plan").note != nil, "\(name): the plain note is still read")
+            #expect(im.report.approximated.map(\.0).contains("Rich-text note kept as plain text"), "\(name)")
+            #expect(!im.report.skipped.contains { $0.0.hasPrefix("Rich-text note") }, "\(name)")
+        }
+        #expect(
+            XmindFormat.plainText(html: "<p>One &amp; two</p><p>Three<br/>four</p>") == "One & two\nThree\nfour")
+    }
+
+    /// `logic-chart.right` and `.left`, the older spelling, were mind maps.
+    @Test func olderLogicChartClassesAreLogicCharts() throws {
+        let im = try Self.imported("zen-structure-variants.xmind")
+        func structure(_ title: String) -> LayoutStructure? { im.canvases.first { $0.title == title }?.layout.structure }
+        #expect(structure("logic-chart.right") == .logicRight)
+        #expect(structure("logic-chart.left") == .logicLeft)
+        #expect(im.canvases.allSatisfy { $0.type != .mindmap || $0.title.hasPrefix("map") }, "only maps are mind maps")
+    }
+
+    /// Classes OpenNexus draws only nearly were changed without a word; the report says so.
+    @Test func nearStructuresAreReported() throws {
+        let variants = try Self.imported("zen-structure-variants.xmind").report.approximated.map(\.0)
+        for line in [
+            "Structure “org-chart.up” drawn downward", "Structure “tree.left” drawn to the right",
+            "Structure “timeline.horizontal.up” drawn with branches above and below",
+            "Structure “timeline.horizontal.down” drawn with branches above and below",
+            "Structure “map.floating” drawn as a mind map",
+        ] {
+            #expect(variants.contains(line), "\(variants)")
+        }
+        #expect(!variants.contains { $0.contains("logic") || $0.contains("“map”") || $0.contains("brace") })
+        let matrix = try Self.imported("zen-matrix.xmind").report.approximated.map(\.0)
+        #expect(
+            matrix == [
+                "Structure “spreadsheet” drawn as a tree table", "Structure “spreadsheet.column” drawn as a tree table",
+            ], "\(matrix)")
+        let x8 = try Self.imported("xmind8-structures.xmind").report.approximated.map(\.0)
+        #expect(x8.count == 3 && x8.contains("Structure “org-chart.up” drawn downward"), "\(x8)")
+        // The nine structures' own classes are exact.
+        for name in [
+            "zen-mind-map.xmind", "zen-logic-chart.xmind", "zen-brace-map.xmind", "zen-org-chart.xmind",
+            "zen-tree-chart.xmind", "zen-timeline.xmind", "zen-fishbone.xmind", "zen-tree-table.xmind",
+        ] {
+            #expect(try Self.imported(name).report.approximated.isEmpty, "\(name)")
+        }
+    }
+
+    /// A class with no equivalent was dropped without a word; its topics take their parent's
+    /// layout, and the report says so. Fishbone sub-structures are part of the fishbone.
+    @Test func unknownStructuresAreReported() throws {
+        var z = ZipWriter()
+        z.add(
+            "content.json",
+            """
+            [{"id": "s1", "title": "Plan", "rootTopic": {"id": "root", "title": "Plan",
+              "structureClass": "org.xmind.ui.radial", "children": {"attached": [
+                {"id": "a", "title": "Bone", "structureClass": "org.xmind.ui.fishbone.structure.NE.normal"}]}}}]
+            """)
+        let im = try XmindFormat.parse(z.finish(), name: "radial.xmind")
+        let c = try #require(im.canvases.first)
+        #expect(c.layout.structure == DiagramType.mindmap.defaultStructure, "the type's default")
+        #expect(try Self.node(c, "Bone").structure == nil)
+        #expect(im.report.approximated.map(\.0) == ["Structure “radial” (no equivalent; laid out as its parent)"])
+        #expect(im.report.skipped.isEmpty)
+    }
+
+    /// Zen's `c_simbol-*` symbols had no match though OpenNexus has them; markers that map
+    /// only to the nearest one (a purple flag drawn blue) are reported.
+    @Test func markersMapAndNearOnesAreReported() throws {
+        let im = try Self.imported("zen-markers.xmind")
+        let c = try #require(im.canvases.first)
+        for (xmind, ours) in [
+            ("c_simbol-right", "symbol-check"), ("c_simbol-wrong", "symbol-cross"),
+            ("c_simbol-question", "symbol-question"), ("c_simbol-exclam", "symbol-exclaim"),
+            ("flag-dark-green", "flag-green"), ("flag-purple", "flag-blue"), ("priority-9", "priority-9"),
+        ] {
+            #expect(try Self.node(c, xmind).markers == [ours], "\(xmind)")
+        }
+        let near = im.report.approximated.map(\.0)
+        #expect(near.contains("Marker “flag-purple” shown as “flag-blue”"))
+        #expect(near.contains("Marker “star-green” shown as “star-gold”"))
+        #expect(!near.contains { $0.contains("“priority-") || $0.contains("“c_simbol-right”") })
+        let dropped = im.report.skipped.map(\.0)
+        #expect(dropped.contains("Marker “smiley-laugh” (no equivalent)"))
+        #expect(!dropped.contains { $0.contains("c_simbol-right") || $0.contains("flag-dark-green") })
+    }
 }
