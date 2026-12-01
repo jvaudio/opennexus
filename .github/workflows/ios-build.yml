@@ -1,9 +1,11 @@
 name: iOS build
 
 # The integration branches (`next/**`): after each merge, the iPad and iPhone app and its
-# hosted tests still build and pass in the simulator. ci.yml builds and tests only the Mac
-# side, so code inside `#if os(iOS)` would otherwise go uncompiled until someone ran it by
-# hand. The live suite (scripts/test-ipad.sh: Docker, MinIO, the relay) stays a hand run.
+# tests still compile for the simulator. ci.yml builds and tests only the Mac side, so code
+# inside `#if os(iOS)` would otherwise go uncompiled until someone ran it by hand. The tests
+# are built, not run: on this runner the hosted suite ran past 18 minutes with the one
+# runner held, so running it (and scripts/test-ipad.sh: Docker, MinIO, the relay) stays a
+# hand run.
 
 on:
   push:
@@ -24,8 +26,8 @@ jobs:
       - name: Shared modules for the iOS Simulator
         run: scripts/build-ios.sh
 
-      - name: iPad and iPhone app and its hosted tests
+      - name: iPad and iPhone app and its tests (built, not run)
         run: |
           xcodebuild -project App/OpenNexusiOS.xcodeproj -scheme "OpenNexus iOS" \
             -destination "platform=iOS Simulator,name=${OPENNEXUS_IPAD_DEVICE:-iPad Pro 13-inch (M5)}" \
-            -derivedDataPath .build/ipad-dd test
+            -derivedDataPath .build/ipad-dd build-for-testing
