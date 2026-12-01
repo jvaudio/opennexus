@@ -7,8 +7,10 @@ import NexusTheme
 /// Technical canvases (artboards 19–23): node-type looks, graph and sequence layouts,
 /// tree edges as flows, and structure decor.
 extension SceneBuilder {
-    /// The style layer a node type adds under the topic's own style.
+    /// The style layer a node type adds under the topic's own style: a kit type's kind
+    /// brings its own (its package's `nodeKinds[].style`), the rest are drawn by look.
     package static func typeLayer(_ info: NodeTypeInfo, diagram: DiagramType) -> TopicStyle {
+        if let style = info.style { return style }
         var t = TopicStyle()
         t.shape = info.shape
         t.fill = "solid"
@@ -241,11 +243,18 @@ extension SceneBuilder {
                 edges.append((from, to))
             }
             var o = GraphLayout.Options()
-            // Swimlanes in columns flow down them, spaced as a flowchart (OPN-60).
-            let down = type == .flowchart || (type == .swimlane && canvas.layout.structure == .swimlaneColumns)
-            o.direction = down ? .down : .right
-            o.rankGap = down ? 64 : type == .architecture ? 110 : 120
-            o.nodeGap = type == .flowchart ? 64 : 56
+            if let k = DiagramDescriptor[type].kit?.layout, let rankGap = k.rankGap, let nodeGap = k.nodeGap {
+                // A kit type's direction and spacing come from its package.
+                o.direction = k.direction == "down" ? .down : .right
+                o.rankGap = CGFloat(rankGap)
+                o.nodeGap = CGFloat(nodeGap)
+            } else {
+                // Swimlanes in columns flow down them, spaced as a flowchart (OPN-60).
+                let down = type == .flowchart || (type == .swimlane && canvas.layout.structure == .swimlaneColumns)
+                o.direction = down ? .down : .right
+                o.rankGap = down ? 64 : type == .architecture ? 110 : 120
+                o.nodeGap = type == .flowchart ? 64 : 56
+            }
             for (i, b) in canvas.boundaries.enumerated() {
                 for n in b.nodes where set.contains(n) { o.groups[n] = i }
             }
@@ -288,9 +297,11 @@ extension SceneBuilder {
 
     // MARK: Flows
 
-    /// A tree edge drawn as a flow.
+    /// A tree edge drawn as a flow. `kind`: a kit type's edge kind, which draws it instead
+    /// of the per-type switch.
     package func virtualFlow(
-        parent: NodeID, child: NodeID, canvas: Canvas, types: [NodeID: NodeType], env: StyleEnvironment
+        parent: NodeID, child: NodeID, canvas: Canvas, types: [NodeID: NodeType], env: StyleEnvironment,
+        kind: DiagramTypePackage.EdgeKind? = nil
     ) -> SceneRelationship {
         let node = canvas.nodes[child]
         let t = env.theme
@@ -301,6 +312,11 @@ extension SceneBuilder {
         r.ends = ["none", "filled-arrow"]
         r.labelStyle = "plain"
         var color = t.arrow
+        if let kind {
+            kind.apply(to: &r)
+            r.color = color.hex
+            return SceneRelationship(relationship: r, color: color, isVirtual: true)
+        }
         switch canvas.type {
         case .flowchart:
             r.line = types[parent] == .decision ? "flow-hv" : "flow-vh"

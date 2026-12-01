@@ -10,11 +10,13 @@ public enum MermaidFormat {
         public var title: String { rawValue }
     }
 
-    /// The flavour that suits the canvas type (artboard 30, "auto-chosen from type").
+    /// The flavour that suits the canvas type (artboard 30, "auto-chosen from type"): a kit
+    /// type's package says which.
     public static func flavour(for c: Canvas) -> Flavour {
-        switch c.type {
+        if let f = DiagramDescriptor[c.type].kit?.export.mermaid.flatMap(Flavour.init(rawValue:)) { return f }
+        return switch c.type {
         case .sequence: .sequence
-        case .flowchart, .dfd, .architecture, .swimlane, .threatModel: .flowchart
+        case .flowchart, .architecture, .swimlane, .threatModel: .flowchart
         default: .mindmap
         }
     }

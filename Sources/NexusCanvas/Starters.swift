@@ -400,13 +400,17 @@ public enum StarterLibrary {
 
     static var folder: URL? { Bundle.module.url(forResource: "Starters", withExtension: nil) }
 
-    /// Every starter file in the bundle, in order. Throws on the first that doesn't read,
-    /// so a broken built-in fails the tests instead of vanishing from Home.
+    /// Every starter file in the bundle, and those the kit's packages carry (OPN-135), in
+    /// order. Throws on the first that doesn't read, so a broken built-in fails the tests
+    /// instead of vanishing from Home.
     static func load() throws -> [Starter] {
-        guard let folder else { return [] }
-        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" }
-        return try files.map { try Starter(json: Data(contentsOf: $0)) }.sorted { $0.order < $1.order }
+        var starters = try DiagramKit.builtIns.flatMap(\.starters).map { try Starter(json: $0.data) }
+        if let folder {
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "json" }
+            starters += try files.map { try Starter(json: Data(contentsOf: $0)) }
+        }
+        return starters.sorted { $0.order < $1.order }
     }
 
     /// The tour's starting document for a role (lesson 1 names the root).

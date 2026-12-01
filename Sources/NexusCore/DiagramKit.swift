@@ -1,0 +1,249 @@
+import Foundation
+
+/// Code a diagram type's package can name (OPN-134): the rule checks behind its `rules`.
+/// The manifest switches checks on and gives each a severity; the provider runs them.
+public protocol DiagramRuleProvider {
+    /// What a manifest's `rules.provider` says.
+    static var id: String { get }
+    /// The checks it can run, by id.
+    static var checkIDs: [String] { get }
+}
+
+/// A package that can't be used, and every reason why.
+public struct DiagramKitError: Error, Equatable, CustomStringConvertible, Sendable {
+    /// The package's folder name (or id).
+    public var package: String
+    public var problems: [String]
+
+    public init(package: String, problems: [String]) {
+        self.package = package
+        self.problems = problems
+    }
+
+    public var description: String {
+        "The “\(package)” diagram type can’t be used: \(problems.joined(separator: "; "))"
+    }
+}
+
+/// The diagram types that run from packages (OPN-134, OPN-135). A package is a folder: its
+/// `type.json` and the files that names. Packages are read and checked once, on first use;
+/// the descriptors (`DiagramDescriptor.all`) take them in from there, so looking a type up
+/// costs what it always did. The built-ins are NexusCore's `Types/`; a data-only pack (0.9)
+/// goes through `load(folder:)` and the same checks.
+public enum DiagramKit {
+    /// The providers a package can name. Data-only packs (0.9) can name these and nothing else.
+    public static var ruleProviders: [any DiagramRuleProvider.Type] { [DFDRules.self] }
+
+    /// The built-in packages that loaded, in folder order.
+    public static let builtIns: [DiagramTypePackage] = loadedBuiltIns.packages
+    /// Why any built-in didn't load. Empty in a good build; the tests hold it to that.
+    public static let builtInErrors: [DiagramKitError] = loadedBuiltIns.errors
+
+    static let loadedBuiltIns: (packages: [DiagramTypePackage], errors: [DiagramKitError]) = {
+        guard let folder = builtInFolder else {
+            return ([], [DiagramKitError(package: "Types", problems: ["the built-in types folder is missing"])])
+        }
+        return loadAll(in: folder)
+    }()
+
+    static var builtInFolder: URL? { Bundle.module.url(forResource: "Types", withExtension: nil) }
+
+    static let byID: [String: DiagramTypePackage] = Dictionary(
+        builtIns.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+    /// A built-in package by type id.
+    public static func package(_ id: String) -> DiagramTypePackage? { byID[id] }
+
+    // MARK: Loading
+
+    /// Every package folder in `folder`, sorted by name. A package that doesn't load, or
+    /// repeats another's id or order, is left out with its error.
+    public static func loadAll(in folder: URL) -> (packages: [DiagramTypePackage], errors: [DiagramKitError]) {
+        let fm = FileManager.default
+        let dirs =
+            ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        var packages: [DiagramTypePackage] = []
+        var errors: [DiagramKitError] = []
+        for dir in dirs {
+            do {
+                let p = try load(folder: dir)
+                if let other = packages.first(where: { $0.id == p.id || $0.order == p.order }) {
+                    let clash = other.id == p.id ? "id “\(p.id)”" : "order \(p.order)"
+                    errors.append(
+                        DiagramKitError(
+                            package: dir.lastPathComponent, problems: ["has the same \(clash) as “\(other.id)”"]))
+                    continue
+                }
+                packages.append(p)
+            } catch let e as DiagramKitError {
+                errors.append(e)
+            } catch {
+                errors.append(DiagramKitError(package: dir.lastPathComponent, problems: ["\(error)"]))
+            }
+        }
+        return (packages, errors)
+    }
+
+    /// Reads and checks the package in `folder`.
+    public static func load(folder: URL) throws -> DiagramTypePackage {
+        let name = folder.lastPathComponent
+        let files: [String: Data]
+        do {
+            files = try readFiles(folder)
+        } catch {
+            throw DiagramKitError(package: name, problems: ["can’t be read (\(error.localizedDescription))"])
+        }
+        guard let manifest = files["type.json"] else {
+            throw DiagramKitError(package: name, problems: ["type.json is missing"])
+        }
+        return try decode(manifest: manifest, files: files, source: name)
+    }
+
+    /// Reads and checks a package from its files, by path relative to its folder. Throws a
+    /// `DiagramKitError` naming each problem.
+    public static func decode(manifest data: Data, files: [String: Data], source: String) throws -> DiagramTypePackage {
+        let p: DiagramTypePackage
+        do {
+            p = try DiagramTypePackage(manifest: DiagramTypePackage.json(data, path: "type.json"), files: files)
+        } catch let e as ModelDecodingError {
+            throw DiagramKitError(package: source, problems: [e.description])
+        }
+        let found = problems(p)
+        guard found.isEmpty else { throw DiagramKitError(package: source, problems: found) }
+        return p
+    }
+
+    /// Every file under `folder`, by path relative to it.
+    static func readFiles(_ folder: URL) throws -> [String: Data] {
+        let base = folder.resolvingSymlinksInPath().path
+        var out: [String: Data] = [:]
+        guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
+        else { return out }
+        for case let url as URL in e where !url.lastPathComponent.hasPrefix(".") {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            let path = url.resolvingSymlinksInPath().path
+            guard path.hasPrefix(base + "/") else { continue }
+            out[String(path.dropFirst(base.count + 1))] = try Data(contentsOf: url)
+        }
+        return out
+    }
+
+    // MARK: Checks
+
+    /// What's wrong with a package that read: missing required parts, and parts that don't
+    /// fit together. Empty for a package that can be registered.
+    public static func problems(_ p: DiagramTypePackage) -> [String] {
+        var out: [String] = []
+        func need(_ ok: Bool, _ problem: @autoclosure () -> String) {
+            if !ok { out.append(problem()) }
+        }
+        func matches(_ s: String, _ pattern: String) -> Bool {
+            s.range(of: pattern, options: .regularExpression) != nil
+        }
+
+        // Identity and names.
+        need(p.format >= 1, "format must be 1 or more")
+        need(matches(p.id, "^[a-z][A-Za-z0-9]*$"), "id “\(p.id)” must be a letter then letters and digits")
+        need(matches(p.version, "^[0-9]+\\.[0-9]+\\.[0-9]+$"), "version “\(p.version)” must be major.minor.patch")
+        need(!p.name.isEmpty, "a type needs a name")
+        need(!p.summary.isEmpty, "a type needs a summary")
+        need(!p.aliases.isEmpty, "a type needs search aliases")
+        need(matches(p.tint, "^#[0-9A-Fa-f]{6}$"), "tint “\(p.tint)” must be #RRGGBB")
+        need(!p.rootText.isEmpty, "a type needs the root topic’s text")
+
+        // Layout.
+        let s = p.layout.structure.rawValue.split(separator: ".")
+        need(
+            s.count == 2 && s.allSatisfy { !$0.isEmpty },
+            "layout structure “\(p.layout.structure.rawValue)” isn’t family.variant")
+        let graph = [p.layout.direction == nil, p.layout.rankGap == nil, p.layout.nodeGap == nil]
+        if graph.contains(false) {
+            need(!graph.contains(true), "a graph layout gives its direction, rankGap and nodeGap together")
+            need(["right", "down"].contains(p.layout.direction ?? "right"), "layout direction must be right or down")
+            need((p.layout.rankGap ?? 1) > 0 && (p.layout.nodeGap ?? 1) > 0, "layout gaps must be more than 0")
+        }
+
+        // Kinds.
+        let kinds = Set(p.nodeKinds.map(\.id))
+        if p.technical {
+            need(!p.nodeKinds.isEmpty, "a technical type needs node kinds")
+            need(!p.edgeKinds.isEmpty, "a technical type needs an edge kind for its flows")
+        }
+        need(kinds.count == p.nodeKinds.count, "node kind ids repeat")
+        need(Set(p.nodeKinds.map(\.slug)).count == p.nodeKinds.count, "node kind slugs repeat")
+        for k in p.nodeKinds {
+            need(
+                ![k.name, k.caption, k.slug, k.shape, k.category].contains(""),
+                "node kind “\(k.id.rawValue)” needs a name, caption, slug, shape and category")
+            need(!k.style.isEmpty, "node kind “\(k.id.rawValue)” needs a style")
+        }
+        need(Set(p.edgeKinds.map(\.id)).count == p.edgeKinds.count, "edge kind ids repeat")
+        func known(_ t: NodeType?, _ field: String) {
+            guard let t else { return }
+            need(kinds.contains(t), "\(field) names “\(t.rawValue)”, which isn’t one of the type’s node kinds")
+        }
+
+        // Inference.
+        if p.asksForNodeTypes {
+            need(p.technical, "only a technical type asks for node types")
+            need(p.inference != nil, "a type that asks for node types needs inference to suggest them")
+        }
+        if let i = p.inference {
+            known(i.root, "inference.root")
+            known(i.otherwise, "inference.otherwise")
+            for b in i.byText {
+                known(b.kind, "inference.byText")
+                need(!b.words.isEmpty, "inference for “\(b.kind.rawValue)” needs words")
+            }
+        }
+
+        // Connections.
+        for c in p.connections {
+            known(c.from, "a connection")
+            known(c.to, "a connection")
+            need(c.allowed || !(c.why ?? "").isEmpty, "a refused connection says why")
+        }
+
+        // Rules.
+        if let r = p.rules {
+            if let provider = ruleProviders.first(where: { $0.id == r.provider }) {
+                for c in r.checks {
+                    need(
+                        provider.checkIDs.contains(c.id), "rule provider “\(r.provider)” has no check “\(c.id)”")
+                }
+            } else {
+                need(false, "no rule provider is called “\(r.provider)”")
+            }
+            need(!r.checks.isEmpty, "rules switch on at least one check")
+            need(Set(r.checks.map(\.id)).count == r.checks.count, "rule checks repeat")
+        }
+
+        // Guide, starters, hints, export.
+        if let g = p.guide {
+            need(g.type == p.type, "the guide is for “\(g.type.rawValue)”, not “\(p.id)”")
+            need(!g.steps.isEmpty, "the guide has no steps")
+            for step in g.steps {
+                for t in step.match.nodeTypes { known(t, "guide step “\(step.id)”") }
+                if let rules = step.match.rules {
+                    need(rules == p.rules?.provider, "guide step “\(step.id)” checks rules the type doesn’t have")
+                }
+            }
+        }
+        need(Set(p.starters.map(\.id)).count == p.starters.count, "starter ids repeat")
+        for h in p.hints {
+            need(!h.command.isEmpty && !h.label.isEmpty, "a hint needs a command and a label")
+        }
+        need(p.export.mermaid != nil, "a type says how it exports to Mermaid")
+        if let m = p.export.mermaid {
+            need(
+                mermaidFlavours.contains(m),
+                "“\(m)” isn’t a Mermaid flavour (\(mermaidFlavours.joined(separator: ", ")))")
+        }
+        return out
+    }
+
+    /// The Mermaid flavours the exporter writes (`MermaidFormat.Flavour`).
+    public static let mermaidFlavours = ["mindmap", "flowchart", "sequence", "class"]
+}

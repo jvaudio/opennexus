@@ -141,6 +141,9 @@ public struct NodeTypeInfo: Sendable, Equatable {
     /// Icon from the technical icon set, if any.
     public var icon: String?
     public var category: String
+    /// The style layer a kit type's kind adds under a topic's own style (its package's
+    /// `nodeKinds[].style`); nil draws the kind by its look.
+    public var style: TopicStyle?
 
     public enum Look: String, Sendable {
         case terminal, step, decision, io, entity, process, store, threat, mitigation, asset, icon, participant
@@ -201,17 +204,9 @@ public enum DiagramCatalog {
             category: "Flow"),
     ]
 
-    static let dfdTypes: [NodeTypeInfo] = [
-        NodeTypeInfo(
-            id: .entity, name: "External entity", caption: "EXTERNAL ENTITY", slug: "entity", shape: "rectangle",
-            look: .entity, icon: nil, category: "Data flow"),
-        NodeTypeInfo(
-            id: .process, name: "Process", caption: "PROCESS", slug: "process", shape: "stadium", look: .process,
-            icon: nil, category: "Data flow"),
-        NodeTypeInfo(
-            id: .store, name: "Data store", caption: "DATA STORE", slug: "store", shape: "rectangle", look: .store,
-            icon: nil, category: "Data flow"),
-    ]
+    /// The data flow diagram's kinds, from its package (OPN-135). The threat model starts
+    /// from them.
+    static let dfdTypes: [NodeTypeInfo] = DiagramKit.package("dfd")?.nodeTypes ?? []
 
     static let threatTypes: [NodeTypeInfo] =
         dfdTypes + [
@@ -237,9 +232,10 @@ public enum DiagramCatalog {
 
     /// Node types a diagram offers in pickers and the slash menu.
     public static func nodeTypes(for type: DiagramType) -> [NodeTypeInfo] {
-        switch DiagramDescriptor[type].palette {
+        let d = DiagramDescriptor[type]
+        return switch d.palette {
         case .flow: flowTypes
-        case .dfd: dfdTypes
+        case .kit: d.kit?.nodeTypes ?? []
         case .threat: threatTypes
         case .icons: icons
         case .sequence: sequenceTypes + icons.filter { ["actor", "client", "service", "db"].contains($0.slug) }
@@ -272,13 +268,17 @@ public enum DiagramCatalog {
         guard let node = canvas.nodes[id] else { return nil }
         if let t = node.nodeType { return t }
         let isRoot = id == canvas.root
-        switch DiagramDescriptor[canvas.type].inference {
+        let d = DiagramDescriptor[canvas.type]
+        switch d.inference {
         case .flow:
             if isRoot { return .start }
             let text = node.text.trimmingCharacters(in: .whitespaces)
             if text.hasSuffix("?") { return .decision }
             if node.children.isEmpty, NodeTypeSuggester.looksTerminal(text) { return .end }
             return .process
+        case .kit:
+            guard let inference = d.kit?.inference else { return nil }
+            return isRoot ? inference.root : inference.kind(for: node.text)
         case .dfd:
             return isRoot ? nil : NodeTypeSuggester.dfd(node.text)
         case .architecture:
@@ -310,28 +310,12 @@ public enum NodeTypeSuggester {
         matches(text, ["done", "end", "finish", "finished", "stop", "complete", "completed", "refunded", "exit"])
     }
 
-    /// External entity, process or data store.
+    /// External entity, process or data store: the data flow package's inference (OPN-135).
     public static func dfd(_ text: String) -> NodeType {
-        if matches(
-            text,
-            [
-                "db", "database", "store", "table", "tables", "repository", "ledger", "tokens", "bucket", "storage",
-                "warehouse", "orders db", "log", "logs", "cache", "queue",
-            ])
-        {
-            return .store
-        }
-        if matches(
-            text,
-            [
-                "customer", "customers", "user", "users", "client", "provider", "bank", "partner", "vendor", "admin",
-                "external", "merchant", "supplier", "visitor", "browser", "regulator", "courier",
-            ])
-        {
-            return .entity
-        }
-        return .process
+        dfdInference?.kind(for: text) ?? .process
     }
+
+    static let dfdInference = DiagramKit.package("dfd")?.inference
 
     /// One of the 32 architecture icons.
     public static func architecture(_ text: String) -> NodeType {
@@ -366,7 +350,9 @@ public enum NodeTypeSuggester {
 
     /// A suggestion for the Convert dialog's "Confirm node types" step.
     public static func suggest(_ text: String, for type: DiagramType) -> NodeType {
-        type == .architecture ? architecture(text) : dfd(text)
+        if type == .architecture { return architecture(text) }
+        if let t = DiagramDescriptor[type].kit?.inference?.kind(for: text) { return t }
+        return dfd(text)
     }
 }
 
