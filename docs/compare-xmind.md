@@ -12,8 +12,9 @@ sponsored by Xmind.
 **Xmind** is a commercial mind-mapping app that has shipped since 2006. It runs on Mac,
 Windows, Linux, iOS, iPadOS, Android and the web, with optional cloud sync, team spaces,
 real-time co-editing and a cloud AI agent metered by credits. It has a free tier with limits;
-paid plans cost US$4.92 to $10 a month on annual billing, and Enterprise is priced by sales. It suits people who work across platforms or
-in teams, and who want hosted collaboration and cloud AI.
+paid plans cost US$4.92 to US$10 a month on annual billing, and Enterprise is priced by
+sales. It suits people who work across platforms or in teams, and who want hosted
+collaboration and cloud AI.
 
 **OpenNexus** is a free, MIT-licensed app for mind maps and technical diagrams. Version 0.4
 ships as a Mac app for macOS 27 on Apple silicon; the iPad and iPhone app is built but not
@@ -70,7 +71,7 @@ features whose milestone notes say they have not been run by hand or against liv
 | iPad and iPhone | Shipping on the App Store | Built in the repo ([M47b](plans/M47b.md), [M47c](plans/M47c.md)); run only in the simulator, not on a device; not released | Xmind |
 | Android | Yes | None | Xmind |
 | Web | Full editor | Read-only viewer (outline, search, present) and offline PWA | Xmind |
-| Price | Free tier with limits; $4.92 to $10 a month for paid plans | Free, MIT licence, no accounts, no watermark | OpenNexus |
+| Price | Free tier with limits; US$4.92 to US$10 a month for paid plans | Free, MIT licence, no accounts, no watermark | OpenNexus |
 | Privacy model | Cloud on AWS; local files optional | The Mac app has no network entitlement. Updates, sharing, sync and live sessions are off until turned on and go through a separate service; shares, sync and sessions are end-to-end encrypted | OpenNexus |
 | Languages | 11 | English only (strings are in a catalog, ready for translation) | Xmind |
 | Maturity | 20 years, 100M+ users | Four releases since October 2026; about 970 Swift tests plus web and server tests; parts of 0.4 built, unproven | Xmind |
@@ -131,7 +132,7 @@ features whose milestone notes say they have not been run by hand or against liv
 | Capability | Xmind (Nov 2026) | OpenNexus 0.4 | Ahead |
 | --- | --- | --- | --- |
 | Native format | `.xmind` zip of JSON | `.nexus` package of canonical JSON with a [published schema](../schema/nexus.schema.json); Git merge driver | OpenNexus |
-| Import | Markdown, OPML, Word, FreeMind, MindManager and others | 15 file formats, including `.xmind` (Zen and XMind 8), Mermaid, PlantUML and draw.io, plus images and PDFs | OpenNexus |
+| Import | Markdown, OPML, Word, FreeMind, MindManager and others | 15 import formats, including `.xmind` (Zen and XMind 8), Mermaid, PlantUML, draw.io, and images and PDFs | OpenNexus |
 | Export | PNG, SVG, PDF, Markdown, Word, Excel, PowerPoint, OPML, TextBundle | 22 export choices, adding Mermaid, PlantUML, draw.io, `.xmind` and interactive HTML (the Keynote choice writes a `.pptx` that Keynote opens) | OpenNexus |
 | Share links | Cloud share and embed links | End-to-end encrypted links to your own bucket, a gist or a server you run. Built, unproven on live services | Even |
 | Sync and history | Xmind cloud; 3 to 30 days of history | Your own S3 bucket, synced folders or Git; history and conflict resolution. Built, unproven on live buckets | Even |
