@@ -143,7 +143,7 @@ import Testing
         #expect(
             titles(structure) == [
                 "Mind Map", "Logic Chart", "Org Chart", "Timeline", "Fishbone", "Matrix", "Brace Map", "Tree Table",
-                "Tree Chart", "-", "Timeline (alternating)",
+                "Tree Chart", "-", "Timeline (alternating)", "Timeline (wrapped)",
             ])
         #expect(
             structure.items[2].keyEquivalent == "3"
