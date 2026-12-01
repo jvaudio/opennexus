@@ -258,3 +258,53 @@ public struct UnavailableEngine: AIEngine {
         AsyncThrowingStream { $0.finish(throwing: Unavailable(errorDescription: availability.explanation)) }
     }
 }
+
+// MARK: The shared provider interface (OPN-120)
+
+/// Apple's model as a provider, like any other. The features above keep their guided
+/// generation; this is the plain conversation every provider offers (no tools).
+extension AppleEngine: ModelProvider {
+    public var id: ProviderID { .apple }
+    public var name: String { "Apple on-device" }
+    public var locality: ProviderLocality { .onDevice }
+    public var capabilities: AICapabilities { .appleOnDevice }
+
+    public func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
+        guard request.tools.isEmpty else {
+            return AsyncThrowingStream { $0.finish(throwing: ProviderError.unsupported("call tools")) }
+        }
+        let session = LanguageModelSession(
+            model: model, instructions: request.system.isEmpty ? Self.base : request.system)
+        let prompt = Self.transcript(request.messages)
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    // Each snapshot is the whole answer so far; pass on what's new.
+                    var sent = ""
+                    for try await partial in session.streamResponse(to: prompt) {
+                        let whole = partial.content
+                        if whole.hasPrefix(sent), whole.count > sent.count {
+                            continuation.yield(.text(String(whole.dropFirst(sent.count))))
+                        }
+                        sent = whole
+                    }
+                    continuation.yield(.finished(.stop))
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// One prompt from a conversation: the last question, after the turns before it.
+    static func transcript(_ messages: [ModelMessage]) -> String {
+        guard messages.count > 1 else { return messages.first?.text ?? "" }
+        var out = ""
+        for m in messages.dropLast() {
+            out += "\(m.role == .user ? "User" : m.role == .assistant ? "You" : "Tool"): \(m.text)\n"
+        }
+        return out + "\n" + (messages.last?.text ?? "")
+    }
+}

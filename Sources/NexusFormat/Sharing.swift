@@ -254,11 +254,17 @@ public struct NetLogEntry: Codable, Equatable, Hashable, Sendable {
 /// A live session's socket (M46) is a connection of its own: `openSocket` with a `.socket`
 /// job, then `sendText` and `closeSocket`; what comes back arrives through the app's
 /// `NetSocketEvents` on the same connection.
+///
+/// An AI provider's request (OPN-127, OPN-176) is a connection of its own too: `openStream`
+/// with a JSON `NetStreamJob` and the body; the response comes back through the app's
+/// `NetStreamEvents` as it arrives, and `cancelStream` stops it.
 @objc public protocol NetServiceProtocol {
     func perform(_ job: Data, body: Data, reply: @escaping @Sendable (Data, Data) -> Void)
     func openSocket(_ job: Data)
     func sendText(_ text: String)
     func closeSocket()
+    func openStream(_ job: Data, body: Data)
+    func cancelStream()
 }
 
 /// The app's side of a socket connection. `log` is a JSON `NetLogEntry`.
@@ -266,6 +272,38 @@ public struct NetLogEntry: Codable, Equatable, Hashable, Sendable {
     func socketOpened(_ log: Data)
     func socketReceived(_ text: String)
     func socketClosed(_ reason: String?, log: Data)
+}
+
+/// The app's side of a streamed request: the status and headers (JSON `[String: String]`,
+/// names in lower case), the body in pieces, then the end, with the error if there was one
+/// and the request log (a JSON `[NetLogEntry]`).
+@objc public protocol NetStreamEvents {
+    func streamHead(_ status: Int, headers: Data)
+    func streamReceived(_ bytes: Data)
+    func streamClosed(_ error: String?, log: Data)
+}
+
+/// Everything the service may call on the app's side of a connection.
+@objc public protocol NetClientEvents: NetSocketEvents, NetStreamEvents {}
+
+/// One streamed request for the service: an AI provider's (OPN-127). Only `allowedHosts`
+/// (the provider's own host) may be reached, and redirects aren't followed. The headers
+/// carry the provider's key: the service never logs them, nor the body.
+public struct NetStreamJob: Codable, Equatable, Sendable {
+    /// Why, in words, for the request log ("AI: DeepSeek").
+    public var purpose: String
+    public var method: String
+    public var url: String
+    public var headers: [String: String]
+    public var allowedHosts: [String]
+
+    public init(purpose: String, method: String, url: String, headers: [String: String], allowedHosts: [String]) {
+        self.purpose = purpose
+        self.method = method
+        self.url = url
+        self.headers = headers
+        self.allowedHosts = allowedHosts
+    }
 }
 
 public enum NetXPC {

@@ -1,0 +1,258 @@
+import Foundation
+import NexusCore
+
+/// Claude models through Anthropic's Messages API (OPN-122): `POST {base}/v1/messages` with
+/// `stream: true`. Text arrives as `text_delta`s; a tool call's input arrives as
+/// `input_json_delta` pieces and is passed on whole at its `content_block_stop`.
+public struct AnthropicProvider: ModelProvider {
+    /// The API version every request names. 2026-10-21 removed `temperature`, `top_p` and
+    /// `top_k`, which OpenNexus never sends.
+    public static let apiVersion = "2026-10-21"
+
+    public var config: ProviderConfig
+    public var allowList: HostAllowList
+    public var transport: any ProviderTransport
+    public var key: @Sendable () -> String?
+
+    public init(
+        _ config: ProviderConfig, allowList: HostAllowList, transport: any ProviderTransport,
+        key: @escaping @Sendable () -> String?
+    ) {
+        self.config = config
+        self.allowList = allowList
+        self.transport = transport
+        self.key = key
+    }
+
+    public var id: ProviderID { config.id }
+    public var name: String { config.name }
+    public var locality: ProviderLocality { config.locality }
+    public var capabilities: AICapabilities {
+        AICapabilities(streaming: true, tools: true, images: true, structuredOutput: true, contextTokens: 200_000)
+    }
+    public var availability: AIAvailability { .ready }
+
+    func headers(_ key: String?, accept: String = "text/event-stream") -> [String: String] {
+        [
+            "x-api-key": key ?? "", "anthropic-version": Self.apiVersion, "Content-Type": "application/json",
+            "Accept": accept,
+        ]
+    }
+
+    public func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
+        let secret = self.key()
+        let call: ProviderHTTPRequest
+        do {
+            let (url, host) = try ProviderHTTP.checked(
+                config, path: "/v1/messages", allowList: allowList, key: secret)
+            guard !config.model.isEmpty else { throw ProviderError.badRequest("choose a model in Settings › AI") }
+            let body = ProviderHTTP.json(Self.body(request, model: config.model))
+            call = ProviderHTTPRequest(
+                "POST", url, headers: headers(secret), body: body, allowedHosts: [host], purpose: "AI: \(config.name)")
+        } catch {
+            return AsyncThrowingStream { $0.finish(throwing: error) }
+        }
+        let events = ProviderHTTP.events(transport, call) { Self.failure(status: $0, headers: $1, body: $2) }
+        return AsyncThrowingStream { c in
+            let task = Task {
+                var state = StreamState()
+                do {
+                    for try await e in events {
+                        for m in try state.take(e) { c.yield(m) }
+                    }
+                    for m in try state.finish() { c.yield(m) }
+                    c.finish()
+                } catch {
+                    c.finish(throwing: error)
+                }
+            }
+            c.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// The models the key can use (`GET {base}/v1/models`), for Settings › AI's picker.
+    public func listModels() async throws -> [String] {
+        let secret = self.key()
+        let (url, host) = try ProviderHTTP.checked(config, path: "/v1/models", allowList: allowList, key: secret)
+        let r = try await ProviderHTTP.data(
+            transport,
+            ProviderHTTPRequest(
+                "GET", url, headers: headers(secret, accept: "application/json"), allowedHosts: [host],
+                purpose: "AI: \(config.name)"))
+        guard (200..<300).contains(r.status) else {
+            throw Self.failure(status: r.status, headers: r.headers, body: r.body)
+        }
+        let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]
+        return (o?["data"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+    }
+
+    // MARK: Request
+
+    static func body(_ r: ModelRequest, model: String) -> [String: Any] {
+        var messages: [[String: Any]] = []
+        for m in r.messages {
+            switch m.role {
+            case .user: messages.append(["role": "user", "content": m.text])
+            case .assistant:
+                var blocks: [[String: Any]] = []
+                if !m.text.isEmpty { blocks.append(["type": "text", "text": m.text]) }
+                for c in m.toolCalls {
+                    let input = c.object ?? [:]
+                    blocks.append(["type": "tool_use", "id": c.id, "name": c.name, "input": input])
+                }
+                if !blocks.isEmpty { messages.append(["role": "assistant", "content": blocks]) }
+            case .tool:
+                let result: [String: Any] = [
+                    "type": "tool_result", "tool_use_id": m.toolCallID ?? "", "content": m.text, "is_error": m.isError,
+                ]
+                // Results of one turn's calls go back together, in one user turn.
+                if var last = messages.last, last["role"] as? String == "user",
+                    var blocks = last["content"] as? [[String: Any]]
+                {
+                    blocks.append(result)
+                    last["content"] = blocks
+                    messages[messages.count - 1] = last
+                } else {
+                    messages.append(["role": "user", "content": [result]])
+                }
+            }
+        }
+        var body: [String: Any] = [
+            "model": model, "max_tokens": r.maxTokens, "stream": true, "messages": messages,
+        ]
+        if !r.system.isEmpty { body["system"] = r.system }
+        if !r.tools.isEmpty {
+            body["tools"] = r.tools.map { t -> [String: Any] in
+                ["name": t.name, "description": t.description, "input_schema": t.parameters.foundation]
+            }
+            let choice: [String: Any] =
+                switch r.toolChoice {
+                case .auto: ["type": "auto"]
+                case .required: ["type": "any"]
+                case .named(let n): ["type": "tool", "name": n]
+                case .none: ["type": "none"]
+                }
+            body["tool_choice"] = choice
+        }
+        return body
+    }
+
+    // MARK: Errors (OPN-161's mapping, for Anthropic's error types)
+
+    static func failure(status: Int, headers: [String: String], body: Data) -> ProviderError {
+        let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let e = o?["error"] as? [String: Any]
+        return failure(
+            status: status, headers: headers, type: (e?["type"] as? String) ?? "",
+            message: (e?["message"] as? String) ?? "")
+    }
+
+    static func failure(status: Int, headers: [String: String], type: String, message: String) -> ProviderError {
+        let m = message.lowercased()
+        switch type {
+        case "authentication_error", "permission_error": return .badKey
+        case "billing_error": return .usageLimit(ProviderHTTP.short(message))
+        case "rate_limit_error":
+            return m.contains("spend") || m.contains("cap")
+                ? .usageLimit(ProviderHTTP.short(message))
+                : .rateLimited(retryAfter: ProviderHTTP.retryAfter(headers))
+        case "request_too_large": return .contextTooLong
+        case "overloaded_error": return .overloaded
+        case "api_error", "timeout_error": return .server(status >= 500 ? status : 500)
+        case "invalid_request_error":
+            if m.contains("prompt is too long") || m.contains("context window") || m.contains("too many tokens") {
+                return .contextTooLong
+            }
+            if m.contains("spend limit") || m.contains("credit balance") {
+                return .usageLimit(ProviderHTTP.short(message))
+            }
+            return .badRequest(ProviderHTTP.short(message))
+        default:
+            return OpenAICompatibleProvider.failure(
+                status: status, headers: headers, message: message, code: "", type: type)
+        }
+    }
+
+    // MARK: Stream
+
+    /// Reads the Messages stream: `message_start`, then content blocks (`content_block_start`,
+    /// `_delta`, `_stop`), `message_delta` with the stop reason, `message_stop`. `ping` and
+    /// event types it doesn't know are skipped; `error` fails the stream.
+    struct StreamState {
+        var tools: [Int: (id: String, name: String, input: String)] = [:]
+        var stopReason: FinishReason?
+        var stopped = false
+
+        mutating func take(_ e: SSEEvent) throws -> [ModelEvent] {
+            guard let o = ProviderHTTP.object(e.data) else {
+                if e.data.trimmingCharacters(in: .whitespaces).isEmpty { return [] }
+                throw ProviderError.malformedStream("unreadable event")
+            }
+            let index = o["index"] as? Int ?? 0
+            switch (o["type"] as? String) ?? e.event ?? "" {
+            case "message_start":
+                guard let usage = (o["message"] as? [String: Any])?["usage"] as? [String: Any] else { return [] }
+                return [ModelEvent.usage(input: usage["input_tokens"] as? Int, output: nil)]
+            case "content_block_start":
+                let block = o["content_block"] as? [String: Any] ?? [:]
+                switch (block["type"] as? String) ?? "" {
+                case "tool_use":
+                    tools[index] = ((block["id"] as? String) ?? "", (block["name"] as? String) ?? "", "")
+                case "text":
+                    if let t = block["text"] as? String, !t.isEmpty { return [.text(t)] }
+                default: break
+                }
+                return []
+            case "content_block_delta":
+                let delta = o["delta"] as? [String: Any] ?? [:]
+                switch (delta["type"] as? String) ?? "" {
+                case "text_delta":
+                    if let t = delta["text"] as? String, !t.isEmpty { return [.text(t)] }
+                case "input_json_delta":
+                    tools[index]?.input += (delta["partial_json"] as? String) ?? ""
+                default: break  // thinking, signatures, citations
+                }
+                return []
+            case "content_block_stop":
+                guard let t = tools.removeValue(forKey: index) else { return [] }
+                return [.toolCall(ToolCall(id: t.id, name: t.name, arguments: t.input.isEmpty ? "{}" : t.input))]
+            case "message_delta":
+                if let r = (o["delta"] as? [String: Any])?["stop_reason"] as? String {
+                    switch r {
+                    case "end_turn", "stop_sequence": stopReason = .stop
+                    case "max_tokens", "model_context_window_exceeded": stopReason = .length
+                    case "tool_use": stopReason = .toolCalls
+                    case "refusal": stopReason = .refused
+                    default: stopReason = .other(r)
+                    }
+                }
+                guard let usage = o["usage"] as? [String: Any] else { return [] }
+                return [ModelEvent.usage(input: nil, output: usage["output_tokens"] as? Int)]
+            case "message_stop":
+                stopped = true
+                return []
+            case "error":
+                let err = o["error"] as? [String: Any] ?? [:]
+                let type = (err["type"] as? String) ?? ""
+                let status =
+                    switch type {
+                    case "overloaded_error": 529
+                    case "rate_limit_error": 429
+                    case "authentication_error": 401
+                    case "invalid_request_error": 400
+                    default: 500
+                    }
+                throw AnthropicProvider.failure(
+                    status: status, headers: [:], type: type, message: (err["message"] as? String) ?? "")
+            default:
+                return []  // ping, and event types added later
+            }
+        }
+
+        /// A stream without `message_stop` was cut off.
+        func finish() throws -> [ModelEvent] {
+            guard stopped else { throw ProviderError.malformedStream("the answer stopped early") }
+            return [.finished(stopReason ?? .stop)]
+        }
+    }
+}

@@ -1,0 +1,272 @@
+import Foundation
+import NexusCore
+
+// The model provider layer (OPN-120): one interface for every model OpenNexus can use.
+// Apple's on-device model is the default and conforms like the rest; other providers are
+// opt-in (D-0.6 providers). A provider streams events for a conversation; `ProviderEngine`
+// turns that into the features (`AIEngine`), and `AIRouter` picks the provider for each
+// request, refusing cloud providers for a document that stays on this Mac.
+
+/// A provider's identity, as settings store it ("apple", "openai", or a user's own id).
+public struct ProviderID: RawRepresentable, Hashable, Codable, Sendable, ExpressibleByStringLiteral {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+
+    public static let apple: ProviderID = "apple"
+}
+
+/// Where a provider's model runs, which decides what the privacy rules allow.
+public enum ProviderLocality: String, Codable, Sendable {
+    /// In this process (Apple's on-device model).
+    case onDevice
+    /// A server on this Mac (`localhost`, `127.0.0.1`, `::1`): Ollama, LM Studio. Nothing
+    /// leaves the machine.
+    case loopback
+    /// Anywhere else. Masked first, and refused for a document that stays on this Mac.
+    case remote
+
+    public var leavesDevice: Bool { self == .remote }
+}
+
+// Tool schemas are NexusCore's `JSONValue`, written like the JSON they become.
+extension JSONValue {
+    /// The Foundation form `JSONSerialization` writes. Whole numbers are written as integers.
+    public var foundation: Any {
+        switch self {
+        case .null: return NSNull()
+        case .bool(let b): return b
+        case .number(let d): return d == d.rounded() && abs(d) < 1e15 ? Int(d) as Any : d as Any
+        case .string(let s): return s
+        case .array(let a): return a.map(\.foundation)
+        case .object(let o): return o.mapValues(\.foundation)
+        }
+    }
+
+    /// A JSON Schema object with these properties, all required, and no others.
+    public static func schema(_ properties: [String: JSONValue]) -> JSONValue {
+        .object([
+            "type": "object", "properties": .object(properties),
+            "required": .array(properties.keys.sorted().map { .string($0) }), "additionalProperties": false,
+        ])
+    }
+
+    public static func text(_ description: String) -> JSONValue {
+        .object(["type": "string", "description": .string(description)])
+    }
+
+    public static func integer(description: String, in range: ClosedRange<Int>) -> JSONValue {
+        .object([
+            "type": "integer", "description": .string(description),
+            "minimum": .number(Double(range.lowerBound)), "maximum": .number(Double(range.upperBound)),
+        ])
+    }
+
+    public static func list(of items: JSONValue, description: String, count: ClosedRange<Int>) -> JSONValue {
+        .object([
+            "type": "array", "description": .string(description), "items": items,
+            "minItems": .number(Double(count.lowerBound)), "maxItems": .number(Double(count.upperBound)),
+        ])
+    }
+}
+
+/// A tool the model may call (the 0.8 agent's map tools, or a feature's forced answer).
+public struct ToolSpec: Equatable, Sendable {
+    public var name: String
+    public var description: String
+    /// A JSON Schema object for the arguments.
+    public var parameters: JSONValue
+
+    public init(name: String, description: String, parameters: JSONValue) {
+        self.name = name
+        self.description = description
+        self.parameters = parameters
+    }
+}
+
+public enum ToolChoice: Equatable, Sendable {
+    /// The model decides.
+    case auto
+    /// The model must call one of the tools.
+    case required
+    /// The model must call this tool.
+    case named(String)
+    /// No tool calls.
+    case none
+}
+
+/// A call the model made: `arguments` is the JSON text it wrote (check it before use).
+public struct ToolCall: Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var arguments: String
+
+    public init(id: String, name: String, arguments: String) {
+        self.id = id
+        self.name = name
+        self.arguments = arguments
+    }
+
+    /// The arguments as a JSON object, or nil when they aren't one.
+    public var object: [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any]
+    }
+}
+
+/// One turn of a conversation.
+public struct ModelMessage: Equatable, Sendable {
+    public enum Role: String, Sendable {
+        case user, assistant
+        /// A tool's result, answering `toolCallID`.
+        case tool
+    }
+
+    public var role: Role
+    public var text: String
+    /// An assistant turn's tool calls.
+    public var toolCalls: [ToolCall]
+    /// A tool turn: the call it answers.
+    public var toolCallID: String?
+    /// A tool turn whose tool failed.
+    public var isError: Bool
+
+    public init(
+        role: Role, text: String, toolCalls: [ToolCall] = [], toolCallID: String? = nil, isError: Bool = false
+    ) {
+        self.role = role
+        self.text = text
+        self.toolCalls = toolCalls
+        self.toolCallID = toolCallID
+        self.isError = isError
+    }
+
+    public static func user(_ text: String) -> ModelMessage { ModelMessage(role: .user, text: text) }
+    public static func assistant(_ text: String, toolCalls: [ToolCall] = []) -> ModelMessage {
+        ModelMessage(role: .assistant, text: text, toolCalls: toolCalls)
+    }
+    public static func toolResult(_ id: String, _ text: String, isError: Bool = false) -> ModelMessage {
+        ModelMessage(role: .tool, text: text, toolCallID: id, isError: isError)
+    }
+}
+
+/// What a provider is asked.
+public struct ModelRequest: Equatable, Sendable {
+    public var system: String
+    public var messages: [ModelMessage]
+    public var tools: [ToolSpec]
+    public var toolChoice: ToolChoice
+    /// The longest answer, in tokens.
+    public var maxTokens: Int
+
+    public init(
+        system: String, messages: [ModelMessage], tools: [ToolSpec] = [], toolChoice: ToolChoice = .auto,
+        maxTokens: Int = 4096
+    ) {
+        self.system = system
+        self.messages = messages
+        self.tools = tools
+        self.toolChoice = toolChoice
+        self.maxTokens = maxTokens
+    }
+}
+
+public enum FinishReason: Equatable, Sendable {
+    case stop
+    /// The answer reached `maxTokens` (or the context window) and was cut short.
+    case length
+    case toolCalls
+    case refused
+    case other(String)
+}
+
+/// What a provider's stream carries. Text comes as deltas (not the whole answer so far);
+/// a tool call comes whole, once its arguments are complete.
+public enum ModelEvent: Equatable, Sendable {
+    case text(String)
+    case toolCall(ToolCall)
+    case usage(input: Int?, output: Int?)
+    /// The last event of a stream that ended well.
+    case finished(FinishReason)
+}
+
+/// Every way a provider can fail, typed so features can explain it in a line. Rate and
+/// usage limits can arrive before the answer or in the middle of it.
+public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
+    /// No key is stored for a provider that needs one.
+    case noKey
+    /// The provider refused the key (401, 403).
+    case badKey
+    /// Too many requests: wait and try again (429). Seconds, when the provider says.
+    case rateLimited(retryAfter: Int?)
+    /// The account's quota, balance or spend limit is used up (402, a quota 429).
+    case usageLimit(String)
+    /// The map and the conversation are too long for this model.
+    case contextTooLong
+    /// The provider is overloaded (503, 529).
+    case overloaded
+    /// The provider failed (5xx).
+    case server(Int)
+    /// The provider refused the request as written (400, 404, 422).
+    case badRequest(String)
+    /// The answer stopped early or wasn't in the provider's format.
+    case malformedStream(String)
+    /// The answer had none of what the feature asked for.
+    case unusableAnswer
+    /// The provider's host isn't on the allow-list (a user-entered address not yet allowed).
+    case hostNotAllowed(String)
+    /// This document stays on this Mac, so cloud providers are refused for it.
+    case localOnly
+    /// The model can't do what the request needs (tools on Apple's model, say).
+    case unsupported(String)
+    /// No answer at all: offline, the server isn't running, TLS failed.
+    case unreachable(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .noKey: "Add an API key for this provider in Settings › AI."
+        case .badKey: "The provider didn’t accept the API key. Check it in Settings › AI."
+        case .rateLimited(let s?): "Too many requests. Try again in \(s) seconds."
+        case .rateLimited(nil): "Too many requests. Try again in a moment."
+        case .usageLimit: "This account has reached its usage limit with the provider."
+        case .contextTooLong: "The map is too long for this model. Try Quick depth or a smaller branch."
+        case .overloaded: "The provider is busy. Try again in a moment."
+        case .server(let s): "The provider had a problem (\(s)). Try again in a moment."
+        case .badRequest(let why): "The provider refused the request\(why.isEmpty ? "." : ": \(why)")"
+        case .malformedStream: "The answer stopped early. Try again."
+        case .unusableAnswer: "The model’s answer couldn’t be used. Try again."
+        case .hostNotAllowed(let h): "\(h) isn’t allowed yet. Allow it in Settings › AI."
+        case .localOnly: "This document stays on this Mac, so cloud AI is off for it."
+        case .unsupported(let what): "This model can’t \(what)."
+        case .unreachable(let why): "Couldn’t reach the provider: \(why)"
+        }
+    }
+}
+
+/// A model OpenNexus can use. Apple's on-device model conforms (`AppleEngine`), and so do
+/// the adapters (`OpenAICompatibleProvider`, `AnthropicProvider`).
+public protocol ModelProvider: Sendable {
+    var id: ProviderID { get }
+    /// The name people see ("Apple on-device", "DeepSeek").
+    var name: String { get }
+    var locality: ProviderLocality { get }
+    var capabilities: AICapabilities { get }
+    var availability: AIAvailability { get }
+    /// The answer as it's written. Cancelling the consumer cancels the request.
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error>
+}
+
+extension ModelProvider {
+    /// The whole answer: its text and tool calls.
+    public func collect(_ request: ModelRequest) async throws -> (text: String, toolCalls: [ToolCall]) {
+        var text = ""
+        var calls: [ToolCall] = []
+        for try await e in stream(request) {
+            switch e {
+            case .text(let t): text += t
+            case .toolCall(let c): calls.append(c)
+            default: break
+            }
+        }
+        return (text, calls)
+    }
+}

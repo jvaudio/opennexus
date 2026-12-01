@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import NexusAI
 import NexusCore
 import NexusFormat
 import NexusInterchange
@@ -32,6 +33,21 @@ extension ShareTransport {
 public protocol NetworkProvider {
     func transport() -> any ShareTransport
     func connector(purpose: String, log: NetworkLog) -> any RoomConnector
+    /// AI providers' requests (OPN-127), streamed.
+    func providerTransport(log: NetworkLog) -> any ProviderTransport
+}
+
+extension NetworkProvider {
+    public func providerTransport(log: NetworkLog) -> any ProviderTransport { NoProviderTransport(NoNetwork.why) }
+}
+
+extension NetStreamJob {
+    /// The service's job for an AI provider's request: its own host, nothing else.
+    public init(_ r: ProviderHTTPRequest) {
+        self.init(
+            purpose: r.purpose, method: r.method, url: r.url.absoluteString, headers: r.headers,
+            allowedHosts: r.allowedHosts)
+    }
 }
 
 /// What the network centres are built with on this platform (M47a): on the Mac, the
@@ -51,6 +67,19 @@ public enum PlatformNetwork {
 
     static func secrets(service: String = "org.opennexus.sharing") -> any SecretStore {
         KeychainSecrets(service: service)
+    }
+
+    /// The way AI providers reach the network (OPN-127), for Settings › AI (OPN-123) to make
+    /// providers with: the network service on the Mac, the app's adapter elsewhere. Every
+    /// request is in `log`.
+    public static func providerTransport(log: NetworkLog) -> any ProviderTransport {
+        #if os(macOS)
+        XPCProviderTransport { entries in
+            Task { @MainActor in log.append(entries) }
+        }
+        #else
+        provider?.providerTransport(log: log) ?? NoProviderTransport(NoNetwork.why)
+        #endif
     }
 
     static func connector(purpose: String, log: NetworkLog) -> any RoomConnector {

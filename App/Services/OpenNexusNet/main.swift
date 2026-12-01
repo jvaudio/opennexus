@@ -6,12 +6,14 @@ import NexusNet
 /// The app hands it one job at a time; it makes the requests that job needs, only to the
 /// hosts the job allows (for a share link the user opens, the link's own hosts, D441), and
 /// replies with the outcome, a log entry for every request, and the bytes a sync or a link
-/// read (M45, M47d). A live session's socket (M46) is a connection of its own.
+/// read (M45, M47d). A live session's socket (M46) is a connection of its own, and so is an
+/// AI provider's streamed request (OPN-127, OPN-176).
 /// An app's XPC service can be reached only by that app.
 final class Service: NSObject, NetServiceProtocol, @unchecked Sendable {
     weak var connection: NSXPCConnection?
     let lock = NSLock()
     var socket: NetSocket?
+    var stream: Task<Void, Never>?
 
     init(_ connection: NSXPCConnection) {
         self.connection = connection
@@ -63,6 +65,39 @@ final class Service: NSObject, NetServiceProtocol, @unchecked Sendable {
     func closeSocket() {
         lock.withLock { socket }?.close()
     }
+
+    // MARK: An AI provider's streamed request
+
+    var streamEvents: NetStreamEvents? { connection?.remoteObjectProxy as? NetStreamEvents }
+
+    func openStream(_ job: Data, body: Data) {
+        guard let j = try? JSONDecoder().decode(NetStreamJob.self, from: job) else {
+            streamEvents?.streamClosed("Unreadable request.", log: Data())
+            return
+        }
+        let parts = NetService().stream(j, body: body)
+        let task = Task { [weak self] in
+            let encoder = JSONEncoder()
+            for await part in parts {
+                guard let events = self?.streamEvents else { return }
+                switch part {
+                case .head(let status, let headers):
+                    events.streamHead(status, headers: (try? encoder.encode(headers)) ?? Data())
+                case .bytes(let bytes): events.streamReceived(bytes)
+                case .end(let why, let log): events.streamClosed(why, log: (try? encoder.encode(log)) ?? Data())
+                }
+            }
+        }
+        let old = lock.withLock {
+            defer { stream = task }
+            return stream
+        }
+        old?.cancel()
+    }
+
+    func cancelStream() {
+        lock.withLock { stream }?.cancel()
+    }
 }
 
 final class Listener: NSObject, NSXPCListenerDelegate {
@@ -70,10 +105,16 @@ final class Listener: NSObject, NSXPCListenerDelegate {
         let service = Service(connection)
         connection.exportedInterface = NSXPCInterface(with: NetServiceProtocol.self)
         connection.exportedObject = service
-        connection.remoteObjectInterface = NSXPCInterface(with: NetSocketEvents.self)
-        // The app went away: so does its socket.
-        connection.invalidationHandler = { service.closeSocket() }
-        connection.interruptionHandler = { service.closeSocket() }
+        connection.remoteObjectInterface = NSXPCInterface(with: NetClientEvents.self)
+        // The app went away: so do its socket and its stream.
+        connection.invalidationHandler = {
+            service.closeSocket()
+            service.cancelStream()
+        }
+        connection.interruptionHandler = {
+            service.closeSocket()
+            service.cancelStream()
+        }
         connection.resume()
         return true
     }
