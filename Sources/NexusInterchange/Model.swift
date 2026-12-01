@@ -190,6 +190,10 @@ public struct ImportReport: Sendable, Equatable {
     public var comments = 0
     /// Things not converted, in first-seen order, with how often each occurred.
     public private(set) var skipped: [(String, Int)] = []
+    /// Things converted to the nearest OpenNexus equivalent rather than as they were (a
+    /// purple flag that becomes a blue one), in first-seen order, with how often each
+    /// occurred. They count as converted.
+    public private(set) var approximated: [(String, Int)] = []
 
     public init(source: String, format: String) {
         self.source = source
@@ -204,16 +208,29 @@ public struct ImportReport: Sendable, Equatable {
         }
     }
 
-    public var notConverted: Int { skipped.reduce(0) { $0 + $1.1 } }
+    public mutating func approximate(_ what: String, _ n: Int = 1) {
+        if let i = approximated.firstIndex(where: { $0.0 == what }) {
+            approximated[i].1 += n
+        } else {
+            approximated.append((what, n))
+        }
+    }
 
-    /// "· Audio note on “Kickoff” (kept as attachment)", one line per kind.
+    public var notConverted: Int { skipped.reduce(0) { $0 + $1.1 } }
+    public var approximations: Int { approximated.reduce(0) { $0 + $1.1 } }
+
+    /// "· Audio note on “Kickoff” (not imported)", one line per kind.
     public var lines: [String] { skipped.map { $0.1 > 1 ? "\($0.0) ×\($0.1)" : $0.0 } }
+
+    /// "Marker “flag-purple” → blue flag ×2", one line per kind.
+    public var approximationLines: [String] { approximated.map { $0.1 > 1 ? "\($0.0) ×\($0.1)" : $0.0 } }
 
     public static func == (a: ImportReport, b: ImportReport) -> Bool {
         a.source == b.source && a.format == b.format && a.sheets == b.sheets && a.canvases == b.canvases
             && a.topics == b.topics && a.markers == b.markers && a.notes == b.notes && a.tasks == b.tasks
             && a.dependencies == b.dependencies && a.comments == b.comments
             && a.skipped.map(\.0) == b.skipped.map(\.0) && a.skipped.map(\.1) == b.skipped.map(\.1)
+            && a.approximated.map(\.0) == b.approximated.map(\.0) && a.approximated.map(\.1) == b.approximated.map(\.1)
     }
 
     /// Plain-text form (golden files, the CLI).
@@ -225,6 +242,11 @@ public struct ImportReport: Sendable, Equatable {
         s += "\n"
         s += "\(notConverted) not converted\n"
         for l in lines { s += "· \(l)\n" }
+        // Only when there are some, so reports without any read as before.
+        if !approximated.isEmpty {
+            s += "\(approximations) approximated\n"
+            for l in approximationLines { s += "~ \(l)\n" }
+        }
         return s
     }
 }
