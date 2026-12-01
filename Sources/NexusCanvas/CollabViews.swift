@@ -268,9 +268,10 @@ struct CollabNoticeView: View {
                         ? Loc.t(
                             "OpenNexus doesn’t use the network unless you turn it on. Turn on “Use the network” and “Live co-editing” in Settings › Privacy & Data."
                         )
-                        : Loc.t(
-                            "Live sessions meet on your own OpenNexus Server. Add one in Settings › Sharing; what you edit is sealed before it leaves this Mac."
-                        )
+                        : HostDevice.current.says(
+                            Loc.t(
+                                "Live sessions meet on your own OpenNexus Server. Add one in Settings › Sharing; what you edit is sealed before it leaves this Mac."
+                            ))
                 )
                 .font(.chrome(14))
                 .fixedSize(horizontal: false, vertical: true)

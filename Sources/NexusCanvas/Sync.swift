@@ -242,7 +242,7 @@ public final class SyncCenter {
     public func resetState(_ id: String) async {
         guard let lib = library(id) else { return }
         try? await engine(lib)?.reset()
-        note(lib, Loc.t("Reset this Mac’s sync state"))
+        note(lib, HostDevice.current.says(Loc.t("Reset this Mac’s sync state")))
     }
 
     func folderURL(_ lib: SyncLibrary) -> URL {
@@ -358,9 +358,10 @@ public final class SyncCenter {
                 case .kept: Loc.f("Kept %@: deleted on one Mac, changed on another", name)
                 case .purged: Loc.f("Removed %@ from the bucket for good", name)
                 }
+            // "another Mac" is another device on the iPad and the iPhone (OPN-54).
             note(
-                lib, text, problem: { if case .merged(let n) = item.change { return n > 0 } else { return false } }(),
-                save: false)
+                lib, HostDevice.current.says(text),
+                problem: { if case .merged(let n) = item.change { return n > 0 } else { return false } }(), save: false)
         }
         for (path, why) in r.errors.sorted(by: { $0.key < $1.key }) {
             note(lib, "\((path as NSString).lastPathComponent): \(why)", problem: true, save: false)

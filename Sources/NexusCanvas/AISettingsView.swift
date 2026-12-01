@@ -48,7 +48,7 @@ struct AISettingsPane: View {
             }
             .opacity(0.55)
             modelRow(
-                selected: false, title: Loc.t("Local server on this Mac"), badge: nil,
+                selected: false, title: HostDevice.current.says(Loc.t("Local server on this Mac")), badge: nil,
                 detail:
                     Loc.t(
                         "An OpenAI-compatible endpoint on localhost, such as Ollama or LM Studio. Needs a network permission OpenNexus doesn’t request in v1."

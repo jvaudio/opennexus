@@ -127,6 +127,7 @@ public struct Starter: Identifiable, Sendable {
                 $0.trimmingCharacters(in: .whitespaces)
             } ?? title
         var c = Canvas(id: id, title: title, type: type, rootText: rootText)
+        let cal = c.workCalendar
         var undo = UndoStack()
         c.edit("Template", undo: &undo) { e in
             var made: [(text: String, id: NodeID)] = [(rootText, e.canvas.root)]
@@ -165,11 +166,9 @@ public struct Starter: Identifiable, Sendable {
                     if d.isTask {
                         var t = n.todo ?? Todo(done: d.done ?? false)
                         t.progress = d.progress
-                        if let start = d.start {
-                            t.start = TaskDate(day: today.day + start)
-                            t.due = TaskDate(day: today.day + start + max((d.days ?? 1) - 1, 0))
-                        } else if let days = d.days {
-                            t.due = TaskDate(day: today.day + days)
+                        if let s = Starter.schedule(d, today: today, calendar: cal) {
+                            if let start = s.start { t.start = start }
+                            t.due = s.due
                         }
                         n.todo = t
                     }
@@ -198,6 +197,23 @@ public struct Starter: Identifiable, Sendable {
             if let structure { e.updateMeta { $0.layout.structure = structure } }
         }
         return c
+    }
+
+    /// A scheduled task's dates, counted in calendar days from `today` as written, then kept
+    /// to working days as the Gantt view counts them: a start or milestone on a non-working
+    /// day moves to the next working day, and a finish on one moves back to the last (never
+    /// before the start). A task that follows another's last day so starts the working day
+    /// after it. Nil when the detail isn't scheduled.
+    static func schedule(_ d: Detail, today: TaskDate, calendar cal: WorkCalendar) -> (
+        start: TaskDate?, due: TaskDate
+    )? {
+        if let start = d.start {
+            let first = cal.snapForward(TaskDate(day: today.day + start))
+            let last = TaskDate(day: today.day + start + max((d.days ?? 1) - 1, 0))
+            return (start: Optional(first), due: max(first, cal.snapBack(last)))
+        }
+        if let days = d.days { return (start: nil, due: cal.snapForward(TaskDate(day: today.day + days))) }
+        return nil
     }
 
     /// The Blank starter for a diagram type.

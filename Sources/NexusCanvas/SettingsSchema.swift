@@ -142,30 +142,52 @@ public enum SettingsSchema {
         "shortcuts.hyperKey", "shortcuts.hyperTap", "accessibility.stickyHyper", "integrations.captureKey",
         "integrations.captureAtLogin", "integrations.services", "integrations.codeLinks", "integrations.mcp",
         "integrations.folders", "integrations.mcpRead", "integrations.mcpEdit", "integrations.mcpFiles",
-        "integrations.cli", "integrations.agentCard",
+        "integrations.cli", "integrations.agentCard", "files.versions",
     ]
 
-    /// The panes this platform shows: on the iPad, without `macOnly`'s rows and the sections
-    /// they leave empty.
-    public static let shown: [SettingPane] = {
-        #if os(macOS)
-        panes
-        #else
-        panes.map { p in
+    /// The panes this platform shows (`panes(for: .current)`).
+    @MainActor public static let shown: [SettingPane] = panes(for: .current)
+
+    /// The panes a device shows. The Mac's are `panes` as written. The iPad and the iPhone
+    /// leave out `macOnly`'s rows and the sections they empty, title the integrations section
+    /// with their system (iPadOS, iOS), and name themselves where the text names the Mac
+    /// (OPN-54): "this Mac", "the Mac", "another Mac" and "macOS", through `HostDevice.says`.
+    public static func panes(for device: HostDevice) -> [SettingPane] {
+        guard device != .mac else { return panes }
+        func say(_ t: String) -> String { device.says(t) }
+        return panes.map { p in
             var p = p
+            p.subtitle = say(p.subtitle)
             p.sections = p.sections.compactMap { s in
                 guard !s.rows.isEmpty else { return s }
                 var s = s
                 s.rows.removeAll { macOnly.contains($0.key) }
-                if s.title == "macOS" { s.title = "iPadOS" }
+                if s.title == "macOS" { s.title = device.system }
+                s.footnote = s.footnote.map(say)
+                s.rows = s.rows.map { r in
+                    var r = r
+                    r.title = say(r.title)
+                    // iOS has no account name an app can read: the device's name stands in.
+                    r.detail =
+                        r.key == "editing.commentAuthor"
+                        ? say("Your name on new comments. Empty uses this Mac’s name.") : r.detail.map(say)
+                    r.locked = r.locked.map(say)
+                    switch r.kind {
+                    case .segmented(let o): r.kind = .segmented(o.map { SettingRow.Option($0.value, say($0.label)) })
+                    case .menu(let o): r.kind = .menu(o.map { SettingRow.Option($0.value, say($0.label)) })
+                    case .info(let v): r.kind = .info(say(v))
+                    case .button(let v): r.kind = .button(say(v))
+                    default: break
+                    }
+                    return r
+                }
                 return s.rows.isEmpty ? nil : s
             }
             return p
         }
-        #endif
-    }()
+    }
 
-    public static func pane(_ id: String) -> SettingPane? { shown.first { $0.id == id } }
+    @MainActor public static func pane(_ id: String) -> SettingPane? { shown.first { $0.id == id } }
 
     public static let allRows: [(SettingPane, SettingSection, SettingRow)] = panes.flatMap { p in
         p.sections.flatMap { s in s.rows.map { (p, s, $0) } }
@@ -176,7 +198,7 @@ public enum SettingsSchema {
 
     /// Search: every word of the query must appear in the row's title, detail, keywords,
     /// section or pane (case- and accent-insensitive).
-    public static func search(_ query: String) -> [(SettingPane, SettingSection, SettingRow)] {
+    @MainActor public static func search(_ query: String) -> [(SettingPane, SettingSection, SettingRow)] {
         let words = query.lowercased().folding(options: .diacriticInsensitive, locale: nil).split(separator: " ").map(
             String.init)
         guard !words.isEmpty else { return [] }
