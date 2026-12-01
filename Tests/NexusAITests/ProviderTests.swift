@@ -75,9 +75,11 @@ private let weather = ToolSpec(
 
     @Test func anUnfinishedEventIsNotDispatched() {
         var parser = SSEParser()
-        #expect(parser.feed(Data("data: half".utf8)).isEmpty)
-        #expect(parser.feed(Data("\n".utf8)).isEmpty)
-        #expect(parser.feed(Data("\n".utf8)) == [SSEEvent(data: "half")])
+        let first = parser.feed(Data("data: half".utf8))
+        let second = parser.feed(Data("\n".utf8))
+        let third = parser.feed(Data("\n".utf8))
+        #expect(first.isEmpty && second.isEmpty)
+        #expect(third == [SSEEvent(data: "half")])
     }
 }
 
@@ -326,7 +328,8 @@ private let weather = ToolSpec(
         #expect(await events(p).error == .hostNotAllowed("llm.example.com"))
         #expect(t.requests.isEmpty)
         var allow = HostAllowList()
-        #expect(allow.allow(URL(string: "https://llm.example.com/v1")!))
+        let allowed = allow.allow(URL(string: "https://llm.example.com/v1")!)
+        #expect(allowed)
         let (q, u) = provider(
             .openAICompatible, base: "https://llm.example.com/v1", allow: allow, [.init(text: Fixtures.openAIText)])
         #expect(await events(q).error == nil)
@@ -341,7 +344,8 @@ private let weather = ToolSpec(
 
     @Test func plainHTTPOnlyToThisMac() async {
         var allow = HostAllowList()
-        #expect(!allow.allow(URL(string: "http://llm.example.com/v1")!), "plain HTTP elsewhere can't be allowed")
+        let allowed = allow.allow(URL(string: "http://llm.example.com/v1")!)
+        #expect(!allowed, "plain HTTP elsewhere can't be allowed")
         #expect(allow.allowed.isEmpty)
         for local in ["http://localhost:1234/v1", "http://127.0.0.1:8080/v1"] {
             let (p, t) = provider(.openAICompatible, base: local, key: nil, [.init(text: Fixtures.openAIText)])
