@@ -51,4 +51,27 @@ import Testing
             #expect(titles.contains(CanvasController.structureName(s)), "\(s.rawValue)")
         }
     }
+
+    /// OPN-288: on every diagram type's canvas the Format panel names the canvas's own
+    /// structure: a technical canvas's by its type (never Mind Map), a hierarchy's as before.
+    @Test func everyDiagramTypeNamesItsOwnStructure() {
+        for d in DiagramDescriptor.all {
+            let options = StyleTab.structureOptions(current: d.structure, on: d.type)
+            let name = options.first { $0.0 == d.structure }?.1
+            if d.technical {
+                #expect(options.first?.0 == d.structure, "\(d.type.rawValue): shown first, as itself")
+                #expect(name == d.name, "\(d.type.rawValue): \(name ?? "none")")
+            } else {
+                #expect(name == CanvasController.structureName(d.structure), "\(d.type.rawValue)")
+            }
+            if d.structure.family != "mindmap" {
+                #expect(name?.hasPrefix("Mind Map") == false, "\(d.type.rawValue) isn't named Mind Map")
+            }
+            #expect(Set(options.map(\.1)).count == options.count, "\(d.type.rawValue): no two choices share a name")
+        }
+        // Lanes in columns (OPN-60) say so; a graph shown on another canvas takes the first graph type.
+        #expect(StyleTab.structureOptions(current: .swimlaneColumns, on: .swimlane).first?.1 == "Swimlane (columns)")
+        #expect(CanvasController.structureName(.graphRight) == "Data Flow")
+        #expect(CanvasController.structureName(.graphRight, on: .architecture) == "Architecture")
+    }
 }
