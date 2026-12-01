@@ -254,6 +254,25 @@ import Testing
         }
     }
 
+    /// A map taller than the window whose root is in its middle still opens on its root, as
+    /// before: the first view only moves off the root to close an empty band past the map.
+    @Test func aTallMindMapStillOpensOnItsRoot() {
+        var c = Canvas(id: "c1", title: "Tall", rootText: "Root")
+        var undo = UndoStack()
+        c.edit("Sample", undo: &undo) { e in
+            for m in 0..<6 {
+                let id = try! e.addChild(of: e.canvas.root, text: "Main \(m)")
+                for s in 0..<12 { try! e.addChild(of: id, text: "Topic \(m).\(s)") }
+            }
+        }
+        let h = CanvasHarness(model: DocumentModel(canvases: [c]))
+        let view = h.host.canvasView.bounds
+        let camera = h.host.canvasView.camera
+        #expect(camera.toView(h.controller.scene.bounds).height > view.height, "taller than the window")
+        let root = camera.toView(h.controller.scene.nodes[h.canvas.root]!.frame.center)
+        #expect(abs(root.x - view.midX) < 0.5 && abs(root.y - view.midY) < 0.5)
+    }
+
     /// In columns each step sits inside its own lane, and the lanes stand side by side.
     @Test func swimlaneColumnsKeepStepsInTheirLanes() throws {
         for id in Self.wide.prefix(3) {
