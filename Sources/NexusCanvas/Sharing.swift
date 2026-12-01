@@ -70,16 +70,30 @@ public enum PlatformNetwork {
     }
 
     /// The way AI providers reach the network (OPN-127), for Settings › AI (OPN-123) to make
-    /// providers with: the network service on the Mac, the app's adapter elsewhere. Every
-    /// request is in `log`.
-    public static func providerTransport(log: NetworkLog) -> any ProviderTransport {
+    /// providers with: the network service on the Mac, the app's adapter elsewhere, always
+    /// behind the switches (D313). Requests off this Mac go only while Privacy & Data ›
+    /// Network and its AI switch are on, read at each request; loopback servers always work.
+    /// Every request is in `log`.
+    public static func providerTransport(log: NetworkLog, prefs: Preferences = .shared)
+        -> any ProviderTransport
+    {
         #if os(macOS)
-        XPCProviderTransport { entries in
+        let base: any ProviderTransport = XPCProviderTransport { entries in
             Task { @MainActor in log.append(entries) }
         }
         #else
-        provider?.providerTransport(log: log) ?? NoProviderTransport(NoNetwork.why)
+        let base = provider?.providerTransport(log: log) ?? NoProviderTransport(NoNetwork.why)
         #endif
+        return GatedTransport(base, remoteAllowed: aiNetworkOn(prefs.defaults))
+    }
+
+    /// The AI switches as a check any thread may make: the master switch and `network.ai`,
+    /// both off unless the user turned them on.
+    nonisolated static func aiNetworkOn(_ defaults: UserDefaults) -> @Sendable () -> Bool {
+        nonisolated(unsafe) let d = defaults
+        return {
+            (d.object(forKey: "network.enabled") as? Bool ?? false) && (d.object(forKey: "network.ai") as? Bool ?? false)
+        }
     }
 
     static func connector(purpose: String, log: NetworkLog) -> any RoomConnector {

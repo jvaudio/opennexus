@@ -4,7 +4,7 @@ import NexusCore
 /// One adapter for every server that speaks OpenAI's Chat Completions (OPN-121): OpenAI,
 /// DeepSeek, Kimi, OpenRouter, and local servers such as Ollama and LM Studio. Requests
 /// stream (`stream: true`); tool calls arrive in pieces by `index` and are passed on whole.
-public struct OpenAICompatibleProvider: ModelProvider {
+struct OpenAICompatibleProvider: ModelProvider, ModelLister {
     public var config: ProviderConfig
     public var allowList: HostAllowList
     public var transport: any ProviderTransport
@@ -162,6 +162,7 @@ public struct OpenAICompatibleProvider: ModelProvider {
     struct StreamState {
         var calls: [Int: (id: String, name: String, arguments: String)] = [:]
         var finishReason: FinishReason?
+        var refused = false
         var done = false
 
         mutating func take(_ e: SSEEvent) throws -> [ModelEvent] {
@@ -183,6 +184,11 @@ public struct OpenAICompatibleProvider: ModelProvider {
             for choice in o["choices"] as? [[String: Any]] ?? [] where (choice["index"] as? Int ?? 0) == 0 {
                 let delta = choice["delta"] as? [String: Any] ?? [:]
                 if let t = delta["content"] as? String, !t.isEmpty { out.append(.text(t)) }
+                // A refusal is the model's answer: show it, and finish as refused.
+                if let t = delta["refusal"] as? String, !t.isEmpty {
+                    out.append(.text(t))
+                    refused = true
+                }
                 for (n, piece) in (delta["tool_calls"] as? [[String: Any]] ?? []).enumerated() {
                     let i = piece["index"] as? Int ?? n
                     var call = calls[i] ?? (id: "", name: "", arguments: "")
@@ -221,7 +227,7 @@ public struct OpenAICompatibleProvider: ModelProvider {
                 let id = c.id.isEmpty ? "call_\(i)" : c.id
                 return .toolCall(ToolCall(id: id, name: c.name, arguments: c.arguments.isEmpty ? "{}" : c.arguments))
             }
-            out.append(.finished(finishReason ?? (calls.isEmpty ? .stop : .toolCalls)))
+            out.append(.finished(refused ? .refused : finishReason ?? (calls.isEmpty ? .stop : .toolCalls)))
             return out
         }
     }

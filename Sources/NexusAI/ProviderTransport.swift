@@ -124,13 +124,15 @@ public final class RecordedTransport: ProviderTransport, @unchecked Sendable {
 
 // MARK: Hosts
 
-/// The hosts AI providers may reach (OPN-127): each built-in provider's own host, hosts the
-/// user allowed by an explicit action (a local server's or an OpenRouter-style address they
-/// typed), and this Mac's loopback. Only `https`, or `http` to this Mac.
+/// The hosts each AI provider may reach (OPN-127). A keyed cloud preset (OpenAI, DeepSeek,
+/// Kimi, OpenRouter, Anthropic) reaches only its own documented host, over `https`: never
+/// loopback, never a host allowed for another provider. A local or custom preset reaches
+/// this Mac's loopback, and hosts the user allowed for that provider by an explicit action
+/// (a local server's or an OpenRouter-style address they typed), `https` off this Mac.
 public struct HostAllowList: Codable, Equatable, Sendable {
-    /// Hosts the user allowed (lower case). Changed only by `allow` and `remove`, which
-    /// Settings › AI calls when the user says so (OPN-123).
-    public private(set) var allowed: Set<String> = []
+    /// Hosts the user allowed (lower case), by provider id. Changed only by `allow` and
+    /// `remove`, which Settings › AI calls when the user says so (OPN-123).
+    public private(set) var allowed: [String: Set<String>] = [:]
 
     public init() {}
 
@@ -146,20 +148,30 @@ public struct HostAllowList: Codable, Equatable, Sendable {
         return scheme == "https" || (scheme == "http" && isLoopback(url))
     }
 
-    /// The user allows `url`'s host. Nothing else adds to the list.
+    /// The user allows `url`'s host for provider `id`. Nothing else adds to the list.
     @discardableResult
-    public mutating func allow(_ url: URL) -> Bool {
-        guard let h = Self.host(url), Self.isSecure(url) else { return false }
-        allowed.insert(h)
+    public mutating func allow(_ url: URL, for id: ProviderID) -> Bool {
+        guard let h = Self.host(url), url.scheme?.lowercased() == "https", !Self.loopbackHosts.contains(h) else {
+            return false
+        }
+        allowed[id.rawValue, default: []].insert(h)
         return true
     }
 
-    public mutating func remove(_ host: String) { allowed.remove(host.lowercased()) }
+    public mutating func remove(_ host: String, for id: ProviderID) {
+        allowed[id.rawValue]?.remove(host.lowercased())
+        if allowed[id.rawValue]?.isEmpty == true { allowed[id.rawValue] = nil }
+    }
 
-    /// Whether a provider whose own hosts are `builtIn` may reach `url`.
-    public func permits(_ url: URL, builtIn: Set<String>) -> Bool {
-        guard let h = Self.host(url), Self.isSecure(url) else { return false }
-        return builtIn.contains(h) || Self.loopbackHosts.contains(h) || allowed.contains(h)
+    public func hosts(for id: ProviderID) -> Set<String> { allowed[id.rawValue] ?? [] }
+
+    /// Whether provider `config` may reach `url`.
+    public func permits(_ url: URL, for config: ProviderConfig) -> Bool {
+        guard let h = Self.host(url), let scheme = url.scheme?.lowercased() else { return false }
+        let builtIn = config.preset.builtInHosts
+        if !builtIn.isEmpty { return scheme == "https" && builtIn.contains(h) }
+        if Self.loopbackHosts.contains(h) { return scheme == "http" || scheme == "https" }
+        return scheme == "https" && hosts(for: config.id).contains(h)
     }
 }
 
@@ -182,12 +194,15 @@ public struct SSEParser: Sendable {
     private var buffer: [UInt8] = []
     private var event: String?
     private var data: [String] = []
+    private var dataBytes = 0
     private var hasData = false
+    /// The longest line, or event, it keeps; past it, `feed` fails with `answerTooLarge`.
+    public let limit: Int
 
-    public init() {}
+    public init(limit: Int = 1 << 20) { self.limit = limit }
 
     /// The events these bytes complete.
-    public mutating func feed(_ bytes: Data) -> [SSEEvent] {
+    public mutating func feed(_ bytes: Data) throws -> [SSEEvent] {
         buffer.append(contentsOf: bytes)
         var out: [SSEEvent] = []
         var start = 0
@@ -206,6 +221,7 @@ public struct SSEParser: Sendable {
             }
         }
         buffer.removeFirst(start)
+        guard buffer.count <= limit, dataBytes <= limit else { throw ProviderError.answerTooLarge }
         return out
     }
 
@@ -214,6 +230,7 @@ public struct SSEParser: Sendable {
             defer {
                 event = nil
                 data = []
+                dataBytes = 0
                 hasData = false
             }
             return hasData ? SSEEvent(event: event, data: data.joined(separator: "\n")) : nil
@@ -233,6 +250,7 @@ public struct SSEParser: Sendable {
         case "event": event = String(value)
         case "data":
             data.append(String(value))
+            dataBytes += value.utf8.count
             hasData = true
         default: break  // id, retry: not used
         }

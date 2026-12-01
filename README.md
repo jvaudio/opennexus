@@ -214,9 +214,12 @@ AI runs on Apple's on-device model by default, and nothing leaves your Mac. Othe
 are opt-in: a local server on your Mac (Ollama, LM Studio), or an API key for OpenAI,
 DeepSeek, Kimi, OpenRouter or Anthropic. Cloud providers stay off until you turn one on;
 their keys are kept in the Keychain, never in the document or a log. Before a request
-leaves your Mac, Data masking hides emails, keys, names and phone numbers, and the request
-goes only to that provider's own host, through OpenNexusNet like every other network
-request. A document set to stay on this Mac refuses cloud providers. (Choosing a provider in
+leaves your Mac, Data masking replaces the emails, keys, phone numbers and your own patterns
+it finds with placeholders, and puts the real text back in the answer. Names are found by
+Apple's language tagger, which is best effort: a name it doesn't recognise anywhere in the
+request is sent as written. The request goes only to that provider's own host, through
+OpenNexusNet like every other network request, and only while Settings › Privacy & Data ›
+Network allows it. A document set to stay on this Mac refuses cloud providers. (Choosing a provider in
 Settings › AI arrives later in 0.6; until then every request uses Apple's model.)
 
 ### Command-line tool

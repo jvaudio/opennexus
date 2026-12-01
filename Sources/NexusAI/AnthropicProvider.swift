@@ -4,7 +4,7 @@ import NexusCore
 /// Claude models through Anthropic's Messages API (OPN-122): `POST {base}/v1/messages` with
 /// `stream: true`. Text arrives as `text_delta`s; a tool call's input arrives as
 /// `input_json_delta` pieces and is passed on whole at its `content_block_stop`.
-public struct AnthropicProvider: ModelProvider {
+struct AnthropicProvider: ModelProvider, ModelLister {
     /// The API version every request names. 2026-10-21 removed `temperature`, `top_p` and
     /// `top_k`, which OpenNexus never sends.
     public static let apiVersion = "2026-10-21"

@@ -99,4 +99,61 @@ extension NexusNetTests {
             Issue.record("no end: \(parts)")
         }
     }
+
+    /// Tricks with the host fail closed in the service too: the URL is parsed again there.
+    @Test func aStreamRefusesLookAlikeHosts() async throws {
+        Stub.reset { _ in (200, [:], Data("data: [DONE]\n\n".utf8)) }
+        for url in [
+            "https://api.deepseek.com@evil.example/chat/completions",
+            "https://api.deepseek.com.evil.example/chat/completions",
+            "https://api.deepseek.com./chat/completions",
+            "http://127.0.0.2:11434/v1/chat/completions",
+            "http://api.deepseek.com/chat/completions",
+        ] {
+            let allowed = url.contains("127.0.0.2") ? ["127.0.0.2"] : ["api.deepseek.com"]
+            let parts = await Self.parts(Self.service.stream(Self.streamJob(url, allowed: allowed), body: Data()))
+            if case .end(let error, let log) = parts.last {
+                #expect(error != nil && log.first?.status == 0, "\(url)")
+            } else {
+                Issue.record("no end for \(url)")
+            }
+            #expect(parts.count == 1, "\(url)")
+        }
+        #expect(Stub.requests.isEmpty)
+    }
+
+    /// A streamed request follows no redirect, even to its own host: the 3xx comes back to
+    /// the adapter, and the key went only to the host it was meant for.
+    @Test func aStreamFollowsNoRedirect() async throws {
+        Stub.reset { _ in (302, ["Location": "https://evil.example.com/steal"], Data()) }
+        let job = Self.streamJob("https://api.deepseek.com/chat/completions", allowed: ["api.deepseek.com"])
+        let parts = await Self.parts(Self.service.stream(job, body: Data()))
+        guard case .head(let status, let headers) = parts.first else {
+            Issue.record("no head: \(parts)")
+            return
+        }
+        #expect(status == 302 && headers["location"] == "https://evil.example.com/steal")
+        #expect(Stub.requests.count == 1)
+        #expect(Stub.requests.allSatisfy { $0.url.host() == "api.deepseek.com" })
+        #expect(!Stub.requests.contains { $0.url.host() == "evil.example.com" && $0.header("Authorization") != nil })
+    }
+
+    /// The log, and an error, never carry a header or a body: not the key, not the prompt.
+    @Test func headersAndBodiesNeverReachTheLog() async throws {
+        Stub.reset { _ in (401, [:], Data(#"{"error":{"message":"Incorrect API key provided: sk-test"}}"#.utf8)) }
+        let job = Self.streamJob("https://api.deepseek.com/chat/completions", allowed: ["api.deepseek.com"])
+        let parts = await Self.parts(Self.service.stream(job, body: Data(#"{"prompt":"secret plan"}"#.utf8)))
+        let refused = await Self.parts(
+            Self.service.stream(Self.streamJob("https://evil.example/x", allowed: []), body: Data("secret plan".utf8)))
+        for p in [parts.last, refused.last] {
+            guard case .end(let error, let log)? = p else {
+                Issue.record("no end")
+                continue
+            }
+            let written = String(decoding: try JSONEncoder().encode(log), as: UTF8.self) + (error ?? "")
+            for secret in ["sk-test", "Bearer", "Authorization", "secret plan", "/chat/completions"] {
+                #expect(!written.contains(secret), "\(secret) in \(written)")
+            }
+        }
+    }
 }

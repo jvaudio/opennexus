@@ -212,6 +212,8 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
     case malformedStream(String)
     /// The answer had none of what the feature asked for.
     case unusableAnswer
+    /// The answer was larger than OpenNexus reads (a line over 1 MB, an answer over 16 MB).
+    case answerTooLarge
     /// The provider's host isn't on the allow-list (a user-entered address not yet allowed).
     case hostNotAllowed(String)
     /// This document stays on this Mac, so cloud providers are refused for it.
@@ -234,6 +236,7 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
         case .badRequest(let why): "The provider refused the request\(why.isEmpty ? "." : ": \(why)")"
         case .malformedStream: "The answer stopped early. Try again."
         case .unusableAnswer: "The model’s answer couldn’t be used. Try again."
+        case .answerTooLarge: "The answer was too large to read."
         case .hostNotAllowed(let h): "\(h) isn’t allowed yet. Allow it in Settings › AI."
         case .localOnly: "This document stays on this Mac, so cloud AI is off for it."
         case .unsupported(let what): "This model can’t \(what)."
@@ -242,8 +245,8 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
     }
 }
 
-/// A model OpenNexus can use. Apple's on-device model conforms (`AppleEngine`), and so do
-/// the adapters (`OpenAICompatibleProvider`, `AnthropicProvider`).
+/// A model OpenNexus can use. Apple's on-device model conforms (`AppleEngine`), and so does
+/// `GuardedProvider`, the only form in which other providers leave NexusAI.
 public protocol ModelProvider: Sendable {
     var id: ProviderID { get }
     /// The name people see ("Apple on-device", "DeepSeek").

@@ -136,22 +136,32 @@ public struct ProviderConfig: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// Makes the provider a configuration describes.
+/// Makes the provider a configuration describes: always a `GuardedProvider`, so every
+/// request to it, from a feature or from the agent, is checked against the document's lock
+/// and masked. The adapters themselves aren't reachable outside NexusAI.
 public enum ProviderFactory {
     /// Nil while the configuration is off: cloud and local providers are opt-in.
     /// `key` reads the Keychain at request time, so the key is never kept in memory longer.
+    /// `localOnly` reads the document's lock at request time; nil (unreadable) counts as
+    /// locked. `masking` is Settings › Privacy & Data › Data masking.
     public static func make(
         _ config: ProviderConfig, allowList: HostAllowList, transport: any ProviderTransport,
-        key: @escaping @Sendable () -> String?
-    ) -> (any ModelProvider)? {
+        key: @escaping @Sendable () -> String?, localOnly: @escaping @Sendable () -> Bool?,
+        masking: Masker.Options = Masker.Options()
+    ) -> GuardedProvider? {
         guard config.enabled else { return nil }
-        switch config.preset.api {
-        case .chatCompletions:
-            return OpenAICompatibleProvider(config, allowList: allowList, transport: transport, key: key)
-        case .messages:
-            return AnthropicProvider(config, allowList: allowList, transport: transport, key: key)
-        }
+        let adapter: any ModelProvider & ModelLister =
+            switch config.preset.api {
+            case .chatCompletions: OpenAICompatibleProvider(config, allowList: allowList, transport: transport, key: key)
+            case .messages: AnthropicProvider(config, allowList: allowList, transport: transport, key: key)
+            }
+        return GuardedProvider(adapter, localOnly: localOnly, masking: masking)
     }
+}
+
+/// An adapter that can list its server's models.
+protocol ModelLister: Sendable {
+    func listModels() async throws -> [String]
 }
 
 // MARK: Shared HTTP plumbing
@@ -165,7 +175,7 @@ enum ProviderHTTP {
         guard let base = config.url, let url = URL(string: base.absoluteString + path),
             let host = HostAllowList.host(url)
         else { throw ProviderError.badRequest("the provider’s address isn’t valid") }
-        guard allowList.permits(url, builtIn: config.preset.builtInHosts) else {
+        guard allowList.permits(url, for: config) else {
             throw ProviderError.hostNotAllowed(host)
         }
         if config.preset.needsKey, (key ?? "").isEmpty { throw ProviderError.noKey }
@@ -192,8 +202,11 @@ enum ProviderHTTP {
 
     /// The server-sent events of a 2xx response. Any other status fails with what `failure`
     /// makes of its body (read up to 64 KB, never logged).
+    /// The most an answer may be, in bytes (a stream, or a model list).
+    static let maxResponseBytes = 16 << 20
+
     static func events(
-        _ transport: any ProviderTransport, _ request: ProviderHTTPRequest,
+        _ transport: any ProviderTransport, _ request: ProviderHTTPRequest, limit: Int = maxResponseBytes,
         failure: @escaping @Sendable (Int, [String: String], Data) -> ProviderError
     ) -> AsyncThrowingStream<SSEEvent, any Error> {
         AsyncThrowingStream { c in
@@ -202,6 +215,7 @@ enum ProviderHTTP {
                 var status = 0
                 var headers: [String: String] = [:]
                 var errorBody = Data()
+                var total = 0
                 do {
                     for try await part in transport.send(request) {
                         switch part {
@@ -209,8 +223,10 @@ enum ProviderHTTP {
                             status = s
                             headers = h
                         case .bytes(let d):
+                            total += d.count
+                            guard total <= limit else { throw ProviderError.answerTooLarge }
                             if (200..<300).contains(status) {
-                                for e in parser.feed(d) { c.yield(e) }
+                                for e in try parser.feed(d) { c.yield(e) }
                             } else if errorBody.count < 65_536 {
                                 errorBody.append(d)
                             }
@@ -228,9 +244,9 @@ enum ProviderHTTP {
     }
 
     /// A whole response (model lists).
-    static func data(_ transport: any ProviderTransport, _ request: ProviderHTTPRequest) async throws -> (
-        status: Int, headers: [String: String], body: Data
-    ) {
+    static func data(
+        _ transport: any ProviderTransport, _ request: ProviderHTTPRequest, limit: Int = maxResponseBytes
+    ) async throws -> (status: Int, headers: [String: String], body: Data) {
         var status = 0
         var headers: [String: String] = [:]
         var body = Data()
@@ -239,7 +255,9 @@ enum ProviderHTTP {
             case .head(let s, let h):
                 status = s
                 headers = h
-            case .bytes(let d): body.append(d)
+            case .bytes(let d):
+                guard body.count + d.count <= limit else { throw ProviderError.answerTooLarge }
+                body.append(d)
             }
         }
         return (status, headers, body)

@@ -135,6 +135,7 @@ let package = Package(
             name: "NexusCanvasTests",
             dependencies: [
                 "NexusCanvas", "NexusScene", "NexusFormat", "NexusWidgetsUI", "NexusNet", "NexusSync", "NexusReplica",
+                "NexusAI",
             ]),
         .testTarget(
             name: "NexusNetTests", dependencies: ["NexusNet", "NexusFormat", "NexusCore"],

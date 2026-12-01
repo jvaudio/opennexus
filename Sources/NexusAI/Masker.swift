@@ -113,7 +113,8 @@ public enum Masker {
         var customRanges: [NSRange] = []
         for (kind, p) in all {
             guard let re = try? NSRegularExpression(pattern: p) else { continue }
-            for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            // A pattern that can match nothing (`x*`) mustn't put hits between characters.
+            for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) where m.range.length > 0 {
                 if kind == .custom { customRanges.append(m.range) }
                 guard !taken.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) else { continue }
                 taken.append(m.range)

@@ -57,7 +57,7 @@ private let weather = ToolSpec(
 // MARK: Server-sent events
 
 @Suite struct SSEParserTests {
-    @Test func eventsSurviveAnySplit() {
+    @Test func eventsSurviveAnySplit() throws {
         let stream = "event: a\r\ndata: one\r\ndata: two\r\n\r\n: a comment\n\nevent:b\ndata:{\"x\":\"é\"}\n\n"
         let bytes = Array(stream.utf8)
         // Every piece size, so CRLFs and the two bytes of "é" are split every way.
@@ -65,7 +65,7 @@ private let weather = ToolSpec(
             var parser = SSEParser()
             var out: [SSEEvent] = []
             for start in stride(from: 0, to: bytes.count, by: size) {
-                out += parser.feed(Data(bytes[start..<min(start + size, bytes.count)]))
+                out += try parser.feed(Data(bytes[start..<min(start + size, bytes.count)]))
             }
             #expect(
                 out == [SSEEvent(event: "a", data: "one\ntwo"), SSEEvent(event: "b", data: "{\"x\":\"é\"}")],
@@ -73,13 +73,44 @@ private let weather = ToolSpec(
         }
     }
 
-    @Test func anUnfinishedEventIsNotDispatched() {
+    @Test func anUnfinishedEventIsNotDispatched() throws {
         var parser = SSEParser()
-        let first = parser.feed(Data("data: half".utf8))
-        let second = parser.feed(Data("\n".utf8))
-        let third = parser.feed(Data("\n".utf8))
+        let first = try parser.feed(Data("data: half".utf8))
+        let second = try parser.feed(Data("\n".utf8))
+        let third = try parser.feed(Data("\n".utf8))
         #expect(first.isEmpty && second.isEmpty)
         #expect(third == [SSEEvent(data: "half")])
+    }
+
+    /// A server that never ends a line, or an event, can't grow memory without bound.
+    @Test func linesAndEventsAreBounded() throws {
+        func failure(_ text: String) -> ProviderError? {
+            var parser = SSEParser(limit: 64)
+            do {
+                _ = try parser.feed(Data(text.utf8))
+                return nil
+            } catch {
+                return error as? ProviderError
+            }
+        }
+        #expect(failure(String(repeating: "x", count: 65)) == .answerTooLarge, "a line that never ends")
+        let longEvent = String(repeating: "data: 0123456789\n", count: 8)
+        #expect(failure(longEvent) == .answerTooLarge, "an event that never ends")
+        #expect(failure("data: ok\n\n") == nil)
+    }
+
+    /// The whole answer is bounded too.
+    @Test func answersAreBounded() async throws {
+        let t = RecordedTransport([.init(text: Fixtures.openAIText), .init(text: Fixtures.openAIText)])
+        let r = ProviderHTTPRequest(
+            "POST", URL(string: "https://api.openai.com/v1/chat/completions")!, headers: [:], allowedHosts: [],
+            purpose: "t")
+        var failure: (any Error)?
+        do {
+            for try await _ in ProviderHTTP.events(t, r, limit: 100, failure: { _, _, _ in .server(500) }) {}
+        } catch { failure = error }
+        #expect(failure as? ProviderError == .answerTooLarge)
+        await #expect(throws: ProviderError.answerTooLarge) { _ = try await ProviderHTTP.data(t, r, limit: 100) }
     }
 }
 
@@ -324,29 +355,83 @@ private let weather = ToolSpec(
 @Suite struct ProviderHostTests {
     @Test func aTypedAddressNeedsTheUsersAllowance() async throws {
         // An OpenRouter-style address the user typed: refused, and nothing sent, until allowed.
-        let (p, t) = provider(.openAICompatible, base: "https://llm.example.com/v1", [.init(text: Fixtures.openAIText)])
+        let base = "https://llm.example.com/v1"
+        let (p, t) = provider(.openAICompatible, base: base, [.init(text: Fixtures.openAIText)])
         #expect(await events(p).error == .hostNotAllowed("llm.example.com"))
         #expect(t.requests.isEmpty)
         var allow = HostAllowList()
-        let allowed = allow.allow(URL(string: "https://llm.example.com/v1")!)
+        let allowed = allow.allow(URL(string: base)!, for: ProviderID(rawValue: "openAICompatible"))
         #expect(allowed)
-        let (q, u) = provider(
-            .openAICompatible, base: "https://llm.example.com/v1", allow: allow, [.init(text: Fixtures.openAIText)])
+        let (q, u) = provider(.openAICompatible, base: base, allow: allow, [.init(text: Fixtures.openAIText)])
         #expect(await events(q).error == nil)
         #expect(u.requests.first?.allowedHosts == ["llm.example.com"])
-        // A built-in provider pointed somewhere else is refused too.
-        let (moved, m) = provider(.openAI, base: "https://proxy.example.net/v1", [.init(text: Fixtures.openAIText)])
-        #expect(await events(moved).error == .hostNotAllowed("proxy.example.net"))
-        #expect(m.requests.isEmpty)
-        allow.remove("LLM.example.com")
+        // Allowed for that provider only: another custom provider can't use it.
+        let other = OpenAICompatibleProvider(
+            ProviderConfig(id: "other", preset: .openAICompatible, baseURL: base, model: "m"), allowList: allow,
+            transport: RecordedTransport([]), key: { nil })
+        #expect(await events(other).error == .hostNotAllowed("llm.example.com"))
+        allow.remove("LLM.example.com", for: ProviderID(rawValue: "openAICompatible"))
         #expect(allow.allowed.isEmpty)
     }
 
-    @Test func plainHTTPOnlyToThisMac() async {
+    /// A keyed cloud preset reaches only its own documented host, over https: not a host
+    /// allowed for another provider, not this Mac, not plain http (review item 4).
+    @Test func aKeyedCloudPresetReachesOnlyItsOwnHost() async throws {
         var allow = HostAllowList()
-        let allowed = allow.allow(URL(string: "http://llm.example.com/v1")!)
-        #expect(!allowed, "plain HTTP elsewhere can't be allowed")
-        #expect(allow.allowed.isEmpty)
+        allow.allow(URL(string: "https://llm.example.com/v1")!, for: "openAICompatible")
+        let elsewhere: [(ProviderPreset, String, String)] = [
+            (.openAI, "https://llm.example.com/v1", "llm.example.com"),
+            (.openAI, "https://proxy.example.net/v1", "proxy.example.net"),
+            (.openAI, "http://localhost:8080/v1", "localhost"),
+            (.openAI, "http://api.openai.com/v1", "api.openai.com"),
+            (.anthropic, "http://127.0.0.1:8080", "127.0.0.1"),
+            (.anthropic, "https://api.openai.com", "api.openai.com"),
+            (.deepSeek, "https://api.deepseek.com.evil.example", "api.deepseek.com.evil.example"),
+            (.kimi, "https://api.moonshot.ai@evil.example/v1", "evil.example"),
+        ]
+        for (preset, base, host) in elsewhere {
+            let (p, t) = provider(preset, base: base, allow: allow, [.init(text: Fixtures.openAIText)])
+            #expect(await events(p).error == .hostNotAllowed(host), "\(preset) at \(base)")
+            #expect(t.requests.isEmpty, "\(preset) at \(base) sent a request")
+        }
+    }
+
+    /// The allow-list's own decisions, including tricks with the host.
+    @Test func negativeHosts() {
+        var allow = HostAllowList()
+        let ollama = ProviderConfig(id: "ollama", preset: .ollama)
+        let custom = ProviderConfig(id: "custom", preset: .openAICompatible)
+        let openAI = ProviderConfig(id: "openai", preset: .openAI)
+        allow.allow(URL(string: "https://llm.example.com")!, for: custom.id)
+        let cases: [(String, ProviderConfig, Bool)] = [
+            ("https://api.openai.com/v1", openAI, true),
+            ("https://API.OpenAI.com/v1", openAI, true),
+            ("https://api.openai.com./v1", openAI, false),
+            ("https://api.openai.com.evil.example/v1", openAI, false),
+            ("https://api.openai.com@evil.example/v1", openAI, false),
+            ("https://xn--pi-openai-1za.com/v1", openAI, false),
+            ("http://[::1]:11434/v1", openAI, false),
+            ("http://localhost:11434/v1", ollama, true),
+            ("http://127.0.0.1:11434/v1", ollama, true),
+            ("http://127.0.0.2:11434/v1", ollama, false),
+            ("http://0.0.0.0:11434/v1", ollama, false),
+            ("http://localhost.evil.example/v1", ollama, false),
+            ("http://192.168.1.20:11434/v1", ollama, false),
+            ("https://llm.example.com/v1", ollama, false),
+            ("https://llm.example.com/v1", custom, true),
+            ("http://llm.example.com/v1", custom, false),
+        ]
+        for (url, config, expected) in cases {
+            #expect(allow.permits(URL(string: url)!, for: config) == expected, "\(url) for \(config.id.rawValue)")
+        }
+        let plain = allow.allow(URL(string: "http://llm.example.com/v1")!, for: custom.id)
+        let loopback = allow.allow(URL(string: "https://localhost/v1")!, for: openAI.id)
+        #expect(!plain, "plain http can't be allowed")
+        #expect(!loopback, "loopback isn't an allowance")
+        #expect(allow.hosts(for: openAI.id).isEmpty)
+    }
+
+    @Test func plainHTTPOnlyToThisMac() async {
         for local in ["http://localhost:1234/v1", "http://127.0.0.1:8080/v1"] {
             let (p, t) = provider(.openAICompatible, base: local, key: nil, [.init(text: Fixtures.openAIText)])
             #expect(await events(p).error == nil, "\(local)")
@@ -382,12 +467,15 @@ private let weather = ToolSpec(
         let config = ProviderConfig(id: "openai", preset: .openAI)
         #expect(!config.enabled && config.keyAccount == "ai.openai")
         let t = RecordedTransport([])
-        #expect(ProviderFactory.make(config, allowList: HostAllowList(), transport: t, key: { "sk" }) == nil)
+        let none = HostAllowList()
+        #expect(ProviderFactory.make(config, allowList: none, transport: t, key: { "sk" }, localOnly: { false }) == nil)
         var on = config
         on.enabled = true
-        let none = HostAllowList()
-        #expect(ProviderFactory.make(on, allowList: none, transport: t, key: { "sk" }) is OpenAICompatibleProvider)
+        // The factory hands out only the guarded form; the adapter is inside it.
+        let openAI = ProviderFactory.make(on, allowList: none, transport: t, key: { "sk" }, localOnly: { false })
+        #expect(openAI?.inner is OpenAICompatibleProvider)
         let claude = ProviderConfig(id: "claude", preset: .anthropic, enabled: true)
-        #expect(ProviderFactory.make(claude, allowList: none, transport: t, key: { "sk" }) is AnthropicProvider)
+        let guarded = ProviderFactory.make(claude, allowList: none, transport: t, key: { "sk" }, localOnly: { false })
+        #expect(guarded?.inner is AnthropicProvider && guarded?.id == "claude" && guarded?.locality == .remote)
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import NexusAI
 import Testing
 
 @testable import NexusCanvas
@@ -106,6 +107,29 @@ import Testing
         #expect((manifest["NSPrivacyTrackingDomains"] as? [Any])?.isEmpty == true)
         #expect((manifest["NSPrivacyCollectedDataTypes"] as? [Any])?.isEmpty == true)
         #expect((manifest["NSPrivacyAccessedAPITypes"] as? [Any])?.isEmpty == false, "the required-reason APIs")
+    }
+
+    /// AI providers' requests (OPN-127): the transport the app hands out is always behind
+    /// the master switch and the AI switch, read at each request; off, nothing off this Mac
+    /// is sent, and loopback servers still work.
+    @Test @MainActor func aiRequestsAreBehindTheNetworkSwitches() async {
+        let prefs = Preferences.isolated()
+        let on = PlatformNetwork.aiNetworkOn(prefs.defaults)
+        #expect(!on())
+        prefs.defaults.set(true, forKey: "network.enabled")
+        #expect(!on(), "the master switch alone isn't enough")
+        prefs.defaults.set(true, forKey: "network.ai")
+        #expect(on())
+        prefs.defaults.set(false, forKey: "network.enabled")
+        #expect(!on())
+        let transport = PlatformNetwork.providerTransport(log: NetworkLog(file: nil), prefs: prefs)
+        #expect(transport is GatedTransport)
+        let request = ProviderHTTPRequest(
+            "POST", URL(string: "https://api.openai.com/v1/chat/completions")!, headers: [:],
+            allowedHosts: ["api.openai.com"], purpose: "AI: OpenAI")
+        var refusal: (any Error)?
+        do { for try await _ in transport.send(request) {} } catch { refusal = error }
+        if case .unreachable? = refusal as? ProviderError {} else { Issue.record("not refused: \(refusal as Any)") }
     }
 
     /// Every switch under Privacy & Data › Network is off on a fresh install.
