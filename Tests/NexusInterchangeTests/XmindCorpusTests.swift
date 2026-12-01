@@ -152,13 +152,13 @@ import Testing
             log.append(
                 "XMIND-CORPUS   structures: "
                     + im.canvases.map { "\($0.title)=\($0.layout.structure.rawValue)" }.joined(separator: ", "))
-            for l in im.report.lines {
-                log.append("XMIND-CORPUS   reported: \(l)")
-                byKind[Self.kind(l.replacing(/ ×\d+$/, with: "")), default: []].insert(name)
+            for (what, n) in im.report.skipped {
+                log.append("XMIND-CORPUS   reported: \(what) ×\(n)")
+                byKind[Self.kind(what), default: []].insert(name)
             }
-            for l in im.report.approximationLines {
-                log.append("XMIND-CORPUS   approximated: \(l)")
-                byKind["~ " + Self.kind(l.replacing(/ ×\d+$/, with: "")), default: []].insert(name)
+            for (what, n) in im.report.approximated {
+                log.append("XMIND-CORPUS   approximated: \(what) ×\(n)")
+                byKind["~ " + Self.kind(what), default: []].insert(name)
             }
             // Counted losses the report doesn't name.
             let silent: [(String, Int, Int)] = [

@@ -174,6 +174,8 @@ extension CommandID {
     public static let printDocument: CommandID = "file.print"
     public static let printBranch: CommandID = "file.printBranch"
     public static let importFile: CommandID = "file.import"
+    /// Home's Xmind entry and File › Open Xmind File… (OPN-56).
+    public static let openXmind: CommandID = "file.openXmind"
     public static let mergeDocuments: CommandID = "file.merge"
     public static let setPassword: CommandID = "file.setPassword"
     public static let recoverySnapshots: CommandID = "file.recoverySnapshots"
@@ -582,6 +584,9 @@ public enum DefaultCommands {
         C(
             .importFile, "Import…", .file, scope: .global, menu: .file,
             note: ".xmind, OPML, Markdown, Mermaid, draw.io …"),
+        C(
+            .openXmind, "Open Xmind File…", .file, scope: .global, menu: .file,
+            note: "Opens as a new map, with a report of what converted", standardAction: "openXmindFile:"),
         C(
             .mergeDocuments, "Merge Documents…", .file, scope: .global, menu: .file,
             note: "As canvases or into this canvas"),

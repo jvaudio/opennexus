@@ -61,7 +61,7 @@ enum Onboarding {
                 },
                 onImport: {
                     finish()
-                    (NSApp.delegate as? AppDelegate)?.importDocument(nil)
+                    (NSApp.delegate as? AppDelegate)?.openXmindFile(nil)
                 }),
             size: CGSize(width: 1180, height: 760))
         window?.appearance = NSAppearance(named: .darkAqua)
@@ -203,6 +203,7 @@ final class HomeWindow {
             self?.window?.orderOut(nil)
         }
         model.onImport = { (NSApp.delegate as? AppDelegate)?.importDocument(nil) }
+        model.onOpenXmind = { (NSApp.delegate as? AppDelegate)?.openXmindFile(nil) }
         model.onDropFiles = { [weak self] urls in
             var opened = false
             for url in urls {

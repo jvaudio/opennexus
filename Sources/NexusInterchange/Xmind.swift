@@ -345,7 +345,7 @@ public enum XmindFormat {
                     XmindTask.read(content, into: &task, zone: zone, report: &report)
                     it.task = task
                 } else if p.contains("audio") {
-                    report.skip("Audio note on “\(it.text)” (kept as attachment)")
+                    report.skip("Audio note on “\(it.text)” (not imported)")
                 } else if p != XmindStyle.provider {
                     // Pitch slides and other extensions travel with the topic (D242).
                     kept.extensions.append(e)

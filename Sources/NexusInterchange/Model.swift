@@ -188,6 +188,16 @@ public struct ImportReport: Sendable, Equatable {
     public var dependencies = 0
     /// Comments on topics (M14).
     public var comments = 0
+    /// The rest of what converted (OPN-56), for the report's "Converted" line. Not in
+    /// `text`, which golden files hold.
+    public var labels = 0
+    public var links = 0
+    public var images = 0
+    public var attachments = 0
+    public var relationships = 0
+    public var boundaries = 0
+    public var summaries = 0
+    public var callouts = 0
     /// Things not converted, in first-seen order, with how often each occurred.
     public private(set) var skipped: [(String, Int)] = []
     /// Things converted to the nearest OpenNexus equivalent rather than as they were (a
@@ -314,9 +324,13 @@ public enum CanvasBuilder {
             n.markers = t.markers
             report.markers += t.markers.count
             n.labels = t.labels
+            report.labels += t.labels.count
             n.link = t.link
             n.image = t.image
             n.attachments = t.attachments
+            if t.link != nil { report.links += 1 }
+            if t.image != nil { report.images += 1 }
+            report.attachments += t.attachments.count
             n.todo = t.todo.map { Todo(done: $0) }
             if let task = t.task {
                 var todo = Todo(done: task.done)
@@ -479,6 +493,10 @@ public enum CanvasBuilder {
             }
         }
         for (k, v) in ic.extra { if let r = resolve(v) { c.extra[k] = r } }
+        report.relationships += c.relationships.count
+        report.boundaries += c.boundaries.count
+        report.summaries += c.summaries.count
+        report.callouts += c.callouts.count
         report.canvases += 1
         return c
     }
