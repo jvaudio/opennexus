@@ -144,17 +144,135 @@ private struct PlainProvider: ModelProvider {
 
     /// Data masking applies before anything leaves this Mac, and not to a server on it.
     @Test func masksWhatLeavesThisMac() async throws {
-        let outline = "- Launch\n  - Ask maria.lopez@acme.io\n  - Key sk_live_51HxQe2KfR8vTn3"
+        let outline =
+            "- Launch\n  - Ask maria.lopez@acme.io\n  - Key sk_live_51HxQe2KfR8vTn3\n  - Call +1 (415) 555-0134"
         let req = AIRequest(
-            action: .expand, prompt: "Email maria.lopez@acme.io?", outline: outline, anchorText: "Launch")
+            action: .expand, prompt: "Tim Cook approved the budget. Email maria.lopez@acme.io?", outline: outline,
+            anchorText: "Launch")
         let (cloud, ct) = configured(.anthropic, [.init(text: Fixtures.anthropicTool("propose_edits", Self.mapEdits))])
         _ = try await ProviderEngine(cloud).draft(req)
-        #expect(!sentText(ct).contains("maria.lopez@acme.io") && !sentText(ct).contains("51HxQe2KfR8vTn3"))
-        #expect(sentText(ct).contains("sk_live_"), "a key keeps its type prefix")
+        let sent = sentText(ct)
+        for secret in ["maria.lopez@acme.io", "51HxQe2KfR8vTn3", "Tim Cook", "555-0134"] {
+            #expect(!sent.contains(secret), "\(secret) went out")
+        }
+        // The same email is the same placeholder everywhere in the request.
+        #expect(sent.contains("Ask [EMAIL_1]") && sent.contains("Email [EMAIL_1]?") && !sent.contains("EMAIL_2"))
+        #expect(sent.contains("[KEY_1]") && sent.contains("[PHONE_1]") && sent.contains("[NAME_1]"))
+        #expect(sent.contains("copy them exactly"), "the model is told to keep placeholders")
         let (local, lt) = configured(
             .ollama, [.init(text: Fixtures.openAIToolCall("propose_edits", Self.mapEdits))])
         _ = try await ProviderEngine(local).draft(req)
         #expect(sentText(lt).contains("maria.lopez@acme.io"))
+    }
+}
+
+/// Placeholders out, originals back (reviewed on PR #13): every way an answer comes back is
+/// restored before it reaches the map or the screen.
+@Suite struct MaskRoundTripTests {
+    static func map() -> Canvas {
+        var c = Canvas(id: "c1", title: "Launch", rootText: "Launch")
+        var undo = UndoStack()
+        c.edit("Sample", undo: &undo) { e in
+            _ = try! e.addChild(of: e.canvas.root, text: "Ask maria.lopez@acme.io")
+            _ = try! e.addChild(of: e.canvas.root, text: "Budget")
+        }
+        return c
+    }
+
+    static func request(_ c: Canvas, _ action: AIAction = .reorganize) -> AIRequest {
+        AIRequest(
+            action: action, outline: MapContext.outline(c), anchorPath: "Launch", anchorText: "Launch",
+            existingChildren: ["Ask maria.lopez@acme.io", "Budget"])
+    }
+
+    /// A rename through the placeholder lands on the real topic with the real text; an add
+    /// under a masked parent lands under that topic.
+    @Test func renamesAndAddsResolveToTheRealTopics() async throws {
+        let edits = #"""
+            {"answer":"Grouped [EMAIL_1] under contacts.","adds":[{"parent":"Ask [EMAIL_1]","text":"Follow up with [EMAIL_1]"}],"renames":[{"from":"Ask [EMAIL_1]","to":"Email [email 1] today"}]}
+            """#
+        let (p, t) = configured(.openAI, [.init(text: Fixtures.openAIToolCall("propose_edits", edits))])
+        var c = Self.map()
+        let draft = try await ProviderEngine(p).draft(Self.request(c))
+        #expect(!sentText(t).contains("maria.lopez@acme.io"))
+        #expect(draft.answer == "Grouped maria.lopez@acme.io under contacts.")
+        let real = "Ask maria.lopez@acme.io"
+        #expect(draft.renames == [PlanDraft.Rename(from: real, to: "Email maria.lopez@acme.io today")])
+        #expect(draft.adds == [PlanDraft.Add(parent: real, text: "Follow up with maria.lopez@acme.io")])
+        let asker = try #require(c.nodes.first { $0.value.text == "Ask maria.lopez@acme.io" }?.key)
+        let plan = draft.plan(in: c, anchor: c.root)
+        var undo = UndoStack()
+        try c.edit("Reorganize", undo: &undo) { e in _ = try plan.apply(in: &e) }
+        #expect(c.nodes[asker]?.text == "Email maria.lopez@acme.io today")
+        #expect(c.nodes[asker]?.children.compactMap { c.nodes[$0]?.text } == ["Follow up with maria.lopez@acme.io"])
+        #expect(!c.nodes.values.contains { $0.text.contains("[") || $0.text.contains("█") })
+    }
+
+    /// A placeholder the model made up is never written: that edit is dropped and the answer
+    /// says so; the rest of the plan stands.
+    @Test func anInventedPlaceholderIsNotWritten() async throws {
+        let edits = #"""
+            {"answer":"Done.","adds":[{"parent":"Launch","text":"Call [PHONE_7]"},{"parent":"Launch","text":"Timeline"}],"renames":[{"from":"Budget","to":"[NAME_3] budget"}]}
+            """#
+        let (p, _) = configured(.anthropic, [.init(text: Fixtures.anthropicTool("propose_edits", edits))])
+        var c = Self.map()
+        let draft = try await ProviderEngine(p).draft(Self.request(c))
+        #expect(draft.adds.map(\.text) == ["Timeline"] && draft.renames.isEmpty)
+        #expect(draft.answer == "Done. 2 suggested edits were left out: they named hidden text the model didn’t have.")
+        var undo = UndoStack()
+        let plan = draft.plan(in: c, anchor: c.root)
+        try c.edit("Reorganize", undo: &undo) { e in _ = try plan.apply(in: &e) }
+        #expect(!c.nodes.values.contains { $0.text.contains("[") })
+    }
+
+    /// Ghost ideas and breakdown titles come back restored; one naming an unknown
+    /// placeholder is dropped.
+    @Test func ghostTitlesAreRestored() async throws {
+        let lines = Fixtures.openAIDeltas(["1. Email [EMA", "IL_1] the brief\n2. Call [PHONE_9]\n", "3. Pricing\n"])
+        let (p, _) = configured(.openAI, [.init(text: lines)])
+        var ideas: [String] = []
+        for try await i in ProviderEngine(p).ideas(Self.request(Self.map(), .ideas)) { ideas.append(i.text) }
+        #expect(ideas == ["Email maria.lopez@acme.io the brief", "Pricing"])
+        let args = #"{"steps":["Write to [EMAIL_1]","Ask [NAME_4]","Book a room"]}"#
+        let (q, _) = configured(.openAI, [.init(text: Fixtures.openAIToolCall("list_steps", args))])
+        var steps: [String] = []
+        for try await i in ProviderEngine(q).ideas(Self.request(Self.map(), .todos)) { steps.append(i.text) }
+        #expect(steps == ["Write to maria.lopez@acme.io", "Book a room"])
+    }
+
+    /// A streamed answer with a placeholder split across pieces never shows the half
+    /// placeholder, and ends restored.
+    @Test func aSplitPlaceholderIsRestoredWhileStreaming() async throws {
+        let (p, _) = configured(.openAI, [.init(text: Fixtures.openAIDeltas(["Write to [EMA", "IL_1] soon", "."]))])
+        var parts: [String] = []
+        for try await s in ProviderEngine(p).text(Self.request(Self.map(), .summarize)) { parts.append(s) }
+        #expect(parts.last == "Write to maria.lopez@acme.io soon.")
+        #expect(!parts.contains { $0.contains("[") })
+    }
+
+    @Test func restorerHandlesEverySplit() {
+        var session = MaskSession(options: Masker.Options(), texts: ["Ask maria.lopez@acme.io"])
+        let masked = session.mask("Ask maria.lopez@acme.io")
+        #expect(masked == "Ask [EMAIL_1]")
+        let answer = "Mail [EMAIL_1], not [x] or [EMAIL_1]."
+        for cut in 1..<answer.count {
+            var r = StreamRestorer(session)
+            let a = r.feed(String(answer.prefix(cut)))
+            let b = r.feed(String(answer.dropFirst(cut)))
+            #expect(a + b + r.finish() == "Mail maria.lopez@acme.io, not [x] or maria.lopez@acme.io.", "cut \(cut)")
+        }
+    }
+
+    /// Text already in the map that looks like a placeholder can't be confused with one.
+    @Test func placeholdersDontCollideWithTheMap() {
+        let texts = ["Template [EMAIL_1] field", "Ask maria.lopez@acme.io"]
+        var session = MaskSession(options: Masker.Options(), texts: texts)
+        let masked = texts.map { session.mask($0) }
+        #expect(masked == ["Template [EMAIL_1] field", "Ask [EMAIL_Z1]"])
+        #expect(session.text("[EMAIL_1] and [EMAIL_Z1]") == "[EMAIL_1] and maria.lopez@acme.io")
+        #expect(session.title("Template [EMAIL_1] field") == "Template [EMAIL_1] field")
+        #expect(session.title("[EMAIL_Z2]") == nil)
+        #expect(MaskSession.off.title("[EMAIL_1]") == "[EMAIL_1]")
     }
 }
 

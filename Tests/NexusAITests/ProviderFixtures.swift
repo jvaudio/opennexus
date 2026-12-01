@@ -24,6 +24,12 @@ enum Fixtures {
 
         """
 
+    /// A text answer streamed in exactly these pieces.
+    static func openAIDeltas(_ pieces: [String]) -> String {
+        pieces.map { #"data: {"choices":[{"index":0,"delta":{"content":"# + json($0) + "}}]}\n\n" }.joined()
+            + #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"# + "\n\ndata: [DONE]\n\n"
+    }
+
     /// Ideas, one per line, as a numbered and bulleted list.
     static let openAIIdeas = """
         data: {"choices":[{"index":0,"delta":{"content":"1. Pricing pa"}}]}

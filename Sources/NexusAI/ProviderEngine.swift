@@ -4,7 +4,9 @@ import NexusCore
 /// The AI features on any provider (OPN-120, OPN-163): ghost ideas, plans of edits and text
 /// answers, asked the way `AppleEngine` asks Apple's model. Structured answers come from a
 /// forced tool call where the provider has tools (so a generated map is a tool call), and
-/// from a JSON reply otherwise. Before anything leaves this Mac, the request is masked.
+/// from a JSON reply otherwise. Before anything leaves this Mac, the request is masked with
+/// placeholders (`MaskSession`), and every answer is restored before it reaches the map or
+/// the screen.
 public struct ProviderEngine: AIEngine {
     public var provider: any ModelProvider
     /// Data masking (Settings › Privacy & Data), applied when the provider is off this Mac.
@@ -20,39 +22,42 @@ public struct ProviderEngine: AIEngine {
     public var capabilities: AICapabilities { provider.capabilities }
     public func prewarm() {}
 
-    /// What the provider sees: the request, masked when it leaves this Mac.
-    public func outgoing(_ r: AIRequest) -> AIRequest {
-        guard provider.locality.leavesDevice, let options = masking else { return r }
-        func m(_ s: String) -> String { s.isEmpty ? s : Masker.mask(s, options: options) }
+    /// What the provider sees: the request, masked with placeholders when it leaves this
+    /// Mac, and the session that restores the answer.
+    public func prepare(_ r: AIRequest) -> (request: AIRequest, mask: MaskSession) {
+        guard provider.locality.leavesDevice, let options = masking else { return (r, .off) }
+        var mask = MaskSession(
+            options: options,
+            texts: [r.prompt, r.outline, r.anchorPath, r.anchorText] + r.existingChildren + r.history.map(\.text))
         var out = r
-        out.prompt = m(r.prompt)
-        out.outline = m(r.outline)
-        out.anchorPath = m(r.anchorPath)
-        out.anchorText = m(r.anchorText)
-        out.existingChildren = r.existingChildren.map(m)
+        out.prompt = mask.mask(r.prompt)
+        out.outline = mask.mask(r.outline)
+        out.anchorPath = mask.mask(r.anchorPath)
+        out.anchorText = mask.mask(r.anchorText)
+        out.existingChildren = r.existingChildren.map { mask.mask($0) }
         out.history = r.history.map { msg in
             var copy = msg
-            copy.text = m(msg.text)
+            copy.text = mask.mask(msg.text)
             return copy
         }
-        return out
+        return (out, mask)
     }
 
     // MARK: Ghost ideas
 
     public func ideas(_ request: AIRequest) -> AsyncThrowingStream<GhostIdea, any Error> {
-        let r = outgoing(request)
+        let (r, mask) = prepare(request)
         let engine = self
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     switch r.action {
                     case .breakdown, .sprintPlan:
-                        for idea in try await engine.breakdown(r) { continuation.yield(idea) }
+                        for idea in try await engine.breakdown(r, mask: mask) { continuation.yield(idea) }
                     case .todos:
-                        for idea in try await engine.todos(r) { continuation.yield(idea) }
+                        for idea in try await engine.todos(r, mask: mask) { continuation.yield(idea) }
                     default:
-                        try await engine.streamIdeas(r) { continuation.yield($0) }
+                        try await engine.streamIdeas(r, mask: mask) { continuation.yield($0) }
                     }
                     continuation.finish()
                 } catch {
@@ -63,8 +68,9 @@ public struct ProviderEngine: AIEngine {
         }
     }
 
-    /// One idea per line, each passed on as soon as the next line starts.
-    func streamIdeas(_ r: AIRequest, emit: (GhostIdea) -> Void) async throws {
+    /// One idea per line, each passed on as soon as the next line starts. A line that names
+    /// a placeholder this request didn't make is dropped.
+    func streamIdeas(_ r: AIRequest, mask: MaskSession, emit: (GhostIdea) -> Void) async throws {
         let anchor = r.anchorText
         let ask: String =
             switch r.action {
@@ -75,7 +81,8 @@ public struct ProviderEngine: AIEngine {
         let prompt =
             "\(AppleEngine.context(r))\n\n\(ask) \(r.prompt)\n\nReply with three to five topic titles of one to five "
             + "words, one per line, and nothing else."
-        let request = ModelRequest(system: AppleEngine.base, messages: [.user(prompt)], maxTokens: 400)
+        let request = ModelRequest(
+            system: AppleEngine.base + mask.instruction, messages: [.user(prompt)], maxTokens: 400)
         var pending = ""
         var count = 0
         for try await e in provider.stream(request) {
@@ -84,13 +91,13 @@ public struct ProviderEngine: AIEngine {
             while let nl = pending.firstIndex(of: "\n"), count < 5 {
                 let line = String(pending[..<nl])
                 pending = String(pending[pending.index(after: nl)...])
-                if let title = Self.title(line) {
+                if let title = Self.title(line).flatMap(mask.title) {
                     emit(GhostIdea(text: title))
                     count += 1
                 }
             }
         }
-        if count < 5, let title = Self.title(pending) { emit(GhostIdea(text: title)) }
+        if count < 5, let title = Self.title(pending).flatMap(mask.title) { emit(GhostIdea(text: title)) }
     }
 
     /// A line as a topic title: no bullet, number or trailing punctuation.
@@ -115,17 +122,17 @@ public struct ProviderEngine: AIEngine {
                 ]), description: "Two to four phases in order", count: 2...4),
         ]))
 
-    func breakdown(_ r: AIRequest) async throws -> [GhostIdea] {
+    func breakdown(_ r: AIRequest, mask: MaskSession = .off) async throws -> [GhostIdea] {
         let prompt =
             "\(AppleEngine.context(r))\n\nToday is \(TaskDate.today()). Break “\(r.anchorText)” down into phases of "
             + "work\(r.action == .sprintPlan ? " (sprints)" : ""). \(r.prompt)"
-        let out = try await structured(prompt, system: AppleEngine.base, tool: Self.phases)
+        let out = try await structured(prompt, system: AppleEngine.base + mask.instruction, tool: Self.phases)
         let start = TaskDate(((out["start"] as? String) ?? "").trimmingCharacters(in: .whitespaces))
         let phases = (out["phases"] as? [[String: Any]] ?? []).prefix(4)
         return phases.enumerated().compactMap { i, p -> GhostIdea? in
-            guard let title = (p["title"] as? String)?.trimmingCharacters(in: .whitespaces), !title.isEmpty else {
-                return nil
-            }
+            guard let raw = (p["title"] as? String)?.trimmingCharacters(in: .whitespaces), !raw.isEmpty,
+                let title = mask.title(raw)
+            else { return nil }
             let priority = min(max(Self.int(p["priority"]) ?? 2, 1), 3)
             let weeks = min(max(Self.int(p["weeks"]) ?? 1, 1), 12)
             return GhostIdea(
@@ -142,12 +149,13 @@ public struct ProviderEngine: AIEngine {
                 description: "Three to seven short imperative steps", count: 3...7)
         ]))
 
-    func todos(_ r: AIRequest) async throws -> [GhostIdea] {
+    func todos(_ r: AIRequest, mask: MaskSession = .off) async throws -> [GhostIdea] {
         let prompt = "\(AppleEngine.context(r))\n\nTurn “\(r.anchorText)” into checkable to-do steps. \(r.prompt)"
-        let out = try await structured(prompt, system: AppleEngine.base, tool: Self.steps)
+        let out = try await structured(prompt, system: AppleEngine.base + mask.instruction, tool: Self.steps)
         return (out["steps"] as? [String] ?? []).prefix(7).compactMap { s -> GhostIdea? in
             let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.isEmpty ? nil : GhostIdea(text: t, todo: true)
+            guard !t.isEmpty, let title = mask.title(t) else { return nil }
+            return GhostIdea(text: title, todo: true)
         }
     }
 
@@ -170,13 +178,14 @@ public struct ProviderEngine: AIEngine {
         ]))
 
     public func draft(_ request: AIRequest) async throws -> PlanDraft {
-        let r = outgoing(request)
+        let (r, mask) = prepare(request)
         let depth = r.depth == .quick ? "Answer briefly." : r.depth == .deep ? "Think it through carefully." : ""
         let system =
             AppleEngine.base
             + (r.discussion
                 ? " This is Discussion mode: answer the question and never propose edits (leave adds and renames empty)."
                 : " When edits would help, propose them as adds and renames using exact topic titles.")
+            + mask.instruction
         let task: String =
             switch r.action {
             case .rewrite: "Rewrite the topic titles under “\(r.anchorText)” to be shorter and clearer, as renames."
@@ -191,24 +200,43 @@ public struct ProviderEngine: AIEngine {
         }
         messages.append(.user("\(AppleEngine.context(r))\n\n\(task)\n\(depth)"))
         let out = try await structured(messages, system: system, tool: Self.edits)
-        let adds = (out["adds"] as? [[String: Any]] ?? []).compactMap { a -> PlanDraft.Add? in
-            guard let parent = a["parent"] as? String, let text = a["text"] as? String else { return nil }
-            return PlanDraft.Add(parent: parent, text: text)
+        // Names come back restored; an edit naming a placeholder this request didn't make is
+        // dropped and counted, never written into the map.
+        var dropped = 0
+        var adds: [PlanDraft.Add] = []
+        for a in out["adds"] as? [[String: Any]] ?? [] {
+            guard let parent = a["parent"] as? String, let text = a["text"] as? String else { continue }
+            guard let p = mask.title(parent), let t = mask.title(text) else {
+                dropped += 1
+                continue
+            }
+            adds.append(PlanDraft.Add(parent: p, text: t))
         }
-        let renames = (out["renames"] as? [[String: Any]] ?? []).compactMap { a -> PlanDraft.Rename? in
-            guard let from = a["from"] as? String, let to = a["to"] as? String else { return nil }
-            return PlanDraft.Rename(from: from, to: to)
+        var renames: [PlanDraft.Rename] = []
+        for a in out["renames"] as? [[String: Any]] ?? [] {
+            guard let from = a["from"] as? String, let to = a["to"] as? String else { continue }
+            guard let f = mask.title(from), let t = mask.title(to) else {
+                dropped += 1
+                continue
+            }
+            renames.append(PlanDraft.Rename(from: f, to: t))
         }
-        return PlanDraft(
-            answer: (out["answer"] as? String) ?? "", adds: r.discussion ? [] : adds,
-            renames: r.discussion ? [] : renames)
+        var answer = mask.text((out["answer"] as? String) ?? "")
+        if dropped > 0, !r.discussion { answer += " " + Self.droppedNote(dropped) }
+        return PlanDraft(answer: answer, adds: r.discussion ? [] : adds, renames: r.discussion ? [] : renames)
+    }
+
+    static func droppedNote(_ n: Int) -> String {
+        n == 1
+            ? "One suggested edit was left out: it named hidden text the model didn’t have."
+            : "\(n) suggested edits were left out: they named hidden text the model didn’t have."
     }
 
     // MARK: Text answers
 
     /// Streamed as the whole answer so far, as `AIEngine.text` promises.
     public func text(_ request: AIRequest) -> AsyncThrowingStream<String, any Error> {
-        let r = outgoing(request)
+        let (r, mask) = prepare(request)
         let ask: String =
             switch r.action {
             case .summarize: "Summarize “\(r.anchorText)” in two or three sentences."
@@ -219,17 +247,23 @@ public struct ProviderEngine: AIEngine {
             }
         let extra = r.action == .summarize || r.action == .explain ? r.prompt : ""
         let request = ModelRequest(
-            system: AppleEngine.base, messages: [.user("\(AppleEngine.context(r))\n\n\(ask) \(extra)")])
+            system: AppleEngine.base + mask.instruction,
+            messages: [.user("\(AppleEngine.context(r))\n\n\(ask) \(extra)")])
         let events = provider.stream(request)
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     var whole = ""
+                    var restorer = StreamRestorer(mask)
                     for try await e in events {
                         guard case .text(let t) = e else { continue }
-                        whole += t
+                        let ready = restorer.feed(t)
+                        guard !ready.isEmpty else { continue }
+                        whole += ready
                         continuation.yield(whole)
                     }
+                    let rest = restorer.finish()
+                    if !rest.isEmpty { continuation.yield(whole + rest) }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
