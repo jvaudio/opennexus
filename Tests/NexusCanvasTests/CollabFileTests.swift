@@ -31,15 +31,7 @@ extension CollabMac {
         open(m)
         var id: String?
         if case .string(let s)? = m.manifestExtra["documentID"] { id = s }
-        let s = SessionFile.opened(controller, documentID: id, fileURL: fileURL, center: center)
-        if s == nil, let id, let r = center.record(id) {
-            // Why a document with a session's record didn't resume, for the test's log.
-            print(
-                "openFile: no session for \(id): record file \(r.file ?? "nil"), opened \(fileURL?.path ?? "nil"),"
-                    + " open sessions \(center.sessions.keys.sorted()), id now \(currentID ?? "nil"),"
-                    + " secret \(center.share.secrets.secret(CollabCenter.account(id)) != nil)")
-        }
-        return s
+        return SessionFile.opened(controller, documentID: id, fileURL: fileURL, center: center)
     }
 
     /// A save. `inPlace` false: an autosave kept elsewhere while changes wait to be kept or
@@ -57,7 +49,7 @@ extension CollabMac {
     func closeFile(save: Bool = true, platform: Platform = .mac) throws {
         let id = currentID
         if save { try saveToDisk(confirm: platform == .mac) }
-        SessionFile.closed(documentID: id, confirmedWrite: platform == .iPad && save)
+        SessionFile.closed(documentID: id, confirmedWrite: platform == .iPad && save, center: center)
     }
 
     /// The app quits without closing: nothing more reaches the disk.
