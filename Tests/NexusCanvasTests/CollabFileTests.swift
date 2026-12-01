@@ -31,7 +31,15 @@ extension CollabMac {
         open(m)
         var id: String?
         if case .string(let s)? = m.manifestExtra["documentID"] { id = s }
-        return SessionFile.opened(controller, documentID: id, fileURL: fileURL, center: center)
+        let s = SessionFile.opened(controller, documentID: id, fileURL: fileURL, center: center)
+        if s == nil, let id, let r = center.record(id) {
+            // Why a document with a session's record didn't resume, for the test's log.
+            print(
+                "openFile: no session for \(id): record file \(r.file ?? "nil"), opened \(fileURL?.path ?? "nil"),"
+                    + " open sessions \(center.sessions.keys.sorted()), id now \(currentID ?? "nil"),"
+                    + " secret \(center.share.secrets.secret(CollabCenter.account(id)) != nil)")
+        }
+        return s
     }
 
     /// A save. `inPlace` false: an autosave kept elsewhere while changes wait to be kept or
