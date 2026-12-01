@@ -152,7 +152,8 @@ public enum ProviderFactory {
         guard config.enabled else { return nil }
         let adapter: any ModelProvider & ModelLister =
             switch config.preset.api {
-            case .chatCompletions: OpenAICompatibleProvider(config, allowList: allowList, transport: transport, key: key)
+            case .chatCompletions:
+                OpenAICompatibleProvider(config, allowList: allowList, transport: transport, key: key)
             case .messages: AnthropicProvider(config, allowList: allowList, transport: transport, key: key)
             }
         return GuardedProvider(adapter, localOnly: localOnly, masking: masking)

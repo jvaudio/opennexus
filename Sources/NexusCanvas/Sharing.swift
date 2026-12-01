@@ -92,7 +92,8 @@ public enum PlatformNetwork {
     nonisolated static func aiNetworkOn(_ defaults: UserDefaults) -> @Sendable () -> Bool {
         nonisolated(unsafe) let d = defaults
         return {
-            (d.object(forKey: "network.enabled") as? Bool ?? false) && (d.object(forKey: "network.ai") as? Bool ?? false)
+            (d.object(forKey: "network.enabled") as? Bool ?? false)
+                && (d.object(forKey: "network.ai") as? Bool ?? false)
         }
     }
 
