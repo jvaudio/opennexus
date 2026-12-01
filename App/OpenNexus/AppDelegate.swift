@@ -140,6 +140,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for url in panel.urls { importFile(url) }
     }
 
+    /// File › Open Xmind File…, Home's Xmind entry and the welcome's "Import from Xmind…"
+    /// (OPN-56): a picker that shows only .xmind files; each opens as a new map with its
+    /// import report.
+    @MainActor @objc func openXmindFile(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = XmindSwitch.contentTypes
+        panel.message = XmindSwitch.pickerMessage
+        guard panel.runModal() == .OK else { return }
+        XmindSwitch.open(panel.urls, into: { openImported($0) }, failed: { importFailed($0, $1) })
+    }
+
     @MainActor func importFile(_ url: URL) {
         if ImageToMap.isImage(name: url.lastPathComponent) { return importImage(url) }
         do {
@@ -213,8 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             nx.makeWindowControllers()
             nx.showWindows()
             if let wc = nx.windowControllers.first as? DocumentWindowController {
-                wc.controller.switchCanvas(to: imported.document.canvasOrder.first!)
-                wc.controller.showImportReport(imported.report)
+                wc.controller.presentImport(imported)
             }
         } catch {
             importFailed(imported.report.source, error)

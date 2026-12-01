@@ -25,6 +25,246 @@
       "comment" : "Text with values filled in (ShortcutsPane.swift)",
       "extractionState" : "migrated"
     },
+    "%lld attachments" : {
+      "comment" : "Count phrase with plural variants (XmindSwitch.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld attachment"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld attachments"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld boundaries" : {
+      "comment" : "Count phrase with plural variants (XmindSwitch.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld boundary"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld boundaries"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld callouts" : {
+      "comment" : "Count phrase with plural variants (XmindSwitch.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld callout"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld callouts"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld images" : {
+      "comment" : "Count phrase with plural variants (XmindSwitch.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld image"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld images"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld labels" : {
+      "comment" : "Count phrase with plural variants (XmindSwitch.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld label"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld labels"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld links" : {
+      "comment" : "Count phrase with plural variants (XmindSwitch.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld link"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld links"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld markers" : {
+      "comment" : "Count phrase with plural variants (XmindSwitch.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld marker"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld markers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld notes" : {
+      "comment" : "Count phrase with plural variants (XmindSwitch.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld note"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld notes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld relationships" : {
+      "comment" : "Count phrase with plural variants (XmindSwitch.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld relationship"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld relationships"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld summaries" : {
+      "comment" : "Count phrase with plural variants (XmindSwitch.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld summary"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld summaries"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "- - Dashed" : {
       "comment" : "UI text (FormatPanelElements.swift)",
       "extractionState" : "migrated"
@@ -45,6 +285,18 @@
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
     },
+    "Approximated" : {
+      "comment" : "UI text (FileViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "Choose an .xmind file from Xmind 2020 or later, or XMind 8." : {
+      "comment" : "UI text (XmindSwitch.swift)",
+      "extractionState" : "migrated"
+    },
+    "Coming from Xmind?" : {
+      "comment" : "UI text (OnboardingViews.swift)",
+      "extractionState" : "migrated"
+    },
     "Conflicts are checked against OpenNexus and iOS system shortcuts." : {
       "comment" : "UI text (ShortcutsPane.swift)",
       "extractionState" : "migrated"
@@ -53,8 +305,40 @@
       "comment" : "UI text (ShortcutsPane.swift)",
       "extractionState" : "migrated"
     },
+    "Converted: %@" : {
+      "comment" : "Text with values filled in (FileViews.swift)",
+      "extractionState" : "migrated"
+    },
     "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus connects only for what you turn on under Network, and logs every request it makes." : {
       "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "Maps save as .nexus files as you work. To send one back, export it as .xmind (%@)." : {
+      "comment" : "Text with values filled in (XmindSwitch.swift)",
+      "extractionState" : "migrated"
+    },
+    "Not converted" : {
+      "comment" : "UI text (FileViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "Open Xmind File…" : {
+      "comment" : "UI text (HomeView.swift)",
+      "extractionState" : "migrated"
+    },
+    "Opens an .xmind file as a new map, with a report of what converted" : {
+      "comment" : "UI text (HomeView.swift)",
+      "extractionState" : "migrated"
+    },
+    "Opens as a new map, with a report of what converted" : {
+      "comment" : "Command note (palette subtitle)",
+      "extractionState" : "migrated"
+    },
+    "Relationships are drawn in Connect mode: %@, then a hint letter." : {
+      "comment" : "Text with values filled in (XmindSwitch.swift)",
+      "extractionState" : "migrated"
+    },
+    "Sheets become canvases." : {
+      "comment" : "UI text (XmindSwitch.swift)",
       "extractionState" : "migrated"
     },
     "Swimlane (columns)" : {
@@ -75,6 +359,22 @@
     },
     "The network is on, but share links, library sync and live co-editing are off, so OpenNexus connects to nothing." : {
       "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "Use the Xmind key profile" : {
+      "comment" : "UI text (OnboardingViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "Your .xmind files open as new maps, from Xmind 2020 or later or XMind 8, with a report." : {
+      "comment" : "UI text (XmindSwitch.swift)",
+      "extractionState" : "migrated"
+    },
+    "Your keys work the same: %@. %@ adds a child, %@ a sibling." : {
+      "comment" : "Text with values filled in (XmindSwitch.swift)",
+      "extractionState" : "migrated"
+    },
+    "Zones, audio notes and markers with no match here don’t import." : {
+      "comment" : "UI text (XmindSwitch.swift)",
       "extractionState" : "migrated"
     },
     "library sync" : {
@@ -1783,6 +2083,10 @@
     },
     "▱ Folder" : {
       "comment" : "UI text (CanvasPopovers.swift)",
+      "extractionState" : "migrated"
+    },
+    "✓ Using the Xmind key profile" : {
+      "comment" : "UI text (OnboardingViews.swift)",
       "extractionState" : "migrated"
     },
     "✦ %@ suggested for %@" : {
