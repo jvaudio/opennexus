@@ -106,6 +106,18 @@ public struct Reopening: Sendable {
         return out
     }
 
+    /// Which base to merge `file` against. `next` is what a save of the file was about to
+    /// write when the session last heard of it (kept until the save is known to be done):
+    /// a file that holds it was written by that save. A file that holds neither, after a save
+    /// that wasn't confirmed, can't be placed: nil, so the merge is two-way and every
+    /// difference is kept both ways rather than either side picked.
+    public static func chooseBase(file: DocumentModel, base: DocumentModel?, next: DocumentModel?) -> DocumentModel? {
+        let f = shared(normalized(file))
+        if let next, shared(normalized(next)) == f { return next }
+        if let base, shared(normalized(base)) == f { return base }
+        return next == nil ? base : nil
+    }
+
     // MARK: The base, kept beside the replica
 
     /// What the session last knew was in the file, as kept in the container: the tab

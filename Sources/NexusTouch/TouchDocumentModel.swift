@@ -195,19 +195,22 @@ public final class TouchDocumentModel {
     /// other people's edits mark the document edited so autosave keeps them.
     func attach(_ s: CollabSession) {
         document.undoManager?.removeAllActions()
-        // What's in the file now: edits made to it elsewhere while closed are found from this.
-        s.fileWritten(document.diskBase)
+        SessionFile.attached(s, fileURL: document.fileURL)
         s.onRemoteChange = { [weak self] in self?.document.updateChangeCount(.done) }
         s.onEnded = { [weak self] why in self?.controller.collabEnded(why) }
     }
 
     /// Reopening a document that's in a session reconnects it.
     public func resumeSession() {
-        guard case .string(let id)? = document.store.model.manifestExtra["documentID"],
-            // View only: edits made to the file while it was closed are kept beside it.
-            let s = CollabCenter.shared.resume(store: document.store, documentID: id, fileURL: document.fileURL)
-        else { return }
-        controller.attach(s)
+        guard case .string(let id)? = document.store.model.manifestExtra["documentID"] else { return }
+        // Edits made to the file while it was closed that can't join the session are kept
+        // beside it, or else in this app's folder in Files, which the toast names.
+        let center = CollabCenter.shared
+        center.copiesFolder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        center.copiesFolderName =
+            UIDevice.current.userInterfaceIdiom == .pad
+            ? Loc.t("On My iPad › OpenNexus") : Loc.t("On My iPhone › OpenNexus")
+        SessionFile.opened(controller, documentID: id, fileURL: document.fileURL, center: center)
     }
 
     /// Settings › Files › Snapshot every N seconds of editing.
@@ -225,8 +228,14 @@ public final class TouchDocumentModel {
         snapshotTimer = nil
         document.writeSnapshot()
         controller.rememberLook()
-        if case .string(let id)? = document.store.model.manifestExtra["documentID"] { CollabCenter.shared.suspend(id) }
-        document.close { _ in }
+        // The session waits on disk for the next opening; it hears that the last save went
+        // through once the document has closed (the iPad has no other word of it).
+        var found: String?
+        if case .string(let s)? = document.store.model.manifestExtra["documentID"] { found = s }
+        let id = found
+        document.close { ok in
+            Task { @MainActor in SessionFile.closed(documentID: id, confirmedWrite: ok) }
+        }
         onClose()
     }
 

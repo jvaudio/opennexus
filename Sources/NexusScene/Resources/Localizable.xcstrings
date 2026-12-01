@@ -41,7 +41,7 @@
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
-    "This session is view only, and edits made while it was closed couldn’t be copied · this window left the session to keep them" : {
+    "Edits made to the file couldn’t be copied · this window left the session to keep them" : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
@@ -198,6 +198,10 @@
       "extractionState" : "migrated"
     },
     "%@ has no upload token saved. Edit it in Settings › Sharing." : {
+      "comment" : "Text with values filled in (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ in %@" : {
       "comment" : "Text with values filled in (Collab.swift)",
       "extractionState" : "migrated"
     },
@@ -12429,8 +12433,8 @@
       "comment" : "UI text (Schedule.swift)",
       "extractionState" : "migrated"
     },
-    "The theme changed here and in the session · kept the session’s" : {
-      "comment" : "UI text (Collab.swift)",
+    "The theme changed here and in the session · the file’s version is in %@" : {
+      "comment" : "Text with values filled in (Collab.swift)",
       "extractionState" : "migrated"
     },
     "The timeline scale follows the Gantt view (⌘= and ⌘- while it shows)." : {
@@ -12601,7 +12605,7 @@
       "comment" : "UI text (FormatPanelMap.swift)",
       "extractionState" : "migrated"
     },
-    "This session is view only: edits made while it was closed are in “%@”" : {
+    "This session is view only: edits made to the file are in %@" : {
       "comment" : "Text with values filled in (Collab.swift)",
       "extractionState" : "migrated"
     },

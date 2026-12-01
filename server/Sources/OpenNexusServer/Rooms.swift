@@ -48,7 +48,11 @@ public actor RoomHub {
         var seq = 0
         var snapshot: (seq: Int, data: Data)?
         var tail: [Entry] = []
-        var view: Data?
+        var view: Data? {
+            didSet { viewTag = view.map(ShareAPI.viewTag) }
+        }
+        /// The view's ETag, worked out once when it arrives rather than on every ask (OPN-62).
+        var viewTag: String?
         var members: [String: Member] = [:]
         var nextMember = 1
         /// When the relay last asked for a snapshot (it asks again after a while).
@@ -143,6 +147,14 @@ public actor RoomHub {
         guard let room = rooms[id] else { throw Refusal.notFound }
         guard role(room, cap) != nil else { throw Refusal.unauthorized }
         return room.view
+    }
+
+    /// The latest viewer bundle and its tag.
+    public func taggedView(_ id: String, cap: String) throws -> (data: Data, tag: String)? {
+        guard let room = rooms[id] else { throw Refusal.notFound }
+        guard role(room, cap) != nil else { throw Refusal.unauthorized }
+        guard let data = room.view, let tag = room.viewTag else { return nil }
+        return (data, tag)
     }
 
     // MARK: Sockets
@@ -516,12 +528,12 @@ extension ShareAPI {
         if let wait = await reads.check(address(request, context), now: now()) { return Self.tooMany(wait) }
         guard let id = Self.shareID(context) else { return Self.fail(.notFound, "No such room.") }
         do {
-            guard let data = try await rooms.view(id, cap: Self.bearer(request) ?? "") else {
+            guard let view = try await rooms.taggedView(id, cap: Self.bearer(request) ?? "") else {
                 return Self.fail(.notFound, "The session hasn’t shared a view yet.")
             }
+            let (data, tag) = (view.data, view.tag)
             // The join page asks every few seconds (OPN-62): an unchanged view is a 304. The
             // tag is a digest of the sealed bytes, which says nothing a reader couldn't fetch.
-            let tag = Self.viewTag(data)
             if request.headers[Self.ifNoneMatch] == tag {
                 return Response(status: .notModified, headers: [Self.eTag: tag, Self.exposeHeaders: "ETag"])
             }

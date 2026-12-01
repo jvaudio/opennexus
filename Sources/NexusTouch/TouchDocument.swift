@@ -61,6 +61,8 @@ public final class TouchDocument: UIDocument {
         if let lockedFiles { return NexusPackage.directoryWrapper(from: lockedFiles) }
         let doc = modelForSaving()
         diskBase = store.model
+        // UIDocument writes only the document's own file (OPN-63).
+        SessionFile.willSave(store, inPlace: true)
         if isJSON {
             return Data(ViewerCopy.json(doc, pretty: prefs.string("files.jsonLayout") != "compact", prefs: prefs).utf8)
         }
@@ -119,9 +121,8 @@ public final class TouchDocument: UIDocument {
         case .open(let model):
             lockedFiles = nil
             // A revert in a live session goes to the others (OPN-63).
-            store.revert(to: model)
+            SessionFile.read(store, model)
             diskBase = model
-            (store.collab as? CollabSession)?.fileWritten(model)
             loadChatsFromDevice()
         }
     }
@@ -284,9 +285,10 @@ public final class TouchDocument: UIDocument {
 
     func merge(_ disk: DocumentModel, base: DocumentModel) {
         let wasClean = !hasUnsavedChanges
-        let conflicts = store.mergeExternal(disk, base: base, focus: store.model.canvasOrder.first ?? "c1")
+        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: store.model.canvasOrder.first ?? "c1")
         diskBase = disk
-        (store.collab as? CollabSession)?.fileWritten(disk)
+        // A view-only session copy can't take the change: the session kept it and said so.
+        guard let conflicts = merged else { return }
         if wasClean && conflicts.isEmpty { updateChangeCount(.done) }
         onMerged?(conflicts)
     }

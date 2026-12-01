@@ -222,11 +222,17 @@ export async function startJoin(fragment = location.hash): Promise<void> {
     wait = r === "unreachable" ? Math.min(wait * 2, POLL_MAX_MS) : POLL_MS;
     if (r === "unchanged") return true;
     if (typeof r === "string") {
-      // Before a view is shown, say why there isn't one; once one is, it stays (the session
-      // may have ended, or the network gone) and the page keeps asking, unless refused.
+      // Before a view is shown, say why there isn't one; once one is, it stays. A view that
+      // has gone (404) means the session ended: the page says so and stops asking.
       if (handle === undefined) {
         status.textContent = notes[r];
         document.documentElement.dataset.onxState = r;
+      } else if (r === "none") {
+        const ended = el("p", "The session has ended. This was its last view.", "join-ended");
+        ended.setAttribute("role", "status");
+        header.querySelector(".join-text")?.append(ended);
+        document.documentElement.dataset.onxState = "ended";
+        return false;
       }
       return r !== "refused";
     }

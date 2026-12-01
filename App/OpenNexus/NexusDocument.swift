@@ -112,13 +112,15 @@ final class NexusDocument: NSDocument {
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
         completionHandler: @escaping ((any Error)?) -> Void
     ) {
+        // A live session learns what the document's own file holds (OPN-63): only saves that
+        // write it count, not a copy saved or autosaved elsewhere.
+        let inPlace =
+            saveOperation == .saveOperation || saveOperation == .saveAsOperation
+            || saveOperation == .autosaveInPlaceOperation
+        SessionFile.willSave(store, inPlace: inPlace)
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
             if error == nil, let self {
-                // A live session learns what its file now holds (OPN-63); a copy saved
-                // elsewhere isn't its file.
-                if saveOperation != .saveToOperation {
-                    (self.store.collab as? CollabSession)?.fileWritten(self.diskBase)
-                }
+                SessionFile.saved(self.store, to: url, inPlace: inPlace)
                 Integrations.shared.documentSaved(self)
                 SyncCenter.shared.documentSaved(url)
                 (self.windowControllers.first as? DocumentWindowController)?.documentSaved(to: url, saveOperation)
@@ -194,12 +196,13 @@ final class NexusDocument: NSDocument {
         else { return }
         let wasClean = !isDocumentEdited
         let controller = (windowControllers.first as? DocumentWindowController)?.controller
-        let conflicts = store.mergeExternal(disk, base: base, focus: controller?.canvasID ?? "c1")
+        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: controller?.canvasID ?? "c1")
         diskBase = disk
-        (store.collab as? CollabSession)?.fileWritten(disk)
         if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
             fileModificationDate = date
         }
+        // A view-only session copy can't take the change: the session kept it and said so.
+        guard let conflicts = merged else { return }
         if wasClean && conflicts.isEmpty { updateChangeCount(.changeCleared) }
         // The topics whose unsaved edits here clashed with the file, and kept.
         let kept = conflicts.prefix(3).joined(separator: ", ") + (conflicts.count > 3 ? "…" : "")
@@ -233,9 +236,8 @@ final class NexusDocument: NSDocument {
             MainActor.assumeIsolated {
                 isFreshBlank = false
                 // Revert To Saved or a version restored in a live session goes to the others.
-                store.revert(to: doc)
+                SessionFile.read(store, doc)
                 diskBase = doc
-                (store.collab as? CollabSession)?.fileWritten(doc)
                 loadChatsFromMac()
             }
             return
@@ -252,9 +254,8 @@ final class NexusDocument: NSDocument {
                 MainActor.assumeIsolated {
                     cryptoKey = PackageCrypto.derive(password: pw, info: info)
                     isFreshBlank = false
-                    store.revert(to: doc)
+                    SessionFile.read(store, doc)
                     diskBase = doc
-                    (store.collab as? CollabSession)?.fileWritten(doc)
                 }
                 return
             }
@@ -268,9 +269,8 @@ final class NexusDocument: NSDocument {
         // AppKit reads on the main thread unless concurrent reading is enabled (it is not).
         MainActor.assumeIsolated {
             isFreshBlank = false
-            store.revert(to: doc)
+            SessionFile.read(store, doc)
             diskBase = doc
-            (store.collab as? CollabSession)?.fileWritten(doc)
             loadChatsFromMac()
             Integrations.shared.documentOpened(self)
         }

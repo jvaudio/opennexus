@@ -43,6 +43,8 @@ final class CollabMac {
     let share: ShareCenter
     let center: CollabCenter
     var harness: CanvasHarness?
+    /// The document's file, for the tests that keep it on disk (`CollabFileTests`).
+    var fileURL: URL?
     var documentID = UUID().uuidString
     var announcements: [String] = []
 
@@ -85,6 +87,8 @@ final class CollabMac {
         // the test that made this Mac has ended (CI crashed reading a freed one).
         h.controller.documentIDProvider = { [weak self] in self?.documentID ?? "" }
         h.controller.onAnnounce = { [weak self] in self?.announcements.append($0) }
+        // As NexusDocument.attachSession and TouchDocumentModel.attach do.
+        h.controller.onCollabAttached = { [weak self] s in SessionFile.attached(s, fileURL: self?.fileURL) }
         harness = h
     }
 
@@ -106,6 +110,12 @@ final class CollabMac {
         let s = try center.join(link)
         s.onReady = { [weak self] model in
             guard let self else { return }
+            // As CollabJoin.open does: the copy is written, then opened from its file.
+            if let fileURL {
+                try? Self.write(model, to: fileURL)
+                _ = try? openFile()
+                return
+            }
             open(model)
             if let bound = center.resume(store: store, documentID: documentID) { controller.attach(bound) }
         }
@@ -121,13 +131,14 @@ final class CollabMac {
 
     func text(_ id: NodeID) -> String? { store.model.canvases["c1"]?.nodes[id]?.text }
 
-    /// Autosave: the document's file now holds what's in the window (the app tells the
-    /// session after every save). Returns what was written.
+    /// Autosave, in memory: the app's calls around a save of the document's own file.
+    /// Returns what was written. (`CollabFileTests` saves to disk.)
     @discardableResult
     func saveFile() -> DocumentModel {
         var m = store.model
         m.idSuffix = ""
-        session?.fileWritten(m)
+        SessionFile.willSave(store, inPlace: true)
+        SessionFile.saved(store, to: fileURL, inPlace: true)
         return m
     }
 
@@ -572,84 +583,6 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         #expect(a.controller.toast == nil)
     }
 
-    /// Vic, view only, with his copy's file in `folder`: closed after saving, then the file is
-    /// edited elsewhere. `lose` deletes his replica first (it then waits for the session's state).
-    func viewOnlyEditedWhileClosed(lose: Bool, in folder: URL) async throws -> (CollabMac, CollabMac, NodeID, URL) {
-        let a = CollabMac("Ana", relay: relay)
-        a.open(launchPlanDocument())
-        _ = try await a.start()
-        let v = CollabMac("Vic", relay: relay)
-        try await v.join(try #require(a.controller.inviteLink(canEdit: false)))
-        let pricing = try topic(v, "Pricing")
-        let file = v.saveFile()
-        v.center.suspend(v.documentID)
-        if lose { try FileManager.default.removeItem(at: v.center.file(v.documentID, "replica")) }
-        v.open(editedFile(file, pricing, "Pricing (Vic's agent)"))
-        return (a, v, pricing, folder.appending(path: "Launch plan.nexus"))
-    }
-
-    func tempFolder() -> URL {
-        FileManager.default.temporaryDirectory.appending(path: "kept-\(UUID().uuidString)")
-    }
-
-    func expectKeptCopy(_ v: CollabMac, _ pricing: NodeID, in folder: URL) throws {
-        let kept = folder.appending(path: "Launch plan (edited while closed).nexus")
-        let back = try NexusPackage.read(from: kept)
-        #expect(back.canvases["c1"]?.nodes[pricing]?.text == "Pricing (Vic's agent)")
-        #expect(back.manifestExtra["documentID"] == nil)
-        #expect(v.text(pricing) == "Pricing")
-        let name = "“Launch plan (edited while closed)”"
-        #expect(v.controller.toast?.text == "This session is view only: edits made while it was closed are in \(name)")
-    }
-
-    /// A view-only copy has to stay the session's: the file's edits are written beside it as
-    /// a document of their own before anything can save over the file, and the toast names it.
-    @Test func aViewOnlyCopyKeepsTheFilesEditsApart() async throws {
-        let folder = tempFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let (a, v, pricing, url) = try await viewOnlyEditedWhileClosed(lose: false, in: folder)
-        var opened: [URL] = []
-        v.center.onKeptCopy = { opened.append($0) }
-        let resumed = try #require(v.center.resume(store: v.store, documentID: v.documentID, fileURL: url))
-        #expect(resumed.reopened?.keptAt != nil && opened.count == 1 && opened.first == resumed.reopened?.keptAt)
-        v.controller.attach(resumed)
-        try expectKeptCopy(v, pricing, in: folder)
-        #expect(a.text(pricing) == "Pricing")
-    }
-
-    /// The same with the replica lost: the merge waits for the session's state, and the copy
-    /// is written then, not at opening (where there was nothing to keep yet).
-    @Test func aViewOnlyCopyWithALostReplicaKeepsTheFilesEditsOnceLive() async throws {
-        let folder = tempFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let (a, v, pricing, url) = try await viewOnlyEditedWhileClosed(lose: true, in: folder)
-        let resumed = try #require(v.center.resume(store: v.store, documentID: v.documentID, fileURL: url))
-        v.controller.attach(resumed)
-        #expect(resumed.reopened == nil)
-        try await waitUntil("the copy is kept") { resumed.reopened?.keptAt != nil }
-        try expectKeptCopy(v, pricing, in: folder)
-        #expect(a.text(pricing) == "Pricing")
-    }
-
-    /// Nowhere to write the copy: the window keeps the file's version, leaves the session
-    /// (kept on disk to try again next time) and says so.
-    @Test func aViewOnlyCopyThatCantBeKeptLeavesTheSession() async throws {
-        let (a, v, pricing, _) = try await viewOnlyEditedWhileClosed(lose: false, in: tempFolder())
-        v.center.copiesFolder = URL(fileURLWithPath: "/dev/null/kept")
-        let url = URL(fileURLWithPath: "/dev/null/Launch plan.nexus")
-        let resumed = try #require(v.center.resume(store: v.store, documentID: v.documentID, fileURL: url))
-        v.controller.attach(resumed)
-        #expect(resumed.reopened?.leftSession == true)
-        #expect(v.text(pricing) == "Pricing (Vic's agent)")
-        #expect(v.store.collab == nil && v.center.sessions[v.documentID] == nil)
-        #expect(v.center.record(v.documentID) != nil)
-        let why = "This session is view only, and edits made while it was closed couldn’t be copied"
-        #expect(v.controller.toast?.text == "\(why) · this window left the session to keep them")
-        #expect(a.text(pricing) == "Pricing")
-    }
-
     /// Revert To Saved (or a version restored) during a session goes to the others, and new
     /// ids keep the session's suffix.
     @Test func revertingInASessionReachesTheOthers() async throws {
@@ -658,7 +591,7 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         let saved = a.saveFile()
         a.rename(pricing, "Pricing (Ana)")
         try await waitUntil("Ben has it") { b.text(pricing) == "Pricing (Ana)" }
-        a.store.revert(to: saved)
+        SessionFile.read(a.store, saved)  // NexusDocument.read(from:) on Revert To Saved
         #expect(a.text(pricing) == "Pricing")
         #expect(a.store.model.idSuffix == a.session?.client.replica.idSuffix)
         try await waitUntil("Ben sees the revert") { b.text(pricing) == "Pricing" }

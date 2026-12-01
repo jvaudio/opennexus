@@ -254,6 +254,23 @@ describe("following the session (OPN-62)", () => {
     expect(seen.length).toBe(asked);
   });
 
+  it("stops asking once a shown view has gone (the session ended), and says so", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const sealed = await sealedView();
+    let answer: () => Response = () => new Response(sealed);
+    const seen = respond(() => answer());
+    await startJoin(`#${fragment}`);
+    expect(document.documentElement.dataset.onxState).toBe("ready");
+    answer = () => new Response("", { status: 404 });
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(document.documentElement.dataset.onxState).toBe("ended");
+    expect(document.body.textContent).toContain("The session has ended. This was its last view.");
+    expect(document.getElementById("opennexus-viewer")).not.toBeNull();
+    const asked = seen.length;
+    await vi.advanceTimersByTimeAsync(POLL_MS * 10);
+    expect(seen.length).toBe(asked);
+  });
+
   it("reads a 304 as unchanged", async () => {
     respond(() => new Response(null, { status: 304 }));
     expect(await pollView(invite(fragment), '"a"')).toBe("unchanged");
