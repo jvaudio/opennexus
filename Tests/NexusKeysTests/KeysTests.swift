@@ -95,4 +95,20 @@ import Testing
         #expect(registry.command(for: KeyChord("j")!, in: .canvas, profile: .vim) == .selectDown)
         #expect(registry.command(for: KeyChord("j")!, in: .canvas, profile: .openNexus) == nil)
     }
+
+    /// OPN-57: the Xmind key profile is the default one, with Xmind's keys and the Xmind
+    /// alias set (D11); "xmind" names it, and an unknown id falls back to the default.
+    @Test func xmindProfileIsTheDefaultWithItsAliases() {
+        #expect(KeyProfile.xmind == .openNexus)
+        #expect(KeyProfile.named("xmind") == .xmind && KeyProfile.named("opennexus") == .xmind)
+        #expect(KeyProfile.named("vim") == .vim && KeyProfile.named("nonsense") == .openNexus)
+        var custom = KeyCustomization()
+        custom.profile = "xmind"
+        #expect(custom.keyProfile == .xmind)
+        #expect(registry.command(for: KeyChord("tab")!, in: .canvas, profile: .xmind) == .addChild)
+        #expect(registry.command(for: KeyChord("return")!, in: .canvas, profile: .xmind) == .addSiblingAfter)
+        #expect(registry.command(for: KeyChord("cmd+r")!, in: .canvas, profile: .xmind) == .connect)
+        #expect(registry.command(for: KeyChord("cmd+delete")!, in: .canvas, profile: .xmind) == .deleteKeepChildren)
+        #expect(registry.command(for: KeyChord("cmd+;")!, in: .canvas, profile: .xmind) == .focusBranch)
+    }
 }
