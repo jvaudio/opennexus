@@ -314,13 +314,9 @@ struct SectionView: View {
     var highlight: String?
     var onAction: (String) -> Void
 
-    /// The Mac's "macOS" section is "iPadOS" on the iPad and "iOS" on the iPhone (M47c).
-    var title: String {
-        #if os(iOS)
-        if section.title == "iPadOS", onPhone { return "iOS" }
-        #endif
-        return section.title
-    }
+    /// The Mac's "macOS" section is "iPadOS" on the iPad and "iOS" on the iPhone (M47c);
+    /// `SettingsSchema.panes(for:)` titles it.
+    var title: String { section.title }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
