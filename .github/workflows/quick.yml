@@ -1,0 +1,45 @@
+name: Quick check
+
+# A fast compile-and-test loop for work-in-progress branches (`wip/**`), so a change can be
+# checked on the Mac runner without the whole of ci.yml: format, build (incremental: the
+# checkout keeps `.build`), then only the tests the last commit names in a
+# `Quick-Test: <regex>` line. A pull request still runs all of ci.yml, which is the gate.
+
+on:
+  push:
+    branches: ["wip/**"]
+
+concurrency:
+  group: quick-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick:
+    runs-on: [self-hosted, macOS, ARM64, xcode27, gui]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          clean: false
+
+      - name: Format
+        # Lint as CI does. On a failure, print the diff `swift format` would make.
+        run: |
+          paths=(Sources Tests App/OpenNexus App/Services App/iOS server/Sources server/Tests)
+          if ! swift format lint --strict -r "${paths[@]}"; then
+            swift format -i -r "${paths[@]}"
+            git --no-pager diff
+            git checkout -- .
+            exit 1
+          fi
+
+      - name: Build
+        run: swift build --build-tests
+
+      - name: Named tests
+        run: |
+          filter=$(git log -1 --format=%B | sed -n 's/^Quick-Test: *//p' | head -1)
+          if [ -n "$filter" ]; then
+            swift test --skip-build --filter "$filter"
+          else
+            echo "No Quick-Test line in the last commit; no tests run."
+          fi
