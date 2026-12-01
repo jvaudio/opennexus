@@ -172,8 +172,13 @@ public enum SystemShortcuts {
         KeyChord([.command], .character("m")): "Minimize",
     ]
 
+    /// The window shortcuts among the iPad's (⌘W, ⌘M), which the iPhone doesn't keep.
+    public static let iPadWindowShortcuts: Set<KeyChord> = [
+        KeyChord([.command], .character("w")), KeyChord([.command], .character("m")),
+    ]
+
     /// The iPhone's: the iPad's, less the window shortcuts (an iPhone app has one window).
     public static let reservedOnIPhone: [KeyChord: String] = reservedOnIPad.filter {
-        !["Close Window", "Minimize"].contains($0.value)
+        !iPadWindowShortcuts.contains($0.key)
     }
 }
