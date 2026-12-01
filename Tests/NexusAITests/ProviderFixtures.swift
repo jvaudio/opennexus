@@ -50,7 +50,8 @@ enum Fixtures {
             #"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":""#
             + name + #"","arguments":""}}]}}]}"# + "\n\n"
         for p in pieces {
-            out += #"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"#
+            out +=
+                #"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"#
                 + json(p) + "}}]}}]}\n\n"
         }
         out += #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"# + "\n\ndata: [DONE]\n\n"

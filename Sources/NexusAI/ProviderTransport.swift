@@ -83,8 +83,7 @@ public final class RecordedTransport: ProviderTransport, @unchecked Sendable {
         /// Thrown after the chunks (a dropped connection).
         public var failure: ProviderError?
 
-        public init(status: Int = 200, headers: [String: String] = [:], chunks: [Data], failure: ProviderError? = nil)
-        {
+        public init(status: Int = 200, headers: [String: String] = [:], chunks: [Data], failure: ProviderError? = nil) {
             self.status = status
             self.headers = headers
             self.chunks = chunks
