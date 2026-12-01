@@ -446,7 +446,7 @@ struct RowView: View {
             if let d = Self.liveDetail(row, prefs) ?? row.detail {
                 Text(Loc.t(d))
                     .font(.chrome(11.5))
-                    .foregroundStyle(.chromeSecondary)
+                    .foregroundStyle(Color.settingsSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -542,7 +542,7 @@ struct RowView: View {
                     Text(Loc.t(v)).foregroundStyle(Color.statusGreen)
                 }
             } else {
-                Text(Loc.t(v)).foregroundStyle(.chromeSecondary)
+                Text(Loc.t(v)).foregroundStyle(Color.settingsSecondary)
             }
         case .card:
             EmptyView()

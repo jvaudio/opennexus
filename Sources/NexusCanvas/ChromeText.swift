@@ -176,6 +176,31 @@ extension Color {
     }
 }
 
+extension Color {
+    /// A Settings row's subtitle and value (OPN-64): the iPad's `chromeSecondary`, and the
+    /// same greys on the Mac, where the system's `.secondary` measures 3.1:1 on a Settings
+    /// card. The Watermark row's "Never" is one; M47b drew it as a white badge on green.
+    public static var settingsSecondary: Color {
+        #if os(macOS)
+        Color(nsColor: .settingsSecondary)
+        #else
+        Color(uiColor: .chromeSecondary)
+        #endif
+    }
+}
+
+#if os(macOS)
+extension NSColor {
+    /// 6.4:1 on white; 8:1 on Dark Mode's card background.
+    static var settingsSecondary: NSColor {
+        NSColor(name: nil) {
+            $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? NSColor(white: 0.70, alpha: 1) : NSColor(white: 0.36, alpha: 1)
+        }
+    }
+}
+#endif
+
 #if os(iOS)
 extension UIColor {
     /// 5.6:1 on white, 5:1 on the grouped background.
