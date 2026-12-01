@@ -8625,6 +8625,14 @@
       "comment" : "Command title (menus, palette, cheat sheet, Settings › Shortcuts)",
       "extractionState" : "migrated"
     },
+    "Move to Lane on the Left" : {
+      "comment" : "Command title (menus, palette, cheat sheet, Settings › Shortcuts)",
+      "extractionState" : "migrated"
+    },
+    "Move to Lane on the Right" : {
+      "comment" : "Command title (menus, palette, cheat sheet, Settings › Shortcuts)",
+      "extractionState" : "migrated"
+    },
     "Move to New Window" : {
       "comment" : "UI text (DocumentFiles.swift)",
       "extractionState" : "migrated"
@@ -13014,6 +13022,10 @@
       "extractionState" : "migrated"
     },
     "Timeline (alternating)" : {
+      "comment" : "UI text (CanvasController+Commands.swift)",
+      "extractionState" : "migrated"
+    },
+    "Timeline (wrapped)" : {
       "comment" : "UI text (CanvasController+Commands.swift)",
       "extractionState" : "migrated"
     },

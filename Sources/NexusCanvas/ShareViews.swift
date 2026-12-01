@@ -168,7 +168,10 @@ private struct ShareSheet: View {
                 }
             }
             Text(
-                "Sealed on this Mac with AES-256-GCM before it leaves. The key is in the link after the #, which browsers never send, so where it’s stored can’t read it."
+                HostDevice.current.says(
+                    Loc.t(
+                        "Sealed on this Mac with AES-256-GCM before it leaves. The key is in the link after the #, which browsers never send, so where it’s stored can’t read it."
+                    ))
             )
             .font(.chrome(12.5)).foregroundStyle(.chromeSecondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -679,7 +682,8 @@ private struct DestinationEditor: View {
             Divider()
             HStack {
                 if destination.hasInsecureAddress {
-                    Text("Use an https:// address; http:// works only for this Mac.").font(.chrome(12))
+                    Text(HostDevice.current.says(Loc.t("Use an https:// address; http:// works only for this Mac.")))
+                        .font(.chrome(12))
                         .foregroundStyle(.chromeSecondary)
                 } else if !destination.isComplete {
                     Text("Fill in the address fields first.").font(.chrome(12)).foregroundStyle(.chromeSecondary)

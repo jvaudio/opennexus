@@ -98,7 +98,7 @@ final class Session {
             tools == [
                 "list_maps", "read_map", "add_topic", "add_edge", "set_task", "add_comment", "set_style",
                 "convert_type",
-                "export", "list_starters",
+                "export", "list_starters", "create_map",
             ])
         for t in s.response(2)?["result"]?["tools"]?.arrayValue ?? [] {
             #expect(t["inputSchema"]?["type"] == "object" && t["description"]?.stringValue?.isEmpty == false)
@@ -120,6 +120,69 @@ final class Session {
             threat.hasPrefix("blank.threatModel — Threat Model (threatModel, security)")
                 && threat.contains("\nthreat — Threat model (threatModel, security)"))
         #expect(try tools.call("list_starters", ["query": "zzz"]).text == "No starter matches “zzz”.")
+    }
+
+    /// OPN-66: create_map writes a new map from a starter (built-in, Blank or the user's own)
+    /// inside the allowed folders, as `nexus new --starter` does, and never replaces a file.
+    @Test func createMapFromAStarter() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        var tools = MapTools(policy: box.policy())
+        let swot = try tools.call("create_map", ["path": "Strategy/Review.nexus", "starter": "swot"]).text
+        let made = box.maps.appending(path: "Strategy/Review.nexus")
+        #expect(swot.hasPrefix("Created \(made.path) from “SWOT”"), "\(swot)")
+        let doc = try MapFiles.read(made)
+        let expected = try #require(StarterLibrary.starter("swot")).document(prefs: .isolated())
+        #expect(doc.orderedCanvases[0].title == "Review", "the title defaults to the file's name")
+        #expect(doc.orderedCanvases[0].nodes.count == expected.orderedCanvases[0].nodes.count)
+        #expect(doc.orderedCanvases[0].nodes.values.allSatisfy { !$0.ai }, "a starter's topics aren't the agent's")
+        // A Blank starter's central topic is the title; .nexusjson works too.
+        _ = try tools.call("create_map", ["path": "Q3.nexusjson", "starter": "blank.mindmap", "title": "Q3 plan"])
+        let blank = try MapFiles.read(box.maps.appending(path: "Q3.nexusjson")).orderedCanvases[0]
+        #expect(blank.title == "Q3 plan" && blank.nodes[blank.root]?.text == "Q3 plan" && blank.type == .mindmap)
+        // Refusals: an existing file, an unknown starter, outside the folders, not a map.
+        func refusal(_ args: [String: JSONValue]) -> String {
+            do {
+                _ = try tools.call("create_map", args)
+                return ""
+            } catch { return "\(error)" }
+        }
+        #expect(refusal(["path": "Launch plan.nexus", "starter": "swot"]) == "Launch plan.nexus already exists.")
+        #expect(refusal(["path": "x.nexus", "starter": "nope"]).contains("No starter “nope”. Use list_starters"))
+        #expect(refusal(["path": "/tmp/x.nexus", "starter": "swot"]).contains("outside the allowed folders"))
+        #expect(refusal(["path": "x.txt", "starter": "swot"]).contains("isn't an OpenNexus map"))
+        #expect(refusal(["path": "x.nexus"]) == "Missing “starter”.")
+        // Create & export governs it.
+        tools.policy = box.policy(files: .block)
+        #expect(refusal(["path": "y.nexus", "starter": "swot"]).contains("blocked in OpenNexus › Settings"))
+        #expect(!FileManager.default.fileExists(atPath: box.maps.appending(path: "y.nexus").path))
+        // A file that appears while the user is asked is kept, not replaced.
+        let late = box.maps.appending(path: "late.nexusjson")
+        let original = Data("{\"theirs\": true}".utf8)
+        let asking = MapTools(policy: box.policy(files: .ask)) { _ in
+            try? original.write(to: late)
+            return true
+        }
+        #expect(throws: MapTools.ToolError.self) {
+            try asking.call("create_map", ["path": "late.nexusjson", "starter": "swot"])
+        }
+        #expect(try Data(contentsOf: late) == original, "the file that arrived is untouched")
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: box.maps.path).filter { $0.hasPrefix(".") }
+        #expect(leftovers.isEmpty, "no temporary file is left: \(leftovers)")
+        // One of the user's own, through the server.
+        let folder = box.root.appending(path: "My Starters")
+        var mine = try #require(StarterLibrary.starter("trip"))
+        mine.id = "ski-week"
+        mine.name = "Ski week"
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try StarterFile.data(mine).write(to: folder.appending(path: "ski-week.nexusstarter"))
+        let s = Session(
+            .enabled(box.policy()),
+            [Session.initialize, Session.call(2, "create_map", ["path": "Alps.nexus", "starter": "ski-week"])])
+        s.server.starters = MyStarters(folder: folder)
+        _ = s.run()
+        #expect(!s.isError(2) && s.text(2).contains("from “Ski week”"), "\(s.text(2))")
+        #expect(try MapFiles.read(box.maps.appending(path: "Alps.nexus")).orderedCanvases[0].title == "Alps")
     }
 
     /// D170: add_edge takes "zone:" ends, and read_map lists zones and zone ends.

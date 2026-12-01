@@ -272,7 +272,7 @@ struct AIPanelView: View {
                             controller.aiAvailability.canRun
                                 ? Loc.t("Apple on-device model") : controller.aiAvailability.chip)
                         Spacer()
-                        Text("Nothing leaves this Mac")
+                        Text(HostDevice.current.says(Loc.t("Nothing leaves this Mac")))
                     }
                     .font(.chrome(12))
                     .foregroundStyle(.chromeSecondary)
