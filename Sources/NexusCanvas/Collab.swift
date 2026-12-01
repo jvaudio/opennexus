@@ -323,11 +323,22 @@ public final class CollabSession: CollabBinding {
     /// What reopening found: edits made to the file while it was closed, merged in or kept
     /// beside the session's (nil when there were none).
     public private(set) var reopened: Reopened?
-    /// The join page's read-only view (the host's): the document as a viewer bundle. Sent
-    /// when the session goes live and at most every `viewDelay` while it changes.
+    /// The join page's read-only view: the document as a viewer bundle, sealed with the
+    /// session's key. The host sends it when the session goes live; after that, whoever
+    /// edits refreshes it for their own edits (OPN-62), so it keeps up while the host is
+    /// away and nobody sends one for an edit that isn't theirs. It goes `viewQuiet` after
+    /// the last edit, and never later than `viewMaxWait` after the first one not yet in it;
+    /// nothing goes while nothing changes.
     @ObservationIgnored public var makeView: (() -> JSONValue)?
-    @ObservationIgnored public var viewDelay = Duration.seconds(30)
+    @ObservationIgnored public var viewQuiet = Duration.seconds(1)
+    @ObservationIgnored public var viewMaxWait = Duration.seconds(3)
     @ObservationIgnored var viewTask: Task<Void, Never>?
+    /// When the first edit not yet in the view was made (nil: the view has them all).
+    @ObservationIgnored var viewDirtySince: ContinuousClock.Instant?
+    /// When this participant last sent the view for their own edits.
+    @ObservationIgnored var viewSentAt: ContinuousClock.Instant?
+    /// The view waiting to go is only a second look after someone else's edits crossed it.
+    @ObservationIgnored var viewRecheck = false
 
     init(
         center: CollabCenter, documentID: String, invite: Invite, endSecret: String?, isHost: Bool, replica: Replica,
@@ -380,7 +391,7 @@ public final class CollabSession: CollabBinding {
         let file = store.model
         bind(store)
         pullReplica()
-        fileBase = file
+        reconcile(file: file, base: base)
     }
 
     /// What reopening did with edits made to the file elsewhere while it was closed.
@@ -505,7 +516,7 @@ public final class CollabSession: CollabBinding {
         saveTask?.cancel()
     }
 
-    /// A local commit: its ops go out.
+    /// A local commit: its ops go out, and the view follows.
     public func committed(_ patch: Patch, store: DocumentStore) {
         client.record(patch, assets: store.model.assets)
         scheduleView()
@@ -530,6 +541,7 @@ public final class CollabSession: CollabBinding {
         guard let step, let store else { return false }
         if !step.changes.assets.isEmpty { store.updateDocument { $0.assets.merge(step.changes.assets) { a, _ in a } } }
         for p in step.changes.patches { store.applyFromUndo(p, kind: kind) }
+        scheduleView()
         return true
     }
 
@@ -548,7 +560,8 @@ public final class CollabSession: CollabBinding {
                     reconcile(file: p.file, base: p.base)
                 }
             }
-            if s == .live { sendViewNow() }
+            // The host's first view, and edits made while offline that the view doesn't have.
+            if s == .live, isHost || viewDirtySince != nil { sendViewNow() }
             readyIfPossible()
             switch s {
             case .ended:
@@ -564,7 +577,9 @@ public final class CollabSession: CollabBinding {
             if !c.assets.isEmpty { store.updateDocument { $0.assets.merge(c.assets) { a, _ in a } } }
             for p in c.patches { store.applyRemote(p) }
             onRemoteChange?()
-            scheduleView()
+            // Their author refreshes the view; but a view this participant sent a moment ago
+            // may have crossed these edits on the way and landed last, so it goes again.
+            if let sent = viewSentAt, ContinuousClock.now - sent < viewQuiet { scheduleView(recheck: true) }
         case .joined:
             refreshPeople()
         case .left(_, let p):
@@ -634,24 +649,49 @@ public final class CollabSession: CollabBinding {
         center?.save(self)
     }
 
-    /// The join page's view, sealed with the session's key (the relay can't read it).
+    /// The join page's view, sealed with the session's key (the relay can't read it). Only
+    /// someone who may edit can send one, and only while live; otherwise it waits.
     public func sendViewNow() {
         viewTask?.cancel()
         viewTask = nil
-        guard isHost, let bundle = makeView?(),
+        guard client.status == .live, client.role == .edit, let bundle = makeView?(),
             let data = try? Sealed.seal(bundle: bundle, header: Sealed.Header(), key: invite.symmetricKey)
         else { return }
         client.sendView(data)
+        viewDirtySince = nil
+        // A second look doesn't arm another, so it goes once.
+        viewSentAt = viewRecheck ? nil : .now
+        viewRecheck = false
     }
 
-    func scheduleView() {
-        guard isHost, makeView != nil, viewTask == nil else { return }
-        let delay = viewDelay
+    /// This participant changed the document: the view follows once they pause, and at
+    /// the latest `viewMaxWait` after the first change it lacks. `recheck`: someone else's
+    /// edits arrived just after this participant's view went.
+    func scheduleView(recheck: Bool = false) {
+        guard makeView != nil, client.canEdit else { return }
+        if !recheck {
+            viewRecheck = false
+        } else if viewDirtySince == nil {
+            viewRecheck = true
+        }
+        let now = ContinuousClock.now
+        let first = viewDirtySince ?? now
+        viewDirtySince = first
+        viewTask?.cancel()
+        let wait = Self.viewWait(first: first, now: now, quiet: viewQuiet, maxWait: viewMaxWait)
         viewTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: delay)
+            try? await Task.sleep(for: wait)
             guard let self, !Task.isCancelled else { return }
             self.viewTask = nil
             self.sendViewNow()
         }
+    }
+
+    /// How long after an edit at `now` the view goes: `quiet`, but no later than `maxWait`
+    /// after `first`, the first edit the view doesn't have yet.
+    nonisolated static func viewWait(
+        first: ContinuousClock.Instant, now: ContinuousClock.Instant, quiet: Duration, maxWait: Duration
+    ) -> Duration {
+        max(.zero, min(quiet, first + maxWait - now))
     }
 }

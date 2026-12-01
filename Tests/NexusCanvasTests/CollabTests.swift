@@ -96,7 +96,8 @@ final class CollabMac {
         controller.setCollab(s)
         await controller.startCollab()
         let session = try #require(controller.collabSession)
-        session.viewDelay = .milliseconds(20)
+        session.viewQuiet = .milliseconds(20)
+        session.viewMaxWait = .milliseconds(60)
         return session
     }
 
@@ -402,6 +403,90 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         relay.offline = false
         try await waitUntil("Ben gets the offline edit") { b.text(goals) == "Channels (offline)" }
         #expect(sharedCanonical(a.store.model) == sharedCanonical(b.store.model))
+    }
+
+    // MARK: The browser view (OPN-62)
+
+    /// The join page's view as the relay keeps it, opened with the session's key.
+    func view(_ s: CollabSession) -> JSONValue? {
+        relay.room(s.invite.room)?.view.flatMap { try? Sealed.openBundle($0, key: s.invite.symmetricKey).bundle }
+    }
+
+    func views(_ s: CollabSession) -> [String] { relay.room(s.invite.room)?.views ?? [] }
+
+    /// The view goes once its editor pauses, and never later than its bound after the
+    /// first edit it lacks, however long they keep typing.
+    @Test func theViewWaitsForAPauseButNoLongerThanItsBound() {
+        let t0 = ContinuousClock.now
+        let (q, m) = (Duration.seconds(1), Duration.seconds(3))
+        #expect(CollabSession.viewWait(first: t0, now: t0, quiet: q, maxWait: m) == .seconds(1))
+        // An edit every half second: each pushes the view back, never past 3 s after the first.
+        let due = (0..<6).map { i in
+            let now = t0 + .milliseconds(500 * i)
+            return now + CollabSession.viewWait(first: t0, now: now, quiet: q, maxWait: m)
+        }
+        #expect(due.allSatisfy { $0 <= t0 + m })
+        #expect(due.last == t0 + m)
+        #expect(CollabSession.viewWait(first: t0, now: t0 + .seconds(4), quiet: q, maxWait: m) == .zero)
+    }
+
+    /// With the host away and Ben typing for four seconds, with the app's own timings: the
+    /// view goes while he types (within 3 s of his first edit) and has his last edit about a
+    /// second after he stops. Before, only the host sent it, at most every 30 s.
+    @Test func theBrowserViewStaysWithinSecondsWhileSomeoneTypes() async throws {
+        let (a, b) = try await pair()
+        let session = try #require(b.session)
+        session.viewQuiet = .seconds(1)
+        session.viewMaxWait = .seconds(3)
+        a.center.suspend(a.documentID)
+        let pricing = try topic(b, "Pricing")
+        let before = views(session).count
+        for i in 1...16 {
+            b.rename(pricing, "Pricing \(i)")
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        #expect(views(session).count > before, "the view went while Ben kept typing")
+        let clock = ContinuousClock()
+        let stopped = clock.now
+        let expected = b.controller.collabViewBundle()
+        try await waitUntil("the view has Ben's last edit", seconds: 4) { self.view(session) == expected }
+        let behind = clock.now - stopped
+        print("browser view behind the last edit: \(ms(behind)) ms")
+        #expect(behind < .seconds(2))
+        #expect(Set(views(session).dropFirst(before)) == [session.client.member ?? "?"])
+    }
+
+    /// The host is away: Ben's edit still reaches the view, sent by Ben.
+    @Test func aParticipantRefreshesTheViewWhileTheHostIsAway() async throws {
+        let (a, b) = try await pair()
+        let session = try #require(b.session)
+        session.viewQuiet = .milliseconds(20)
+        session.viewMaxWait = .milliseconds(60)
+        a.center.suspend(a.documentID)
+        b.rename(try topic(b, "Pricing"), "Pricing (Ben)")
+        let expected = b.controller.collabViewBundle()
+        try await waitUntil("Ben's view is the session's") { self.view(session) == expected }
+        #expect(views(session).last == session.client.member)
+    }
+
+    /// Nothing goes while nothing changes (selections and the camera aren't changes), and
+    /// an edit is refreshed by its author alone, not by everyone who receives it.
+    @Test func noViewGoesWhenNothingChangedAndOnlyTheAuthorSendsOne() async throws {
+        let (a, b) = try await pair()
+        let session = try #require(b.session)
+        session.viewQuiet = .milliseconds(20)
+        session.viewMaxWait = .milliseconds(60)
+        try await Task.sleep(for: .milliseconds(200))
+        let settled = views(session).count
+        a.controller.select(try topic(a, "Pricing"))
+        b.controller.select(try topic(b, "Channels"))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(views(session).count == settled)
+        let channels = try topic(b, "Channels")
+        b.rename(channels, "Channels (Ben)")
+        try await waitUntil("Ana has it") { a.text(channels) == "Channels (Ben)" }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(Array(views(session).dropFirst(settled)) == [session.client.member ?? "?"])
     }
 
     // MARK: Edits made to the file while it was closed (OPN-63)

@@ -91,7 +91,7 @@ public final class DocumentStore {
     /// participant's is turned away, as every edit of theirs is. Outside a session it's
     /// `replace(with:)`.
     public func revert(to model: DocumentModel) {
-        guard collab == nil else { return replace(with: model) }
+        guard collab != nil else { return replace(with: model) }
         commitDocument(Loc.t("Revert"), focus: model.canvasOrder.first ?? self.model.canvasOrder.first ?? "c1") { d in
             d.canvases = model.canvases
             d.canvasOrder = model.canvasOrder

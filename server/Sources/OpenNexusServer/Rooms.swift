@@ -474,7 +474,7 @@ extension ShareAPI {
             Response(
                 status: .noContent,
                 headers: [
-                    .accessControlAllowMethods: "GET", .accessControlAllowHeaders: "Authorization",
+                    .accessControlAllowMethods: "GET", .accessControlAllowHeaders: "Authorization, If-None-Match",
                     .accessControlMaxAge: "86400",
                 ])
         }
@@ -519,14 +519,35 @@ extension ShareAPI {
             guard let data = try await rooms.view(id, cap: Self.bearer(request) ?? "") else {
                 return Self.fail(.notFound, "The session hasn’t shared a view yet.")
             }
+            // The join page asks every few seconds (OPN-62): an unchanged view is a 304. The
+            // tag is a digest of the sealed bytes, which says nothing a reader couldn't fetch.
+            let tag = Self.viewTag(data)
+            if request.headers[Self.ifNoneMatch] == tag {
+                return Response(
+                    status: .notModified,
+                    headers: [Self.eTag: tag, Self.exposeHeaders: "ETag", .cacheControl: "no-store"])
+            }
             return Response(
-                status: .ok, headers: [.contentType: "application/octet-stream", .cacheControl: "no-store"],
+                status: .ok,
+                headers: [
+                    .contentType: "application/octet-stream", .cacheControl: "no-store", Self.eTag: tag,
+                    Self.exposeHeaders: "ETag",
+                ],
                 body: .init(byteBuffer: ByteBuffer(bytes: data)))
         } catch RoomHub.Refusal.notFound {
             return Self.fail(.notFound, "This session has ended.")
         } catch {
             return Self.fail(.forbidden, "That invite isn’t valid for this session.")
         }
+    }
+
+    static let eTag = HTTPField.Name("ETag")!
+    static let ifNoneMatch = HTTPField.Name("If-None-Match")!
+    static let exposeHeaders = HTTPField.Name("Access-Control-Expose-Headers")!
+
+    /// A view's entity tag: the first 16 bytes of its sealed bytes' SHA-256, quoted.
+    static func viewTag(_ data: Data) -> String {
+        "\"" + SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined() + "\""
     }
 
     static func isDigest(_ s: String) -> Bool { s.count == 64 && s.allSatisfy { $0.isHexDigit && !$0.isUppercase } }
