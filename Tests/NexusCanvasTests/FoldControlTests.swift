@@ -108,7 +108,7 @@ import Testing
     /// bottom or a stem (indented trees, timelines, org charts, fishbone bones).
     @Test(arguments: [
         LayoutStructure.logicRight, .mindmapBalanced, .orgDown, .treeIndented, .timelineHorizontal,
-        .timelineVertical, .timelineAlternating, .fishboneLeft, .fishboneRight,
+        .timelineVertical, .timelineAlternating, .fishboneLeft, .fishboneRight, .timelineWrapped,
     ])
     func theControlSitsWhereTheBranchLeaves(structure: LayoutStructure) throws {
         let h = CanvasHarness(model: DocumentModel(canvases: [roadmapCanvas(structure)]))

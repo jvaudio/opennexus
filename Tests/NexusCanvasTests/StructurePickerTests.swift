@@ -20,7 +20,7 @@ import Testing
         #expect(
             options.map(\.1) == [
                 "Mind Map", "Logic Chart", "Org Chart", "Timeline", "Fishbone", "Matrix", "Brace Map", "Tree Table",
-                "Tree Chart", "Timeline (alternating)",
+                "Tree Chart", "Timeline (alternating)", "Timeline (wrapped)",
             ])
         for (s, name) in options {
             h.controller.setStructure(s)

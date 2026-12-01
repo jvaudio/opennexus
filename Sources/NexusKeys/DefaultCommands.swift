@@ -59,6 +59,9 @@ extension CommandID {
     public static let slashMenu: CommandID = "insert.slash"
     public static let laneUp: CommandID = "diagram.laneUp"
     public static let laneDown: CommandID = "diagram.laneDown"
+    /// A swimlane in columns (OPN-60): the lane on the left or right.
+    public static let laneLeft: CommandID = "diagram.laneLeft"
+    public static let laneRight: CommandID = "diagram.laneRight"
     public static let iconLibrary: CommandID = "diagram.iconLibrary"
     public static let copyMermaid: CommandID = "diagram.copyMermaid"
     public static let threatTable: CommandID = "diagram.threatTable"
@@ -174,6 +177,8 @@ extension CommandID {
     public static let printDocument: CommandID = "file.print"
     public static let printBranch: CommandID = "file.printBranch"
     public static let importFile: CommandID = "file.import"
+    /// Home's Xmind entry and File › Open Xmind File… (OPN-56).
+    public static let openXmind: CommandID = "file.openXmind"
     public static let mergeDocuments: CommandID = "file.merge"
     public static let setPassword: CommandID = "file.setPassword"
     public static let recoverySnapshots: CommandID = "file.recoverySnapshots"
@@ -344,6 +349,10 @@ public enum DefaultCommands {
             note: "Slash menu: node types, icons, /math, /code; also / at the start of a topic"),
         C(.laneUp, "Move to Lane Above", .restructure, keys: [k("opt+up")], menu: .topic, note: "Swimlanes"),
         C(.laneDown, "Move to Lane Below", .restructure, keys: [k("opt+down")], menu: .topic, note: "Swimlanes"),
+        C(.laneLeft, "Move to Lane on the Left", .restructure, keys: [k("opt+left")], menu: .topic, note: "Swimlanes"),
+        C(
+            .laneRight, "Move to Lane on the Right", .restructure, keys: [k("opt+right")], menu: .topic,
+            note: "Swimlanes"),
         C(
             .iconLibrary, "Icon Library", .view, scope: .global, keys: [k("shift+cmd+y")], menu: .view,
             note: "Architecture icons; ↩ inserts a child"),
@@ -583,6 +592,9 @@ public enum DefaultCommands {
             .importFile, "Import…", .file, scope: .global, menu: .file,
             note: ".xmind, OPML, Markdown, Mermaid, draw.io …"),
         C(
+            .openXmind, "Open Xmind File…", .file, scope: .global, menu: .file,
+            note: "Opens as a new map, with a report of what converted", standardAction: "openXmindFile:"),
+        C(
             .mergeDocuments, "Merge Documents…", .file, scope: .global, menu: .file,
             note: "As canvases or into this canvas"),
         C(.setPassword, "Set Password…", .file, scope: .global, menu: .file),
@@ -664,4 +676,14 @@ extension KeyProfile {
         typingReplacesSelection: false)
 
     public static let all: [KeyProfile] = [.openNexus, .hyperFirst, .outliner, .vim]
+
+    /// The Xmind key profile (OPN-57): the default profile, whose keys are Xmind's, with the
+    /// Xmind alias set (D11). Settings › Shortcuts lists it as OpenNexus, "Xmind-compatible".
+    public static var xmind: KeyProfile { openNexus }
+
+    /// A profile by its stored id; "xmind" (Settings' search values) is the Xmind profile,
+    /// and an unknown id the default.
+    public static func named(_ id: String) -> KeyProfile {
+        id == "xmind" ? .xmind : (all.first(where: { $0.id == id }) ?? .openNexus)
+    }
 }

@@ -15,8 +15,12 @@ extension CanvasController {
         .treeTable, .treeIndented,
     ]
 
-    /// Structures offered after the nine, with no ⌥⌘ key: Xmind's alternating timeline (D249).
-    public static let structureExtras: [LayoutStructure] = [.timelineAlternating]
+    /// The lane commands, and whether each is for lanes in columns (OPN-60).
+    static let laneMoves: [CommandID: Bool] = [.laneUp: false, .laneDown: false, .laneLeft: true, .laneRight: true]
+
+    /// Structures offered after the nine, with no ⌥⌘ key: Xmind's alternating timeline (D249),
+    /// and the timeline wrapped onto rows (OPN-60).
+    public static let structureExtras: [LayoutStructure] = [.timelineAlternating, .timelineWrapped]
 
     /// Commands that work in Select mode on the current selection.
     private var handlers: [CommandID: (CanvasController) -> Void] {
@@ -33,6 +37,8 @@ extension CanvasController {
             .convert: { $0.openConvert() },
             .laneUp: { $0.moveLane(-1) },
             .laneDown: { $0.moveLane(1) },
+            .laneLeft: { $0.moveLane(-1, columns: true) },
+            .laneRight: { $0.moveLane(1, columns: true) },
             .iconLibrary: { $0.iconLibraryVisible.toggle() },
             .copyMermaid: { $0.copyMermaid() },
             .threatTable: { $0.threatTableVisible.toggle() },
@@ -203,6 +209,12 @@ extension CanvasController {
             if id == .exportZone || id == .printZone || id == .duplicateZone, targetZone == nil { return false }
             if id == .exportZones || id == .selectAllZones, canvas.zones.isEmpty { return false }
             if legendHandlers[id] != nil, !canPerformLegend(id) { return false }
+            // A swimlane's lane moves follow its lanes: ⌥↑ ⌥↓ for rows, ⌥← ⌥→ for columns.
+            if let columns = Self.laneMoves[id], canvas.type == .swimlane,
+                columns != (canvas.layout.structure == .swimlaneColumns)
+            {
+                return false
+            }
             return canvas.nodes[selection.primary] != nil
         case .edit:
             return editorHandlers[id] != nil
@@ -381,6 +393,7 @@ extension CanvasController {
         case .treeDown: Loc.t("Tree Chart (down)")
         case .timelineVertical: Loc.t("Timeline (vertical)")
         case .timelineAlternating: Loc.t("Timeline (alternating)")
+        case .timelineWrapped: Loc.t("Timeline (wrapped)")
         case .fishboneRight: Loc.t("Fishbone (right)")
         default: Loc.t(diagramType(for: s).displayName)
         }

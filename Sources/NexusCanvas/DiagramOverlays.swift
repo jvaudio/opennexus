@@ -215,9 +215,10 @@ struct ConvertSheetView: View {
         return VStack(alignment: .leading, spacing: 12) {
             Text("Confirm node types").font(.chrome(17, weight: .semibold))
             Text(
-                Loc.f(
-                    "%@ needs to know what each first-level branch is. Suggestions (✦) are made on this Mac.",
-                    Loc.t(s.highlighted.displayName))
+                HostDevice.current.says(
+                    Loc.f(
+                        "%@ needs to know what each first-level branch is. Suggestions (✦) are made on this Mac.",
+                        Loc.t(s.highlighted.displayName)))
             )
             .font(.chrome(12))
             .foregroundStyle(.chromeSecondary)

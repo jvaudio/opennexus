@@ -25,7 +25,10 @@ struct SyncLibrariesCard: View {
         VStack(alignment: .leading, spacing: 0) {
             if center.libraries.isEmpty {
                 Text(
-                    "A library is a folder of documents kept the same on each Mac through an S3-compatible bucket you own (AWS, Cloudflare R2, Backblaze B2, MinIO…). It’s encrypted on this Mac first, unless you turn that off."
+                    HostDevice.current.says(
+                        Loc.t(
+                            "A library is a folder of documents kept the same on each Mac through an S3-compatible bucket you own (AWS, Cloudflare R2, Backblaze B2, MinIO…). It’s encrypted on this Mac first, unless you turn that off."
+                        ))
                 )
                 .font(.chrome(13)).foregroundStyle(.chromeSecondary).fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 12)
@@ -165,19 +168,21 @@ private struct LibraryEditor: View {
                 SecureField(
                     "Secret access key", text: $secret, prompt: Text(hasSecret ? Loc.t("Saved in the Keychain") : ""))
                 Toggle("Path-style addresses", isOn: $library.bucket.pathStyle)
-                Toggle("Encrypt on this Mac", isOn: $library.encrypted)
+                Toggle(HostDevice.current.says(Loc.t("Encrypt on this Mac")), isOn: $library.encrypted)
                     .disabled(!isNew)
                 if library.encrypted {
                     TextField(
-                        "Recovery key (to join from another Mac)", text: $recovery,
+                        HostDevice.current.says(Loc.t("Recovery key (to join from another Mac)")), text: $recovery,
                         prompt: Text(
                             isNew
                                 ? Loc.t("Leave empty to make a new library")
-                                : Loc.t("Leave empty to keep this Mac’s key")))
+                                : HostDevice.current.says(Loc.t("Leave empty to keep this Mac’s key"))))
                 }
                 Text(
                     library.encrypted
-                        ? "The bucket holds only sealed files with meaningless names. The key stays in this Mac’s Keychain; Show Recovery Key… sets up another Mac."
+                        ? HostDevice.current.says(
+                            "The bucket holds only sealed files with meaningless names. The key stays in this Mac’s Keychain; Show Recovery Key… sets up another Mac."
+                        )
                         : "Without encryption, anyone who can read the bucket can read your documents."
                 )
                 .font(.chrome(12)).foregroundStyle(library.encrypted ? Color.secondary : Color.orange)
@@ -189,7 +194,8 @@ private struct LibraryEditor: View {
                 if let error {
                     Text(error).font(.chrome(12)).foregroundStyle(.red)
                 } else if library.bucket.hasInsecureAddress {
-                    Text("Use an https:// address; http:// works only for this Mac.").font(.chrome(12))
+                    Text(HostDevice.current.says(Loc.t("Use an https:// address; http:// works only for this Mac.")))
+                        .font(.chrome(12))
                         .foregroundStyle(.chromeSecondary)
                 } else if !library.isComplete {
                     Text("Choose a folder and fill in the bucket first.").font(.chrome(12)).foregroundStyle(
@@ -258,7 +264,10 @@ struct RecoveryKeySheet: View {
                     Text(verbatim: key).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(
-                        "Enter it when you add this library on another Mac. Anyone with it and access to the bucket can read the library, so keep it somewhere safe, like a password manager."
+                        HostDevice.current.says(
+                            Loc.t(
+                                "Enter it when you add this library on another Mac. Anyone with it and access to the bucket can read the library, so keep it somewhere safe, like a password manager."
+                            ))
                     )
                     .font(.chrome(12)).foregroundStyle(.chromeSecondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -406,9 +415,10 @@ struct ResolveConflictsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Resolve Conflicts").font(.chrome(18, weight: .semibold))
                     Text(
-                        Loc.f(
-                            "%@ · both sides changed %@. This Mac’s version is in the document until you choose.",
-                            s.title, Loc.n("%lld thing", "%lld things", s.clashes.count))
+                        HostDevice.current.says(
+                            Loc.f(
+                                "%@ · both sides changed %@. This Mac’s version is in the document until you choose.",
+                                s.title, Loc.n("%lld thing", "%lld things", s.clashes.count)))
                     )
                     .font(.chrome(12.5)).foregroundStyle(.chromeSecondary)
                 }
@@ -461,7 +471,7 @@ struct ResolveConflictsView: View {
                 .accessibilityLabel(Loc.f("Keep for %@", c.label))
             }
             HStack(alignment: .top, spacing: 14) {
-                side(Loc.t("This Mac"), c.mine, c.mineChanges)
+                side(HostDevice.current.says(Loc.t("This Mac")), c.mine, c.mineChanges)
                 side(s.copySuffix.isEmpty ? Loc.t("Other") : s.title, c.theirs, c.theirsChanges)
             }
         }

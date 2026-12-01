@@ -415,10 +415,13 @@ extension CanvasController {
         }
     }
 
-    /// ⌥↑ / ⌥↓: move a step to the lane above or below (swimlanes).
-    public func moveLane(_ delta: Int) {
+    /// ⌥↑ / ⌥↓: move a step to the lane above or below (swimlanes). In a swimlane whose
+    /// lanes are columns (`swimlane.columns`, OPN-60) ⌥← / ⌥→ move it to the lane on the
+    /// left or right instead (`columns`), and ⌥↑ / ⌥↓ do nothing; in rows, the reverse.
+    public func moveLane(_ delta: Int, columns: Bool = false) {
         let c = canvas
-        guard c.type == .swimlane, !c.diagram.lanes.isEmpty else { return }
+        guard c.type == .swimlane, !c.diagram.lanes.isEmpty, columns == (c.layout.structure == .swimlaneColumns)
+        else { return }
         let lanes = c.diagram.lanes
         let ids = selection.nodes
         perform(Loc.t("Move to Lane")) { e in

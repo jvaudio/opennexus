@@ -64,6 +64,9 @@ public struct Starter: Identifiable, Sendable {
         /// A task's first day and length, counted from the day the starter is used.
         public var start: Int?
         public var days: Int?
+        /// The topic's own structure, laying out its branch its own way (a story map's
+        /// activities stack their steps under them, OPN-60).
+        public var structure: LayoutStructure?
 
         public init(topic: String) { self.topic = topic }
 
@@ -127,6 +130,7 @@ public struct Starter: Identifiable, Sendable {
                 $0.trimmingCharacters(in: .whitespaces)
             } ?? title
         var c = Canvas(id: id, title: title, type: type, rootText: rootText)
+        let cal = c.workCalendar
         var undo = UndoStack()
         c.edit("Template", undo: &undo) { e in
             var made: [(text: String, id: NodeID)] = [(rootText, e.canvas.root)]
@@ -161,15 +165,14 @@ public struct Starter: Identifiable, Sendable {
                 e.update(id) { n in
                     if let t = d.note { n.note = Note(text: t) }
                     if let t = d.edge { n.edgeLabel = t }
+                    if let s = d.structure { n.structure = s }
                     n.markers += d.markers.filter { !n.markers.contains($0) }
                     if d.isTask {
                         var t = n.todo ?? Todo(done: d.done ?? false)
                         t.progress = d.progress
-                        if let start = d.start {
-                            t.start = TaskDate(day: today.day + start)
-                            t.due = TaskDate(day: today.day + start + max((d.days ?? 1) - 1, 0))
-                        } else if let days = d.days {
-                            t.due = TaskDate(day: today.day + days)
+                        if let s = Starter.schedule(d, today: today, calendar: cal) {
+                            if let start = s.start { t.start = start }
+                            t.due = s.due
                         }
                         n.todo = t
                     }
@@ -198,6 +201,23 @@ public struct Starter: Identifiable, Sendable {
             if let structure { e.updateMeta { $0.layout.structure = structure } }
         }
         return c
+    }
+
+    /// A scheduled task's dates, counted in calendar days from `today` as written, then kept
+    /// to working days as the Gantt view counts them: a start or milestone on a non-working
+    /// day moves to the next working day, and a finish on one moves back to the last (never
+    /// before the start). A task that follows another's last day so starts the working day
+    /// after it. Nil when the detail isn't scheduled.
+    static func schedule(_ d: Detail, today: TaskDate, calendar cal: WorkCalendar) -> (
+        start: TaskDate?, due: TaskDate
+    )? {
+        if let start = d.start {
+            let first = cal.snapForward(TaskDate(day: today.day + start))
+            let last = TaskDate(day: today.day + start + max((d.days ?? 1) - 1, 0))
+            return (start: Optional(first), due: max(first, cal.snapBack(last)))
+        }
+        if let days = d.days { return (start: nil, due: cal.snapForward(TaskDate(day: today.day + days))) }
+        return nil
     }
 
     /// The Blank starter for a diagram type.
@@ -229,7 +249,7 @@ extension Starter {
         }
         struct DetailFile: Decodable {
             var topic: String
-            var note, edge: String?
+            var note, edge, structure: String?
             var markers: [String]?
             var done: Bool?
             var progress, start, days: Int?
@@ -274,6 +294,7 @@ extension Starter {
                 d.progress = $0.progress
                 d.start = $0.start
                 d.days = $0.days
+                d.structure = $0.structure.map(LayoutStructure.init(rawValue:))
                 return d
             },
             boundaries: (f.boundaries ?? []).map {
@@ -317,6 +338,7 @@ extension Starter {
                     if let v = d.progress { r["progress"] = .number(Double(v)) }
                     if let v = d.start { r["start"] = .number(Double(v)) }
                     if let v = d.days { r["days"] = .number(Double(v)) }
+                    if let v = d.structure { r["structure"] = .string(v.rawValue) }
                     return .object(r)
                 })
         }

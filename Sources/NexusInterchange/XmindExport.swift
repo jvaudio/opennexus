@@ -152,6 +152,7 @@ public enum XmindWriter {
         case .timelineAlternating: ("org.xmind.ui.timeline.horizontal", true)
         case .timelineHorizontal: ("org.xmind.ui.timeline.horizontal", false)
         case .timelineVertical: ("org.xmind.ui.timeline.vertical", true)
+        case .timelineWrapped: ("org.xmind.ui.timeline.horizontal", false)
         case .fishboneLeft: ("org.xmind.ui.fishbone.leftHeaded", true)
         case .fishboneRight: ("org.xmind.ui.fishbone.rightHeaded", true)
         case .treeTable: ("org.xmind.ui.treetable", true)

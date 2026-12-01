@@ -1156,11 +1156,24 @@ struct ImportReportView: View {
                     tile("\(r.topics + r.markers + r.notes)", "topics, markers, notes", ok: true)
                     tile("\(r.notConverted)", "not converted", ok: r.notConverted == 0)
                 }
+                let converted = XmindSwitch.converted(r)
+                if !converted.isEmpty {
+                    Text(Loc.f("Converted: %@", converted)).font(.chrome(14.5))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if r.lines.isEmpty {
                     Text("Everything converted.").font(.chrome(14.5)).foregroundStyle(.chromeSecondary)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
+                        Text("Not converted").font(.chrome(14.5, weight: .semibold))
                         ForEach(r.lines, id: \.self) { Text("· " + $0).font(.chrome(14.5)) }
+                    }
+                }
+                // Converted to the nearest match here (OPN-56).
+                if !r.approximationLines.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Approximated").font(.chrome(14.5, weight: .semibold))
+                        ForEach(r.approximationLines, id: \.self) { Text("~ " + $0).font(.chrome(14.5)) }
                     }
                 }
                 Text(

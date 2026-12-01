@@ -45,6 +45,9 @@ public final class HomeModel {
     public var onNew: (DiagramType) -> Void = { _ in }
     public var onOpen: (URL) -> Void = { _ in }
     public var onImport: () -> Void = {}
+    /// Home's Xmind entry (OPN-56): a picker that shows only .xmind files; what it reads opens
+    /// as a new map with its import report. Home shows the entry where the app sets this.
+    public var onOpenXmind: (() -> Void)?
     /// Files dropped on Home: maps open or import; pictures become maps.
     public var onDropFiles: ([URL]) -> Void = { _ in }
     public var onTemplate: (Starter) -> Void = { _ in }
@@ -419,6 +422,11 @@ public struct HomeView: View {
                 .frame(width: 300)
                 .accessibilityLabel("Search maps and nodes")
             #endif
+            if let openXmind = model.onOpenXmind {
+                Button("Open Xmind File…") { openXmind() }.controlSize(.large)
+                    .help("Opens an .xmind file as a new map, with a report of what converted")
+                    .accessibilityIdentifier("home.openXmind")
+            }
             Button("Import…") { model.onImport() }.controlSize(.large)
         }
     }

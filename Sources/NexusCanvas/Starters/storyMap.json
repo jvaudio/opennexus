@@ -11,7 +11,20 @@
   "details": [
     {
       "note": "An activity: something a person sets out to do. Name it with a verb.",
+      "structure": "tree.indented",
       "topic": "Discover recipes"
+    },
+    {
+      "structure": "tree.indented",
+      "topic": "Plan the week"
+    },
+    {
+      "structure": "tree.indented",
+      "topic": "Shop"
+    },
+    {
+      "structure": "tree.indented",
+      "topic": "Cook"
     },
     {
       "markers": [

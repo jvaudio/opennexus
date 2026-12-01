@@ -132,7 +132,13 @@ public enum TreeLayout {
     /// The family a structure lays its top topic's children out with.
     static func topFamily(_ s: LayoutStructure) -> String {
         switch s.family {
-        case "timeline": s == .timelineVertical ? "timelineV" : s == .timelineAlternating ? "timelineAlt" : "timeline"
+        case "timeline":
+            switch s {
+            case .timelineVertical: "timelineV"
+            case .timelineAlternating: "timelineAlt"
+            case .timelineWrapped: "timelineWrap"
+            default: "timeline"
+            }
         case "matrix", "treeTable": "none"
         case "tree": "indent"
         default: s.family
@@ -169,7 +175,7 @@ public enum TreeLayout {
     /// own children.
     static func nextFamily(_ family: String, index: Int) -> String {
         switch family {
-        case "timeline", "indent", "fishboneSub": "indent"
+        case "timeline", "timelineWrap", "indent", "fishboneSub": "indent"
         case "timelineAlt": StructureLayouts.branchAbove(index) ? "timelineUp" : "timelineDown"
         case "timelineUp", "timelineDown", "timelineV", "mindmap": "logic"
         case "fishbone": "fishboneCause"
