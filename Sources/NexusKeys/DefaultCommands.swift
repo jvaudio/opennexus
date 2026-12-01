@@ -59,6 +59,9 @@ extension CommandID {
     public static let slashMenu: CommandID = "insert.slash"
     public static let laneUp: CommandID = "diagram.laneUp"
     public static let laneDown: CommandID = "diagram.laneDown"
+    /// A swimlane in columns (OPN-60): the lane on the left or right.
+    public static let laneLeft: CommandID = "diagram.laneLeft"
+    public static let laneRight: CommandID = "diagram.laneRight"
     public static let iconLibrary: CommandID = "diagram.iconLibrary"
     public static let copyMermaid: CommandID = "diagram.copyMermaid"
     public static let threatTable: CommandID = "diagram.threatTable"
@@ -344,6 +347,10 @@ public enum DefaultCommands {
             note: "Slash menu: node types, icons, /math, /code; also / at the start of a topic"),
         C(.laneUp, "Move to Lane Above", .restructure, keys: [k("opt+up")], menu: .topic, note: "Swimlanes"),
         C(.laneDown, "Move to Lane Below", .restructure, keys: [k("opt+down")], menu: .topic, note: "Swimlanes"),
+        C(.laneLeft, "Move to Lane on the Left", .restructure, keys: [k("opt+left")], menu: .topic, note: "Swimlanes"),
+        C(
+            .laneRight, "Move to Lane on the Right", .restructure, keys: [k("opt+right")], menu: .topic,
+            note: "Swimlanes"),
         C(
             .iconLibrary, "Icon Library", .view, scope: .global, keys: [k("shift+cmd+y")], menu: .view,
             note: "Architecture icons; ↩ inserts a child"),

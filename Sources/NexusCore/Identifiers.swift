@@ -105,10 +105,15 @@ public struct LayoutStructure: OpenEnum {
     /// Xmind's horizontal timeline: events on the axis, each event's branch above or below
     /// it in turn, growing away from the root as a logic chart (D248).
     public static let timelineAlternating: LayoutStructure = "timeline.alternating"
+    /// Our horizontal timeline wrapped onto rows like text, each row's axis joined to the
+    /// root by a rail under it (OPN-60). Only starters use it so far.
+    public static let timelineWrapped: LayoutStructure = "timeline.wrapped"
     // Technical canvases (graph layouts over tree edges plus relationships).
     public static let flowDown: LayoutStructure = "flow.down"
     public static let graphRight: LayoutStructure = "graph.right"
     public static let swimlanes: LayoutStructure = "swimlane.rows"
+    /// Lanes side by side, the flow running down them (OPN-60). Only starters use it so far.
+    public static let swimlaneColumns: LayoutStructure = "swimlane.columns"
     public static let sequence: LayoutStructure = "sequence.lifelines"
 
     /// Exotic structures lay out their whole subtree themselves (no per-node overrides

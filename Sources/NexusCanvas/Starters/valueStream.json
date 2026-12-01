@@ -51,6 +51,7 @@
     "    Lead time: about 7 days",
     "    Flow efficiency: under 2%"
   ],
+  "structure": "timeline.wrapped",
   "summary": "Process time and wait time",
   "title": "Bike repair value stream",
   "type": "timeline"

@@ -71,6 +71,7 @@
     "    Rest the day before",
     "  Exam day"
   ],
+  "structure": "timeline.wrapped",
   "summary": "Weekly topics up to the exam",
   "title": "Chemistry exam plan",
   "type": "timeline"

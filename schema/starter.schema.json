@@ -138,6 +138,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "structure": {
+            "description": "The topic's own layout structure, for its branch, such as tree.indented.",
+            "pattern": "^[a-z][A-Za-z]*\\.[a-z][A-Za-z]*$",
+            "type": "string"
+          },
           "topic": {
             "minLength": 1,
             "type": "string"

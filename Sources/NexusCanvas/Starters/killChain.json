@@ -67,6 +67,7 @@
     "    Watch: mass renames, deleted backups",
     "    Break: offline backups, segmented shares"
   ],
+  "structure": "timeline.wrapped",
   "summary": "Seven stages to spot and break",
   "title": "Ransomware at a law firm",
   "type": "timeline"

@@ -103,6 +103,7 @@
       "to": "30-day check-in"
     }
   ],
+  "structure": "swimlane.columns",
   "summary": "From signed offer to first month",
   "title": "Employee onboarding",
   "type": "swimlane"

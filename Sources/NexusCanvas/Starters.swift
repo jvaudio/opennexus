@@ -64,6 +64,9 @@ public struct Starter: Identifiable, Sendable {
         /// A task's first day and length, counted from the day the starter is used.
         public var start: Int?
         public var days: Int?
+        /// The topic's own structure, laying out its branch its own way (a story map's
+        /// activities stack their steps under them, OPN-60).
+        public var structure: LayoutStructure?
 
         public init(topic: String) { self.topic = topic }
 
@@ -162,6 +165,7 @@ public struct Starter: Identifiable, Sendable {
                 e.update(id) { n in
                     if let t = d.note { n.note = Note(text: t) }
                     if let t = d.edge { n.edgeLabel = t }
+                    if let s = d.structure { n.structure = s }
                     n.markers += d.markers.filter { !n.markers.contains($0) }
                     if d.isTask {
                         var t = n.todo ?? Todo(done: d.done ?? false)
@@ -245,7 +249,7 @@ extension Starter {
         }
         struct DetailFile: Decodable {
             var topic: String
-            var note, edge: String?
+            var note, edge, structure: String?
             var markers: [String]?
             var done: Bool?
             var progress, start, days: Int?
@@ -290,6 +294,7 @@ extension Starter {
                 d.progress = $0.progress
                 d.start = $0.start
                 d.days = $0.days
+                d.structure = $0.structure.map(LayoutStructure.init(rawValue:))
                 return d
             },
             boundaries: (f.boundaries ?? []).map {
@@ -333,6 +338,7 @@ extension Starter {
                     if let v = d.progress { r["progress"] = .number(Double(v)) }
                     if let v = d.start { r["start"] = .number(Double(v)) }
                     if let v = d.days { r["days"] = .number(Double(v)) }
+                    if let v = d.structure { r["structure"] = .string(v.rawValue) }
                     return .object(r)
                 })
         }

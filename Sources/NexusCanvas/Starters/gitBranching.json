@@ -98,6 +98,7 @@
       "to": "Run tests and lint"
     }
   ],
+  "structure": "swimlane.columns",
   "summary": "Branch, review, merge, deploy",
   "title": "Git branching flow",
   "type": "swimlane"
