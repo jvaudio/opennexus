@@ -163,13 +163,49 @@ public enum XmindFormat {
         var s = html.replacingOccurrences(
             of: "<br\\s*/?>|</(p|div|li|h[1-6])>", with: "\n", options: [.regularExpression, .caseInsensitive])
         s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        for (entity, char) in [
-            ("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&"),
-        ] {
-            s = s.replacingOccurrences(of: entity, with: char)
-        }
+        s = decodeEntities(s)
         s = s.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Named entities rich-text editors write, besides `&amp;`.
+    static let namedEntities: [String: String] = [
+        "nbsp": "\u{A0}", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "mdash": "\u{2014}",
+        "ndash": "\u{2013}", "hellip": "\u{2026}", "rsquo": "\u{2019}", "lsquo": "\u{2018}", "ldquo": "\u{201C}",
+        "rdquo": "\u{201D}", "amp": "&",
+    ]
+
+    /// `&name;`, `&#8217;` and `&#x2019;` as the characters they stand for, in one pass, so
+    /// `&amp;#39;` reads as the text `&#39;`. A reference to no character stays as written.
+    static func decodeEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        var out = ""
+        var rest = Substring(text)
+        while let amp = rest.firstIndex(of: "&") {
+            out += rest[..<amp]
+            let after = rest[rest.index(after: amp)...]
+            if let semi = after.prefix(12).firstIndex(of: ";"), let char = entity(after[..<semi]) {
+                out += char
+                rest = after[after.index(after: semi)...]
+            } else {
+                out += "&"
+                rest = after
+            }
+        }
+        return out + rest
+    }
+
+    static func entity(_ name: Substring) -> String? {
+        guard name.hasPrefix("#") else { return namedEntities[String(name)] }
+        let digits = name.dropFirst()
+        let value: UInt32?
+        if digits.first == "x" || digits.first == "X" {
+            value = UInt32(digits.dropFirst(), radix: 16)
+        } else {
+            value = UInt32(digits, radix: 10)
+        }
+        guard let value, value != 0, let scalar = Unicode.Scalar(value) else { return nil }
+        return String(Character(scalar))
     }
 
     static func type(for s: LayoutStructure?) -> DiagramType {
@@ -298,7 +334,10 @@ public enum XmindFormat {
             ic.summaries = summaries
             ic.callouts = callouts
             for r in (s["relationships"] as? [[String: Any]]) ?? [] {
-                guard let a = r["end1Id"] as? String, let b = r["end2Id"] as? String else { continue }
+                guard let a = r["end1Id"] as? String, let b = r["end2Id"] as? String else {
+                    report.skip("Relationship to a missing topic")
+                    continue
+                }
                 var link = ICanvas.Link(from: a, to: b, label: (r["title"] as? String) ?? "")
                 link.ref = r["id"] as? String
                 // Its own properties; the theme's class is the canvas's default (D245).
@@ -362,10 +401,14 @@ public enum XmindFormat {
             MathInterchange.read(&it)
             if let notes = t["notes"] as? [String: Any] {
                 it.note = (notes["plain"] as? [String: Any])?["content"] as? String
-                if it.note == nil, let rich = Self.richNote(notes) {
+                if it.note == nil, notes["realHTML"] != nil || notes["html"] != nil {
                     // Xmind writes plain text beside rich; without it, the text is kept.
-                    it.note = rich
-                    report.approximate("Rich-text note kept as plain text")
+                    if let rich = Self.richNote(notes) {
+                        it.note = rich
+                        report.approximate("Rich-text note kept as plain text")
+                    } else {
+                        report.skip("Rich-text note without text (an image or empty markup)")
+                    }
                 }
             }
             for m in (t["markers"] as? [[String: Any]]) ?? [] {
@@ -383,6 +426,9 @@ public enum XmindFormat {
                 } else {
                     report.skip("Link to a local file")
                 }
+            }
+            if t["image"] != nil, (t["image"] as? [String: Any])?["src"] as? String == nil {
+                report.skip("Image without a source")
             }
             if let img = t["image"] as? [String: Any], let src = img["src"] as? String {
                 if let data = file(src) {
@@ -415,6 +461,8 @@ public enum XmindFormat {
                 }
             }
             for (k, v) in t where !Self.topicKeys.contains(k) { kept.keys[k] = v }
+            // Kept for export back to Xmind (D242), so not lost, but not drawn here either.
+            if t["numbering"] != nil { report.approximate("Numbering kept for export, not shown") }
             it.extra = kept.json.map { [XmindKept.key: $0] } ?? [:]
             let props = Self.properties(t)
             if let record = Self.record(t["extensions"]), let own = XmindStyle.restore(record, written: props) {
@@ -438,6 +486,7 @@ public enum XmindFormat {
                     // Around the topic and its whole branch.
                     groups.append(ICanvas.Group(refs: [parent], title: title, ref: b["id"] as? String))
                 } else {
+                    report.skip("Boundary with a missing range")
                     continue
                 }
                 groupProps.append(Self.properties(b) ?? [:])
@@ -446,7 +495,10 @@ public enum XmindFormat {
             for s in (t["summaries"] as? [[String: Any]]) ?? [] {
                 guard let r = XmindFormat.range(s["range"] as? String, count: kidRefs.count), let parent = it.ref,
                     let st = summaryTopics.first(where: { ($0["id"] as? String) == (s["topicId"] as? String) })
-                else { continue }
+                else {
+                    report.skip("Summary with a missing range")
+                    continue
+                }
                 summaries.append(
                     ICanvas.Brace(
                         parent: parent, from: kidRefs[r.lowerBound], to: kidRefs[r.upperBound], topic: topic(st),
@@ -454,16 +506,21 @@ public enum XmindFormat {
                 summaryProps.append(Self.properties(s) ?? [:])
             }
             for c in (children["callout"] as? [[String: Any]]) ?? [] {
-                if let host = it.ref { callouts.append(ICanvas.Bubble(host: host, topic: topic(c))) }
+                if let host = it.ref {
+                    callouts.append(ICanvas.Bubble(host: host, topic: topic(c)))
+                } else {
+                    report.skip("Callout on a missing topic")
+                }
             }
             return it
         }
 
-        /// A note's text when it has no plain text: `realHTML`, or the paragraphs of `html`.
+        /// A note's text when it has no plain text: `realHTML`, or else the paragraphs of
+        /// `html`; nil when neither holds any.
         static func richNote(_ notes: [String: Any]) -> String? {
             if let html = (notes["realHTML"] as? [String: Any])?["content"] as? String {
                 let text = XmindFormat.plainText(html: html)
-                return text.isEmpty ? nil : text
+                if !text.isEmpty { return text }
             }
             let paragraphs =
                 (((notes["html"] as? [String: Any])?["content"] as? [String: Any])?["paragraphs"]
@@ -603,7 +660,10 @@ public enum XmindFormat {
             ic.summaries = summaries
             ic.callouts = callouts
             for r in s.kid("relationships")?.kids("relationship") ?? [] {
-                guard let a = r.attr("end1"), let b = r.attr("end2") else { continue }
+                guard let a = r.attr("end1"), let b = r.attr("end2") else {
+                    report.skip("Relationship to a missing topic")
+                    continue
+                }
                 var link = ICanvas.Link(from: a, to: b, label: r.kid("title")?.stringValue ?? "")
                 link.ref = r.attr("id")
                 if let p = style(r) { XmindStyle.apply(p, to: &link) }
@@ -633,6 +693,8 @@ public enum XmindFormat {
                 if !text.isEmpty {
                     it.note = text
                     report.approximate("Rich-text note kept as plain text")
+                } else {
+                    report.skip("Rich-text note without text (an image or empty markup)")
                 }
             }
             for m in e.kid("marker-refs")?.kids("marker-ref") ?? [] {
@@ -654,6 +716,10 @@ public enum XmindFormat {
                     it.link = href
                 }
             }
+            if let img = e.kid("img"), img.attr("xhtml:src") == nil, img.attr("src") == nil {
+                report.skip("Image without a source")
+            }
+            if e.kid("numbering") != nil { report.skip("Numbering (not imported)") }
             if let img = e.kid("img"), let src = img.attr("xhtml:src") ?? img.attr("src") {
                 let path = src.hasPrefix("xap:") ? String(src.dropFirst(4)) : src
                 if let data = files[path] {
@@ -705,10 +771,16 @@ public enum XmindFormat {
                 case "summary": summaryTopics += ts.kids("topic")
                 case "callout":
                     for c in ts.kids("topic") {
-                        if let host = it.ref { callouts.append(ICanvas.Bubble(host: host, topic: topic(c))) }
+                        if let host = it.ref {
+                            callouts.append(ICanvas.Bubble(host: host, topic: topic(c)))
+                        } else {
+                            report.skip("Callout on a missing topic")
+                        }
                     }
                 case "detached": break
-                default: break
+                default:
+                    let n = ts.kids("topic").count
+                    if n > 0 { report.skip("Topics of an unknown kind", n) }
                 }
             }
             let kidRefs = it.children.map { $0.ref ?? "" }
@@ -720,6 +792,7 @@ public enum XmindFormat {
                     groups.append(
                         ICanvas.Group(refs: [parent], title: b.kid("title")?.stringValue ?? "", ref: b.attr("id")))
                 } else {
+                    report.skip("Boundary with a missing range")
                     continue
                 }
                 groupProps.append(style(b) ?? [:])
@@ -727,7 +800,10 @@ public enum XmindFormat {
             for s in e.kid("summaries")?.kids("summary") ?? [] {
                 guard let r = XmindFormat.range(s.attr("range"), count: kidRefs.count), let parent = it.ref,
                     let st = summaryTopics.first(where: { $0.attr("id") == s.attr("topic-id") })
-                else { continue }
+                else {
+                    report.skip("Summary with a missing range")
+                    continue
+                }
                 summaries.append(
                     ICanvas.Brace(
                         parent: parent, from: kidRefs[r.lowerBound], to: kidRefs[r.upperBound], topic: topic(st),

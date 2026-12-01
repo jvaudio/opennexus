@@ -235,10 +235,17 @@ public struct ImportReport: Sendable, Equatable {
     /// "Marker “flag-purple” → blue flag ×2", one line per kind.
     public var approximationLines: [String] { approximated.map { $0.1 > 1 ? "\($0.0) ×\($0.1)" : $0.0 } }
 
+    /// Every counter, in declaration order; `==` compares them all, and a test checks a new
+    /// stored counter can't be left out.
+    public var counts: [Int] {
+        [
+            sheets, canvases, topics, markers, notes, tasks, dependencies, comments, labels, links, images, attachments,
+            relationships, boundaries, summaries, callouts,
+        ]
+    }
+
     public static func == (a: ImportReport, b: ImportReport) -> Bool {
-        a.source == b.source && a.format == b.format && a.sheets == b.sheets && a.canvases == b.canvases
-            && a.topics == b.topics && a.markers == b.markers && a.notes == b.notes && a.tasks == b.tasks
-            && a.dependencies == b.dependencies && a.comments == b.comments
+        a.source == b.source && a.format == b.format && a.counts == b.counts
             && a.skipped.map(\.0) == b.skipped.map(\.0) && a.skipped.map(\.1) == b.skipped.map(\.1)
             && a.approximated.map(\.0) == b.approximated.map(\.0) && a.approximated.map(\.1) == b.approximated.map(\.1)
     }
@@ -401,7 +408,10 @@ public enum CanvasBuilder {
             if let ref = s.ref { elementRefs[ref] = .summary(sid) }
         }
         for b in ic.callouts {
-            guard let host = refs[b.host] else { continue }
+            guard let host = refs[b.host] else {
+                report.skip("Callout on a missing topic")
+                continue
+            }
             let tid = c.makeNodeID()
             c.nodes[tid] = Node(text: b.topic.text, kind: .callout)
             apply(b.topic, to: tid)
@@ -411,7 +421,10 @@ public enum CanvasBuilder {
         // Relationships may end on a boundary or a summary, which they name by id (D183).
         for g in ic.groups {
             let ids = g.refs.compactMap { refs[$0] }
-            guard !ids.isEmpty else { continue }
+            guard !ids.isEmpty else {
+                report.skip("Boundary around missing topics")
+                continue
+            }
             let bid = "b\(c.boundaries.count + 1)"
             var b = Boundary(id: bid, nodes: ids, title: g.title)
             b.adopt(c.style.elements.boundary)

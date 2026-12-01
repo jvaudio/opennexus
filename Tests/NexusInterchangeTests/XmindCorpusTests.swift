@@ -115,6 +115,27 @@ import Testing
         return c
     }
 
+    /// The report's lines for each counted kind of item it can drop.
+    static let reportedAs: [String: [String]] = [
+        "topics": ["Topics of an unknown kind"], "markers": ["Marker “"],
+        "notes": ["Rich-text note without text"],
+        "links and attachments": [
+            "Link to a local file", "Link to a topic in another file", "Attachment that isn’t inside the file",
+        ],
+        "images": ["Image that isn’t inside the file", "Image without a source"],
+        "relationships": ["Relationship to a missing topic"],
+        "boundaries": ["Boundary with a missing range", "Boundary around missing topics"],
+        "summaries": ["Summary with a missing range"], "callouts": ["Callout on a missing topic"],
+    ]
+
+    /// How many items of a kind the report says were dropped.
+    static func reported(_ what: String, in r: ImportReport) -> Int {
+        let prefixes = reportedAs[what] ?? []
+        var n = 0
+        for (line, count) in r.skipped where prefixes.contains(where: { line.hasPrefix($0) }) { n += count }
+        return n
+    }
+
     /// "Marker “smiley-laugh” (no equivalent)" → "Marker “…” (no equivalent)": one kind of
     /// loss whatever it names.
     static func kind(_ line: String) -> String {
@@ -173,6 +194,22 @@ import Testing
                 log.append("XMIND-CORPUS   fewer \(what): \(a) → \(b)")
                 byKind["fewer \(what)", default: []].insert(name)
             }
+            // Every item is kept or reported: what came through plus what the report says
+            // was dropped is what the file holds (OPN-119).
+            for (what, a, b) in silent {
+                let reported = Self.reported(what, in: im.report)
+                #expect(b + reported == a, "\(name): \(what) in \(a), kept \(b), reported \(reported)")
+            }
+            // Every structure class is drawn as Xmind draws it, or reported.
+            for cls in Set(theirs.structures) {
+                let short = cls.hasPrefix("org.xmind.ui.") ? String(cls.dropFirst(13)) : cls
+                if cls.contains("fishbone.structure") || cls.contains("ui.structure.") { continue }
+                let unmatched = XmindFormat.structure(cls) == nil
+                if unmatched || XmindFormat.nearStructures.contains(where: { cls.contains($0.0) }) {
+                    #expect(
+                        im.report.approximated.contains { $0.0.contains("“\(short)”") }, "\(name): \(cls) not reported")
+                }
+            }
         }
         log.append("XMIND-CORPUS summary: losses by the number of files they occur in")
         for (k, files) in byKind.sorted(by: { ($0.value.count, $1.key) > ($1.value.count, $0.key) }) {
@@ -203,6 +240,68 @@ import Testing
         }
         #expect(
             XmindFormat.plainText(html: "<p>One &amp; two</p><p>Three<br/>four</p>") == "One & two\nThree\nfour")
+    }
+
+    /// Numeric references and the named entities editors write; `&amp;` is read once.
+    @Test(arguments: [
+        ("it&#8217;s", "it\u{2019}s"), ("it&#x2019;s", "it\u{2019}s"), ("a&#160;b", "a\u{A0}b"),
+        ("x &mdash; y &ndash; z&hellip;", "x \u{2014} y \u{2013} z\u{2026}"),
+        ("&lsquo;a&rsquo; &ldquo;b&rdquo; &apos;c&apos;", "\u{2018}a\u{2019} \u{201C}b\u{201D} 'c'"),
+        ("&amp;#39; &amp;amp;", "&#39; &amp;"), ("&lt;b&gt; &quot;q&quot;", "<b> \"q\""),
+        ("bad &#xD800; &#0; &#99999999; &bogus; & alone", "bad &#xD800; &#0; &#99999999; &bogus; & alone"),
+    ]) func entitiesAreRead(_ html: String, _ text: String) {
+        #expect(XmindFormat.plainText(html: html) == text)
+    }
+
+    static func zen(notes: String) -> Data {
+        var z = ZipWriter()
+        z.add(
+            "content.json",
+            """
+            [{"id": "s1", "title": "Notes", "rootTopic": {"id": "root", "title": "Notes",
+              "children": {"attached": [{"id": "a", "title": "A", "notes": \(notes)}]}}}]
+            """)
+        return z.finish()
+    }
+
+    static func xmind8(notes: String) -> Data {
+        var z = ZipWriter()
+        z.add(
+            "content.xml",
+            """
+            <?xml version="1.0" encoding="UTF-8"?><xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0" \
+            xmlns:xhtml="http://www.w3.org/1999/xhtml" version="2.0"><sheet id="s1"><title>Notes</title>\
+            <topic id="root"><title>Notes</title><children><topics type="attached"><topic id="a"><title>A</title>\
+            <notes>\(notes)</notes></topic></topics></children></topic></sheet></xmap-content>
+            """)
+        return z.finish()
+    }
+
+    /// `realHTML` with no text falls back to the `html` paragraphs; a rich note with no text
+    /// anywhere (an image, empty markup) is reported, not dropped without a word.
+    @Test func richNotesWithoutTextAreReported() throws {
+        let fallback = try XmindFormat.parse(
+            Self.zen(
+                notes: #"{"realHTML": {"content": "<p><img src=\"x.png\"/></p>"}, "#
+                    + #""html": {"content": {"paragraphs": [{"spans": [{"text": "From spans"}]}]}}}"#),
+            name: "a.xmind")
+        #expect(try Self.node(try #require(fallback.canvases.first), "A").note?.text == "From spans")
+        #expect(fallback.report.skipped.isEmpty)
+
+        let lost = "Rich-text note without text (an image or empty markup)"
+        for data in [
+            Self.zen(notes: #"{"realHTML": {"content": "<p><img src=\"x.png\"/></p>"}}"#),
+            Self.zen(notes: #"{"html": {"content": {"paragraphs": [{"spans": []}]}}}"#),
+            Self.xmind8(notes: #"<html><xhtml:p><xhtml:img xhtml:src="xap:a.png"/></xhtml:p></html>"#),
+        ] {
+            let im = try XmindFormat.parse(data, name: "a.xmind")
+            #expect(try Self.node(try #require(im.canvases.first), "A").note == nil)
+            #expect(im.report.skipped.map(\.0) == [lost], "\(im.report.lines)")
+            #expect(im.report.approximated.isEmpty)
+        }
+        let kept = try XmindFormat.parse(
+            Self.xmind8(notes: "<html><xhtml:p>Rich &amp; kept</xhtml:p></html>"), name: "a.xmind")
+        #expect(try Self.node(try #require(kept.canvases.first), "A").note?.text == "Rich & kept")
     }
 
     /// `logic-chart.right` and `.left`, the older spelling, were mind maps.
@@ -282,5 +381,40 @@ import Testing
         let dropped = im.report.skipped.map(\.0)
         #expect(dropped.contains("Marker “smiley-laugh” (no equivalent)"))
         #expect(!dropped.contains { $0.contains("c_simbol-right") || $0.contains("flag-dark-green") })
+    }
+
+    /// OPN-60's structures (`timeline.wrapped`, `swimlane.columns`) have no Xmind class: the
+    /// export says what it wrote them as, and the file imports back as that, exactly.
+    @Test func newStructuresRoundTripAsTheExportSays() throws {
+        var wrapped = Canvas(id: "c1", title: "Wrapped", type: .timeline, rootText: "Wrapped")
+        wrapped.layout.structure = .timelineWrapped
+        var lanes = Canvas(id: "c2", title: "Lanes", type: .swimlane, rootText: "Lanes")
+        lanes.layout.structure = .swimlaneColumns
+        let out = XmindWriter.export(DocumentModel(canvases: [wrapped, lanes]))
+        #expect(out.report.lines.contains { $0.hasPrefix("Layout “timeline.wrapped” written as") })
+        #expect(out.report.lines.contains { $0.contains("swimlane") })
+        let back = try XmindFormat.parse(out.data, name: "back.xmind")
+        #expect(back.canvases.map(\.layout.structure) == [.timelineAlternating, .logicRight])
+        #expect(back.report.approximated.isEmpty, "Xmind's own classes import exactly")
+        #expect(back.report.skipped.isEmpty, "\(back.report.lines)")
+    }
+
+    /// `==` sees every counter: a report differing in any one is a different report, and
+    /// `counts` holds every stored counter (a new one can't be left out).
+    @Test func reportEqualityComparesEveryCounter() {
+        var r = ImportReport(source: "a.xmind", format: "Xmind")
+        let fields: [WritableKeyPath<ImportReport, Int>] = [
+            \.sheets, \.canvases, \.topics, \.markers, \.notes, \.tasks, \.dependencies, \.comments, \.labels, \.links,
+            \.images, \.attachments, \.relationships, \.boundaries, \.summaries, \.callouts,
+        ]
+        for (i, f) in fields.enumerated() { r[keyPath: f] = i + 1 }
+        let stored = Mirror(reflecting: r).children.compactMap { $0.value as? Int }
+        #expect(stored == r.counts, "every stored Int is in counts, in order")
+        #expect(stored.count == fields.count)
+        for f in fields {
+            var other = r
+            other[keyPath: f] += 1
+            #expect(other != r, "\(f)")
+        }
     }
 }
