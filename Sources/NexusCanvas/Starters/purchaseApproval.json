@@ -99,6 +99,7 @@
       "to": "Goods received?"
     }
   ],
+  "structure": "swimlane.columns",
   "summary": "Request, approve, order, pay",
   "title": "Purchase approval",
   "type": "swimlane"

@@ -116,7 +116,7 @@ public enum XmindFormat {
         case .orgDown?: .org
         case .treeIndented?, .treeDown?: .tree
         case .fishboneLeft?, .fishboneRight?: .fishbone
-        case .timelineHorizontal?, .timelineVertical?, .timelineAlternating?: .timeline
+        case .timelineHorizontal?, .timelineVertical?, .timelineAlternating?, .timelineWrapped?: .timeline
         case .treeTable?: .treeTable
         case .braceLeft?, .braceRight?: .brace
         case .matrix?: .matrix

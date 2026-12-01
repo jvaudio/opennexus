@@ -598,13 +598,26 @@ package final class SceneRenderer {
     }
 
     /// At zoom 1, the scene's centre in `bounds` when it fits with a margin, else the
-    /// root's; nil for an empty scene or bounds.
+    /// root's, moved no further than keeps the scene 40 pt from the view's edges on each
+    /// axis: a root at the start of a timeline or a swimlane no longer leaves half the view
+    /// empty, and a map that fits one way stays whole that way (OPN-60). Nil for an empty
+    /// scene or bounds.
     package static func centered(_ scene: Scene, root: NodeID, in bounds: CGRect) -> Camera? {
         let b = scene.bounds
         guard !b.isNull, bounds.width > 0 else { return nil }
         let r = scene.nodes[root]?.frame.center ?? .zero
         let fits = b.width + 80 < bounds.width && b.height + 80 < bounds.height
-        let focus = fits ? CGPoint(x: b.midX, y: b.midY) : r
+        // Where the view's centre may go along one axis: within `half` of the scene's ends.
+        func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat, _ length: CGFloat) -> CGFloat {
+            let half = length / 2 - 40
+            let a = lo + half
+            let z = hi - half
+            return min(max(v, min(a, z)), max(a, z))
+        }
+        var focus = CGPoint(x: b.midX, y: b.midY)
+        if !fits {
+            focus = CGPoint(x: clamp(r.x, b.minX, b.maxX, bounds.width), y: clamp(r.y, b.minY, b.maxY, bounds.height))
+        }
         return Camera(offset: CGPoint(x: bounds.midX - focus.x, y: bounds.midY - focus.y), zoom: 1)
     }
 

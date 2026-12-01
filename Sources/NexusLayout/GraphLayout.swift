@@ -152,7 +152,10 @@ public enum GraphLayout {
         var result = Result()
 
         if let lanes = options.lanes, options.laneCount > 0 {
-            // Swimlanes: each lane is a band; same-rank nodes in a lane stack within it.
+            // Swimlanes: each lane is a band; same-rank nodes in a lane stack within it. Lanes
+            // are rows when the flow runs right, columns when it runs down (OPN-60); a row's
+            // title strip is at its top, across the flow, and a column's above its first step.
+            let header = down ? 0 : options.laneHeader
             var laneHeight = [CGFloat](repeating: 0, count: options.laneCount)
             for layer in layers {
                 var used = [CGFloat](repeating: 0, count: options.laneCount)
@@ -165,7 +168,7 @@ public enum GraphLayout {
             var top: CGFloat = 0
             var laneTop: [CGFloat] = []
             for l in 0..<options.laneCount {
-                laneHeight[l] = max(140, laneHeight[l] + 2 * options.lanePadding + options.laneHeader)
+                laneHeight[l] = max(140, laneHeight[l] + 2 * options.lanePadding + header)
                 laneTop.append(top)
                 top += laneHeight[l]
             }
@@ -174,8 +177,7 @@ public enum GraphLayout {
                 for v in layer { byLane[min(max(lanes[ids[v]] ?? 0, 0), options.laneCount - 1), default: []].append(v) }
                 for (l, vs) in byLane {
                     let total = vs.map(across).reduce(0, +) + CGFloat(vs.count - 1) * options.nodeGap / 2
-                    var c =
-                        laneTop[l] + options.laneHeader + (laneHeight[l] - options.laneHeader - total) / 2
+                    var c = laneTop[l] + header + (laneHeight[l] - header - total) / 2
                     for v in vs {
                         cross[v] = c + across(v) / 2
                         c += across(v) + options.nodeGap / 2
@@ -184,8 +186,15 @@ public enum GraphLayout {
             }
             let length = cursor - options.rankGap
             for l in 0..<options.laneCount {
-                result.bands.append(
-                    CGRect(x: -150, y: laneTop[l], width: length + 300, height: laneHeight[l]))
+                if down {
+                    let top = options.laneHeader + options.lanePadding
+                    result.bands.append(
+                        CGRect(
+                            x: laneTop[l], y: -top, width: laneHeight[l], height: length + top + options.lanePadding))
+                } else {
+                    result.bands.append(
+                        CGRect(x: -150, y: laneTop[l], width: length + 300, height: laneHeight[l]))
+                }
             }
         } else {
             // Initial packing, then neighbour alignment sweeps with minimum separation.

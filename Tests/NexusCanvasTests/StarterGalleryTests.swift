@@ -207,6 +207,81 @@ import Testing
         #expect(StarterThumbnails.cached(s, dark: true, scale: 2) == nil)
     }
 
+    /// The starters that laid out as thin strips (OPN-60): three swimlanes now in columns, a
+    /// story map whose activities stack their steps, and four timelines wrapped onto rows.
+    static let wide = [
+        "gitBranching", "onboardingSwimlane", "purchaseApproval", "storyMap", "workshopAgenda", "studySchedule",
+        "valueStream", "killChain",
+    ]
+    static let today = TaskDate(year: 2026, month: 1, day: 5)!
+
+    /// Each lays out between 1:2 and 3:1 (they were 5.7:1 to 16.9:1), so its card, 1.77:1,
+    /// shows a picture rather than a strip; its thumbnail still fits the card.
+    @Test func wideStartersLayOutNearTheCardsShape() throws {
+        for id in Self.wide {
+            let s = try #require(StarterLibrary.starter(id))
+            let doc = s.document(today: Self.today)
+            let b = ImageExporter.controller(doc, canvas: doc.canvasOrder[0], ImageExporter.Options()).scene.bounds
+            let aspect = b.width / b.height
+            print("\(id): \(Int(b.width)) × \(Int(b.height)), \((aspect * 100).rounded() / 100):1")
+            #expect((0.5...3).contains(aspect), "\(id) is \(Int(b.width)) × \(Int(b.height))")
+            let img = try #require(StarterThumbnails.image(s, prefs: .isolated(), dark: false, scale: 2))
+            #expect(img.width <= Int(StarterThumbnails.size.width * 2) + 1, "\(id)'s thumbnail is \(img.width) wide")
+            #expect(img.height <= Int(StarterThumbnails.size.height * 2) + 1, "\(id)'s thumbnail is \(img.height) high")
+        }
+    }
+
+    /// A new document from each opens at 100% on the whole map, or for a swimlane (taller
+    /// than the window) on every lane from its first step, with no empty band past the map.
+    @Test func wideStartersOpenOnAReadableFirstView() throws {
+        for id in Self.wide {
+            let s = try #require(StarterLibrary.starter(id))
+            let h = CanvasHarness(model: s.document(today: Self.today))
+            let view = h.host.canvasView.bounds
+            let camera = h.host.canvasView.camera
+            let scene = h.controller.scene
+            let map = camera.toView(scene.bounds)
+            let root = try #require(scene.nodes[h.canvas.root]).frame.rect
+            #expect(camera.zoom == 1, "\(id) opens at 100%")
+            #expect(view.contains(camera.toView(root)), "\(id)'s first topic is in view")
+            #expect(map.minX >= view.minX && map.maxX <= view.maxX, "\(id): every lane or event across is in view")
+            if s.type == .swimlane {
+                #expect(map.minY >= view.minY && map.minY <= view.minY + 41, "\(id) opens at its top")
+                #expect(map.maxY >= view.maxY, "\(id) fills the view below")
+            } else {
+                #expect(map.minY >= view.minY && map.maxY <= view.maxY, "\(id) is whole at 100%")
+            }
+        }
+    }
+
+    /// In columns each step sits inside its own lane, and the lanes stand side by side.
+    @Test func swimlaneColumnsKeepStepsInTheirLanes() throws {
+        for id in Self.wide.prefix(3) {
+            let s = try #require(StarterLibrary.starter(id))
+            let doc = s.document(today: Self.today)
+            let c = doc.orderedCanvases[0]
+            #expect(c.layout.structure == .swimlaneColumns)
+            let scene = ImageExporter.controller(doc, canvas: doc.canvasOrder[0], ImageExporter.Options()).scene
+            let bands = scene.decor.compactMap { d -> CGRect? in if case .band(let r, _, _) = d { r } else { nil } }
+            #expect(bands.count == c.diagram.lanes.count, "\(id)")
+            for (a, b) in zip(bands, bands.dropFirst()) {
+                #expect(abs(a.maxX - b.minX) < 0.5 && a.minY == b.minY && a.height == b.height, "\(id): side by side")
+            }
+            let parents = c.parentMap()
+            for (nid, node) in scene.nodes {
+                // A step without a lane takes its parent's, as the layout does.
+                var cur: NodeID? = nid
+                var lane: String?
+                while let x = cur, lane == nil {
+                    lane = c.nodes[x]?.lane
+                    cur = parents[x]
+                }
+                let i = try #require(c.diagram.lanes.firstIndex { $0.id == lane }, "\(id): \(node.displayText)")
+                #expect(bands[i].contains(node.frame.rect), "\(id): “\(node.displayText)” is in its lane")
+            }
+        }
+    }
+
     /// The setting that turns the picker off is on by default.
     @Test func thePickerIsOnByDefault() {
         #expect(Preferences.isolated().bool("editing.starterPicker"))

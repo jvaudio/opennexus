@@ -241,8 +241,10 @@ extension SceneBuilder {
                 edges.append((from, to))
             }
             var o = GraphLayout.Options()
-            o.direction = type == .flowchart ? .down : .right
-            o.rankGap = type == .flowchart ? 64 : type == .architecture ? 110 : 120
+            // Swimlanes in columns flow down them, spaced as a flowchart (OPN-60).
+            let down = type == .flowchart || (type == .swimlane && canvas.layout.structure == .swimlaneColumns)
+            o.direction = down ? .down : .right
+            o.rankGap = down ? 64 : type == .architecture ? 110 : 120
             o.nodeGap = type == .flowchart ? 64 : 56
             for (i, b) in canvas.boundaries.enumerated() {
                 for n in b.nodes where set.contains(n) { o.groups[n] = i }
