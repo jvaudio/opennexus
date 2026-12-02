@@ -94,7 +94,7 @@ function freePort(): Promise<number> {
   });
 }
 
-async function launch(): Promise<Session> {
+async function launch(flags = true): Promise<Session> {
   const base = mkdtempSync(path.join(tmpdir(), "opennexus-obsidian-"));
   const vault = path.join(base, "Test vault");
   cpSync(source, vault, { recursive: true });
@@ -109,7 +109,15 @@ async function launch(): Promise<Session> {
   writeFileSync(path.join(profile, "obsidian.json"), JSON.stringify({ vaults: { e2e0e2e0e2e0e2e0: { path: vault, ts: 1, open: true } }, updateDisabled: true }));
 
   const port = await freePort();
-  const child = spawn(obsidian, [`--user-data-dir=${profile}`, `--remote-debugging-port=${String(port)}`], { stdio: "ignore" });
+  const child = spawn(
+    obsidian,
+    [
+      `--user-data-dir=${profile}`,
+      `--remote-debugging-port=${String(port)}`,
+      ...(flags ? ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"] : []),
+    ],
+    { stdio: "ignore" },
+  );
   let browser: Browser | undefined;
   let last: unknown;
   for (let i = 0; i < 120 && browser === undefined; i++) {
@@ -218,37 +226,8 @@ async function launch(): Promise<Session> {
     }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-opennexus-draws", "hidden"] });
   });
   const focus = (): Promise<string> =>
-    page.evaluate(() => `hasFocus=${String(document.hasFocus())} is-focused=${String(document.body.classList.contains("is-focused"))}`);
-  const steps: string[] = [`launch ${await focus()}`];
-  await page.bringToFront();
-  await sleep(300);
-  steps.push(`bringToFront ${await focus()}`);
-  const how = await page.evaluate(() => {
-    const req = (window as unknown as { require?: (m: string) => unknown }).require;
-    const tries: string[] = [];
-    for (const m of ["@electron/remote", "electron"]) {
-      try {
-        const mod = req?.(m) as { remote?: unknown } | undefined;
-        const remote = (m === "electron" ? mod?.remote : mod) as { getCurrentWindow?: () => { focus(): void; isFocused(): boolean; show(): void }; app?: { focus(o?: unknown): void } } | undefined;
-        const win = remote?.getCurrentWindow?.();
-        if (win === undefined) {
-          tries.push(`${m}: no window`);
-          continue;
-        }
-        tries.push(`${m}: isFocused=${String(win.isFocused())}`);
-        remote?.app?.focus({ steal: true });
-        win.show();
-        win.focus();
-        tries.push(`${m}: after focus isFocused=${String(win.isFocused())}`);
-        break;
-      } catch (e) {
-        tries.push(`${m}: ${String(e)}`);
-      }
-    }
-    return tries.join("; ");
-  });
-  await sleep(300);
-  steps.push(`electron [${how}] ${await focus()}`);
+    page.evaluate(() => `hasFocus=${String(document.hasFocus())} is-focused=${String(document.body.classList.contains("is-focused"))} visibility=${document.visibilityState}`);
+  const steps: string[] = [`flags=${String(flags)} launch ${await focus()}`];
   console.log(`---- OPN-291 focus: ${steps.join(" | ")}`);
   return s;
 }
@@ -387,7 +366,7 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
   let s: Session;
   test.beforeAll(async () => {
     test.setTimeout(600_000);
-    s = await launch();
+    s = await launch(test.info().repeatEachIndex % 2 === 0);
   });
   test.afterAll(async () => {
     await quit(s);
@@ -544,7 +523,11 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
     await page.evaluate(() => (window as unknown as { __mark?: (m: string) => void }).__mark?.("MARK reopened"));
     await select("Launch plan");
     await page.locator(`${MAP} .onx-details`).getByRole("button", { name: "the budget" }).click();
-    await page.evaluate(() => (window as unknown as { __mark?: (m: string) => void }).__mark?.("MARK budget clicked"));
+    await page.evaluate(() => {
+      const mark = (window as unknown as { __mark?: (m: string) => void }).__mark;
+      mark?.(`MARK budget clicked hasFocus=${String(document.hasFocus())} is-focused=${String(document.body.classList.contains("is-focused"))} visibility=${document.visibilityState}`);
+      requestAnimationFrame(() => mark?.("MARK a frame came"));
+    });
     await expect(page.locator(".notice", { hasText: "There’s no note “Budget” in this vault." })).toBeVisible();
     expect(await activeFile(page)).toBe("Maps/Launch plan.nexusjson");
 
