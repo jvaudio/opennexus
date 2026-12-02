@@ -4,6 +4,8 @@ name: Quick check
 # checked on the Mac runner without the whole of ci.yml: format, build (incremental: the
 # checkout keeps `.build`), then only the tests the last commit names in a
 # `Quick-Test: <regex>` line. A pull request still runs all of ci.yml, which is the gate.
+# A `Quick-Test-Serial: <regex>` line runs those tests afterwards one at a time
+# (`--no-parallel`), as ci.yml's "Timing tests" step does.
 #
 # Web tests the same way: a `Quick-Web: <arguments>` line runs `playwright test <arguments>`
 # in web/ (quoted arguments are kept whole, e.g. `--project=obsidian -g "links in a map"`).
@@ -32,10 +34,11 @@ jobs:
         run: |
           message=$(git log -1 --format=%B)
           test=$(printf '%s\n' "$message" | sed -n 's/^Quick-Test: *//p' | head -1)
+          serial=$(printf '%s\n' "$message" | sed -n 's/^Quick-Test-Serial: *//p' | head -1)
           web=$(printf '%s\n' "$message" | sed -n 's/^Quick-Web: *//p' | head -1)
           load=$(printf '%s\n' "$message" | sed -n 's/^Quick-Web-Load: *\([0-9][0-9]*\) *$/\1/p' | head -1)
           swift=true
-          if [ -n "$web" ] && [ -z "$test" ]; then swift=false; fi
+          if [ -n "$web" ] && [ -z "$test" ] && [ -z "$serial" ]; then swift=false; fi
           {
             echo "swift=$swift"
             echo "web<<QUICK_WEB_END"
@@ -64,11 +67,19 @@ jobs:
         if: steps.lines.outputs.swift == 'true'
         run: |
           filter=$(git log -1 --format=%B | sed -n 's/^Quick-Test: *//p' | head -1)
+          serial=$(git log -1 --format=%B | sed -n 's/^Quick-Test-Serial: *//p' | head -1)
+          # Both lines run even when the first fails; the step fails if either did.
+          status=0
           if [ -n "$filter" ]; then
-            swift test --skip-build --filter "$filter"
-          else
-            echo "No Quick-Test line in the last commit; no tests run."
+            swift test --skip-build --filter "$filter" || status=1
           fi
+          if [ -n "$serial" ]; then
+            swift test --skip-build --no-parallel --filter "$serial" || status=1
+          fi
+          if [ -z "$filter" ] && [ -z "$serial" ]; then
+            echo "No Quick-Test or Quick-Test-Serial line in the last commit; no tests run."
+          fi
+          exit $status
 
       - uses: actions/setup-node@v7
         # The Node ci.yml uses (see there).
