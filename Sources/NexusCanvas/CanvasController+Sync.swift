@@ -119,10 +119,16 @@ extension CanvasController {
 
     /// Copies other apps' sync left (the app looks when the document opens).
     /// A copy merged before that couldn't be moved to the Trash isn't offered again, unless
-    /// it changed since (OPN-301).
+    /// it changed since (OPN-301), or its merge didn't stay: undone, or never saved, so what it
+    /// brought isn't in the document (review of #27).
     public func offerConflictCopies(_ copies: [ConflictCopy]) {
         let merged = ConflictCopies.merged(prefs)
-        conflictCopies = copies.filter { !ConflictCopies.wasMerged($0, in: merged) }
+        conflictCopies = copies.filter { c in
+            guard ConflictCopies.wasMerged(c, in: merged), let theirs = try? readCopy(c) else { return true }
+            let doc = store.model
+            let m = DocumentMerge(base: nil, current: doc, disk: theirs, copySuffix: c.label).model
+            return m.canvases != doc.canvases || m.canvasOrder != doc.canvasOrder || m.theme != doc.theme
+        }
     }
 
     public func dismissConflictCopies() { conflictCopies = [] }
