@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NexusCore
 import NexusFormat
@@ -17,6 +18,9 @@ public struct ConflictCopy: Equatable, Hashable, Sendable, Identifiable {
     public var modified: Date?
     /// An iCloud version (resolved through `NSFileVersion`) rather than a file of its own.
     public var isVersion: Bool
+    /// What the copy held when it was read to be merged (`ConflictCopies.digest`); nil until
+    /// then (OPN-325).
+    public var digest: String?
 
     public var id: URL { url }
 
@@ -176,31 +180,150 @@ public enum ConflictCopies {
         }
     }
 
-    /// Copies merged that couldn't be moved to the Trash (OPN-301), by path, with the date
-    /// each was last changed then: one that changes later has something new and is offered
-    /// again. Kept in the app's settings, as `files.mergedCopies`.
+    /// Copies merged that couldn't be moved to the Trash (OPN-301), by path, with a digest of
+    /// what each held when it was merged: hidden until the file itself changes (OPN-325), not
+    /// by its date, which a sync app may carry over. Kept in the app's settings, as
+    /// `files.mergedCopies`: copies gone since are dropped, and at most `mergedLimit` are kept,
+    /// the newest.
     static let mergedKey = "files.mergedCopies"
+    static let mergedLimit = 200
+
+    struct Merged: Codable, Equatable {
+        var digest: String
+        /// When it was remembered (seconds since 1970), to keep the newest.
+        var at: Double
+    }
 
     static func key(_ c: ConflictCopy) -> String {
         (c.url.path(percentEncoded: false) as NSString).standardizingPath
     }
 
+    /// A digest of the copy's bytes: the file's, or a package's files by name.
+    static func digest(_ url: URL) -> String? {
+        var hash = SHA256()
+        if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            guard let w = try? FileWrapper(url: url, options: [.immediate]) else { return nil }
+            for (name, data) in NexusPackage.flatten(w).sorted(by: { $0.key < $1.key }) {
+                hash.update(data: Data(name.utf8))
+                hash.update(data: Data([0]))
+                hash.update(data: data)
+            }
+        } else {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            hash.update(data: data)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     @MainActor
-    static func merged(_ prefs: Preferences) -> [String: Double] {
-        prefs.data(mergedKey).flatMap { try? JSONDecoder().decode([String: Double].self, from: $0) } ?? [:]
+    static func merged(_ prefs: Preferences) -> [String: Merged] {
+        prefs.data(mergedKey).flatMap { try? JSONDecoder().decode([String: Merged].self, from: $0) } ?? [:]
     }
 
     @MainActor
     static func remember(_ copies: [ConflictCopy], in prefs: Preferences) {
-        // Copies that are gone since are forgotten.
         var kept = merged(prefs).filter { FileManager.default.fileExists(atPath: $0.key) }
-        for c in copies { kept[key(c)] = c.modified?.timeIntervalSince1970 ?? 0 }
+        let now = Date().timeIntervalSince1970
+        for c in copies where !c.isVersion {
+            guard let d = c.digest ?? digest(c.url) else { continue }
+            kept[key(c)] = Merged(digest: d, at: now)
+        }
+        if kept.count > mergedLimit {
+            let newest = kept.sorted { $0.value.at > $1.value.at }.prefix(mergedLimit)
+            kept = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+        }
         prefs.setData(mergedKey, try? JSONEncoder().encode(kept))
     }
 
-    /// Whether `c` was merged before and hasn't changed since.
-    static func wasMerged(_ c: ConflictCopy, in merged: [String: Double]) -> Bool {
-        !c.isVersion && merged[key(c)] == (c.modified?.timeIntervalSince1970 ?? 0)
+    /// Whether `c` was merged before and its file hasn't changed since.
+    static func wasMerged(_ c: ConflictCopy, in merged: [String: Merged]) -> Bool {
+        guard !c.isVersion, let m = merged[key(c)] else { return false }
+        return digest(c.url) == m.digest
+    }
+}
+
+/// Whether one copy's merge is still applied (OPN-325), told by this person's undo steps
+/// since it was committed: each new step goes on top of it, Undo takes one off, Redo puts one
+/// back. Below zero the merge itself is undone; a new edit then (which ends Redo) or reading
+/// the document again means it can't come back.
+struct MergeStep: Equatable {
+    /// The merge changed nothing undoable (it only added assets, or nothing): it stays applied
+    /// unless the document is read again.
+    var noStep: Bool
+    var level = 0
+    var gone = false
+
+    var applied: Bool { !gone && (noStep || level >= 0) }
+
+    mutating func heard(_ kind: DocumentStore.ChangeKind?) {
+        switch kind {
+        case nil: gone = true
+        case .done?:
+            if !noStep, level < 0 { gone = true } else { level += 1 }
+        case .undone?: level -= 1
+        case .redone?: level += 1
+        case .remote?: break
+        }
+    }
+}
+
+/// Copies merged in one document that couldn't be moved to the Trash, until a save has
+/// written their merge (OPN-325). It hears the store's undo steps and saves, and lives as long
+/// as the store does (the store's hooks hold it), not the window: the iPad lets go of its
+/// window as soon as closing starts, before the close's save (round 3 of the review of #37,
+/// i2).
+@MainActor
+final class MergedCopyBook {
+    let prefs: Preferences
+    /// Whether each merge, by its copy's file, is still applied.
+    var steps: [URL: MergeStep] = [:]
+    /// Copies merged that couldn't be moved to the Trash, not yet written.
+    var unsaved: [URL: ConflictCopy] = [:]
+    /// For each save under way, by its ticket: the copies whose merge its contents held.
+    var beingSaved: [SaveTicket: [ConflictCopy]] = [:]
+
+    init(store: DocumentStore, prefs: Preferences) {
+        self.prefs = prefs
+        store.observeSteps(self) { kind in
+            for url in self.steps.keys { self.steps[url]?.heard(kind) }
+        }
+        store.onWillSaveFile = { ticket in self.saving(ticket) }
+        store.onWroteFile = { ticket, ok in self.saved(ticket, ok: ok) }
+    }
+
+    /// The merge finished: copies moved to the Trash are done; the rest wait for a save.
+    func finished(_ copies: [ConflictCopy], stayed: [ConflictCopy]) {
+        for c in copies where !stayed.contains(c) { steps[c.url] = nil }
+        for c in stayed { unsaved[c.url] = c }
+    }
+
+    /// A save's contents are being made: the copies whose merge they hold (still applied,
+    /// whatever was edited or deleted since) go with that save. One whose merge was undone
+    /// waits for a later save (it may be redone); one that can't come back (undone and then
+    /// edited over, or the document read again) is forgotten, so it's offered again.
+    func saving(_ ticket: SaveTicket) {
+        var held: [ConflictCopy] = []
+        for (url, copy) in unsaved {
+            let step = steps[url] ?? MergeStep(noStep: false, gone: true)
+            if step.applied {
+                held.append(copy)
+            } else if step.gone {
+                unsaved[url] = nil
+                steps[url] = nil
+            }
+        }
+        beingSaved[ticket] = held
+    }
+
+    /// That save ended: if it wrote the file, the copies its contents held are remembered. A
+    /// ticket from before this listened, or none, matches nothing and is ignored.
+    func saved(_ ticket: SaveTicket, ok: Bool) {
+        guard let held = beingSaved.removeValue(forKey: ticket), ok, !held.isEmpty else { return }
+        for c in held {
+            unsaved[c.url] = nil
+            steps[c.url] = nil
+        }
+        ConflictCopies.remember(held, in: prefs)
     }
 }
 

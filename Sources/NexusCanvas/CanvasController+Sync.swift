@@ -118,17 +118,12 @@ extension CanvasController {
     // MARK: Conflict copies
 
     /// Copies other apps' sync left (the app looks when the document opens).
-    /// A copy merged before that couldn't be moved to the Trash isn't offered again, unless
-    /// it changed since (OPN-301), or its merge didn't stay: undone, or never saved, so what it
-    /// brought isn't in the document (review of #27).
+    /// A copy merged before that couldn't be moved to the Trash isn't offered again until its
+    /// file changes (OPN-301, OPN-325). It's remembered only once a save holds its merge
+    /// (`MergedCopyBook`), so an undone, unsaved or unwritten merge leaves it offered.
     public func offerConflictCopies(_ copies: [ConflictCopy]) {
         let merged = ConflictCopies.merged(prefs)
-        conflictCopies = copies.filter { c in
-            guard ConflictCopies.wasMerged(c, in: merged), let theirs = try? readCopy(c) else { return true }
-            let doc = store.model
-            let m = DocumentMerge(base: nil, current: doc, disk: theirs, copySuffix: c.label).model
-            return m.canvases != doc.canvases || m.canvasOrder != doc.canvasOrder || m.theme != doc.theme
-        }
+        conflictCopies = copies.filter { !ConflictCopies.wasMerged($0, in: merged) }
     }
 
     public func dismissConflictCopies() { conflictCopies = [] }
@@ -144,6 +139,8 @@ extension CanvasController {
             return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
         }
         conflictCopies = []
+        let book = mergedCopyBook ?? MergedCopyBook(store: store, prefs: prefs)
+        mergedCopyBook = book
         var queue: [ResolveState] = []
         var merged: [ConflictCopy] = []
         var unread: [ConflictCopy] = []
@@ -153,14 +150,18 @@ extension CanvasController {
                 unread.append(copy)
                 continue
             }
+            var copy = copy
+            copy.digest = copy.isVersion ? nil : ConflictCopies.digest(copy.url)
             let mine = store.model
             let m = DocumentMerge(base: nil, current: mine, disk: theirs, copySuffix: copy.label)
-            store.commitDocument(Loc.t("Merge Conflicting Copy"), focus: canvasID) { d in
+            let patch = store.commitDocument(Loc.t("Merge Conflicting Copy"), focus: canvasID) { d in
                 d.canvases = m.model.canvases
                 d.canvasOrder = m.model.canvasOrder
                 d.theme = m.model.theme
                 for (k, v) in m.model.assets where d.assets[k] == nil { d.assets[k] = v }
             }
+            // From here on, whether this merge is still applied (undone, redone, or read over).
+            book.steps[copy.url] = MergeStep(noStep: patch.isEmpty)
             merged.append(copy)
             if !m.clashes.isEmpty {
                 queue.append(
@@ -201,8 +202,8 @@ extension CanvasController {
         trash: (URL) throws -> Void = ConflictCopies.moveToTrash
     ) {
         let stayed = ConflictCopies.finish(copies, of: url, versions: versions, trash: trash)
+        mergedCopyBook?.finished(copies, stayed: stayed)
         guard !stayed.isEmpty else { return }
-        ConflictCopies.remember(stayed, in: prefs)
         let names = stayed.map(\.label).joined(separator: ", ")
         showToast(Loc.f("Couldn’t move the %@ to the Trash · it won’t be merged again", names))
     }

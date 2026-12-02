@@ -54,6 +54,9 @@ public struct MergeClash: Hashable, Sendable, Identifiable {
 public struct DocumentMerge: Sendable {
     public var model: DocumentModel
     public var clashes: [MergeClash]
+    /// The conflict-copy canvases this merge added (those titled with `copySuffix`): each one's
+    /// id, with the id of the canvas it's a copy of.
+    public var copiedFrom: [CanvasID: CanvasID] = [:]
     /// The clashes' labels ("Pricing", "canvas settings on Launch plan"), for agents and the CLI.
     public var conflicts: [String] { clashes.map(\.label) }
 
@@ -121,14 +124,19 @@ public struct DocumentMerge: Sendable {
             out.canvasOrder = order
         }
         out.canvasOrder.removeAll { out.canvases[$0] == nil }
+        var copiedFrom: [CanvasID: CanvasID] = [:]
         for (after, canvas, suffix) in copies {
             let at = out.canvasOrder.firstIndex(of: after)
             guard let new = out.add([canvas], after: at).first else { continue }
-            if let suffix { out.canvases[new]?.title = "\(Self.title(canvas, canvas.id)) (\(suffix))" }
+            if let suffix {
+                out.canvases[new]?.title = "\(Self.title(canvas, canvas.id)) (\(suffix))"
+                copiedFrom[new] = after
+            }
         }
         for (k, v) in disk.assets where out.assets[k] == nil { out.assets[k] = v }
         model = out
         self.clashes = clashes
+        self.copiedFrom = copiedFrom
     }
 
     /// The pre-M45 form: this copy wins every clash.
