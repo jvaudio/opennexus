@@ -67,6 +67,14 @@ import Testing
             #expect(d.inference == (p.inference == nil ? .none : .kit), "\(p.id)")
             #expect(p.rules == nil ? d.ruleSource == nil : d.ruleSource === p, "\(p.id)")
         }
+        // The hierarchy types keep the legacy rows' values: no palette, no inference, no rules.
+        let hierarchy: [DiagramType] = [
+            .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .whiteboard,
+        ]
+        for t in hierarchy {
+            let d = DiagramDescriptor[t]
+            #expect(d.palette == .none && d.inference == .none && d.ruleSource == nil, "\(t.rawValue)")
+        }
         // The data flow diagram declares all three.
         let dfd = try #require(DiagramDescriptor[.dfd].kit)
         let flow = DiagramDescriptor[.dfd]

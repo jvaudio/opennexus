@@ -2,7 +2,7 @@
   "$id": "https://opennexus.app/schema/guide.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "One guide for Guide mode (M41), as one JSON file: the steps toward a well-formed diagram of one type, matched against the canvas. The built-ins live in Sources/NexusCanvas/Guides/. Tips quote commands as {command.id}.",
+  "description": "One guide for Guide mode (M41), as one JSON file: the steps toward a well-formed diagram of one type, matched against the canvas. The built-ins live in their diagram type's package, Sources/NexusCore/Types/<type>/guide.json, or in Sources/NexusCanvas/Guides/ for a type not yet on the kit (OPN-136). Tips quote commands as {command.id}.",
   "properties": {
     "example": {
       "description": "An outline in the starter syntax (two spaces a level), drawn above the steps.",

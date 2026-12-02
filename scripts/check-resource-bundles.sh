@@ -9,8 +9,8 @@
 # The first form looks at every .app in the folder and every .app, .appex and .xpc inside
 # them, plus the command-line tools in Contents/Helpers, and checks each one whose code links
 # a module with resources:
-#   NexusCore    OpenNexus_NexusCore.bundle    Types/dfd/type.json and Types/mindmap/type.json
-#                                              (the diagram type kit, technical and hierarchy)
+#   NexusCore    OpenNexus_NexusCore.bundle    Types/<id>/type.json for every package in
+#                                              Sources/NexusCore/Types (the diagram type kit)
 #   NexusFormat  OpenNexus_NexusFormat.bundle  nexus.schema.json
 # A product counts as linking a module when the module's name is in its executable (or its
 # Xcode debug dylib): Swift symbols and type metadata carry it even when stripped. The bundle
@@ -97,6 +97,17 @@ check_products() {
     [[ -d $folder ]] || fail "$folder isn't a folder"
     while IFS= read -r p; do apps+=("$p"); done < <(find "$folder" -maxdepth 1 -name '*.app' -type d)
     [[ ${#apps[@]} -gt 0 ]] || fail "no .app in $folder"
+    # Every diagram type package in the source tree: a release build leaves out one that
+    # fails to load, so each must be in every NexusCore bundle, not just one of them.
+    local repo kit=() f
+    repo=$(cd "$(dirname "$0")/.." && pwd)
+    for f in "$repo"/Sources/NexusCore/Types/*/type.json; do
+        [[ -f $f ]] && kit+=("${f#"$repo"/Sources/NexusCore/}")
+    done
+    [[ ${#kit[@]} -gt 0 ]] || fail "no Types/*/type.json under $repo/Sources/NexusCore"
+    local types
+    types=$(IFS=,; echo "${kit[*]}")
+    echo "check-resource-bundles: NexusCore bundles must hold ${#kit[@]} type packages"
     local products=()
     for app in "${apps[@]}"; do
         products+=("$app")
@@ -109,7 +120,7 @@ check_products() {
     done
     local core_seen=0
     for p in "${products[@]}"; do
-        for pair in "NexusCore OpenNexus_NexusCore.bundle Types/dfd/type.json,Types/mindmap/type.json" \
+        for pair in "NexusCore OpenNexus_NexusCore.bundle $types" \
             "NexusFormat OpenNexus_NexusFormat.bundle nexus.schema.json"; do
             set -- $pair
             links "$p" "$1" || continue
