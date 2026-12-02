@@ -377,7 +377,9 @@ public struct XmindSwitcherCard: View {
             Text("Your keys already work here.").font(.chrome(19, weight: .bold))
             (Text("Same: ").bold() + Text("⇥ ↩ ⇧↩ ⌘↩, structures, markers, Pitch → Present")).font(.chrome(12.5))
             (Text("New: ").bold() + Text("⇧⌘L Connect mode, typed diagrams, ⌥⌘T convert")).font(.chrome(12.5))
-            (Text("New: ").bold() + Text("AI that runs on this Mac, no credits")).font(.chrome(12.5))
+            // The import report shows this card on the iPad and the iPhone too (OPN-54).
+            let local = HostDevice.current.says(Loc.t("AI that runs on this Mac, no credits"))
+            (Text("New: ").bold() + Text(local)).font(.chrome(12.5))
             Text(report).font(.chrome(13.5)).foregroundStyle(.chromeSecondary)
         }
         .padding(22)

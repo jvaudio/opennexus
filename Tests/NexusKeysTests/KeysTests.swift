@@ -27,6 +27,23 @@ import Testing
         }
     }
 
+    /// OPN-54: the iPad's and the iPhone's system shortcuts are all ones the Mac keeps too,
+    /// so no profile's defaults take them either.
+    @Test func iPadAndIPhoneShortcutsAreTheMacsToo() {
+        #expect(!SystemShortcuts.reservedOnIPad.isEmpty)
+        #expect(SystemShortcuts.reservedOnIPad.keys.allSatisfy { SystemShortcuts.reserved[$0] != nil })
+        #expect(Set(SystemShortcuts.reservedOnIPhone.keys).isSubset(of: SystemShortcuts.reservedOnIPad.keys))
+        #expect(SystemShortcuts.reservedOnIPhone[KeyChord([.command], .space)] == "Spotlight")
+        // The iPhone has no windows: it keeps the iPad's shortcuts except ⌘W and ⌘M.
+        let w = KeyChord([.command], .character("w"))
+        let m = KeyChord([.command], .character("m"))
+        #expect(SystemShortcuts.reservedOnIPad[w] != nil && SystemShortcuts.reservedOnIPad[m] != nil)
+        #expect(SystemShortcuts.reservedOnIPhone[w] == nil && SystemShortcuts.reservedOnIPhone[m] == nil)
+        #expect(
+            Set(SystemShortcuts.reservedOnIPhone.keys)
+                == Set(SystemShortcuts.reservedOnIPad.keys).subtracting([w, m]))
+    }
+
     @Test func xmindKeysUnchanged() {
         func key(_ id: CommandID) -> String? { registry.primaryBinding(for: id)?.glyphs }
         #expect(key(.addChild) == "⇥")

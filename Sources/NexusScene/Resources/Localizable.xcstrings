@@ -17,6 +17,14 @@
       "comment" : "UI text (HomeView.swift)",
       "extractionState" : "migrated"
     },
+    "%@ is an iOS shortcut (%@); choose another." : {
+      "comment" : "Text with values filled in (ShortcutsPane.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ is an iPadOS shortcut (%@); choose another." : {
+      "comment" : "Text with values filled in (ShortcutsPane.swift)",
+      "extractionState" : "migrated"
+    },
     "%lld attachments" : {
       "comment" : "Count phrase with plural variants (XmindSwitch.swift)",
       "extractionState" : "migrated",
@@ -301,8 +309,20 @@
       "comment" : "UI text (OnboardingViews.swift)",
       "extractionState" : "migrated"
     },
+    "Conflicts are checked against OpenNexus and iOS system shortcuts." : {
+      "comment" : "UI text (ShortcutsPane.swift)",
+      "extractionState" : "migrated"
+    },
+    "Conflicts are checked against OpenNexus, the menu bar and iPadOS system shortcuts." : {
+      "comment" : "UI text (ShortcutsPane.swift)",
+      "extractionState" : "migrated"
+    },
     "Converted: %@" : {
       "comment" : "Text with values filled in (FileViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus connects only for what you turn on under Network, and logs every request it makes." : {
+      "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
     "Maps save as .nexus files as you work. To send one back, export it as .xmind (%@)." : {
@@ -333,6 +353,26 @@
       "comment" : "UI text (XmindSwitch.swift)",
       "extractionState" : "migrated"
     },
+    "Swimlane (columns)" : {
+      "comment" : "UI text (CanvasController+Commands.swift)",
+      "extractionState" : "migrated"
+    },
+    "The network is off (Privacy & Data › Network), so OpenNexus connects to nothing." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "The network is on for %@, which reach only the servers and buckets you set up. In the last 7 days OpenNexus made %@ to %@." : {
+      "comment" : "Text with values filled in (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "The network is on for %@, which reach only the servers and buckets you set up. OpenNexus has made no requests in the last 7 days." : {
+      "comment" : "Text with values filled in (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "The network is on, but share links, library sync and live co-editing are off, so OpenNexus connects to nothing." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
     "Use the Xmind key profile" : {
       "comment" : "UI text (OnboardingViews.swift)",
       "extractionState" : "migrated"
@@ -347,6 +387,18 @@
     },
     "Zones, audio notes and markers with no match here don’t import." : {
       "comment" : "UI text (XmindSwitch.swift)",
+      "extractionState" : "migrated"
+    },
+    "library sync" : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "live co-editing" : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "share links" : {
+      "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
     "· · Dotted" : {

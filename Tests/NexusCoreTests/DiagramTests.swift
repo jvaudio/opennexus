@@ -89,6 +89,51 @@ func checkoutDFD() -> Canvas {
         #expect(content(c) == content(original))
     }
 
+    /// OPN-289: a swimlane whose lanes are columns keeps them through a conversion to another
+    /// type and back, through technical types and hierarchy ones alike, and the other types
+    /// lay out as they always do meanwhile.
+    @Test func swimlaneColumnsSurviveARoundTrip() throws {
+        var c = Canvas(id: "c1", title: "Hiring", type: .swimlane, rootText: "Hiring")
+        var undo = UndoStack()
+        c.edit("Columns", undo: &undo) { e in
+            e.updateMeta { $0.layout.structure = .swimlaneColumns }
+            _ = try! e.addChild(of: e.canvas.root, text: "Screen")
+        }
+        let original = c
+        for path in [[DiagramType.flowchart], [.mindmap], [.dfd, .org], [.architecture, .sequence, .timeline]] {
+            for t in path {
+                c.edit("To \(t.rawValue)", undo: &undo) { $0.convert(to: t) }
+                #expect(c.layout.structure == t.defaultStructure, "\(t.rawValue) lays out as its own type")
+            }
+            c.edit("To swimlane", undo: &undo) { $0.convert(to: .swimlane) }
+            #expect(c.layout.structure == .swimlaneColumns, "\(path.map(\.rawValue)): lanes are columns again")
+            #expect(c.diagram.swimlaneStructure == nil, "\(path.map(\.rawValue)): nothing left aside")
+            #expect(content(c) == content(original))
+        }
+        // While it's another type the direction is kept in the file, and read back.
+        c.edit("To flowchart", undo: &undo) { $0.convert(to: .flowchart) }
+        let json = c.diagram.json
+        #expect(json["swimlaneStructure"] == "swimlane.columns")
+        #expect(try DiagramData(json: json, path: "diagram") == c.diagram)
+        // Undo goes back to the columns.
+        undo.undo()!.apply(to: &c)
+        #expect(c.type == .swimlane && c.layout.structure == .swimlaneColumns && c.diagram.swimlaneStructure == nil)
+    }
+
+    /// Lanes in rows, the default, leave nothing aside, so their files are as they were.
+    @Test func swimlaneRowsLeaveNothingAside() {
+        var c = Canvas(id: "c1", title: "Hiring", type: .swimlane, rootText: "Hiring")
+        var undo = UndoStack()
+        c.edit("To flowchart", undo: &undo) { $0.convert(to: .flowchart) }
+        #expect(c.diagram.swimlaneStructure == nil && c.diagram.json["swimlaneStructure"] == nil)
+        c.edit("To swimlane", undo: &undo) { $0.convert(to: .swimlane) }
+        #expect(c.layout.structure == .swimlanes)
+        // A map converted to a swimlane gets rows, as before.
+        var map = sampleCanvas()
+        map.edit("To swimlane", undo: &undo) { $0.convert(to: .swimlane) }
+        #expect(map.layout.structure == .swimlanes)
+    }
+
     @Test func inferenceFollowsTheArtboards() {
         var c = sampleCanvas()
         var undo = UndoStack()
