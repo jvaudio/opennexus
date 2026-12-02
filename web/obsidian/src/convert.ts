@@ -29,18 +29,55 @@ export async function convertNote(host: Host, view: MarkdownView): Promise<void>
   const from = fullPath(app, file.path);
   const to = fullPath(app, out);
   if (from === undefined || to === undefined) return;
+  // The vault learns of a file written behind its back from the file system's events, a
+  // moment later. Wait for that event, listening from before the file is written, rather
+  // than for a set time, after which the map silently never opened (OPN-333).
+  const made = inVault(app, out);
   const r = await run(tool, ["import", from, "--out", to, "--viewer-copy"]);
   if (r.code !== 0) {
+    made.stop();
     new Notice(`OpenNexus couldn’t convert the note: ${r.stderr.trim()}`);
     return;
   }
   new Notice(`Made “${out}”.`);
-  // The vault notices the new file a moment later.
-  for (let i = 0; i < 40 && !(app.vault.getAbstractFileByPath(out) instanceof TFile); i++) {
-    await new Promise((r) => window.setTimeout(r, 50));
+  // If the event never came, look once more: the vault may have the file all the same.
+  const map = (await made.file) ?? app.vault.getAbstractFileByPath(out);
+  if (!(map instanceof TFile)) {
+    new Notice(`Made “${out}”, but the vault doesn’t show it yet. Open it from the file list once it does.`);
+    return;
   }
-  const made = app.vault.getAbstractFileByPath(out);
-  if (made instanceof TFile) await app.workspace.getLeaf("tab").openFile(made);
+  // In front, whatever "Always focus new tabs" says: the command is there to show the map.
+  await app.workspace.getLeaf("tab").openFile(map, { active: true });
+}
+
+/** How long to listen for a converted map to reach the vault before looking once more and saying where it is. */
+export const VAULT_WAIT_MS = 60_000;
+
+/** The vault's file at `path` once the vault has it (its create or rename event); undefined if stopped first. */
+function inVault(app: App, path: string): { file: Promise<TFile | undefined>; stop(): void } {
+  let stop = (): void => undefined;
+  const file = new Promise<TFile | undefined>((resolve) => {
+    const refs = [
+      app.vault.on("create", (f) => {
+        if (f.path === path && f instanceof TFile) done(f);
+      }),
+      app.vault.on("rename", (f) => {
+        if (f.path === path && f instanceof TFile) done(f);
+      }),
+    ];
+    const timer = window.setTimeout(() => {
+      done(undefined);
+    }, VAULT_WAIT_MS);
+    const done = (f: TFile | undefined): void => {
+      window.clearTimeout(timer);
+      for (const ref of refs) app.vault.offref(ref);
+      resolve(f);
+    };
+    stop = () => {
+      done(undefined);
+    };
+  });
+  return { file, stop };
 }
 
 function bullets(items: OutlineTopic[], depth: number, out: string[]): void {
