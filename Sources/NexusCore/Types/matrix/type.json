@@ -1,0 +1,43 @@
+{
+  "aliases": [
+    "matrix",
+    "grid",
+    "2x2",
+    "swot"
+  ],
+  "category": "thinking",
+  "convert": {
+    "order": 4,
+    "tile": "more"
+  },
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "id": "matrix",
+  "layout": {
+    "structure": "matrix.grid"
+  },
+  "name": "Matrix",
+  "order": 9,
+  "root": {
+    "text": "Central Topic"
+  },
+  "starters": [
+    "starters/retro.json",
+    "starters/access.json",
+    "starters/swot.json",
+    "starters/businessModelCanvas.json",
+    "starters/leanCanvas.json",
+    "starters/valueProposition.json",
+    "starters/stakeholderMap.json",
+    "starters/sprintPlan.json",
+    "starters/raci.json",
+    "starters/cornellNotes.json",
+    "starters/weeklyPlanner.json"
+  ],
+  "summary": "Topics in a grid of rows and columns",
+  "thumbnail": "matrix",
+  "tint": "#0F9F9A",
+  "version": "1.0.0"
+}

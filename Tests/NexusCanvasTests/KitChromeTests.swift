@@ -405,9 +405,17 @@ import Testing
         #expect(ninth.loader.contains("a featured Convert tile’s order is 1 to 8, its digit key"))
         // Built-ins are placed the same way when they load.
         #expect(DiagramKit.place(DiagramKit.builtIns, beside: DiagramDescriptor.legacy).errors.isEmpty)
+        // A legacy type's place; this pair goes when the legacy table is emptied (stage C batch 4).
+        let threat = try Self.erd { $0["convert"] = ["tile": "more", "order": 7] }
+        let placed = DiagramKit.place([threat], beside: DiagramDescriptor.legacy)
+        #expect(placed.packages.isEmpty)
+        #expect(placed.errors.first?.problems == ["its Convert tile more 7 is “threatModel”’s"])
+        // A built-in package's place (brace's, OPN-136 stage C) is refused the same way.
         let brace = try Self.erd { $0["convert"] = ["tile": "more", "order": 1] }
-        let placed = DiagramKit.place([brace], beside: DiagramDescriptor.legacy)
-        #expect(placed.packages.isEmpty && placed.errors.first?.problems == ["its Convert tile more 1 is “brace”’s"])
+        #expect(Self.refused([brace]) == ["its Convert tile more 1 is “brace”’s"])
+        // The swimlane's, held by the legacy table until stage C batch 2, still is.
+        let swimlane = try Self.erd { $0["convert"] = ["tile": "more", "order": 6] }
+        #expect(Self.refused([swimlane]) == ["its Convert tile more 6 is “swimlane”’s"])
     }
 
     /// A theme with no mode for a row's type (a theme file without it, or a type the theme's

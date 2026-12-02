@@ -1,0 +1,33 @@
+{
+  "aliases": [
+    "whiteboard",
+    "freeform",
+    "sketch"
+  ],
+  "category": "thinking",
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "home": {
+    "order": 7
+  },
+  "id": "whiteboard",
+  "layout": {
+    "structure": "mindmap.balanced"
+  },
+  "name": "Whiteboard",
+  "order": 16,
+  "root": {
+    "text": "Central Topic"
+  },
+  "starters": [
+    "starters/startStopContinue.json",
+    "starters/designCritique.json",
+    "starters/brainstorm.json"
+  ],
+  "summary": "A plain canvas for loose ideas",
+  "thumbnail": "whiteboard",
+  "tint": "#0F9F9A",
+  "version": "1.0.0"
+}

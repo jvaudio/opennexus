@@ -1,0 +1,44 @@
+{
+  "aliases": [
+    "org chart",
+    "organisation",
+    "organization",
+    "reporting"
+  ],
+  "category": "planning",
+  "convert": {
+    "order": 3,
+    "tile": "featured",
+    "wordOrder": 6,
+    "words": [
+      "org chart"
+    ]
+  },
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "id": "org",
+  "layout": {
+    "structure": "org.down"
+  },
+  "name": "Org Chart",
+  "order": 4,
+  "root": {
+    "text": "Central Topic"
+  },
+  "starters": [
+    "starters/capability.json",
+    "starters/storyMap.json",
+    "starters/wbs.json",
+    "starters/argumentMap.json"
+  ],
+  "summary": "Teams and who reports to whom, top down",
+  "thumbnail": "org",
+  "tint": "#0F9F9A",
+  "topicText": {
+    "main": "Lead",
+    "sub": "Member"
+  },
+  "version": "1.0.0"
+}

@@ -4709,6 +4709,10 @@
       "comment" : "Text with values filled in (ShareViews.swift)",
       "extractionState" : "migrated"
     },
+    "Couldn’t move the %@ to the Trash · it won’t be merged again" : {
+      "comment" : "Text with values filled in (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
     "Couldn’t open the live session" : {
       "comment" : "UI text (Collaboration.swift)",
       "extractionState" : "migrated"

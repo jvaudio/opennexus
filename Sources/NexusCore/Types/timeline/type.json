@@ -1,0 +1,48 @@
+{
+  "aliases": [
+    "timeline",
+    "roadmap",
+    "history"
+  ],
+  "category": "planning",
+  "convert": {
+    "order": 4,
+    "tile": "featured",
+    "wordOrder": 7,
+    "words": [
+      "timeline"
+    ]
+  },
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "id": "timeline",
+  "layout": {
+    "structure": "timeline.horizontal"
+  },
+  "name": "Timeline",
+  "order": 7,
+  "root": {
+    "text": "Timeline"
+  },
+  "starters": [
+    "starters/incident.json",
+    "starters/migration.json",
+    "starters/roadmap.json",
+    "starters/workshopAgenda.json",
+    "starters/killChain.json",
+    "starters/customerJourney.json",
+    "starters/releasePlan.json",
+    "starters/valueStream.json",
+    "starters/quarterlyRoadmap.json",
+    "starters/studySchedule.json"
+  ],
+  "summary": "Events in order along a line",
+  "thumbnail": "timeline",
+  "tint": "#E0A300",
+  "topicText": {
+    "main": "Event"
+  },
+  "version": "1.0.0"
+}

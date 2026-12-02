@@ -2,7 +2,7 @@
   "$id": "https://opennexus.app/schema/starter.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "One starter: a card in the starter picker that makes a new canvas, as one JSON file (M39). The built-ins live in Sources/NexusCanvas/Starters/; a .nexusstarter file holds one (M50), and a .nexusstarters pack holds several as {\"starters\": [...]}.",
+  "description": "One starter: a card in the starter picker that makes a new canvas, as one JSON file (M39). The built-ins live in their diagram type's package, Sources/NexusCore/Types/<type>/starters/, or in Sources/NexusCanvas/Starters/ for a type not yet on the kit (OPN-136); a .nexusstarter file holds one (M50), and a .nexusstarters pack holds several as {\"starters\": [...]}.",
   "oneOf": [
     {
       "required": [

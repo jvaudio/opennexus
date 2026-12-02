@@ -1,0 +1,44 @@
+{
+  "aliases": [
+    "tree table",
+    "table",
+    "wbs",
+    "work breakdown"
+  ],
+  "category": "planning",
+  "convert": {
+    "order": 5,
+    "tile": "more"
+  },
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "id": "treeTable",
+  "layout": {
+    "structure": "treeTable.rows"
+  },
+  "name": "Tree Table",
+  "order": 6,
+  "root": {
+    "text": "Central Topic"
+  },
+  "starters": [
+    "starters/project.json",
+    "starters/revision.json",
+    "starters/competitorComparison.json",
+    "starters/decisionMatrix.json",
+    "starters/decisionLog.json",
+    "starters/techDebt.json",
+    "starters/riskRegister.json",
+    "starters/rice.json",
+    "starters/eventPlan.json",
+    "starters/ganttProject.json",
+    "starters/literatureReview.json",
+    "starters/habitTracker.json"
+  ],
+  "summary": "A hierarchy laid out as the rows of a table",
+  "thumbnail": "treeTable",
+  "tint": "#E0A300",
+  "version": "1.0.0"
+}

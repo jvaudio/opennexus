@@ -1,0 +1,58 @@
+{
+  "aliases": [
+    "mind map",
+    "mindmap",
+    "brainstorm"
+  ],
+  "category": "thinking",
+  "colorMode": "branch",
+  "colorModeRow": {
+    "label": "Mind maps",
+    "modes": [
+      "branch"
+    ]
+  },
+  "convert": {
+    "order": 1,
+    "tile": "featured",
+    "wordOrder": 10,
+    "words": [
+      "mind map"
+    ]
+  },
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "guide": "guide.json",
+  "home": {
+    "order": 1
+  },
+  "id": "mindmap",
+  "layout": {
+    "structure": "mindmap.balanced"
+  },
+  "name": "Mind Map",
+  "order": 1,
+  "root": {
+    "text": "Central Topic"
+  },
+  "starters": [
+    "starters/adr.json",
+    "starters/trip.json",
+    "starters/meeting.json",
+    "starters/bookNotes.json",
+    "starters/concept.json",
+    "starters/fiveForces.json",
+    "starters/goToMarket.json",
+    "starters/oneOnOne.json",
+    "starters/persona.json",
+    "starters/projectCharter.json",
+    "starters/languageLearning.json",
+    "starters/goalSetting.json"
+  ],
+  "summary": "Ideas branching out from one central topic",
+  "thumbnail": "mindmap",
+  "tint": "#0F9F9A",
+  "version": "1.0.0"
+}

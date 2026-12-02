@@ -1,0 +1,188 @@
+{
+  "aliases": [
+    "swimlane",
+    "swim lane",
+    "cross-functional",
+    "lanes"
+  ],
+  "category": "process",
+  "chrome": "flow",
+  "convert": {
+    "order": 6,
+    "tile": "more",
+    "wordOrder": 9,
+    "words": [
+      "swimlane"
+    ]
+  },
+  "drawing": "swimlane",
+  "export": {
+    "mermaid": "flowchart"
+  },
+  "format": 1,
+  "id": "swimlane",
+  "inference": {
+    "provider": "flow"
+  },
+  "lanes": [
+    {
+      "id": "l1",
+      "title": "Lane 1"
+    },
+    {
+      "id": "l2",
+      "title": "Lane 2"
+    }
+  ],
+  "layout": {
+    "byStructure": {
+      "swimlane.columns": {
+        "direction": "down",
+        "nodeGap": 56,
+        "rankGap": 64
+      }
+    },
+    "structure": "swimlane.rows"
+  },
+  "name": "Swimlane",
+  "nodeKinds": [
+    {
+      "caption": "START",
+      "category": "Flow",
+      "id": "start",
+      "look": "terminal",
+      "name": "Start",
+      "shape": "stadium",
+      "slug": "start",
+      "style": {
+        "border": "none",
+        "borderWidth": 1.5,
+        "fill": "solid",
+        "fillColor": "ink",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "pill",
+        "textColor": "canvas"
+      }
+    },
+    {
+      "caption": "PROCESS",
+      "category": "Flow",
+      "id": "process",
+      "look": "step",
+      "name": "Process",
+      "shape": "rounded",
+      "slug": "step",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "DECISION",
+      "category": "Flow",
+      "id": "decision",
+      "look": "decision",
+      "name": "Decision",
+      "shape": "diamond",
+      "slug": "decision",
+      "style": {
+        "border": "none",
+        "borderWidth": 1.5,
+        "fill": "solid",
+        "fillColor": "decision",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "diamond",
+        "width": 130
+      }
+    },
+    {
+      "caption": "I/O",
+      "category": "Flow",
+      "id": "io",
+      "look": "io",
+      "name": "Input / output",
+      "shape": "parallelogram",
+      "slug": "io",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "parallelogram",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "DOCUMENT",
+      "category": "Flow",
+      "id": "document",
+      "look": "io",
+      "name": "Document",
+      "shape": "document",
+      "slug": "document",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "document",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "END",
+      "category": "Flow",
+      "id": "end",
+      "look": "terminal",
+      "name": "End",
+      "shape": "stadium",
+      "slug": "end",
+      "style": {
+        "border": "none",
+        "borderWidth": 1.5,
+        "fill": "solid",
+        "fillColor": "ink",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "pill",
+        "textColor": "canvas"
+      }
+    }
+  ],
+  "order": 11,
+  "root": {
+    "text": "Central Topic"
+  },
+  "starters": [
+    "starters/gitBranching.json",
+    "starters/onboardingSwimlane.json",
+    "starters/purchaseApproval.json"
+  ],
+  "summary": "A process split into lanes by who does each step",
+  "technical": true,
+  "thumbnail": "swimlane",
+  "tint": "#9B51E0",
+  "topicText": {
+    "main": "Step",
+    "sub": "Step"
+  },
+  "version": "1.0.0"
+}
