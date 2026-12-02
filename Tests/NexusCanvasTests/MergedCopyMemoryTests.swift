@@ -39,9 +39,9 @@ extension SavePathTests {
     /// Saved as the apps save: the contents are made for the document's own file, written,
     /// and the save says it went through.
     func save(_ c: CanvasController, to url: URL) throws {
-        SessionFile.willSave(c.store, inPlace: true)
+        let ticket = SessionFile.willSave(c.store, inPlace: true)
         try CollabMac.write(c.store.model, to: url)
-        SessionFile.wrote(c.store, ok: true)
+        SessionFile.wrote(c.store, ok: true, ticket: ticket)
     }
 
     /// The copy was merged and saved; the person then deletes the canvas and a topic it
@@ -292,9 +292,9 @@ extension SavePathTests {
         let prefs = Preferences.isolated()
         let c = try untrashableWindow(url, prefs: prefs)
         c.mergeConflictCopies()
-        SessionFile.willSave(c.store, inPlace: true)
-        SessionFile.wrote(c.store, ok: true)
-        SessionFile.wrote(c.store, ok: false)
+        let ticket = SessionFile.willSave(c.store, inPlace: true)
+        SessionFile.wrote(c.store, ok: true, ticket: nil)
+        SessionFile.wrote(c.store, ok: false, ticket: ticket)
         #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.count == 1, "hidden by another save's end")
     }
 
@@ -310,9 +310,9 @@ extension SavePathTests {
         weak var gone = window
         window = nil
         #expect(gone == nil, "the window is still held, so this doesn't show the close")
-        SessionFile.willSave(store, inPlace: true)
+        let ticket = SessionFile.willSave(store, inPlace: true)
         try CollabMac.write(store.model, to: url)
-        SessionFile.wrote(store, ok: true)
+        SessionFile.wrote(store, ok: true, ticket: ticket)
         let offered = try untrashableWindow(url, prefs: prefs).conflictCopies
         #expect(offered.isEmpty, "offered again after its merge was saved")
     }

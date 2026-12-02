@@ -120,7 +120,7 @@ extension CanvasController {
     /// Copies other apps' sync left (the app looks when the document opens).
     /// A copy merged before that couldn't be moved to the Trash isn't offered again until its
     /// file changes (OPN-301, OPN-325). It's remembered only once a save holds its merge
-    /// (`stageSavedMerges`, `savedMerges`), so an undone, unsaved or unwritten merge leaves it offered.
+    /// (`MergedCopyBook`), so an undone, unsaved or unwritten merge leaves it offered.
     public func offerConflictCopies(_ copies: [ConflictCopy]) {
         let merged = ConflictCopies.merged(prefs)
         conflictCopies = copies.filter { !ConflictCopies.wasMerged($0, in: merged) }
@@ -139,6 +139,8 @@ extension CanvasController {
             return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
         }
         conflictCopies = []
+        let book = mergedCopyBook ?? MergedCopyBook(store: store, prefs: prefs)
+        mergedCopyBook = book
         var queue: [ResolveState] = []
         var merged: [ConflictCopy] = []
         var unread: [ConflictCopy] = []
@@ -159,8 +161,7 @@ extension CanvasController {
                 for (k, v) in m.model.assets where d.assets[k] == nil { d.assets[k] = v }
             }
             // From here on, whether this merge is still applied (undone, redone, or read over).
-            trackMergeSteps()
-            mergeSteps[copy.url] = MergeStep(noStep: patch.isEmpty)
+            book.steps[copy.url] = MergeStep(noStep: patch.isEmpty)
             merged.append(copy)
             if !m.clashes.isEmpty {
                 queue.append(
@@ -201,58 +202,10 @@ extension CanvasController {
         trash: (URL) throws -> Void = ConflictCopies.moveToTrash
     ) {
         let stayed = ConflictCopies.finish(copies, of: url, versions: versions, trash: trash)
-        for c in copies where !stayed.contains(c) { mergeSteps[c.url] = nil }
+        mergedCopyBook?.finished(copies, stayed: stayed)
         guard !stayed.isEmpty else { return }
-        for c in stayed { unsavedMergedCopies[c.url] = c }
-        if store.onWroteFile == nil { savesNotStaged = store.savesUnderWay }
-        store.onWillSaveFile = { [weak self] in self?.stageSavedMerges() }
-        store.onWroteFile = { [weak self] ok in self?.savedMerges(ok: ok) }
         let names = stayed.map(\.label).joined(separator: ", ")
         showToast(Loc.f("Couldn’t move the %@ to the Trash · it won’t be merged again", names))
-    }
-
-    /// The document's contents are being made for its own file: the copies whose merge they
-    /// hold (still applied, whatever was edited or deleted since) go with that save, and are
-    /// remembered once it has written them (`savedMerges`); a save that fails remembers
-    /// nothing (OPN-325, review of #37). One whose merge was undone waits for a later save (it
-    /// may be redone); one that can't come back (undone and then edited over, or the document
-    /// read again) is forgotten, so it's offered again.
-    func stageSavedMerges() {
-        var held: [ConflictCopy] = []
-        for (url, copy) in unsavedMergedCopies {
-            let step = mergeSteps[url] ?? MergeStep(noStep: false, gone: true)
-            if step.applied {
-                held.append(copy)
-            } else if step.gone {
-                unsavedMergedCopies[url] = nil
-                mergeSteps[url] = nil
-            }
-        }
-        mergedCopiesBeingSaved.append(held)
-    }
-
-    /// The oldest save under way has ended: if it wrote the file, the copies its contents held
-    /// are remembered as merged.
-    func savedMerges(ok: Bool) {
-        if savesNotStaged > 0 {
-            savesNotStaged -= 1
-            return
-        }
-        guard !mergedCopiesBeingSaved.isEmpty else { return }
-        let held = mergedCopiesBeingSaved.removeFirst()
-        guard ok, !held.isEmpty else { return }
-        for c in held {
-            unsavedMergedCopies[c.url] = nil
-            mergeSteps[c.url] = nil
-        }
-        ConflictCopies.remember(held, in: prefs)
-    }
-
-    func trackMergeSteps() {
-        store.observeSteps(self) { [weak self] kind in
-            guard let self else { return }
-            for url in self.mergeSteps.keys { self.mergeSteps[url]?.heard(kind) }
-        }
     }
 
     // MARK: Sync History

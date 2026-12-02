@@ -267,6 +267,66 @@ struct MergeStep: Equatable {
     }
 }
 
+/// Copies merged in one document that couldn't be moved to the Trash, until a save has
+/// written their merge (OPN-325). It hears the store's undo steps and saves, and lives as long
+/// as the store does (the store's hooks hold it), not the window: the iPad lets go of its
+/// window as soon as closing starts, before the close's save (round 3 of the review of #37,
+/// i2).
+@MainActor
+final class MergedCopyBook {
+    let prefs: Preferences
+    /// Whether each merge, by its copy's file, is still applied.
+    var steps: [URL: MergeStep] = [:]
+    /// Copies merged that couldn't be moved to the Trash, not yet written.
+    var unsaved: [URL: ConflictCopy] = [:]
+    /// For each save under way, by its ticket: the copies whose merge its contents held.
+    var beingSaved: [SaveTicket: [ConflictCopy]] = [:]
+
+    init(store: DocumentStore, prefs: Preferences) {
+        self.prefs = prefs
+        store.observeSteps(self) { kind in
+            for url in self.steps.keys { self.steps[url]?.heard(kind) }
+        }
+        store.onWillSaveFile = { ticket in self.saving(ticket) }
+        store.onWroteFile = { ticket, ok in self.saved(ticket, ok: ok) }
+    }
+
+    /// The merge finished: copies moved to the Trash are done; the rest wait for a save.
+    func finished(_ copies: [ConflictCopy], stayed: [ConflictCopy]) {
+        for c in copies where !stayed.contains(c) { steps[c.url] = nil }
+        for c in stayed { unsaved[c.url] = c }
+    }
+
+    /// A save's contents are being made: the copies whose merge they hold (still applied,
+    /// whatever was edited or deleted since) go with that save. One whose merge was undone
+    /// waits for a later save (it may be redone); one that can't come back (undone and then
+    /// edited over, or the document read again) is forgotten, so it's offered again.
+    func saving(_ ticket: SaveTicket) {
+        var held: [ConflictCopy] = []
+        for (url, copy) in unsaved {
+            let step = steps[url] ?? MergeStep(noStep: false, gone: true)
+            if step.applied {
+                held.append(copy)
+            } else if step.gone {
+                unsaved[url] = nil
+                steps[url] = nil
+            }
+        }
+        beingSaved[ticket] = held
+    }
+
+    /// That save ended: if it wrote the file, the copies its contents held are remembered. A
+    /// ticket from before this listened, or none, matches nothing and is ignored.
+    func saved(_ ticket: SaveTicket, ok: Bool) {
+        guard let held = beingSaved.removeValue(forKey: ticket), ok, !held.isEmpty else { return }
+        for c in held {
+            unsaved[c.url] = nil
+            steps[c.url] = nil
+        }
+        ConflictCopies.remember(held, in: prefs)
+    }
+}
+
 /// An iCloud Drive document that isn't on this Mac yet (M45): opening it from Home starts
 /// the download, and its card says so until it's here.
 public enum CloudDownload {
