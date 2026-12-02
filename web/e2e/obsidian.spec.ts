@@ -52,6 +52,8 @@ declare global {
     __pwned?: unknown;
     /** Each embed's file as it starts drawing (the test's own record). */
     __started?: string[];
+    /** The Obsidian window it last saw focused: where notices and menus go. */
+    activeWindow: Window;
   }
 }
 
@@ -94,7 +96,7 @@ function freePort(): Promise<number> {
   });
 }
 
-async function launch(flags = true): Promise<Session> {
+async function launch(): Promise<Session> {
   const base = mkdtempSync(path.join(tmpdir(), "opennexus-obsidian-"));
   const vault = path.join(base, "Test vault");
   cpSync(source, vault, { recursive: true });
@@ -109,15 +111,7 @@ async function launch(flags = true): Promise<Session> {
   writeFileSync(path.join(profile, "obsidian.json"), JSON.stringify({ vaults: { e2e0e2e0e2e0e2e0: { path: vault, ts: 1, open: true } }, updateDisabled: true }));
 
   const port = await freePort();
-  const child = spawn(
-    obsidian,
-    [
-      `--user-data-dir=${profile}`,
-      `--remote-debugging-port=${String(port)}`,
-      ...(flags ? ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"] : []),
-    ],
-    { stdio: "ignore" },
-  );
+  const child = spawn(obsidian, [`--user-data-dir=${profile}`, `--remote-debugging-port=${String(port)}`], { stdio: "ignore" });
   let browser: Browser | undefined;
   let last: unknown;
   for (let i = 0; i < 120 && browser === undefined; i++) {
@@ -148,129 +142,22 @@ async function launch(flags = true): Promise<Session> {
   // It then shows the plugin settings.
   await page.keyboard.press("Escape");
   await expect(page.locator(".modal")).toHaveCount(0);
-  await page.evaluate(() => {
-    type On = { on(n: string, f: (x: unknown) => void): unknown };
-    const w = window as unknown as Record<string, unknown> & { app: { vault: On; workspace: On & { openLinkText(...a: unknown[]): unknown } } };
-    const log: string[] = [];
-    w.__diag = log;
-    const t0 = Date.now();
-    const add = (s: string): void => {
-      log.push(`${String(Date.now() - t0).padStart(6)} ${s}`);
-      if (log.length > 400) log.shift();
-    };
-    w.__mark = add;
-    const desc = (e: unknown): string => {
-      if (!(e instanceof Element)) return String(e);
-      const leaf = e.closest(".workspace-leaf-content") as HTMLElement | null;
-      return `${e.tagName.toLowerCase()}.${String(e.className).replace(/\s+/g, ".")}[${(e.textContent ?? "").slice(0, 24)}]${e.isConnected ? "" : "(detached)"}@${leaf?.dataset.type ?? "-"}${e.closest(".mod-active") ? "*" : ""}`;
-    };
-    for (const n of ["modify", "create", "delete", "rename"]) w.app.vault.on(n, (f) => { add(`vault ${n} ${(f as { path: string }).path}`); });
-    for (const n of ["active-leaf-change", "file-open", "layout-change"]) {
-      w.app.workspace.on(n, (x: unknown) => {
-        const v = (x as { view?: { getViewType(): string }; path?: string } | null);
-        add(`ws ${n} ${v?.view?.getViewType() ?? v?.path ?? ""}`);
-      });
-    }
-    const olt = w.app.workspace.openLinkText.bind(w.app.workspace);
-    w.app.workspace.openLinkText = (...a: unknown[]) => {
-      add(`openLinkText ${JSON.stringify(a.slice(0, 3))}`);
-      return olt(...a);
-    };
-    const proto = Object.getPrototypeOf((w.app.workspace as unknown as { getLeaf(b: boolean): object }).getLeaf(false)) as Record<string, (...a: unknown[]) => Promise<unknown>>;
-    const ids = new WeakMap<object, number>();
-    let nextId = 1;
-    for (const m of ["openFile", "setViewState"]) {
-      const orig = proto[m];
-      if (orig === undefined) continue;
-      proto[m] = async function (this: object, ...a: unknown[]): Promise<unknown> {
-        if (!ids.has(this)) ids.set(this, nextId++);
-        const what = JSON.stringify(m === "openFile" ? (a[0] as { path?: string } | undefined)?.path : a[0]).slice(0, 90);
-        add(`leaf${String(ids.get(this))} ${m} start ${what}`);
-        try {
-          return await orig.apply(this, a);
-        } finally {
-          add(`leaf${String(ids.get(this))} ${m} end ${what}`);
-        }
-      };
-    }
-    window.addEventListener("error", (e) => { add(`ERROR ${e.message} ${String((e.error as Error | undefined)?.stack ?? "").slice(0, 300)}`); });
-    window.addEventListener("unhandledrejection", (e) => { add(`REJECTION ${String((e.reason as Error | undefined)?.stack ?? e.reason).slice(0, 300)}`); });
-    const mc = (w.app as unknown as { metadataCache: { getFirstLinkpathDest(...a: unknown[]): unknown } }).metadataCache;
-    const gf = mc.getFirstLinkpathDest.bind(mc);
-    mc.getFirstLinkpathDest = (...a: unknown[]) => {
-      const r = gf(...a);
-      if (a[0] === "Budget" || a[0] === "Risks") add(`getFirstLinkpathDest ${JSON.stringify(a)} -> ${String((r as { path?: string } | null)?.path ?? r)}`);
-      return r;
-    };
-    document.addEventListener("click", (e) => { add(`click bubbled to document ${desc(e.target)} active=${desc(document.activeElement)}`); });
-    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "focusin"]) {
-      document.addEventListener(type, (e) => { add(`${type} ${desc(e.target)} trusted=${String(e.isTrusted)}`); }, true);
-    }
-    new MutationObserver((records) => {
-      for (const r of records) {
-        if (r.type === "attributes") {
-          const e = r.target as HTMLElement;
-          if (r.attributeName === "data-opennexus-draws") add(`draws=${e.dataset.opennexusDraws ?? ""} ${desc(e)}`);
-          else if (r.attributeName === "hidden" && e.classList.contains("onx-details")) add(`details hidden=${String(e.hidden)} ${desc(e)}`);
-          continue;
-        }
-        for (const [what, nodes] of [["+", r.addedNodes], ["-", r.removedNodes]] as const) {
-          for (const node of Array.from(nodes)) {
-            if (!(node instanceof Element)) continue;
-            if (node.classList.contains("notice") || node.querySelector(".notice") !== null) add(`notice${what} ${(node.textContent ?? "").slice(0, 60)}`);
-            if (node.classList.contains("onx")) add(`onx${what} ${desc(r.target)}`);
-            if (node.classList.contains("workspace-leaf-content")) add(`view${what} ${(node as HTMLElement).dataset.type ?? ""}`);
-          }
-        }
-      }
-    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-opennexus-draws", "hidden"] });
-  });
-  const focus = (): Promise<string> =>
-    page.evaluate(() => `hasFocus=${String(document.hasFocus())} is-focused=${String(document.body.classList.contains("is-focused"))} visibility=${document.visibilityState}`);
-  const steps: string[] = [`flags=${String(flags)} launch ${await focus()}`];
-  if (test.info().repeatEachIndex === 0) {
-    const src = await page.evaluate(async () => {
-      const out: string[] = [];
-      const text = await (await fetch("app://obsidian.md/app.js")).text();
-      for (const key of ["activeWindow=", "activeDocument=", "\"is-focused\""]) {
-        let i = text.indexOf(key);
-        for (let n = 0; i >= 0 && n < 3; n++) {
-          out.push(`@${String(i)} ${key}: ${text.slice(Math.max(0, i - 500), i + 400)}`);
-          i = text.indexOf(key, i + 1);
-        }
-      }
-      return out.join("\n=====\n");
-    });
-    console.log(`---- OPN-291 obsidian source\n${src}\n---- end source`);
-  }
-  const where = (): Promise<string> =>
-    page.evaluate(() => {
-      const w = window as unknown as { activeWindow?: Window; activeDocument?: Document };
-      return `activeWindow=${w.activeWindow === window ? "main" : String(w.activeWindow)} activeDocument=${w.activeDocument === document ? "main" : String(w.activeDocument)} windows=${String((window as unknown as { app: { workspace: { floatingSplit?: { children: unknown[] } } } }).app.workspace.floatingSplit?.children.length ?? "?")}`;
-    });
-  steps.push(await where());
-  if (test.info().repeatEachIndex % 2 === 0 && !(await page.evaluate(() => document.body.classList.contains("is-focused")))) {
-    await page.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
-    steps.push(`synthetic focus: ${await focus()} ${await where()}`);
-  }
-  console.log(`---- OPN-291 focus: ${steps.join(" | ")}`);
   return s;
 }
 
-/** Prints the page's record when a test fails (diagnostics for OPN-291). */
-async function dump(s: Session, title: string): Promise<void> {
-  const out = await s.page
-    .evaluate(() => {
-      const w = window as unknown as { __diag?: string[] };
-      const left = Array.from(document.querySelectorAll(".onx, .opennexus-view, .opennexus-embed")).map((e) => {
-        const leaf = e.closest(".workspace-leaf-content") as HTMLElement | null;
-        const visible = (e as HTMLElement).offsetParent !== null;
-        return `${String(e.className)} leaf=${leaf?.dataset.type ?? "-"} active=${String(e.closest(".mod-active") !== null)} visible=${String(visible)} section=${String(e.closest(".markdown-preview-section, .cm-content") !== null)}`;
-      });
-      return { log: w.__diag ?? [], left, version: (window as unknown as { electron?: unknown; process?: { versions?: Record<string, string> } }).process?.versions?.electron ?? "" };
-    })
-    .catch((e: unknown) => ({ log: [`(no record: ${String(e)})`], left: [], version: "" }));
-  console.log(`---- OPN-291 record for “${title}” (electron ${out.version})\n${out.log.join("\n")}\n---- elements now:\n${out.left.join("\n")}\n----`);
+/**
+ * Makes Obsidian's window the one it shows things in, as it is for a reader working in it.
+ * Obsidian puts a notice in `activeWindow`, which it sets when a window gets a focus event.
+ * Launched from the CI runner, Obsidian isn't always made the active app (macOS doesn't
+ * activate apps a background process starts), so its window may never get that event and
+ * `activeWindow` stays one of Obsidian's other windows: notices then never reach this page
+ * (OPN-291). The page itself has focus (CDP), so this gives the window the event a reader's
+ * click into it would.
+ */
+async function inWindow(page: Page): Promise<void> {
+  if (await page.evaluate(() => window.activeWindow === window)) return;
+  await page.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+  await expect.poll(() => page.evaluate(() => window.activeWindow === window)).toBe(true);
 }
 
 async function quit(s: Session): Promise<void> {
@@ -391,16 +278,13 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
   let s: Session;
   test.beforeAll(async () => {
     test.setTimeout(600_000);
-    s = await launch(false);
+    s = await launch();
   });
   test.afterAll(async () => {
     await quit(s);
   });
   test.beforeEach(async () => {
-    await s.page.evaluate((t) => (window as unknown as { __mark?: (m: string) => void }).__mark?.(`TEST ${t}`), test.info().title).catch(() => undefined);
-  });
-  test.afterEach(async () => {
-    if (test.info().status !== test.info().expectedStatus || test.info().title.includes("links in a map")) await dump(s, test.info().title);
+    await inWindow(s.page);
   });
 
   test("A5 · the release assets install by hand and load", async () => {
@@ -541,19 +425,11 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
     await open(page, "Maps/Launch plan.nexusjson");
     await select("Launch plan");
     await page.locator(`${MAP} .onx-details`).getByRole("button", { name: "Risks", exact: true }).click();
-    await page.waitForFunction(() => window.app.workspace.getActiveFile()?.path === "Notes/Risks.md", undefined, { polling: "raf" });
-    await page.evaluate(() => (window as unknown as { __mark?: (m: string) => void }).__mark?.("MARK active file is Risks"));
+    await expect.poll(() => activeFile(page)).toBe("Notes/Risks.md");
 
     await open(page, "Maps/Launch plan.nexusjson");
-    await page.evaluate(() => (window as unknown as { __mark?: (m: string) => void }).__mark?.("MARK reopened"));
     await select("Launch plan");
     await page.locator(`${MAP} .onx-details`).getByRole("button", { name: "the budget" }).click();
-    await page.evaluate(() => {
-      const mark = (window as unknown as { __mark?: (m: string) => void }).__mark;
-      const w = window as unknown as { activeWindow?: Window };
-      mark?.(`MARK budget clicked activeWindow=${w.activeWindow === window ? "main" : String(w.activeWindow)} hasFocus=${String(document.hasFocus())} is-focused=${String(document.body.classList.contains("is-focused"))} visibility=${document.visibilityState}`);
-      requestAnimationFrame(() => mark?.("MARK a frame came"));
-    });
     await expect(page.locator(".notice", { hasText: "There’s no note “Budget” in this vault." })).toBeVisible();
     expect(await activeFile(page)).toBe("Maps/Launch plan.nexusjson");
 
@@ -746,13 +622,6 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
     });
     await expect(page.locator(".workspace-leaf.mod-active .opennexus-embed .onx").first()).toBeVisible();
     await page.evaluate(() => window.app.plugins.disablePlugin("opennexus"));
-    const at = await page.evaluate(() =>
-      Array.from(document.querySelectorAll(".onx, .opennexus-view, .opennexus-embed")).map((e) => {
-        const leaf = e.closest(".workspace-leaf-content") as HTMLElement | null;
-        return `${String(e.className)} leaf=${leaf?.dataset.type ?? "-"} active=${String(e.closest(".mod-active") !== null)} visible=${String((e as HTMLElement).offsetParent !== null)}`;
-      }),
-    );
-    if (at.length > 0) console.log(`---- OPN-291 left right after disablePlugin:\n${at.join("\n")}`);
     // Obsidian keeps the plugin's tabs as placeholders, to bring back if it's turned on again.
     const left = await page.evaluate(() => ({
       viewers: document.querySelectorAll(".onx, .opennexus-view, .opennexus-embed").length,

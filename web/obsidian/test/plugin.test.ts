@@ -174,7 +174,7 @@ describe("A1 · the plugin registers and unregisters cleanly", () => {
     expect(el.childElementCount).toBe(0);
     expect(el.className).toBe("");
     expect(el.getAttribute("style") ?? "").toBe("");
-    expect({ ...el.dataset }).toEqual({});
+    expect(Object.keys(el.dataset)).toEqual([]);
     vi.unstubAllGlobals();
   });
 });
