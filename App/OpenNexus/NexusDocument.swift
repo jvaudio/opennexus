@@ -10,8 +10,8 @@ import NexusSync
 
 /// A `.nexus` package document. Autosaves in place and keeps versions (File › Revert To),
 /// writes recovery snapshots, and encrypts when a password is set (M7).
-final class NexusDocument: NSDocument {
-    let store = DocumentStore(model: .blank())
+/// Its store, and the merge base its saves move, are `FileBaseDocument`'s (OPN-300).
+final class NexusDocument: FileBaseDocument {
     private lazy var undoBridge = UndoManagerRegistrar { [weak self] in self?.undoManager }
     /// True for a brand-new untitled document, so the window opens with the root in Edit mode.
     private(set) var isFreshBlank = true
@@ -27,10 +27,6 @@ final class NexusDocument: NSDocument {
         get { fileBase.model }
         set { if let newValue { fileBase.read(newValue) } }
     }
-    /// What the file holds, moved only by reads and by saves that write the file (OPN-63).
-    let fileBase = FileBase()
-    /// The save making its contents now (each save has its own).
-    private var currentSave: FileBase.Save?
 
     override init() {
         super.init()
@@ -98,9 +94,6 @@ final class NexusDocument: NSDocument {
     override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
         // A document that was never unlocked is written back exactly as it was read.
         if let lockedFiles { return NexusPackage.directoryWrapper(from: lockedFiles) }
-        // What this save writes, taken here; the base moves to it once it's done, and only
-        // if it writes the document's own file (`save(to:)`).
-        fileBase.writing(currentSave, store: store)
         if typeName == Self.jsonType {
             let json = ViewerCopy.json(
                 modelForSaving(), pretty: prefs.string("files.jsonLayout") != "compact", prefs: prefs)
@@ -120,17 +113,9 @@ final class NexusDocument: NSDocument {
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
         completionHandler: @escaping ((any Error)?) -> Void
     ) {
-        // A live session learns what the document's own file holds (OPN-63): only saves that
-        // write it count, not a copy saved or autosaved elsewhere.
-        let inPlace =
-            saveOperation == .saveOperation || saveOperation == .saveAsOperation
-            || saveOperation == .autosaveInPlaceOperation
-        let save = fileBase.begin(inPlace: inPlace)
-        currentSave = save
+        // The merge base is `FileBaseDocument`'s to move (OPN-63).
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
             guard let self else { return completionHandler(error) }
-            if self.currentSave === save { self.currentSave = nil }
-            self.fileBase.finished(save, ok: error == nil, store: self.store, url: url)
             if error == nil {
                 Integrations.shared.documentSaved(self)
                 SyncCenter.shared.documentSaved(url)
@@ -139,6 +124,9 @@ final class NexusDocument: NSDocument {
             completionHandler(error)
         }
     }
+
+    /// A locked document is written back exactly as it was read: its base stays.
+    override var savesStoreModel: Bool { lockedFiles == nil }
 
     // MARK: Handoff
 
