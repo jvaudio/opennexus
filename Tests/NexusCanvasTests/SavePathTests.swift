@@ -46,8 +46,22 @@ final class InterleavingDocument: SavingDocument {
 /// What the AppKit callbacks below hand back.
 @MainActor
 final class SaveLog {
-    var finished: [(String, (any Error)?)] = []
+    private(set) var finished: [(String, (any Error)?)] = []
     var trashed: [URL] = []
+    private var waiting: (count: Int, done: Once)?
+
+    /// A save's completion handler: what ended, and its error.
+    func ended(_ what: String, _ error: (any Error)?) {
+        finished.append((what, error))
+        if let w = waiting, finished.count >= w.count { w.done.fire(true) }
+    }
+
+    /// Waits, without polling, until `count` saves have ended.
+    func untilEnded(_ count: Int) async {
+        guard finished.count < count else { return }
+        let ok = await signalled { done in waiting = (count, done) }
+        #expect(ok, "timed out: \(count) saves to end, \(finished.count) did")
+    }
 }
 
 /// iCloud's conflict versions of one document, as `NSFileVersion` keeps them: resolving marks
@@ -109,12 +123,12 @@ final class ArrivingVersions: ConflictVersions {
             DispatchQueue.global().asyncAfter(deadline: .now() + 1) { done() }
         }
         doc.store.replace(with: editedFile(doc.store.model, pricing, "Pricing (saved)"))
-        doc.save(to: url, ofType: Self.type, for: .saveOperation) { log.finished.append(("in place", $0)) }
+        doc.save(to: url, ofType: Self.type, for: .saveOperation) { log.ended("in place", $0) }
         doc.events.append("in place started")
         let copy = root.appending(path: "Copy.nexus")
-        doc.save(to: copy, ofType: Self.type, for: .saveToOperation) { log.finished.append(("to", $0)) }
+        doc.save(to: copy, ofType: Self.type, for: .saveToOperation) { log.ended("to", $0) }
         doc.events.append("save to started")
-        try await waitUntil("both saves are done", seconds: 10) { log.finished.count == 2 }
+        await log.untilEnded(2)
         #expect(log.finished.allSatisfy { $0.1 == nil }, "\(log.finished)")
         let disk = try NexusPackage.read(from: url)
         #expect(disk.canvases["c1"]?.nodes[pricing]?.text == "Pricing (saved)")
@@ -142,12 +156,12 @@ final class ArrivingVersions: ConflictVersions {
         }
         doc.store.replace(with: editedFile(doc.store.model, pricing, "Pricing (saved)"))
         doc.updateChangeCount(.changeDone)
-        doc.autosave(withImplicitCancellability: false) { log.finished.append(("autosave", $0)) }
+        doc.autosave(withImplicitCancellability: false) { log.ended("autosave", $0) }
         doc.events.append("autosave started")
         let copy = root.appending(path: "Autosaved copy.nexus")
-        doc.save(to: copy, ofType: Self.type, for: .saveToOperation) { log.finished.append(("to", $0)) }
+        doc.save(to: copy, ofType: Self.type, for: .saveToOperation) { log.ended("to", $0) }
         doc.events.append("save to started")
-        try await waitUntil("both saves are done", seconds: 10) { log.finished.count == 2 }
+        await log.untilEnded(2)
         #expect(log.finished.allSatisfy { $0.1 == nil }, "\(log.finished)")
         let disk = try NexusPackage.read(from: url)
         #expect(disk.canvases["c1"]?.nodes[pricing]?.text == "Pricing (saved)")
@@ -178,11 +192,11 @@ final class ArrivingVersions: ConflictVersions {
             do {
                 try doc.write(to: duplicate, ofType: Self.type, for: .saveToOperation, originalContentsURL: nil)
             } catch {
-                log.finished.append(("duplicate", error))
+                log.ended("duplicate", error)
             }
         }
-        doc.save(to: url, ofType: Self.type, for: .saveOperation) { log.finished.append(("in place", $0)) }
-        try await waitUntil("the save is done", seconds: 10) { log.finished.contains { $0.0 == "in place" } }
+        doc.save(to: url, ofType: Self.type, for: .saveOperation) { log.ended("in place", $0) }
+        await log.untilEnded(1)
         #expect(log.finished.allSatisfy { $0.1 == nil }, "\(log.finished)")
         #expect(try NexusPackage.read(from: duplicate).canvases["c1"]?.nodes[pricing]?.text == "Pricing (later)")
         let disk = try NexusPackage.read(from: url)
@@ -285,9 +299,9 @@ final class ArrivingVersions: ConflictVersions {
             first.toast?.text == "Couldn’t move the Dropbox copy from Jerry to the Trash · it won’t be merged again")
         #expect(FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)))
         // Saved as the apps save (OPN-325: remembered once a save has written the merge).
-        SessionFile.willSave(first.store, inPlace: true)
+        let ticket = SessionFile.willSave(first.store, inPlace: true)
         try CollabMac.write(first.store.model, to: url)
-        SessionFile.wrote(first.store, ok: true)
+        SessionFile.wrote(first.store, ok: true, ticket: ticket)
         // Opened again.
         let second = try window()
         #expect(second.conflictCopies.isEmpty, "a merged copy is offered again")
@@ -347,7 +361,7 @@ extension CollabFileTests {
         let s = try #require(try a.openFile())
         #expect(a.currentID == id && a.store.collab === s && s.notice == nil)
         a.rename(pricing, "Pricing (copy)")
-        try await waitUntil("Ben has it") { b.text(pricing) == "Pricing (copy)" }
+        await whenChanged(b.store) { b.text(pricing) == "Pricing (copy)" }
         try a.closeFile()
         #expect(try a.fileText(pricing) == "Pricing (copy)")
         #expect(try a.readFile().manifestExtra["documentID"] == .string(id))
@@ -375,7 +389,7 @@ extension CollabFileTests {
         #expect(said.hasSuffix("Launch plan.nexus · edits here go to the session"))
         #expect(a.controller.toast?.text.contains(said) == true)
         a.rename(pricing, "Pricing (copy)")
-        try await waitUntil("Ben has it") { b.text(pricing) == "Pricing (copy)" }
+        await whenChanged(b.store) { b.text(pricing) == "Pricing (copy)" }
         try a.closeFile()
         #expect(try a.fileText(pricing) == "Pricing (copy)")
     }

@@ -26,7 +26,7 @@ extension CollabFileTests {
         #expect(copies.count == 1, "\(copies.map(\.title))")
         #expect(copies.first?.nodes[pricing]?.text == "Pricing (agent 3)")
         #expect(a.text(pricing) == "Pricing (Ana 3)" && a.store.model.canvasOrder.count == 2)
-        try await waitUntil("Ben has the one copy") {
+        await whenChanged(b.store) {
             b.store.model.canvasOrder.count == 2 && b.text(pricing) == "Pricing (Ana 3)"
                 && self.changedOnDiskCopies(b).first?.nodes[pricing]?.text == "Pricing (agent 3)"
         }
@@ -147,20 +147,43 @@ extension CollabFileTests {
     }
 }
 
+/// Resumes a wait once, with whether it was signalled (true) or ran out (false).
+@MainActor
+final class Once {
+    var waiter: CheckedContinuation<Bool, Never>?
+
+    func fire(_ signalled: Bool) {
+        waiter?.resume(returning: signalled)
+        waiter = nil
+    }
+}
+
+/// Waits for `register`'s signal. `limit` only guards against a hang (a test that never
+/// gets its signal); it isn't a time budget: in the parallel test run other tests can hold
+/// the main actor for a minute (runs 46840801235, 46913940877).
+@MainActor
+func signalled(limit: Duration = .seconds(180), _ register: (Once) -> Void) async -> Bool {
+    let once = Once()
+    return await withCheckedContinuation { waiter in
+        once.waiter = waiter
+        register(once)
+        Task {
+            try? await Task.sleep(for: limit)
+            once.fire(false)
+        }
+    }
+}
+
 /// Waits, without polling, until `check` holds, looking again whenever `store` changes.
 @MainActor
 func whenChanged(_ store: DocumentStore, _ check: @escaping @MainActor () -> Bool) async {
     if check() { return }
     let owner = NSObject()
-    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-        var resumed = false
-        store.addObserver(owner) { _ in
-            guard !resumed, check() else { return }
-            resumed = true
-            done.resume()
-        }
+    let ok = await signalled { once in
+        store.addObserver(owner) { _ in if check() { once.fire(true) } }
     }
     store.removeObserver(owner)
+    #expect(ok, "timed out waiting for the document to change")
 }
 
 /// Waits, without polling, until `check` holds, looking again whenever `session` hears about
@@ -169,14 +192,12 @@ func whenChanged(_ store: DocumentStore, _ check: @escaping @MainActor () -> Boo
 func whenPresence(_ session: CollabSession, _ check: @escaping @MainActor () -> Bool) async {
     if check() { return }
     let before = session.onPresenceChange
-    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-        var resumed = false
+    let ok = await signalled { once in
         session.onPresenceChange = {
             before?()
-            guard !resumed, check() else { return }
-            resumed = true
-            done.resume()
+            if check() { once.fire(true) }
         }
     }
     session.onPresenceChange = before
+    #expect(ok, "timed out waiting for presence")
 }
