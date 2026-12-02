@@ -52,10 +52,10 @@ import Testing
         let echo = #"{"error":{"message":"Incorrect API key provided: \#(Self.key)"}}"#
         let t = RecordedTransport(Array(repeating: .init(status: 400, text: echo), count: 3))
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "gpt-test", enabled: true)
-        let provider = try #require(
-            ProviderFactory.make(
-                config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { Self.key },
-                localOnly: { false }))
+        let made = ProviderFactory.make(
+            config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { Self.key },
+            localOnly: { false })
+        let provider = try #require(made)
         let router = AIRouter(onDevice: ScriptedEngine())
         router.provider = provider
         let (h, _) = Self.harness(router)

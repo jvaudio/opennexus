@@ -583,10 +583,10 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
         FakeProviders.reset { _ in .reply(400, #"{"error":{"message":"Bad key \#(Self.key) here"}}"#) }
         let transport = ServiceProviderTransport()
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "gpt-a", enabled: true)
-        let provider = try #require(
-            ProviderFactory.make(
-                config, allowList: HostAllowList(), network: ProviderNetwork(transport) { true }, key: { Self.key },
-                localOnly: { false }))
+        let made = ProviderFactory.make(
+            config, allowList: HostAllowList(), network: ProviderNetwork(transport) { true }, key: { Self.key },
+            localOnly: { false })
+        let provider = try #require(made)
         var failure: (any Error)?
         do {
             for try await _ in provider.stream(ModelRequest(system: "s", messages: [.user("Hi")])) {}

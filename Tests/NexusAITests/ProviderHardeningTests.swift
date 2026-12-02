@@ -176,10 +176,10 @@ private func sent(_ t: RecordedTransport, _ i: Int = 0) -> [String: Any] {
         let echo = Self.openAIError("Incorrect API key provided: \(key)")
         let t = RecordedTransport(Array(repeating: .init(status: 400, text: echo), count: 3))
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "test-model", enabled: true)
-        let p = try #require(
-            ProviderFactory.make(
-                config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { key },
-                localOnly: { false }))
+        let made = ProviderFactory.make(
+            config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { key },
+            localOnly: { false })
+        let p = try #require(made)
         let engine = ProviderEngine(p)
         let r = AIRequest(action: .ideas, prompt: "", anchorText: "Risks")
         var errors: [(any Error)?] = []
