@@ -45,6 +45,7 @@ extension ProviderSettingsTests {
         let (settings, transport) = Self.make(prefs, secrets: secrets)
         settings.setEnabled(true, for: "openai")
         settings.saveKey(Self.key, for: "openai")
+        #expect(settings.setModel("gpt-a", for: "openai"))
         Self.networkOn(prefs)
         #expect(settings.recordConsent(for: "openai"))
         let config = try #require(settings.config("openai"))
