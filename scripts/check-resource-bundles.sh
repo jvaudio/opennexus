@@ -61,10 +61,9 @@ links() {
 places() {
     local p=$1
     if [[ -f $p && -x $p && $p == *.app/Contents/Helpers/* ]]; then
-        # A tool in an app's Contents/Helpers: its own folder, or the app's resources when
-        # Foundation takes the app for its main bundle. The run-time check (--run) prints
-        # which one the embedded nexus really uses and requires it to be inside the app.
-        dirname "$p"
+        # A tool in an app's Contents/Helpers reads the app's bundles: CI run 46790494240
+        # printed (NEXUS_DEBUG_BUNDLES=1) the main bundle as Contents/Helpers, or the
+        # symlink's folder, and both bundles found in the app's Contents/Resources.
         echo "${p%/Contents/Helpers/*}/Contents/Resources"
     elif [[ -f $p && -x $p ]]; then
         dirname "$p"
