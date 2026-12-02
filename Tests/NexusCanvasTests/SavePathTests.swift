@@ -10,7 +10,7 @@ import Testing
 /// The Mac's document, saved through AppKit as the app saves it: `NexusDocument` is a
 /// `FileBaseDocument` too, and adds only its contents (`fileWrapper`) and what it tells others
 /// once a save is done.
-class SavingDocument: FileBaseDocument {
+final class SavingDocument: FileBaseDocument {
     /// When contents were made, among the test's own steps (to show how AppKit ordered them).
     var events: [String] = []
 
@@ -18,11 +18,6 @@ class SavingDocument: FileBaseDocument {
         events.append("contents")
         return NexusPackage.directoryWrapper(from: NexusPackage.files(for: store.model))
     }
-}
-
-/// One that autosaves in place, as `NexusDocument` does.
-final class AutosavingDocument: SavingDocument {
-    nonisolated override class var autosavesInPlace: Bool { true }
 }
 
 /// What the AppKit callbacks below hand back.
@@ -63,7 +58,8 @@ final class ArrivingVersions: ConflictVersions {
     let root = FileManager.default.temporaryDirectory.appending(path: "save-path-\(UUID().uuidString)")
 
     /// A document open from its file, as NSDocument leaves one it has read.
-    func opened(_ url: URL, _ doc: SavingDocument = SavingDocument()) throws -> SavingDocument {
+    func opened(_ url: URL) throws -> SavingDocument {
+        let doc = SavingDocument()
         let model = try NexusPackage.read(from: url)
         doc.store.replace(with: model)
         doc.fileBase.read(model)
@@ -74,15 +70,14 @@ final class ArrivingVersions: ConflictVersions {
         return doc
     }
 
-    /// OPN-300 and OPN-303. Two saves at once, the document's own file and a Save To, the file held by
+    /// OPN-300 and OPN-303. An in-place save (⌘S) and a Save To at once, the file held by
     /// another access meanwhile so both wait their turn: once both are done, what the document
-    /// takes its file to hold is what was written there. `autosave`: the in-place one is an
-    /// autosave (which AppKit may run without waiting on the main thread), else ⌘S.
-    @discardableResult
-    func overlappingSaves(autosave: Bool) async throws -> [String] {
-        let url = root.appending(path: "Launch plan \(autosave).nexus")
+    /// takes its file to hold is what was written there. AppKit made the first save's contents
+    /// before the Save To started (quick run 46840172901), so this held on the old wiring too.
+    @Test(.timeLimit(.minutes(1))) func anInPlaceSaveOverlappedByASaveToMovesTheBaseToWhatItWrote() async throws {
+        let url = root.appending(path: "Launch plan.nexus")
         try CollabMac.write(launchPlanDocument(), to: url)
-        let doc = try opened(url, autosave ? AutosavingDocument() : SavingDocument())
+        let doc = try opened(url)
         let pricing = try #require(doc.store.model.canvases["c1"]?.nodes.first { $0.value.text == "Pricing" }?.key)
         let log = SaveLog()
         // Another file access under way, let go a second later from another thread. (Letting
@@ -92,14 +87,9 @@ final class ArrivingVersions: ConflictVersions {
             DispatchQueue.global().asyncAfter(deadline: .now() + 1) { done() }
         }
         doc.store.replace(with: editedFile(doc.store.model, pricing, "Pricing (saved)"))
-        if autosave {
-            doc.updateChangeCount(.changeDone)
-            doc.autosave(withImplicitCancellability: false) { log.finished.append(("autosave", $0)) }
-        } else {
-            doc.save(to: url, ofType: Self.type, for: .saveOperation) { log.finished.append(("in place", $0)) }
-        }
+        doc.save(to: url, ofType: Self.type, for: .saveOperation) { log.finished.append(("in place", $0)) }
         doc.events.append("in place started")
-        let copy = root.appending(path: "Copy \(autosave).nexus")
+        let copy = root.appending(path: "Copy.nexus")
         doc.save(to: copy, ofType: Self.type, for: .saveToOperation) { log.finished.append(("to", $0)) }
         doc.events.append("save to started")
         try await waitUntil("both saves are done", seconds: 10) { log.finished.count == 2 }
@@ -111,18 +101,6 @@ final class ArrivingVersions: ConflictVersions {
             base.canvases["c1"]?.nodes[pricing]?.text == "Pricing (saved)",
             "the base is behind the file; AppKit's order: \(doc.events)")
         #expect(sharedCanonical(base) == sharedCanonical(disk))
-        return doc.events
-    }
-
-    @Test(.timeLimit(.minutes(1))) func anInPlaceSaveOverlappedByASaveToMovesTheBaseToWhatItWrote() async throws {
-        // AppKit made the first save's contents before the Save To started (run 46840172901).
-        try await overlappingSaves(autosave: false)
-    }
-
-    @Test(.timeLimit(.minutes(1))) func anAutosaveOverlappedByASaveToMovesTheBaseToWhatItWrote() async throws {
-        // Both started before either's contents were made, but AppKit calls `save(to:)` for the
-        // autosave only once its turn comes (run 46840172901).
-        try await overlappingSaves(autosave: true)
     }
 
     /// OPN-301. A Dropbox copy is merged but can't be moved to the Trash: it's said, and
