@@ -273,7 +273,10 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
     /// whose login Keychain is locked, macOS would ask to unlock it and the test would wait.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["NEXUS_KEYCHAIN_TESTS"] != nil))
     func theRealKeychainKeepsAndRemovesAKey() {
-        let store = KeychainSecrets(service: "org.opennexus.ai.test.\(UUID().uuidString)", label: "OpenNexus test")
+        // This device only, as provider keys are stored: a Keychain that refused that setting
+        // would fail here and not in a user's Settings.
+        let store = KeychainSecrets(
+            service: "org.opennexus.ai.test.\(UUID().uuidString)", label: "OpenNexus test", thisDeviceOnly: true)
         let keys = ProviderKeys(store: store)
         let config = ProviderConfig(id: "openai", preset: .openAI)
         defer { keys.remove(for: config) }
