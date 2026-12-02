@@ -47,7 +47,7 @@ public enum MaskingSettings {
     static func reader(_ defaults: UserDefaults) -> @Sendable () -> Masker.Options {
         nonisolated(unsafe) let d = defaults
         return {
-            options(
+            MaskingSettings.options(
                 bool: { key in
                     if let v = d.object(forKey: key) as? Bool { return v }
                     if case .bool(let b)? = SettingsSchema.defaults[key] { return b }

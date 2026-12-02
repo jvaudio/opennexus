@@ -13,13 +13,13 @@ import NexusCore
 /// than Settings'.
 public struct ProviderPolicy: Sendable {
     /// Whether the provider is on in Settings › AI.
-    let isOn: @Sendable () -> Bool
+    package let isOn: @Sendable () -> Bool
     /// The person's consent for this provider, if any.
-    let consent: @Sendable () -> ProviderConsent?
+    package let consent: @Sendable () -> ProviderConsent?
     /// Settings › Privacy & Data › Data masking.
-    let masking: @Sendable () -> Masker.Options
+    package let masking: @Sendable () -> Masker.Options
     /// The consent text's version a request needs (`ProviderConsent.textVersion`).
-    let consentVersion: Int
+    package let consentVersion: Int
 
     package init(
         isOn: @escaping @Sendable () -> Bool, consent: @escaping @Sendable () -> ProviderConsent?,
