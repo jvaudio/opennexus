@@ -195,6 +195,15 @@
               ]
             }
           },
+          "layout": {
+            "properties": {
+              "structure": {
+                "not": {
+                  "pattern": "^sequence\\."
+                }
+              }
+            }
+          },
           "technical": {
             "const": true
           }
@@ -463,7 +472,7 @@
       "type": "object"
     },
     "drawing": {
-      "description": "The scene's drawing code for typed nodes and flows, by id: decorations (captions, numbers, icons, badges) and, for a type without an edge kind, how tree edges draw. A technical type leaves out edgeKinds only when its drawing draws flows (architecture, flowchart, swimlane, threatModel).",
+      "description": "The scene's drawing code for typed nodes and flows, by id: decorations (captions, numbers, icons, badges) and, for a type without an edge kind, how tree edges draw. A technical type leaves out edgeKinds only when its drawing draws flows (architecture, flowchart, swimlane, threatModel) or it is laid out as lifelines.",
       "enum": [
         "architecture",
         "dataFlow",
@@ -474,7 +483,7 @@
       ]
     },
     "edgeKinds": {
-      "description": "How flows draw; the first draws the type's tree edges. Required on a technical type unless its drawing draws its flows.",
+      "description": "How flows draw; the first draws the type's tree edges. Required on a technical type unless its drawing draws its flows, or it is laid out as lifelines (a sequence.* structure), which draws no tree edges.",
       "items": {
         "$ref": "#/$defs/edgeKind"
       },
