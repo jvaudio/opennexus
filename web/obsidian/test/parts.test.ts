@@ -207,6 +207,46 @@ describe("finding canvases and topics", () => {
   });
 });
 
+describe("a redraw keeps the reader's canvas by id (OPN-322)", () => {
+  const plan = must(bundle.canvases[0]);
+  const roadmap = must(bundle.canvases[1]);
+  const opened = (canvases: object[]) => ({
+    kind: "bundle" as const, name: "Launch.nexusjson", text: JSON.stringify({ ...bundle, canvases }), asset: () => undefined, close: () => undefined,
+  });
+  const options = { chrome: "full" as const, layout: "saved" as const, followTheme: false };
+  const camera = { x: 5, y: 6, k: 0.75 };
+
+  it("follows the canvas when canvases are reordered, and drops its camera when it's removed", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const shown = (): string | undefined => host.querySelector<HTMLElement>(".onx")?.dataset.canvas;
+    const panel = new MapPanel(host);
+    // What the first canvas looks like with nothing kept.
+    panel.show(opened([plan]), options);
+    const fresh = must(panel.handle).view();
+    expect(fresh).not.toEqual(camera);
+    panel.show(opened([plan, roadmap]), options);
+    expect(panel.goTo({ canvas: "Roadmap" }, "select")).toBe(true);
+    must(panel.handle).setView(camera);
+    // Roadmap moves to the front: the reader stays on it, with their camera.
+    panel.show(opened([roadmap, plan]), options, panel.keep());
+    expect(shown()).toBe("c2");
+    expect(panel.canvas).toBe(0);
+    expect(must(panel.handle).view()).toEqual(camera);
+    // And back to second.
+    panel.show(opened([plan, roadmap]), options, panel.keep());
+    expect(shown()).toBe("c2");
+    expect(panel.canvas).toBe(1);
+    expect(must(panel.handle).view()).toEqual(camera);
+    // Roadmap is removed: the first canvas, framed as it is with nothing kept.
+    panel.show(opened([plan]), options, panel.keep());
+    expect(shown()).toBe("c1");
+    expect(panel.canvas).toBe(0);
+    expect(must(panel.handle).view()).toEqual(fresh);
+    panel.clear();
+    host.remove();
+  });
+});
+
 describe("notes and outlines", () => {
   const note = "---\ntags: [x]\n---\n# Trip\n\nIntro\n\n## Packing\n- Passport\n  - Visa\n- [ ] Charger\n```\n- not a topic\n```\n## Trains\n";
 

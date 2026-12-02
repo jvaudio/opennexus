@@ -577,6 +577,22 @@
       "comment" : "Command title (menus, palette, cheat sheet, Settings › Shortcuts)",
       "extractionState" : "migrated"
     },
+    "The network is on, but share links, library sync and live co-editing are off, so the network service connects to nothing." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "The network is on for %@: the separate network service reaches only the servers and buckets you set up. In the last 7 days it made %@ to %@." : {
+      "comment" : "Text with values filled in (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "The network is on for %@: the separate network service reaches only the servers and buckets you set up. It has made no requests in the last 7 days." : {
+      "comment" : "Text with values filled in (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "The same service also connects for %@, only to the servers and buckets you set up." : {
+      "comment" : "Text with values filled in (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
     "Use the Xmind key profile" : {
       "comment" : "UI text (OnboardingViews.swift)",
       "extractionState" : "migrated"

@@ -34,6 +34,7 @@ public final class DocumentStore {
     @ObservationIgnored public let sessionID = UUID().uuidString
     @ObservationIgnored public weak var undoRegistrar: (any UndoRegistrar)?
     @ObservationIgnored private var observers: [ObjectIdentifier: (Patch) -> Void] = [:]
+    @ObservationIgnored private var stepObservers: [ObjectIdentifier: (ChangeKind?) -> Void] = [:]
     /// Called after every change so the document can update its change count.
     @ObservationIgnored public var onChange: ((Patch, ChangeKind) -> Void)?
     /// Called after a document change outside undo that the file must keep (the AI lock):
@@ -45,6 +46,12 @@ public final class DocumentStore {
     @ObservationIgnored public weak var collab: (any CollabBinding)? {
         didSet { ai.session(collab != nil) }
     }
+    /// The document's contents are being made for its own file (`SessionFile.willSave`), for
+    /// the save with that ticket.
+    @ObservationIgnored public var onWillSaveFile: ((SaveTicket) -> Void)?
+    /// The save with that ticket went through (true) or failed (`SessionFile.wrote`).
+    @ObservationIgnored public var onWroteFile: ((SaveTicket, Bool) -> Void)?
+    @ObservationIgnored var savesStarted = 0
     /// The document's AI: its lock and the one router its controllers share (OPN-315).
     @ObservationIgnored public let ai: DocumentAI
     /// True while observers hear about someone else's edit: views follow it without
@@ -79,6 +86,7 @@ public final class DocumentStore {
         collab?.committed(patch, store: self)
         undoRegistrar?.register(patch, store: self)
         notify(patch, .done)
+        step(.done)
     }
 
     /// Someone else's edit in a live session (M46): applied and drawn, never undone here.
@@ -92,11 +100,17 @@ public final class DocumentStore {
     }
 
     /// Applies a patch coming from the undo machinery (already inverted for undo).
-    public func applyFromUndo(_ patch: Patch, kind: ChangeKind) {
+    /// `endsStep`: false while more patches of the same undo step follow (a live session's
+    /// step can be several); the caller then ends it with `undoStepDone`.
+    public func applyFromUndo(_ patch: Patch, kind: ChangeKind, endsStep: Bool = true) {
         model.apply(patch)
         revision += 1
         notify(patch, kind)
+        if endsStep { step(kind) }
     }
+
+    /// An undo step applied as several patches is done.
+    public func undoStepDone(_ kind: ChangeKind) { step(kind) }
 
     /// Replaces the whole model with the document's content as read (opening, revert, reload
     /// from disk, a version restored, an unlock). Its AI lock is the model's on the first read;
@@ -110,23 +124,40 @@ public final class DocumentStore {
         self.model = model
         revision += 1
         for o in observers.values { o(Patch(canvasID: model.canvasOrder.first ?? "c1")) }
+        step(nil)
         if lockKept { onEditedOutsideUndo?() }
     }
 
     /// Shows `placeholder` in place of content that is sealed again (an encrypted document
     /// locked after its idle time): the AI lock reads as locked before the placeholder is in,
-    /// and its flag is never used.
+    /// and its flag is never used. Heard by step observers as a whole replacement.
     public func seal(showing placeholder: DocumentModel) {
         ai.contentSealed()
         self.model = placeholder
         revision += 1
         for o in observers.values { o(Patch(canvasID: placeholder.canvasOrder.first ?? "c1")) }
+        step(nil)
     }
 
     /// The document is new, with no file: what the store holds is its content. Nothing once
     /// content has been read.
     public func contentIsNew() {
         ai.adoptNew(model.aiLocalOnly)
+    }
+
+    /// The document read its file in place of what it had (Revert To Saved, a version
+    /// restored), also when a live session takes that as an edit.
+    public func didRead() { step(nil) }
+
+    /// Hears each of this person's undoable steps once (done, undone, redone, however many
+    /// patches it takes), and nil when the document is read or replaced whole. Someone else's
+    /// edits in a live session aren't heard.
+    public func observeSteps(_ owner: AnyObject, _ handler: @escaping (ChangeKind?) -> Void) {
+        stepObservers[ObjectIdentifier(owner)] = handler
+    }
+
+    private func step(_ kind: ChangeKind?) {
+        for o in stepObservers.values { o(kind) }
     }
 
     /// Reads `model` in place of this one: opening, Revert To Saved, a version restored. In
