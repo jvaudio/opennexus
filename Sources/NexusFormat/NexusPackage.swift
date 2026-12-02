@@ -5,7 +5,8 @@ import NexusCore
 ///
 /// ```
 /// MyMap.nexus/
-/// ├── manifest.json        format, schemaVersion, app, canvases (tab order), encrypted
+/// ├── manifest.json        format, schemaVersion, app, canvases (tab order), encrypted,
+/// │                        ai.localOnly (OPN-173; absent when false)
 /// ├── canvases/c1.json     one canonical JSON file per canvas
 /// ├── theme.json           document theme, custom colour themes, quick styles
 /// ├── assets/              images, audio, stickers (content-hashed names)
@@ -47,7 +48,7 @@ public enum NexusPackage {
     /// The package as relative path → bytes. Pure, so tests can diff it directly.
     public static func files(for doc: DocumentModel) -> [String: Data] {
         var files: [String: Data] = [:]
-        var manifest = ObjectWriter(extra: doc.manifestExtra)
+        var manifest = ObjectWriter(extra: manifestExtra(doc))
         manifest.set("format", DocumentModel.formatName)
         manifest.set("schemaVersion", .number(Double(DocumentModel.schemaVersion)))
         manifest.set("app", appVersion)
@@ -97,7 +98,10 @@ public enum NexusPackage {
         var doc = DocumentModel(canvases: canvases)
         doc.repairs = repairs
         doc.encrypted = encrypted
+        let ai = readAI(m.raw("ai"))
+        doc.aiLocalOnly = ai.localOnly
         doc.manifestExtra = m.leftovers
+        if let rest = ai.rest { doc.manifestExtra["ai"] = .object(rest) }
         if let t = files["theme.json"] { doc.theme = try parse(t, "theme.json") }
         if let c = files["ai/chats.json"] {
             var r = try ObjectReader(try parse(c, "ai/chats.json"), path: "chats")
@@ -107,6 +111,41 @@ public enum NexusPackage {
             doc.assets[String(path.dropFirst("assets/".count))] = data
         }
         return doc
+    }
+
+    // MARK: The AI lock (OPN-173)
+
+    /// The manifest's `ai` object: `localOnly` (OPN-126), and any other key a later version
+    /// writes, kept as it was. Absent or null is unlocked. A lock that can't be read (`ai`
+    /// that isn't an object, or `localOnly` that isn't true or false) counts as locked, and is
+    /// written back as `"localOnly": true`.
+    static func readAI(_ value: JSONValue?) -> (localOnly: Bool, rest: [String: JSONValue]?) {
+        switch value {
+        case nil, .null?: return (false, nil)
+        case .object(var o)?:
+            let flag = o.removeValue(forKey: "localOnly")
+            let rest = o.isEmpty ? nil : o
+            switch flag {
+            case nil, .null?: return (false, rest)
+            case .bool(let b)?: return (b, rest)
+            default: return (true, rest)
+            }
+        default: return (true, nil)
+        }
+    }
+
+    /// The manifest's unknown keys with the lock in its `ai` object: `"localOnly": true` when
+    /// locked; when not, no `localOnly`, and no `ai` unless a later version's keys are in it.
+    static func manifestExtra(_ doc: DocumentModel) -> [String: JSONValue] {
+        var extra = doc.manifestExtra
+        var ai = extra.removeValue(forKey: "ai")?.objectValue ?? [:]
+        if doc.aiLocalOnly {
+            ai["localOnly"] = .bool(true)
+        } else {
+            ai.removeValue(forKey: "localOnly")
+        }
+        if !ai.isEmpty { extra["ai"] = .object(ai) }
+        return extra
     }
 
     private static func parse(_ data: Data, _ name: String) throws -> JSONValue {

@@ -721,6 +721,16 @@
     "manifest": {
       "description": "manifest.json at the root of a .nexus package.",
       "properties": {
+        "ai": {
+          "description": "AI settings of this document. Readers keep keys they don't know.",
+          "properties": {
+            "localOnly": {
+              "description": "The document stays on this device: AI requests for it use only on-device models (OPN-126). Absent when false.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "app": {
           "description": "Version of the app that last wrote the file.",
           "type": "string"
