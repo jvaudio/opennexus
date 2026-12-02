@@ -37,6 +37,9 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
         var nextMember = 1
         var asked = false
         var view: Data?
+        /// Who sent each view, in order, and when it arrived.
+        var views: [String] = []
+        var viewTimes: [ContinuousClock.Instant] = []
     }
 
     let queue = DispatchQueue(label: "memory-relay")
@@ -130,6 +133,8 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
         case .view(let data):
             guard c.role == .edit else { return }
             room.view = data
+            room.views.append(c.member ?? "")
+            room.viewTimes.append(.now)
         }
     }
 

@@ -206,9 +206,10 @@ their own Mac. Choose an OpenNexus Server from Settings › Sharing and whether 
 lets people edit or only watch, then send the link. Everyone sees each other's selections
 and edits as they happen, every copy ends up the same, and ⌘Z undoes only your own changes.
 Everything is sealed with a key that's only in the invite, so the server passes along bytes
-it can't read. People without the app see the host's latest view in the browser. End
-Session deletes what the server kept; everyone keeps their copy. Turn on "Live co-editing"
-in Settings › Privacy & Data › Network first.
+it can't read. People without the app see the session's latest view in the browser, a few
+seconds behind. End Session deletes what the server kept; everyone keeps their copy. Edits
+made to a session's document while it's closed are merged in when it reopens. Turn on "Live
+co-editing" in Settings › Privacy & Data › Network first.
 
 ### Command-line tool
 

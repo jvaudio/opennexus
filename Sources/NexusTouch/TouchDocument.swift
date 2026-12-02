@@ -61,6 +61,8 @@ public final class TouchDocument: UIDocument {
         if let lockedFiles { return NexusPackage.directoryWrapper(from: lockedFiles) }
         let doc = modelForSaving()
         diskBase = store.model
+        // UIDocument writes only the document's own file (OPN-63).
+        SessionFile.willSave(store, inPlace: true)
         if isJSON {
             return Data(ViewerCopy.json(doc, pretty: prefs.string("files.jsonLayout") != "compact", prefs: prefs).utf8)
         }
@@ -118,7 +120,8 @@ public final class TouchDocument: UIDocument {
             lockedFiles = files
         case .open(let model):
             lockedFiles = nil
-            store.replace(with: model)
+            // A revert in a live session goes to the others (OPN-63).
+            SessionFile.read(store, model)
             diskBase = model
             loadChatsFromDevice()
         }
@@ -282,8 +285,10 @@ public final class TouchDocument: UIDocument {
 
     func merge(_ disk: DocumentModel, base: DocumentModel) {
         let wasClean = !hasUnsavedChanges
-        let conflicts = store.mergeExternal(disk, base: base, focus: store.model.canvasOrder.first ?? "c1")
+        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: store.model.canvasOrder.first ?? "c1")
         diskBase = disk
+        // A view-only session copy can't take the change: the session kept it and said so.
+        guard let conflicts = merged else { return }
         if wasClean && conflicts.isEmpty { updateChangeCount(.done) }
         onMerged?(conflicts)
     }
@@ -294,24 +299,38 @@ public final class TouchDocument: UIDocument {
         guard let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: fileURL), !versions.isEmpty else {
             return
         }
+        // A view-only session copy can't take them (D377): they stay iCloud's (OPN-63).
+        if let s = store.collab as? CollabSession, !s.canEdit {
+            onNotice?(Loc.t("This session is view only: the conflicting versions stay as they are"))
+            return
+        }
         let base = diskBase ?? store.model
+        var conflicts: [String] = []
+        var all = true
         for v in versions {
             let contents: Any? =
                 isJSON ? try? Data(contentsOf: v.url) : try? FileWrapper(url: v.url, options: [.immediate])
-            if let contents,
+            guard let contents,
                 case .open(let m)? = try? Self.read(contents, name: fileURL.lastPathComponent, key: cryptoKey)
-            {
-                store.mergeExternal(m, base: base, focus: store.model.canvasOrder.first ?? "c1")
+            else {
+                // Unreadable: left for iCloud, not resolved away.
+                all = false
+                continue
             }
+            // Both sides of a clash are kept: this copy's in place, the version's beside it.
+            conflicts += store.mergeExternal(
+                m, base: base, focus: store.model.canvasOrder.first ?? "c1", keepBoth: Loc.t("iCloud version"))
             v.isResolved = true
         }
-        try? NSFileVersion.removeOtherVersionsOfItem(at: fileURL)
+        if all { try? NSFileVersion.removeOtherVersionsOfItem(at: fileURL) }
         updateChangeCount(.done)
-        onMerged?([])
+        onMerged?(conflicts)
     }
 
     /// Saving or reading failed (the screen shows it).
     public var onError: ((String) -> Void)?
+    /// Something to tell the person that isn't an error (a toast).
+    public var onNotice: ((String) -> Void)?
 
     public nonisolated override func handleError(_ error: any Error, userInteractionPermitted: Bool) {
         super.handleError(error, userInteractionPermitted: userInteractionPermitted)

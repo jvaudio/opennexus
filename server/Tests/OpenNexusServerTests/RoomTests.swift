@@ -103,7 +103,24 @@ func frame(_ o: [String: Any]) -> String { Frames.text(o) }
             #expect(r.headers[.accessControlAllowOrigin] == "*")
             #expect(try await view(caps.end).status == .forbidden)
             let pre = try await client.execute(uri: "/v1/rooms/\(id)/view", method: .options)
-            #expect(pre.headers[.accessControlAllowHeaders] == "Authorization")
+            // The join page asks again every few seconds with the view's tag (OPN-62).
+            #expect(pre.headers[.accessControlAllowHeaders] == "Authorization, If-None-Match")
+            let tag = try #require(r.headers[ShareAPI.eTag])
+            #expect(r.headers[ShareAPI.exposeHeaders] == "ETag")
+            func viewIf(_ tag: String, _ cap: String) async throws -> TestResponse {
+                try await client.execute(
+                    uri: "/v1/rooms/\(id)/view", method: .get,
+                    headers: [.authorization: "Bearer \(cap)", ShareAPI.ifNoneMatch: tag])
+            }
+            // Unchanged: a 304 with no body. A wrong capability is still refused first.
+            let same = try await viewIf(tag, caps.read)
+            #expect(same.status == .notModified && same.body.readableBytes == 0)
+            #expect(try await viewIf(tag, caps.end).status == .forbidden)
+            // A new view: the whole of it, with a new tag.
+            await rooms.receive(id, member: m, frame(["t": "view", "data": sealedText(10)]))
+            let next = try await viewIf(tag, caps.read)
+            #expect(next.status == .ok && Data(buffer: next.body) == Data(base64Encoded: sealedText(10)))
+            #expect(next.headers[ShareAPI.eTag] != tag)
 
             func end(_ secret: String) async throws -> HTTPResponse.Status {
                 try await client.execute(
