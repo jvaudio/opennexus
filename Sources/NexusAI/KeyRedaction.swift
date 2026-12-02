@@ -77,6 +77,7 @@ extension ProviderError {
         case .hostNotAllowed(let s): return .hostNotAllowed(r(s))
         case .unsupported(let s): return .unsupported(r(s))
         case .unreachable(let s): return .unreachable(r(s))
+        case .plan(let why): return .plan(why.redacting(secret))
         default: return self
         }
     }
