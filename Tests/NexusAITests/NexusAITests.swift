@@ -134,7 +134,8 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
         /// Acceptance: the first ghost arrives in under 1.5 s on Apple silicon (warm session).
         /// Runs only where Apple Intelligence is ready, and alone, in ci.yml's `TIMED` list.
         /// `prewarm()` returns at once with no signal when the model is loaded, so the test waits
-        /// 2 s; OPN-311 measured no difference between waiting 0, 0.5, 2 or 5 s.
+        /// 2 s. OPN-311's small sample was inconclusive on the wait (alone, asking at once was
+        /// faster than after 2 s), so the wait is kept as it was and should be measured again.
         @Test(.enabled(if: AppleEngine().availability == .ready)) func firstGhostUnderOneAndAHalfSeconds() async throws
         {
             let engine = AppleEngine()
