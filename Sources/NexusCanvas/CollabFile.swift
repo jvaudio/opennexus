@@ -1,6 +1,10 @@
 import Foundation
 import NexusCore
 
+#if os(macOS)
+import AppKit
+#endif
+
 /// What a document does for its live session, on the Mac (`NexusDocument`) and the iPad
 /// (`TouchDocument`, `TouchDocumentModel`) alike: they pass on events and nothing else, so
 /// the rule for what the session takes the file to hold (`CollabSession`, OPN-63) lives in
@@ -122,3 +126,65 @@ public final class FileBase {
         SessionFile.saved(store, to: url, inPlace: true, written: written)
     }
 }
+
+#if os(macOS)
+/// The Mac's document as far as its file is concerned: its store, and the `FileBase` its saves
+/// move. `NexusDocument` is one; the tests save one through AppKit, as the app does (OPN-303).
+open class FileBaseDocument: NSDocument {
+    public let store = DocumentStore(model: .blank())
+    /// What the file holds, moved only by reads and by saves that write the file (OPN-63).
+    public let fileBase = FileBase()
+    /// The save making its contents now (each save has its own), and its operation.
+    private var currentSave: FileBase.Save?
+    private var currentOperation: NSDocument.SaveOperationType?
+
+    /// Whether a save writes the store's model (not while an encrypted document is locked:
+    /// it's written back exactly as it was read).
+    open var savesStoreModel: Bool { true }
+
+    open override func save(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        // A live session learns what the document's own file holds (OPN-63): only saves that
+        // write it count, not a copy saved or autosaved elsewhere.
+        let inPlace =
+            saveOperation == .saveOperation || saveOperation == .saveAsOperation
+            || saveOperation == .autosaveInPlaceOperation
+        let save = fileBase.begin(inPlace: inPlace)
+        currentSave = save
+        currentOperation = saveOperation
+        super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
+            guard let self else { return completionHandler(error) }
+            if self.currentSave === save {
+                self.currentSave = nil
+                self.currentOperation = nil
+            }
+            self.fileBase.finished(save, ok: error == nil, store: self.store, url: url)
+            completionHandler(error)
+        }
+    }
+
+    /// Never written off the main thread: the base's bookkeeping in `write` needs the main actor.
+    nonisolated open override func canAsynchronouslyWrite(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType
+    ) -> Bool { false }
+
+    /// What this save writes, taken as its contents are made; the base moves to it once it's
+    /// done, and only if it writes the document's own file (`save(to:)`). Only the save's own
+    /// write counts: the first of its operation. Another write landing before its completion
+    /// (Duplicate's, a Save To) can't put a later model on it (review of #27, OPN-300).
+    nonisolated open override func write(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+        originalContentsURL absoluteOriginalContentsURL: URL?
+    ) throws {
+        try MainActor.assumeIsolated {
+            if savesStoreModel, let save = currentSave, save.written == nil, saveOperation == currentOperation {
+                fileBase.writing(save, store: store)
+            }
+            try super.write(
+                to: url, ofType: typeName, for: saveOperation, originalContentsURL: absoluteOriginalContentsURL)
+        }
+    }
+}
+#endif
