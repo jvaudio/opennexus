@@ -302,6 +302,12 @@ import Testing
             let before: DiagramType? = (1...featured.count).contains(n) ? featured[n - 1] : nil
             #expect(CanvasController.featuredType(number: n) == before, "\(n)")
         }
+        // The featured list at b98bd8d, as written there. Changing it changes what the Convert
+        // keys 1–8 do for users: a user-visible change, not a refactor.
+        let keys: [DiagramType] = [.mindmap, .logic, .org, .timeline, .flowchart, .dfd, .architecture, .sequence]
+        #expect((1...8).map { CanvasController.featuredType(number: $0) } == keys)
+        // The tiles show the same numbers (DiagramOverlays' tile label).
+        #expect(keys.map { DiagramDescriptor[$0].convert.order ?? 0 } == Array(1...8))
     }
 
     /// Every card drawing and every chrome id has code behind it: each named drawing draws
