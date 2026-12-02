@@ -89,11 +89,13 @@ public struct GuardedProvider: ModelProvider {
 
     /// Where requests go, from the destination's address: loopback (`localhost`,
     /// `127.0.0.1`, `::1`) is on this device; any other host is off it. Without an address,
-    /// only a model in this process (Apple's) is on the device; an outside provider that
-    /// only says it's local counts as off the device.
+    /// only Apple's model, which runs in this process, is on the device: decided by its type
+    /// (`AppleEngine` is final, so nothing outside NexusAI can be one), never by what a
+    /// provider says of itself. An outside provider that only says it's local or on the
+    /// device counts as off it (review of PR 48).
     public var locality: ProviderLocality {
         if let host { return HostAllowList.loopbackHosts.contains(host) ? .loopback : .remote }
-        return inner.locality == .onDevice ? .onDevice : .remote
+        return inner is AppleEngine ? .onDevice : .remote
     }
 
     /// Whether the provider is still on in Settings › AI, read now.
