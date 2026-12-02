@@ -21,8 +21,8 @@
 # The second form copies the app somewhere else, hides the build products folder (so no path
 # baked in at build time can find the bundles), and runs Contents/Helpers/nexus, directly and through a
 # symlink as Install… sets it up (D118): `validate` reads NexusFormat's bundle, `starters`
-# reads NexusCore's kit (the data flow and hierarchy packages, their starters) and
-# NexusCanvas's starters, `new --starter dfd` builds from the kit.
+# reads NexusCore's kit (every type's package, with the built-in starters), `new --starter dfd`
+# builds from the kit.
 set -euo pipefail
 
 fail() {

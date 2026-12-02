@@ -404,7 +404,7 @@ import Testing
         let ninth = try KitLookupTests.refusal { $0["convert"] = ["tile": "featured", "order": 9] }
         #expect(ninth.loader.contains("a featured Convert tile’s order is 1 to 8, its digit key"))
         // Built-ins are placed the same way when they load.
-        #expect(DiagramKit.place(DiagramKit.builtIns, beside: DiagramDescriptor.legacy).errors.isEmpty)
+        #expect(DiagramKit.place(DiagramKit.builtIns).errors.isEmpty)
         // The threat model's, held by the legacy table until stage C batch 4, still is.
         let threat = try Self.erd { $0["convert"] = ["tile": "more", "order": 7] }
         #expect(Self.refused([threat]) == ["its Convert tile more 7 is “threatModel”’s"])

@@ -63,23 +63,23 @@ import Testing
             let p = try #require(d.kit)
             #expect(DiagramKit.problems(p).isEmpty, "\(p.id): \(DiagramKit.problems(p))")
             #expect(p.format == DiagramTypePackage.formatVersion && !p.version.isEmpty)
-            // Each label says what the package declares, never a legacy value.
-            #expect(d.palette == (p.nodeKinds.isEmpty ? .none : .kit), "\(p.id)")
-            #expect(d.inference == (p.inference == nil ? .none : .kit), "\(p.id)")
+            // Each trait is what the package declares.
+            #expect(d.nodeTypes == p.nodeTypes, "\(p.id)")
+            #expect(d.inferenceTable == p.inference, "\(p.id)")
             #expect(p.rules == nil ? d.ruleSource == nil : d.ruleSource === p, "\(p.id)")
         }
-        // The hierarchy types keep the legacy rows' values: no palette, no inference, no rules.
+        // The hierarchy types keep the legacy rows' values: no kinds, no inference, no rules.
         let hierarchy: [DiagramType] = [
             .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .whiteboard,
         ]
         for t in hierarchy {
             let d = DiagramDescriptor[t]
-            #expect(d.palette == .none && d.inference == .none && d.ruleSource == nil, "\(t.rawValue)")
+            #expect(d.nodeTypes.isEmpty && d.inferenceTable == nil && d.ruleSource == nil, "\(t.rawValue)")
         }
         // The data flow diagram declares all three.
         let dfd = try #require(DiagramDescriptor[.dfd].kit)
         let flow = DiagramDescriptor[.dfd]
-        #expect(flow.palette == .kit && flow.inference == .kit && flow.ruleSource === dfd)
+        #expect(!flow.nodeTypes.isEmpty && flow.inferenceTable != nil && flow.ruleSource === dfd)
     }
 
     /// A type registered without the parts it needs is refused, each missing part named.
@@ -216,8 +216,8 @@ import Testing
         #expect(tooMany?.problems == ["has more than \(DiagramKit.maxFiles) files"])
     }
 
-    /// A package can't take the id or the order of a type still in the legacy table; a type
-    /// moving onto the kit loses its legacy row in the same change, and then it fits.
+    /// A package can't take the id or the order of a built-in type. (Until stage C batch 4 it
+    /// also couldn't take a legacy type's; the legacy table is gone.)
     @Test func packagesCantTakeALegacyTypesIdOrOrder() throws {
         func package(_ change: (inout [String: JSONValue]) -> Void) throws -> DiagramTypePackage {
             let files = try Self.dfdFiles()
@@ -227,9 +227,6 @@ import Testing
             change(&m)
             return try DiagramKit.decode(manifest: JSONEncoder().encode(JSONValue.object(m)), files: files, source: "x")
         }
-        let legacy = DiagramDescriptor.legacy.map { (type: $0.type, order: $0.order) }
-        let dfd = try #require(DiagramKit.package("dfd"))
-        #expect(DiagramKit.admit([dfd], beside: legacy).packages.map(\.id) == ["dfd"])
         // The flowchart's id and order, held by its built-in package since stage C batch 2, are refused too.
         func unplaced(_ change: @escaping (inout [String: JSONValue]) -> Void) throws -> DiagramTypePackage {
             try package {

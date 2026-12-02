@@ -25,26 +25,12 @@ public enum Stride: String, Sendable, CaseIterable {
         self = hit
     }
 
-    /// STRIDE-per-element: which categories apply to a node kind on a `diagram` (the threat
-    /// model's, until stage B passes each canvas's type): the kind's own `stride` (OPN-136).
+    /// STRIDE-per-element: which categories apply to a node kind on a `diagram` (by default the
+    /// threat model's): the kind's own `stride` among the diagram's kinds (OPN-136).
     public static func applicable(to type: NodeType?, in diagram: DiagramType = .threatModel) -> [Stride] {
-        applicable(to: type, among: DiagramCatalog.nodeTypes(for: diagram))
-    }
-
-    /// `type`'s categories among a diagram's `kinds`: its own `stride` when the diagram has
-    /// the kind; else the data flow elements' (`perElement`), so the threat model keeps its
-    /// checklist when the DFD package, whose kinds it borrows, didn't load.
-    static func applicable(to type: NodeType?, among kinds: [NodeTypeInfo]) -> [Stride] {
         guard let type else { return [] }
-        if let kind = kinds.first(where: { $0.id == type }) { return kind.stride }
-        return perElement[type] ?? []
+        return DiagramCatalog.nodeTypes(for: diagram).first { $0.id == type }?.stride ?? []
     }
-
-    /// STRIDE per DFD element as it was before the kinds carried it: only the fallback above.
-    static let perElement: [NodeType: [Stride]] = [
-        .process: Stride.allCases, .store: [.tampering, .repudiation, .infoDisclosure, .denialOfService],
-        .entity: [.spoofing, .repudiation],
-    ]
 
     // MARK: Fields
 

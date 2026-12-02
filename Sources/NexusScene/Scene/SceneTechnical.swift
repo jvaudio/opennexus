@@ -7,19 +7,16 @@ import NexusTheme
 /// Technical canvases (artboards 19–23): node-type looks, graph and sequence layouts,
 /// tree edges as flows, and structure decor.
 extension SceneBuilder {
-    /// The style layer a node type adds under the topic's own style: a kit type's kind
-    /// brings its own (its package's `nodeKinds[].style`), the rest are drawn by look
-    /// (`lookLayers`) over a base of the kind's shape.
+    /// The style layer a node type adds under the topic's own style: its package's
+    /// `nodeKinds[].style`. One case is drawn by look instead: an icon kind on a lifeline diagram
+    /// that doesn't list it (one the icon library or Convert brought, carrying architecture's
+    /// style), which draws as a participant over a base of its shape (artboard 23).
     package static func typeLayer(_ info: NodeTypeInfo, diagram: DiagramType) -> TopicStyle {
         let d = DiagramDescriptor[diagram]
-        // A lifeline diagram draws every participant alike, an icon type only adding its icon
-        // (artboard 23). Its own icon kinds carry that in their styles (the sequence's four);
-        // an icon kind it doesn't list (one the icon library or Convert brought, carrying
-        // architecture's style) draws by the participant look below.
-        let lifelineIcon = d.drawsLifelines && info.look == .icon
-        if let style = info.style, !lifelineIcon || d.nodeTypes.contains(where: { $0.id == info.id }) {
-            return style
-        }
+        // A lifeline diagram draws every participant alike, an icon kind only adding its icon.
+        // Its own icon kinds carry that in their styles (the sequence's four).
+        let lifelineIcon = d.drawsLifelines && info.look == .icon && !d.nodeTypes.contains { $0.id == info.id }
+        if let style = info.style, !lifelineIcon { return style }
         var t = TopicStyle()
         t.shape = info.shape
         t.fill = "solid"
@@ -27,107 +24,21 @@ extension SceneBuilder {
         t.border = "solid"
         t.shadow = "none"
         t.fontWeight = "medium"
-        let look: NodeTypeInfo.Look = lifelineIcon ? .participant : info.look
-        if let layer = lookLayers[look] { t = layer.merged(over: t) }
-        // A third-party service sits outside the system: dashed (artboard 22).
-        if look == .icon && info.id == "saas" { t.border = "dashed" }
+        if lifelineIcon { t = participantLayer.merged(over: t) }
         return t
     }
 
-    /// What each look adds over a kind's base layer: the threat model's kinds, which carry no
-    /// style of their own until it moves onto the kit (OPN-136 stage C, batch 4), and an icon
-    /// kind on a lifeline diagram that doesn't list it (the participant look).
-    package nonisolated static let lookLayers: [NodeTypeInfo.Look: TopicStyle] = {
-        func layer(_ set: (inout TopicStyle) -> Void) -> TopicStyle {
-            var t = TopicStyle()
-            set(&t)
-            return t
-        }
-        // Steps are rounded, outlined in the secondary ink (artboard 19).
-        let step = layer {
-            $0.fillColor = "canvas"
-            $0.textColor = "ink"
-            $0.borderColor = "ink2"
-            $0.cornerRadius = 8
-        }
-        return [
-            .terminal: layer {
-                $0.shape = "pill"
-                $0.fillColor = "ink"
-                $0.textColor = "canvas"
-                $0.border = "none"
-                $0.fontWeight = "semibold"
-            },
-            .step: step, .io: step,
-            .participant: layer {
-                $0.fillColor = "canvas"
-                $0.textColor = "ink"
-                $0.borderColor = "ink"
-                $0.cornerRadius = 8
-                $0.borderWidth = 2
-                $0.fontWeight = "semibold"
-            },
-            // A question wraps onto two lines in a compact diamond rather than one wide, flat
-            // one ("Account / exists?", artboard 19), wide enough that no word breaks.
-            .decision: layer {
-                $0.fillColor = "decision"
-                $0.border = "none"
-                $0.fontWeight = "semibold"
-                $0.width = 130
-            },
-            .entity: layer {
-                $0.shape = "rectangle"
-                $0.fillColor = "entity"
-                $0.borderColor = "entityLine"
-                $0.borderWidth = 2
-                $0.shadow = "hard"
-                $0.shadowColor = "entityLine"
-                $0.fontWeight = "semibold"
-            },
-            .process: layer {
-                $0.shape = "pill"
-                $0.fillColor = "process"
-                $0.borderColor = "processLine"
-                $0.borderWidth = 2
-            },
-            .store: layer {
-                $0.shape = "rectangle"
-                $0.fillColor = "store"
-                $0.borderColor = "storeLine"
-                $0.border = "none"
-                $0.align = "left"
-            },
-            .threat: layer {
-                $0.shape = "rounded"
-                $0.fillColor = "critical@0.1"
-                $0.borderColor = "critical"
-                $0.borderWidth = 2
-                $0.cornerRadius = 8
-            },
-            .mitigation: layer {
-                $0.shape = "rounded"
-                $0.fillColor = "#2E8B57@0.1"
-                $0.borderColor = "#2E8B57"
-                $0.borderWidth = 2
-                $0.cornerRadius = 8
-            },
-            // Violet, as artboard 21 draws assets: teal is the AI colour.
-            .asset: layer {
-                $0.shape = "rounded"
-                $0.fillColor = "#9B51E0@0.08"
-                $0.borderColor = "#9B51E0"
-                $0.borderWidth = 2
-                $0.cornerRadius = 8
-            },
-            .icon: layer {
-                $0.shape = "rounded"
-                $0.fillColor = "mainBg"
-                $0.borderColor = "ink2"
-                $0.cornerRadius = 4
-                $0.font = "mono"
-                $0.align = "left"
-            },
-        ]
+    /// What the participant look adds over a kind's base layer: an icon kind on a lifeline
+    /// diagram that doesn't list it.
+    package nonisolated static let participantLayer: TopicStyle = {
+        var t = TopicStyle()
+        t.fillColor = "canvas"
+        t.textColor = "ink"
+        t.borderColor = "ink"
+        t.cornerRadius = 8
+        t.borderWidth = 2
+        t.fontWeight = "semibold"
+        return t
     }()
 
     /// The root as the diagram's title (DFD, threat model, architecture, sequence).

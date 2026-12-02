@@ -151,38 +151,13 @@ public enum DiagramKit {
         assertionFailure(errors.map(\.description).joined(separator: "\n"))
     }
 
-    /// The packages that may join the types still in the legacy table: one with a legacy
-    /// type's id or order is refused, naming the clash. A type moving onto the kit loses its
-    /// legacy row in the same change, so it never clashes with itself.
-    public static func admit(
-        _ packages: [DiagramTypePackage], beside legacy: [(type: DiagramType, order: Int)]
-    ) -> (packages: [DiagramTypePackage], errors: [DiagramKitError]) {
-        var kept: [DiagramTypePackage] = []
-        var errors: [DiagramKitError] = []
-        for p in packages {
-            var problems: [String] = []
-            if legacy.contains(where: { $0.type == p.type }) {
-                problems.append("its id “\(p.id)” is a type the legacy table still describes")
-            }
-            if let other = legacy.first(where: { $0.order == p.order }) {
-                problems.append("its order \(p.order) is “\(other.type.rawValue)”’s")
-            }
-            if problems.isEmpty {
-                kept.append(p)
-            } else {
-                errors.append(DiagramKitError(package: p.id, problems: problems))
-            }
-        }
-        return (kept, errors)
-    }
-
     /// The packages whose interface places are free: a Convert tile, a Home card or a turn
-    /// at the assistant's words that a legacy type or an earlier package holds is refused,
-    /// naming the holder, as `admit` refuses a taken `order` (OPN-136 stage B).
+    /// at the assistant's words that an earlier package holds is refused, naming the holder,
+    /// as `loadAll` refuses a repeated id or order (OPN-136 stage B).
     public static func place(
-        _ packages: [DiagramTypePackage], beside descriptors: [DiagramDescriptor]
+        _ packages: [DiagramTypePackage]
     ) -> (packages: [DiagramTypePackage], errors: [DiagramKitError]) {
-        var taken = descriptors
+        var taken: [DiagramDescriptor] = []
         var kept: [DiagramTypePackage] = []
         var errors: [DiagramKitError] = []
         for p in packages {

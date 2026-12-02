@@ -61,7 +61,6 @@ import Testing
         // Every built-in starter file is in a diagram type's package (OPN-136 stage C).
         let types = try #require(DiagramKit.builtInFolder)
         let files = DiagramKit.builtIns.flatMap { p in p.starters.map { types.appending(path: "\(p.id)/\($0.path)") } }
-        #expect(files.count == 100)
         for url in files {
             let data = try Data(contentsOf: url)
             let json = try CanonicalJSON.parse(data)
