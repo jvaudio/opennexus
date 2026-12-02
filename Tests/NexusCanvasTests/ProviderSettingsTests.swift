@@ -342,7 +342,8 @@ final class ServiceProviderTransport: ProviderTransport, @unchecked Sendable {
         let ai = SettingsSchema.panes(for: .mac).first { $0.id == "ai" }
         #expect(
             ai?.subtitle
-                == "Apple’s on-device model on this Mac is the default. Other providers stay off until you turn one on.")
+                == "Apple’s on-device model on this Mac is the default. Other providers stay off until you turn one on."
+        )
         let prefs = Preferences.isolated()
         #expect(!NetworkActivity.summary(prefs, log: [], on: .mac).contains("AI providers are on"))
         Self.networkOn(prefs)
