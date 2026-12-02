@@ -72,3 +72,15 @@ jobs:
         run: |
           xcodebuild -project App/OpenNexus.xcodeproj -scheme OpenNexus -configuration Debug \
             -derivedDataPath .build/xcode CODE_SIGNING_ALLOWED=NO build
+
+      - name: Resource bundles in the app
+        # Every product that links a module with resources (NexusCore's diagram type kit,
+        # NexusFormat's schemas) carries its bundle where Bundle.module looks, or it traps at
+        # launch; then the embedded nexus runs from a copy of the app with the build folder
+        # hidden, directly and through a symlink (OPN-134). Both run so one failure doesn't
+        # hide the other.
+        run: |
+          status=0
+          scripts/check-resource-bundles.sh .build/xcode/Build/Products/Debug || status=1
+          scripts/check-resource-bundles.sh --run .build/xcode/Build/Products/Debug/OpenNexus.app || status=1
+          exit $status

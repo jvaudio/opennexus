@@ -31,3 +31,8 @@ jobs:
           xcodebuild -project App/OpenNexusiOS.xcodeproj -scheme "OpenNexus iOS" \
             -destination "platform=iOS Simulator,name=${OPENNEXUS_IPAD_DEVICE:-iPad Pro 13-inch (M5)}" \
             -derivedDataPath .build/ipad-dd build-for-testing
+
+      - name: Resource bundles in the app
+        # The iPad and iPhone app and its extensions carry every resource bundle they link,
+        # where Bundle.module looks (OPN-134). Checked in place; the simulator build isn't run.
+        run: scripts/check-resource-bundles.sh .build/ipad-dd/Build/Products/Debug-iphonesimulator
