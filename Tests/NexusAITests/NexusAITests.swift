@@ -177,36 +177,6 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
 
 // MARK: OPN-311 probe (temporary measurement; removed before the pull request)
 
-/// Keeps `threads` threads busy until stopped, as other suites do on a shared Mac.
-final class Spinner: @unchecked Sendable {
-    private let lock = NSLock()
-    private var running = true
-
-    init(threads: Int) {
-        for _ in 0..<threads {
-            Thread.detachNewThread { [self] in
-                var x = 0
-                while isRunning {
-                    for i in 0..<100_000 { x &+= i }
-                }
-                if x == 42 { print("") }
-            }
-        }
-    }
-
-    var isRunning: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return running
-    }
-
-    func stop() {
-        lock.lock()
-        running = false
-        lock.unlock()
-    }
-}
-
 /// Where the first ghost's time goes: the same session, instructions and prompt as
 /// `AppleEngine.ideas`, timed at the first partial, the first ghost (the second idea starts,
 /// D81) and the end.
@@ -235,8 +205,10 @@ final class Spinner: @unchecked Sendable {
         var partial: Duration?
         var ghost: Duration?
         var count = 0
+        var partials = 0
         for try await p in session.streamResponse(to: prompt, generating: IdeaList.self) {
             let now = ContinuousClock.now - start
+            partials += 1
             if partial == nil { partial = now }
             let titles = (p.content.ideas ?? []).compactMap { $0 }
             if ghost == nil && titles.count >= 2 { ghost = now }
@@ -244,30 +216,49 @@ final class Spinner: @unchecked Sendable {
         }
         let total = ContinuousClock.now - start
         let head = "probe \(label) at=\(ms(start - born)) prewarmCall=\(ms(prewarmCall)) wait=\(ms(wait))"
-        print("\(head) partial=\(ms(partial ?? total)) ghost=\(ms(ghost ?? total)) total=\(ms(total)) ideas=\(count)")
+        print("\(head) partial=\(ms(partial ?? total)) ghost=\(ms(ghost ?? total)) total=\(ms(total)) ideas=\(count) n=\(partials)")
+    }
+
+    /// The Mac's state: thermal pressure, power source, and what else is busy.
+    static func machine(_ label: String) {
+        let info = ProcessInfo.processInfo
+        print("probe machine \(label) thermal=\(info.thermalState.rawValue) lowPower=\(info.isLowPowerModeEnabled)")
+        for command in ["pmset -g therm", "pmset -g batt", "ps -A -r -o %cpu=,comm= | head -12"] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", command]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            try? p.run()
+            p.waitUntilExit()
+            let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            for line in out.split(separator: "\n") { print("probe machine | \(line)") }
+        }
+    }
+
+    /// A tiny request, as a baseline for how fast the system model answers at all.
+    static func baseline() async throws {
+        let session = LanguageModelSession(model: .default)
+        let start = ContinuousClock.now
+        _ = try await session.respond(to: "Reply with the single word OK.")
+        let thermal = ProcessInfo.processInfo.thermalState.rawValue
+        print("probe baseline at=\(ms(start - born)) total=\(ms(ContinuousClock.now - start)) thermal=\(thermal)")
     }
 
     @Test(.enabled(if: AppleEngine().availability == .ready)) func whereTheTimeGoes() async throws {
         print("probe start cpus=\(ProcessInfo.processInfo.activeProcessorCount) born=\(Self.born)")
-        try await Self.measure("first", prewarm: true, wait: .seconds(2))
-        for _ in 0..<2 { try await Self.measure("next", prewarm: true, wait: .seconds(2)) }
-        for _ in 0..<3 { try await Self.measure("wait0", prewarm: true, wait: .zero) }
-        for _ in 0..<3 { try await Self.measure("wait500", prewarm: true, wait: .milliseconds(500)) }
-        for _ in 0..<3 { try await Self.measure("wait2s", prewarm: true, wait: .seconds(2)) }
-        for _ in 0..<2 { try await Self.measure("wait5s", prewarm: true, wait: .seconds(5)) }
-        for _ in 0..<3 { try await Self.measure("noprewarm", prewarm: false, wait: .zero) }
-        let spinner = Spinner(threads: ProcessInfo.processInfo.activeProcessorCount)
-        for _ in 0..<4 { try await Self.measure("cpuload", prewarm: true, wait: .seconds(2)) }
-        spinner.stop()
-        for _ in 0..<2 { try await Self.measure("afterload", prewarm: true, wait: .seconds(2)) }
-        let engine = AppleEngine()
-        for _ in 0..<3 {
-            engine.prewarm()
-            try await Task.sleep(for: .seconds(2))
-            let start = ContinuousClock.now
-            var first: Duration?
-            for try await _ in engine.ideas(Self.request()) where first == nil { first = ContinuousClock.now - start }
-            print("probe engine at=\(Self.ms(start - Self.born)) ghost=\(Self.ms(first ?? .zero))")
+        Self.machine("before")
+        let priorities: [(String, TaskPriority)] = [
+            ("medium", .medium), ("userInitiated", .userInitiated), ("utility", .utility),
+        ]
+        for round in 0..<6 {
+            try await Self.baseline()
+            for (name, priority) in priorities {
+                try await Task(priority: priority) {
+                    try await Self.measure("\(name)#\(round)", prewarm: true, wait: .zero)
+                }.value
+            }
         }
+        Self.machine("after")
     }
 }
