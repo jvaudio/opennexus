@@ -194,7 +194,7 @@ public struct MapTools {
                 ], required: ["path", "type"]), readOnly: false),
         tool(
             "export", "Export",
-            "Exports a canvas, or one branch or zone of it. Text formats return the text; png and jpeg return an image. With \"out\", writes the file (inside an allowed folder). With zones \"each\", writes a file per zone into the \"out\" folder.",
+            "Exports a canvas, or one branch or zone of it. Text formats return the text; png and jpeg return an image. With \"out\", writes the file (inside an allowed folder). With zones \"each\", writes a file per zone into the \"out\" folder. Never replaces a file: an export whose file is already there is refused.",
             schema(
                 [
                     "path": pathProp, "canvas": canvasProp,
@@ -873,8 +873,11 @@ public struct MapTools {
             guard let target = scope.url(for: out), scope.contains(target) else {
                 throw ToolError("\(out) is outside the allowed folders.")
             }
+            guard !FileManager.default.fileExists(atPath: target.path) else {
+                throw ToolError(Self.exists([out]))
+            }
             try permit(policy.files, "create \(target.lastPathComponent)")
-            do { try MapFiles.write(data, to: target) } catch { throw ToolError("Couldn't write \(out): \(error)") }
+            try writeNew([(target, data)], out: out, zones: false)
             return Output(
                 text:
                     "Wrote \(target.path) (\(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)))."
@@ -907,16 +910,62 @@ public struct MapTools {
         }
         let files = f.zoneFiles(doc, canvas: cid)
         guard !files.isEmpty else { throw ToolError("Couldn't export \(f.rawValue).") }
+        let taken = files.map(\.name).filter {
+            FileManager.default.fileExists(atPath: folder.appending(path: $0).path)
+        }
+        guard taken.isEmpty else { throw ToolError(Self.exists(taken, in: out)) }
         try permit(
             policy.files, "create \(files.count) files in \(folder.lastPathComponent)")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for file in files { try MapFiles.write(file.data, to: folder.appending(path: file.name)) }
         } catch { throw ToolError("Couldn't write into \(out): \(error)") }
+        try writeNew(files.map { (folder.appending(path: $0.name), $0.data) }, out: out, zones: true)
         let bytes = Int64(files.map(\.data.count).reduce(0, +))
         return Output(
             text:
                 "Wrote \(files.count) files to \(folder.path) (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))): \(files.map(\.name).joined(separator: ", "))."
         )
+    }
+
+    /// The refusal for an export whose file is already there (OPN-285): the tool never
+    /// replaces one, whatever Create & export allows.
+    static func exists(_ names: [String], in folder: String? = nil) -> String {
+        let place = folder.map { " in \($0)" } ?? ""
+        let one = names.count == 1
+        let list = names.joined(separator: ", ")
+        return "\(list) already \(one ? "exists" : "exist")\(place); export never replaces a file. "
+            + "Choose another “out”, or remove \(one ? "it" : "them") first."
+    }
+
+    /// Writes new files, never replacing one (OPN-285), as `create_map` does: each is
+    /// written beside its target, then moved in, which fails rather than replace a file
+    /// that arrived meanwhile (approval can take a while). If any can't move in, the ones
+    /// this call moved in are removed, so an export writes all its files or none.
+    func writeNew(_ files: [(url: URL, data: Data)], out: String, zones: Bool) throws {
+        let fm = FileManager.default
+        var temps: [URL] = []
+        var placed: [URL] = []
+        defer { for t in temps { try? fm.removeItem(at: t) } }
+        do {
+            for file in files {
+                let temp = file.url.deletingLastPathComponent().appending(
+                    path: ".\(UUID().uuidString).\(file.url.pathExtension)")
+                temps.append(temp)
+                try MapFiles.write(file.data, to: temp)
+            }
+        } catch { throw ToolError("Couldn't write \(out): \(error)") }
+        for (file, temp) in zip(files, temps) {
+            do {
+                try fm.moveItem(at: temp, to: file.url)
+                placed.append(file.url)
+            } catch {
+                for p in placed { try? fm.removeItem(at: p) }
+                let name = file.url.lastPathComponent
+                if fm.fileExists(atPath: file.url.path) {
+                    throw ToolError(zones ? Self.exists([name], in: out) : Self.exists([out]))
+                }
+                throw ToolError("Couldn't write \(zones ? name : out): \(error)")
+            }
+        }
     }
 }

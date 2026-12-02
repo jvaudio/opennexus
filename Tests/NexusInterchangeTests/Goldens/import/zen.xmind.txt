@@ -2,7 +2,7 @@ zen.xmind · Xmind
 3 sheets → 3 canvases · 18 topics, 4 markers, 1 notes, 1 tasks, 0 dependencies
 5 not converted
 · Marker “smiley-laugh” (no equivalent)
-· Audio note on “Kickoff” (kept as attachment)
+· Audio note on “Kickoff” (not imported)
 · Nested sheet copy (an Xmind file quirk), imported as its own canvas
 · Duplicate nested sheet (skipped)
 · Relationship to a missing topic

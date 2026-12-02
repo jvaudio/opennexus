@@ -188,8 +188,22 @@ public struct ImportReport: Sendable, Equatable {
     public var dependencies = 0
     /// Comments on topics (M14).
     public var comments = 0
+    /// The rest of what converted (OPN-56), for the report's "Converted" line. Not in
+    /// `text`, which golden files hold.
+    public var labels = 0
+    public var links = 0
+    public var images = 0
+    public var attachments = 0
+    public var relationships = 0
+    public var boundaries = 0
+    public var summaries = 0
+    public var callouts = 0
     /// Things not converted, in first-seen order, with how often each occurred.
     public private(set) var skipped: [(String, Int)] = []
+    /// Things converted to the nearest OpenNexus equivalent rather than as they were (a
+    /// purple flag that becomes a blue one), in first-seen order, with how often each
+    /// occurred. They count as converted.
+    public private(set) var approximated: [(String, Int)] = []
 
     public init(source: String, format: String) {
         self.source = source
@@ -204,16 +218,36 @@ public struct ImportReport: Sendable, Equatable {
         }
     }
 
-    public var notConverted: Int { skipped.reduce(0) { $0 + $1.1 } }
+    public mutating func approximate(_ what: String, _ n: Int = 1) {
+        if let i = approximated.firstIndex(where: { $0.0 == what }) {
+            approximated[i].1 += n
+        } else {
+            approximated.append((what, n))
+        }
+    }
 
-    /// "· Audio note on “Kickoff” (kept as attachment)", one line per kind.
+    public var notConverted: Int { skipped.reduce(0) { $0 + $1.1 } }
+    public var approximations: Int { approximated.reduce(0) { $0 + $1.1 } }
+
+    /// "· Audio note on “Kickoff” (not imported)", one line per kind.
     public var lines: [String] { skipped.map { $0.1 > 1 ? "\($0.0) ×\($0.1)" : $0.0 } }
 
+    /// "Marker “flag-purple” → blue flag ×2", one line per kind.
+    public var approximationLines: [String] { approximated.map { $0.1 > 1 ? "\($0.0) ×\($0.1)" : $0.0 } }
+
+    /// Every counter, in declaration order; `==` compares them all, and a test checks a new
+    /// stored counter can't be left out.
+    public var counts: [Int] {
+        [
+            sheets, canvases, topics, markers, notes, tasks, dependencies, comments, labels, links, images, attachments,
+            relationships, boundaries, summaries, callouts,
+        ]
+    }
+
     public static func == (a: ImportReport, b: ImportReport) -> Bool {
-        a.source == b.source && a.format == b.format && a.sheets == b.sheets && a.canvases == b.canvases
-            && a.topics == b.topics && a.markers == b.markers && a.notes == b.notes && a.tasks == b.tasks
-            && a.dependencies == b.dependencies && a.comments == b.comments
+        a.source == b.source && a.format == b.format && a.counts == b.counts
             && a.skipped.map(\.0) == b.skipped.map(\.0) && a.skipped.map(\.1) == b.skipped.map(\.1)
+            && a.approximated.map(\.0) == b.approximated.map(\.0) && a.approximated.map(\.1) == b.approximated.map(\.1)
     }
 
     /// Plain-text form (golden files, the CLI).
@@ -225,6 +259,11 @@ public struct ImportReport: Sendable, Equatable {
         s += "\n"
         s += "\(notConverted) not converted\n"
         for l in lines { s += "· \(l)\n" }
+        // Only when there are some, so reports without any read as before.
+        if !approximated.isEmpty {
+            s += "\(approximations) approximated\n"
+            for l in approximationLines { s += "~ \(l)\n" }
+        }
         return s
     }
 }
@@ -292,9 +331,13 @@ public enum CanvasBuilder {
             n.markers = t.markers
             report.markers += t.markers.count
             n.labels = t.labels
+            report.labels += t.labels.count
             n.link = t.link
             n.image = t.image
             n.attachments = t.attachments
+            if t.link != nil { report.links += 1 }
+            if t.image != nil { report.images += 1 }
+            report.attachments += t.attachments.count
             n.todo = t.todo.map { Todo(done: $0) }
             if let task = t.task {
                 var todo = Todo(done: task.done)
@@ -365,7 +408,10 @@ public enum CanvasBuilder {
             if let ref = s.ref { elementRefs[ref] = .summary(sid) }
         }
         for b in ic.callouts {
-            guard let host = refs[b.host] else { continue }
+            guard let host = refs[b.host] else {
+                report.skip("Callout on a missing topic")
+                continue
+            }
             let tid = c.makeNodeID()
             c.nodes[tid] = Node(text: b.topic.text, kind: .callout)
             apply(b.topic, to: tid)
@@ -375,7 +421,10 @@ public enum CanvasBuilder {
         // Relationships may end on a boundary or a summary, which they name by id (D183).
         for g in ic.groups {
             let ids = g.refs.compactMap { refs[$0] }
-            guard !ids.isEmpty else { continue }
+            guard !ids.isEmpty else {
+                report.skip("Boundary around missing topics")
+                continue
+            }
             let bid = "b\(c.boundaries.count + 1)"
             var b = Boundary(id: bid, nodes: ids, title: g.title)
             b.adopt(c.style.elements.boundary)
@@ -457,6 +506,10 @@ public enum CanvasBuilder {
             }
         }
         for (k, v) in ic.extra { if let r = resolve(v) { c.extra[k] = r } }
+        report.relationships += c.relationships.count
+        report.boundaries += c.boundaries.count
+        report.summaries += c.summaries.count
+        report.callouts += c.callouts.count
         report.canvases += 1
         return c
     }

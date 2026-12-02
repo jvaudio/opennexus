@@ -47,7 +47,7 @@ import Testing
         let skipped = r.skipped.map(\.0)
         #expect(!skipped.contains("Gantt task dates (not in v1)"), "M11 imports task info")
         #expect(im.canvases.contains { $0.nodes.values.contains { $0.text == "Roadmap" && $0.todo?.start != nil } })
-        #expect(skipped.contains("Audio note on “Kickoff” (kept as attachment)"))
+        #expect(skipped.contains("Audio note on “Kickoff” (not imported)"))
         #expect(skipped.contains("Marker “smiley-laugh” (no equivalent)"))
         #expect(skipped.contains("Relationship to a missing topic"))
     }

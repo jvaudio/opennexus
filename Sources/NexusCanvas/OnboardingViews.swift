@@ -13,11 +13,21 @@ public struct WelcomeView: View {
     var onTour: () -> Void
     var onSkip: () -> Void
     var onImport: () -> Void
+    /// The note for Xmind users (OPN-57), with its key profile option; none when nil.
+    var xmindNote: XmindSwitch.Note?
+    var onUseXmindKeys: () -> Void
+    @State private var xmindKeysOn: Bool
 
-    public init(onTour: @escaping () -> Void, onSkip: @escaping () -> Void, onImport: @escaping () -> Void) {
+    public init(
+        onTour: @escaping () -> Void, onSkip: @escaping () -> Void, onImport: @escaping () -> Void,
+        xmindNote: XmindSwitch.Note? = nil, xmindKeysOn: Bool = true, onUseXmindKeys: @escaping () -> Void = {}
+    ) {
         self.onTour = onTour
         self.onSkip = onSkip
         self.onImport = onImport
+        self.xmindNote = xmindNote
+        self.onUseXmindKeys = onUseXmindKeys
+        _xmindKeysOn = State(initialValue: xmindKeysOn)
     }
 
     public var body: some View {
@@ -52,6 +62,7 @@ public struct WelcomeView: View {
                     secondary(Loc.t("Import from Xmind…"), onImport)
                 }
                 .padding(.top, 10)
+                if let note = xmindNote { xmindPanel(note).padding(.top, 16) }
                 HStack(spacing: 18) {
                     Text("Runs entirely on this Mac")
                     Text("·")
@@ -71,6 +82,42 @@ public struct WelcomeView: View {
         }
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
+    }
+
+    /// "Coming from Xmind?": what works the same, how files open, what differs, and the
+    /// Xmind key profile. Beside the choices, so it never holds anyone up.
+    func xmindPanel(_ note: XmindSwitch.Note) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Coming from Xmind?").font(.chrome(14, weight: .semibold)).foregroundStyle(.white)
+            Group {
+                Text(note.keys)
+                Text(note.files)
+                Text(note.differs.joined(separator: " "))
+            }
+            .font(.chrome(12.5)).foregroundStyle(.white.opacity(0.7))
+            .fixedSize(horizontal: false, vertical: true)
+            Button {
+                onUseXmindKeys()
+                xmindKeysOn = true
+            } label: {
+                Text(xmindKeysOn ? Loc.t("✓ Using the Xmind key profile") : Loc.t("Use the Xmind key profile"))
+                    .font(.chrome(13, weight: .medium)).foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(minHeight: 30)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(xmindKeysOn ? 0.04 : 0.1)))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.14)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(xmindKeysOn)
+            .padding(.top, 4)
+            .accessibilityIdentifier("welcome.xmindKeys")
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.1)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Coming from Xmind?")
     }
 
     func secondary(_ title: String, _ action: @escaping () -> Void) -> some View {
@@ -330,7 +377,9 @@ public struct XmindSwitcherCard: View {
             Text("Your keys already work here.").font(.chrome(19, weight: .bold))
             (Text("Same: ").bold() + Text("⇥ ↩ ⇧↩ ⌘↩, structures, markers, Pitch → Present")).font(.chrome(12.5))
             (Text("New: ").bold() + Text("⇧⌘L Connect mode, typed diagrams, ⌥⌘T convert")).font(.chrome(12.5))
-            (Text("New: ").bold() + Text("AI that runs on this Mac, no credits")).font(.chrome(12.5))
+            // The import report shows this card on the iPad and the iPhone too (OPN-54).
+            let local = HostDevice.current.says(Loc.t("AI that runs on this Mac, no credits"))
+            (Text("New: ").bold() + Text(local)).font(.chrome(12.5))
             Text(report).font(.chrome(13.5)).foregroundStyle(.chromeSecondary)
         }
         .padding(22)

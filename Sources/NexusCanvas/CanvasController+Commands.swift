@@ -381,10 +381,10 @@ extension CanvasController {
         onReveal?(selection.primary)
     }
 
-    /// The hierarchy diagram type that uses a structure.
     /// A structure's name, the same in the Format panel and the right-click menu. The nine
-    /// in `structureCycle` read as their family; other directions say which.
-    static func structureName(_ s: LayoutStructure) -> String {
+    /// in `structureCycle` read as their family; other directions say which. A technical
+    /// canvas's structure reads as the canvas's type (OPN-288), not Mind Map.
+    static func structureName(_ s: LayoutStructure, on type: DiagramType = .mindmap) -> String {
         switch s {
         case .mindmapRight: Loc.t("Mind Map (right)")
         case .mindmapLeft: Loc.t("Mind Map (left)")
@@ -395,10 +395,12 @@ extension CanvasController {
         case .timelineAlternating: Loc.t("Timeline (alternating)")
         case .timelineWrapped: Loc.t("Timeline (wrapped)")
         case .fishboneRight: Loc.t("Fishbone (right)")
-        default: Loc.t(diagramType(for: s).displayName)
+        case .swimlaneColumns: Loc.t("Swimlane (columns)")
+        default: Loc.t(DiagramDescriptor.namingType(for: s, on: type).displayName)
         }
     }
 
+    /// The hierarchy diagram type that uses a structure.
     static func diagramType(for s: LayoutStructure) -> DiagramType { DiagramDescriptor.hierarchyType(for: s) }
 
     // MARK: Select helpers

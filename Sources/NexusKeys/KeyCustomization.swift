@@ -17,7 +17,7 @@ public struct KeyCustomization: Codable, Equatable, Sendable {
             uniqueKeysWithValues: chords.map { (CommandID(rawValue: $0.key), $0.value.compactMap(KeyChord.init)) })
     }
 
-    public var keyProfile: KeyProfile { KeyProfile.all.first { $0.id == profile } ?? .openNexus }
+    public var keyProfile: KeyProfile { KeyProfile.named(profile) }
 
     /// The registry with narrowed scopes applied.
     public func apply(to registry: CommandRegistry) -> CommandRegistry {

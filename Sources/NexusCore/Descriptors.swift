@@ -171,6 +171,17 @@ public struct DiagramDescriptor: Sendable {
     public static func hierarchyType(for structure: LayoutStructure) -> DiagramType {
         all.first { !$0.technical && $0.structure.family == structure.family }?.type ?? .mindmap
     }
+
+    /// The type a structure is named after on a canvas of type `canvas` (OPN-288): its
+    /// hierarchy type; for a technical structure (flow, graph, lanes, lifelines), which no
+    /// hierarchy type lays out, the canvas's own type when it lays out that way (the graph
+    /// is Data Flow, Threat Model or Architecture), else the first technical type that does.
+    public static func namingType(for structure: LayoutStructure, on canvas: DiagramType) -> DiagramType {
+        let family = structure.family
+        if let h = all.first(where: { !$0.technical && $0.structure.family == family }) { return h.type }
+        if self[canvas].technical && self[canvas].structure.family == family { return canvas }
+        return all.first { $0.technical && $0.structure.family == family }?.type ?? .mindmap
+    }
 }
 
 extension DiagramDescriptor {

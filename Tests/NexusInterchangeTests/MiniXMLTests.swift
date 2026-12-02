@@ -7,11 +7,15 @@ import Testing
 /// iOS reads XML with `MiniXML` (it has no `XMLDocument`); these check it reads every
 /// XML the importers see exactly as Foundation's tree does (M47a).
 @Suite struct MiniXMLTests {
-    /// Every XML document among the fixtures, loose or inside a package.
+    /// Every XML document among the fixtures, loose or inside a package, the Xmind corpus's
+    /// included (`xmind-corpus/…`).
     static func documents() throws -> [(String, Data)] {
         var out: [(String, Data)] = []
         let folder = testDir.appending(path: "Fixtures")
-        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path()).sorted() {
+        for name in try FileManager.default.subpathsOfDirectory(atPath: folder.path()).sorted() {
+            var isFolder: ObjCBool = false
+            _ = FileManager.default.fileExists(atPath: folder.appending(path: name).path(), isDirectory: &isFolder)
+            if isFolder.boolValue { continue }
             let data = try Data(contentsOf: folder.appending(path: name))
             if let files = try? Zip.read(data) {
                 for (path, d) in files.sorted(by: { $0.key < $1.key }) where path.hasSuffix(".xml") {
