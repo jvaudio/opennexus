@@ -86,10 +86,10 @@ let package = Package(
                 "NexusCore", "NexusLayout", "NexusTheme", "NexusKeys", "NexusAI", "NexusFormat", "NexusInterchange",
                 "NexusSync", "NexusReplica", "NexusScene",
             ],
-            // Starters/ and Guides/ are copied as folders: one JSON file per built-in starter
-            // (M39) and guide (M41).
-            // Viewer/ holds the built interactive viewer (web/viewer-core, M43).
-            resources: [.copy("Starters"), .copy("Guides"), .copy("Viewer")],
+            // Viewer/ holds the built interactive viewer (web/viewer-core, M43). The built-in
+            // starters (M39) and guides (M41) are in their diagram types' packages, in
+            // NexusCore's Types/ (OPN-136).
+            resources: [.copy("Viewer")],
             swiftSettings: strict
         ),
         // The iPad's canvas (M47b): UIKit's text engine, the touch canvas, its keyboard,

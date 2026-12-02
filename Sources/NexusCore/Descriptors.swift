@@ -20,14 +20,9 @@ public enum StarterCategory: String, CaseIterable, Sendable {
 /// Everything a diagram type says about itself, in one table (M39, D286). NexusCore,
 /// NexusScene, NexusInterchange and NexusTheme read a type's traits from here and branch on
 /// none of its ids (OPN-136); code a type needs is named by id (`inferenceProvider`,
-/// `drawing`, rule providers). A type on the kit (OPN-134) is described by its package
-/// (`kit`); the rest are `legacy` rows until OPN-136 stage C moves them.
+/// `drawing`, rule providers). Every built-in type is described by its package (`kit`,
+/// OPN-134): `Types/<id>/` in NexusCore's bundle.
 public struct DiagramDescriptor: Sendable {
-    /// Where `nodeTypes` came from. A label: nothing branches on it.
-    public enum Palette: Sendable { case none, flow, threat, icons, sequence, kit }
-    /// Where the type's inference came from. A label: nothing branches on it.
-    public enum Inference: Sendable { case none, flow, dfd, architecture, sequence, kit }
-
     public var type: DiagramType
     /// English; the UI looks it up in the string catalog.
     public var name: String
@@ -51,16 +46,15 @@ public struct DiagramDescriptor: Sendable {
     public var asksForNodeTypes = false
     /// In these the central topic is the diagram's title, not a node in the graph.
     public var rootIsTitle = false
-    public var palette = Palette.none
-    public var inference = Inference.none
     /// Where the type sorts in `all`.
     public var order = 0
     /// The type's package, when it runs on the kit: node kinds and their styles, inference,
     /// connections, rules, layout options, hints and export mapping come from it.
     public var kit: DiagramTypePackage?
-    /// The package whose rules and connections the type's canvases are checked against: a
-    /// kit type's own, or for the threat model the data flow's, until it moves (OPN-136).
-    public var ruleSource: DiagramTypePackage?
+    /// The package whose rules and connections the type's canvases are checked against: its
+    /// own, when it has rules. A rule provider serving several types (the data flow rules serve
+    /// the data flow diagram and the threat model) reads each canvas's own type's package here.
+    public var ruleSource: DiagramTypePackage? { kit?.rules == nil ? nil : kit }
 
     // Traits the code used to switch on the type for (OPN-136). A kit type's come from its
     // package; each has the package key named.
@@ -133,18 +127,17 @@ public struct DiagramDescriptor: Sendable {
 
     static let teal = "#0F9F9A"
 
-    /// Every type, by `order`: the kit's packages and the legacy table, and inside
-    /// `DiagramKit.withTypes` the packages it adds.
+    /// Every type, by `order`: the kit's packages, and inside `DiagramKit.withTypes` the
+    /// packages it adds.
     public static var all: [DiagramDescriptor] { DiagramKit.added?.all ?? builtIn }
 
-    /// The built-in types: the kit's packages and the legacy table, by `order`; never the
-    /// types `withTypes` adds. Lists kept for the life of the process (the blank starters,
-    /// the agent's tool schemas) read this, so a scope can't leave its types in them.
+    /// The built-in types: the kit's packages, by `order`; never the types `withTypes` adds.
+    /// Lists kept for the life of the process (the blank starters, the agent's tool schemas)
+    /// read this, so a scope can't leave its types in them.
     public static let builtIn: [DiagramDescriptor] = {
-        let admitted = DiagramKit.admit(DiagramKit.builtIns, beside: legacy.map { (type: $0.type, order: $0.order) })
-        let placed = DiagramKit.place(admitted.packages, beside: legacy)
-        DiagramKit.report(admitted.errors + placed.errors)
-        return (legacy + placed.packages.map(DiagramDescriptor.init(package:))).sorted { $0.order < $1.order }
+        let placed = DiagramKit.place(DiagramKit.builtIns)
+        DiagramKit.report(placed.errors)
+        return placed.packages.map(DiagramDescriptor.init(package:)).sorted { $0.order < $1.order }
     }()
 
     /// Each built-in type's default colour mode, by id: the theme's `colorModes` start from it.
@@ -159,55 +152,6 @@ public struct DiagramDescriptor: Sendable {
         if modes[DiagramType.dfd.rawValue] == nil { modes[DiagramType.dfd.rawValue] = "type" }
         return modes
     }
-
-    /// The types not yet on the kit (OPN-136 moves them), with their places in `all` and their
-    /// interface (the tables below). The data flow diagram (`Types/dfd`, OPN-135), the ten
-    /// hierarchy types (`Types/mindmap` … `Types/whiteboard`, stage C batch 1), the flowchart and
-    /// the swimlane (`Types/flowchart`, `Types/swimlane`, batch 2), the architecture diagram and
-    /// the sequence (`Types/architecture`, `Types/sequence`, batch 3) are packages.
-    static let legacy: [DiagramDescriptor] = legacyRows.map { row in
-        var d = row
-        d.chrome = legacyChrome[d.type]
-        d.thumbnail = legacyThumbnails[d.type]
-        d.convert = legacyConvert[d.type] ?? DiagramTypePackage.Convert()
-        d.homeOrder = legacyHome[d.type]
-        d.colorModeRow = legacyColorModeRows[d.type]
-        return d
-    }
-
-    // The legacy types' interface, as NexusCanvas's lists and switches had it (OPN-136 stage
-    // B), until their packages carry it (stage C). The packages' types carry their own.
-
-    /// The panels, cards and keys it turns on.
-    static let legacyChrome: [DiagramType: String] = [.threatModel: "threatModel"]
-
-    /// The line drawing on its cards.
-    static let legacyThumbnails: [DiagramType: String] = [.threatModel: "threatModel"]
-
-    /// Its Convert tile (more 7), and the words the assistant converts by and its turn at them;
-    /// the packages hold the other tiles and turns.
-    static let legacyConvert: [DiagramType: DiagramTypePackage.Convert] = [
-        .threatModel: .init(tile: .more, order: 7, words: ["threat"], wordOrder: 5)
-    ]
-
-    /// Its place among Home's New cards.
-    static let legacyHome: [DiagramType: Int] = [.threatModel: 5]
-
-    /// Its row of the theme editor's colour modes.
-    static let legacyColorModeRows: [DiagramType: DiagramTypePackage.ColorModeRow] = [
-        .threatModel: .init(label: "Threat model", modes: ["risk", "type"])
-    ]
-
-    static let legacyRows: [DiagramDescriptor] = [
-        DiagramDescriptor(
-            type: .threatModel, name: "Threat Model", summary: "A data flow with STRIDE threats for each element",
-            category: .security, aliases: ["threat model", "threat", "stride", "security"], structure: .graphRight,
-            rootText: "System", tint: "#D93A3F", technical: true, asksForNodeTypes: true, rootIsTitle: true,
-            palette: .threat, inference: .dfd, order: 13, ruleSource: DiagramKit.package("dfd"),
-            nodeTypes: DiagramCatalog.threatTypes, inferenceTable: NodeTypeSuggester.threatModelInference,
-            drawing: "threatModel", threats: true, trustMarksRisk: true, export: .init(mermaid: "flowchart"),
-            colorMode: "risk")
-    ]
 
     static let byType: [DiagramType: DiagramDescriptor] = Dictionary(
         builtIn.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first })
@@ -246,8 +190,7 @@ extension DiagramDescriptor {
             type: p.type, name: p.name, summary: p.summary, category: p.category, aliases: p.aliases,
             structure: p.layout.structure, rootText: p.rootText, mainTopicText: p.mainTopicText,
             subtopicText: p.subtopicText, tint: p.tint, technical: p.technical, asksForNodeTypes: p.asksForNodeTypes,
-            rootIsTitle: p.rootIsTitle, palette: p.nodeKinds.isEmpty ? .none : .kit,
-            inference: p.inference == nil ? .none : .kit, order: p.order, kit: p, ruleSource: p.rules == nil ? nil : p)
+            rootIsTitle: p.rootIsTitle, order: p.order, kit: p)
         nodeTypes = p.nodeTypes
         inferenceTable = p.inference
         inferenceProvider = p.inference?.provider.flatMap(DiagramKit.inferenceProvider)

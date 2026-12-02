@@ -244,29 +244,28 @@ import Testing
 
     // MARK: When the data flow package didn't load
 
-    /// What the threat model and the theme are built from when `Types/dfd` fails to load (a
-    /// release build, where it is logged, not asserted): the threat palette without the DFD's
-    /// kinds, inference without its words, the built-ins without the DFD.
-    static let withoutDFD = (
-        palette: DiagramCatalog.threatPalette(dfd: []), inference: NodeTypeSuggester.threatModelTable(dfd: nil),
-        descriptors: DiagramDescriptor.builtIn.filter { $0.type != .dfd }
-    )
+    /// What the theme is built from when `Types/dfd` fails to load (a release build, where it
+    /// is logged, not asserted): the built-ins without the DFD.
+    static let withoutDFD = DiagramDescriptor.builtIn.filter { $0.type != .dfd }
 
     /// Before OPN-136 none of these needed the package: the threat model typed every topic
-    /// but the root a process, STRIDE per element came from a switch, and the theme's table
-    /// had the DFD's colour mode as a literal. They still give those answers without it.
-    @Test func withoutTheDataFlowPackageTheThreatModelAndThemeAnswerAsBefore() {
+    /// but the root by the data flow words, STRIDE per element came from a switch, and the
+    /// theme's table had the DFD's colour mode as a literal. Since stage C batch 4 the threat
+    /// model's kinds, inference and rules are its own package's, so a missing DFD package leaves
+    /// it as it is (`ThreatModelPackageTests.theThreatModelStandsWithoutTheDataFlowPackage`).
+    @Test func withoutTheDataFlowPackageTheThreatModelAndThemeAnswerAsBefore() throws {
         let broken = Self.withoutDFD
-        #expect(broken.palette.map(\.id) == [.threat, .mitigation, .asset])
-        #expect(broken.inference.root == nil)
-        for text in Self.texts { #expect(broken.inference.kind(for: text) == .process, "“\(text)”") }
+        let threat = try #require(DiagramKit.package("threatModel"))
+        let d = try #require(broken.first { $0.type == .threatModel })
+        #expect(d.kit === threat && d.ruleSource === threat && d.nodeTypes == threat.nodeTypes)
+        #expect(d.inferenceTable == threat.inference && d.inferenceTable?.root == nil)
         let kinds: [NodeType] = [.process, .store, .entity, .threat, .mitigation, .asset, "db", "x"]
         for k in kinds {
-            #expect(Stride.applicable(to: k, among: broken.palette) == Self.strideBefore(k), "\(k.rawValue)")
+            #expect(Stride.applicable(to: k, in: .threatModel) == Self.strideBefore(k), "\(k.rawValue)")
             #expect(Stride.applicable(to: k) == Self.strideBefore(k), "built: \(k.rawValue)")
         }
         let modes = ["mindmap": "branch", "dfd": "type", "architecture": "type", "threatModel": "risk"]
-        #expect(DiagramDescriptor.defaultColorModes(of: broken.descriptors) == modes)
+        #expect(DiagramDescriptor.defaultColorModes(of: broken) == modes)
         #expect(DiagramDescriptor.defaultColorModes(of: DiagramDescriptor.builtIn) == modes)
     }
 

@@ -8,6 +8,9 @@ public protocol DiagramRuleProvider {
     static var id: String { get }
     /// The checks it can run, by id.
     static var checkIDs: [String] { get }
+    /// The node kinds its code names (a fix inserts one, a check or a number looks for one). A
+    /// package naming it must have each among the kinds its rules see (`DiagramKit.problems`).
+    static var kinds: [NodeType] { get }
 }
 
 /// A package that can't be used, and every reason why.
@@ -148,38 +151,13 @@ public enum DiagramKit {
         assertionFailure(errors.map(\.description).joined(separator: "\n"))
     }
 
-    /// The packages that may join the types still in the legacy table: one with a legacy
-    /// type's id or order is refused, naming the clash. A type moving onto the kit loses its
-    /// legacy row in the same change, so it never clashes with itself.
-    public static func admit(
-        _ packages: [DiagramTypePackage], beside legacy: [(type: DiagramType, order: Int)]
-    ) -> (packages: [DiagramTypePackage], errors: [DiagramKitError]) {
-        var kept: [DiagramTypePackage] = []
-        var errors: [DiagramKitError] = []
-        for p in packages {
-            var problems: [String] = []
-            if legacy.contains(where: { $0.type == p.type }) {
-                problems.append("its id “\(p.id)” is a type the legacy table still describes")
-            }
-            if let other = legacy.first(where: { $0.order == p.order }) {
-                problems.append("its order \(p.order) is “\(other.type.rawValue)”’s")
-            }
-            if problems.isEmpty {
-                kept.append(p)
-            } else {
-                errors.append(DiagramKitError(package: p.id, problems: problems))
-            }
-        }
-        return (kept, errors)
-    }
-
     /// The packages whose interface places are free: a Convert tile, a Home card or a turn
-    /// at the assistant's words that a legacy type or an earlier package holds is refused,
-    /// naming the holder, as `admit` refuses a taken `order` (OPN-136 stage B).
+    /// at the assistant's words that an earlier package holds is refused, naming the holder,
+    /// as `loadAll` refuses a repeated id or order (OPN-136 stage B).
     public static func place(
-        _ packages: [DiagramTypePackage], beside descriptors: [DiagramDescriptor]
+        _ packages: [DiagramTypePackage]
     ) -> (packages: [DiagramTypePackage], errors: [DiagramKitError]) {
-        var taken = descriptors
+        var taken: [DiagramDescriptor] = []
         var kept: [DiagramTypePackage] = []
         var errors: [DiagramKitError] = []
         for p in packages {
@@ -419,6 +397,18 @@ public enum DiagramKit {
             }
             need(!r.checks.isEmpty, "rules switch on at least one check")
             need(Set(r.checks.map(\.id)).count == r.checks.count, "rule checks repeat")
+            if let ruled = r.kinds {
+                need(!ruled.isEmpty, "rules.kinds lists at least one kind")
+                need(Set(ruled).count == ruled.count, "rules.kinds repeat")
+                for t in ruled { known(t, "rules.kinds") }
+            }
+            // What the provider's code names, it must see among the kinds the rules check.
+            let seen = Set(r.kinds ?? p.nodeKinds.map(\.id))
+            for k in ruleProviders.first(where: { $0.id == r.provider })?.kinds ?? [] {
+                need(
+                    seen.contains(k),
+                    "rule provider “\(r.provider)” checks “\(k.rawValue)”, which isn’t among the kinds its rules see")
+            }
         }
 
         // Guide, starters, hints, export.

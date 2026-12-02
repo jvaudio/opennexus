@@ -51,8 +51,9 @@ public struct FlowGraph: Sendable {
 }
 
 /// DFD rule checks (artboard 20). Decided rule set: see D52. The checks are code; which
-/// run, their severities and the connections a flow may make come from the data flow
-/// package (`Types/dfd/type.json`, OPN-135), which the threat model borrows.
+/// run, their severities, the kinds they look at and the connections a flow may make come
+/// from the package of the canvas's own type: the data flow diagram's (`Types/dfd`, OPN-135)
+/// or the threat model's (`Types/threatModel`, OPN-136), each naming this provider.
 public enum DFDRules {
     public enum Rule: String, Sendable, CaseIterable {
         case touchesProcess, storeWritten, processIO, labelled, levelsBalanced
@@ -103,8 +104,9 @@ public enum DFDRules {
         let g = graph ?? FlowGraph(canvas)
         let names = numberedNames(canvas, graph: g)
         func name(_ id: NodeID) -> String { names[id] ?? canvas.nodes[id]?.text ?? id.rawValue }
-        // The package's node kinds carry data; threat, mitigation and asset links don't.
-        let dataTypes = Set(kit.nodeKinds.map(\.id))
+        // The kinds the package's rules see carry data (`rules.kinds`, else every kind it has);
+        // the threat model's threat, mitigation and asset links don't.
+        let dataTypes = Set(rules.kinds ?? kit.nodeKinds.map(\.id))
         var out: [Violation] = []
         // Each element's flows in and out, so the checks below stay linear.
         var into: [NodeID: [FlowGraph.Flow]] = [:]
@@ -283,6 +285,9 @@ public enum DFDRules {
 extension DFDRules: DiagramRuleProvider {
     public static let id = "dfd"
     public static var checkIDs: [String] { Rule.allCases.map(\.rawValue) }
+    /// Processes (inserted by a fix, numbered, checked for inputs and outputs) and stores
+    /// (numbered, checked for being written).
+    public static var kinds: [NodeType] { [.process, .store] }
 }
 
 extension CanvasEditor {
