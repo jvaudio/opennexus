@@ -61,6 +61,18 @@ public final class DiagramTypePackage: Sendable {
     public let trustMarksRisk: Bool
     /// The node kinds as the catalogue's entries: pickers, the slash menu and the scene read these.
     public let nodeTypes: [NodeTypeInfo]
+    /// The interface code the type turns on (its panels, cards and keys): an id from
+    /// `DiagramKit.chromeIDs`, run by NexusCanvas's `DiagramChrome.providers` (OPN-136).
+    public let chrome: String?
+    /// The line drawing on the type's cards (Home, recents, the starter picker): an id from
+    /// `DiagramKit.thumbnailIDs`. Nil draws a mind map's hub.
+    public let thumbnail: String?
+    /// Its tile in Convert and the words the assistant converts by.
+    public let convert: Convert
+    /// Its card among Home's New cards; nil keeps it to the starter picker.
+    public let home: Home?
+    /// The row the theme editor sets its colour mode in; nil gives it none.
+    public let colorModeRow: ColorModeRow?
 
     public var type: DiagramType { DiagramType(rawValue: id) }
 
@@ -200,6 +212,55 @@ public final class DiagramTypePackage: Sendable {
         public var mermaid: String?
         /// The PlantUML element a node declares as when its kind names none (`rectangle`).
         public var plantuml: String?
+    }
+
+    /// Where the type is offered in Convert (⌥⌘T, artboard 10), and the words that name it
+    /// when the assistant is asked to convert a map "into a …".
+    public struct Convert: Sendable, Equatable {
+        public enum Tile: String, Sendable, CaseIterable {
+            /// The numbered tiles at the top.
+            case featured
+            /// The tiles under them.
+            case more
+        }
+
+        /// Nil keeps the type out of Convert.
+        public var tile: Tile?
+        /// Its place among its tiles; given with `tile`.
+        public var order: Int?
+        /// Lower case; the first type, by `wordOrder`, with a word in the request is chosen.
+        public var words: [String] = []
+        /// Given with `words`.
+        public var wordOrder: Int?
+
+        public init(tile: Tile? = nil, order: Int? = nil, words: [String] = [], wordOrder: Int? = nil) {
+            self.tile = tile
+            self.order = order
+            self.words = words
+            self.wordOrder = wordOrder
+        }
+    }
+
+    /// A card among Home's New cards.
+    public struct Home: Sendable, Equatable {
+        /// Its place among them.
+        public var order: Int
+
+        public init(order: Int) { self.order = order }
+    }
+
+    /// A row of the theme editor's colour modes. Types whose rows have the same label share
+    /// one row, set together.
+    public struct ColorModeRow: Sendable, Equatable {
+        /// English; the UI looks it up in the string catalog.
+        public var label: String
+        /// The modes it offers, from `DiagramKit.colorModes`.
+        public var modes: [String]
+
+        public init(label: String, modes: [String]) {
+            self.label = label
+            self.modes = modes
+        }
     }
 
     /// A starter file the package carries, read by the starter library (NexusCanvas).
@@ -405,6 +466,37 @@ public final class DiagramTypePackage: Sendable {
         }
         let drawing = try r.optionalString("drawing")
         let colorMode = try r.optionalString("colorMode")
+        let chrome = try r.optionalString("chrome")
+        let thumbnail = try r.optionalString("thumbnail")
+
+        var convert = Convert()
+        if var cv = try r.optionalPart("convert") {
+            if let name = try cv.optionalString("tile") {
+                guard let tile = Convert.Tile(rawValue: name) else {
+                    throw ModelDecodingError(path: "\(cv.path).tile", "“\(name)” isn’t featured or more")
+                }
+                convert.tile = tile
+            }
+            convert.order = try cv.optionalInt("order", in: 1...100_000)
+            convert.words = try cv.strings("words")
+            convert.wordOrder = try cv.optionalInt("wordOrder", in: 1...100_000)
+            try cv.finish()
+        }
+
+        var home: Home?
+        if var h = try r.optionalPart("home") {
+            guard let place = try h.optionalInt("order", in: 1...100_000) else {
+                throw DiagramTypePackage.missing(h, "order")
+            }
+            try h.finish()
+            home = Home(order: place)
+        }
+
+        var colorModeRow: ColorModeRow?
+        if var row = try r.optionalPart("colorModeRow") {
+            colorModeRow = ColorModeRow(label: try row.required("label"), modes: try row.strings("modes"))
+            try row.finish()
+        }
         let threats = try r.bool("threats", default: false)
         let trustMarksRisk = try r.bool("trustMarksRisk", default: false)
 
@@ -458,6 +550,11 @@ public final class DiagramTypePackage: Sendable {
         self.lanes = lanes
         self.threats = threats
         self.trustMarksRisk = trustMarksRisk
+        self.chrome = chrome
+        self.thumbnail = thumbnail
+        self.convert = convert
+        self.home = home
+        self.colorModeRow = colorModeRow
         self.nodeTypes = nodeKinds.map {
             NodeTypeInfo(
                 id: $0.id, name: $0.name, caption: $0.caption, slug: $0.slug, shape: $0.shape, look: $0.look,

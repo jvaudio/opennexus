@@ -50,6 +50,7 @@ import Testing
             out[d.summary] = out[d.summary] ?? "Diagram type summary (starter picker)"
             for i in DiagramCatalog.nodeTypes(for: d.type) { out[i.name] = out[i.name] ?? "Node type (\(d.name))" }
         }
+        for (s, comment) in dataStrings() { out[s] = out[s] ?? comment }
         for c in StarterCategory.allCases { out[c.title] = out[c.title] ?? "Starter category (starter picker)" }
         for c in StarterCollection.allCases {
             out[c.title] = out[c.title] ?? "Starter collection (the starter picker's sidebar)"
@@ -76,6 +77,21 @@ import Testing
         for k in formatKeys() { out[k.key] = out[k.key] ?? k.comment }
         for (key, comment) in messageKeys() { out[key] = out[key] ?? comment }
         out[""] = nil
+        return out
+    }
+
+    /// The other strings in a type's data that the interface passes through `Loc.t` (OPN-136):
+    /// its theme row's label, its package's key hint labels and the reasons it refuses a
+    /// connection (the threat model's, borrowed from the data flow package, are the same).
+    static func dataStrings() -> [(String, String)] {
+        var out: [(String, String)] = []
+        for d in DiagramDescriptor.all {
+            if let row = d.colorModeRow { out.append((row.label, "Theme editor: a row of colour modes by type")) }
+            for h in d.kit?.hints ?? [] { out.append((h.label, "Key hint (\(d.name)), after the key it explains")) }
+            for c in (d.ruleSource ?? d.kit)?.connections ?? [] {
+                if let why = c.why { out.append((why, "Why a flow isn’t allowed (\(d.name))")) }
+            }
+        }
         return out
     }
 

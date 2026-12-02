@@ -6,6 +6,7 @@
   ],
   "asksForNodeTypes": true,
   "category": "software",
+  "chrome": "architecture",
   "connections": [
     {
       "allowed": false,
@@ -109,6 +110,7 @@
   },
   "summary": "Tables and the keys between them",
   "technical": true,
+  "thumbnail": "architecture",
   "tint": "#3A7BD5",
   "topicText": {
     "main": "Table",

@@ -208,6 +208,54 @@
           "technical"
         ]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "chrome": {
+            "const": "dataFlow"
+          }
+        },
+        "required": [
+          "chrome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "rules": {
+            "properties": {
+              "provider": {
+                "const": "dfd"
+              }
+            }
+          }
+        },
+        "required": [
+          "rules"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "chrome": {
+            "const": "threatModel"
+          }
+        },
+        "required": [
+          "chrome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "threats": {
+            "const": true
+          }
+        },
+        "required": [
+          "threats"
+        ]
+      }
     }
   ],
   "description": "A diagram type's package (OPN-134), as its type.json: what the type is called, its node and edge kinds, layout, allowed connections, rules, guide, starters, key hints, export mapping, and the traits the code reads instead of switching on the type (OPN-136): drawing, colour mode, lanes, threats, trust boundaries, relationship style. A package is a folder holding type.json and the files it names (a guide in the guide schema, starters in the starter schema). The built-ins live in Sources/NexusCore/Types/<id>/. Keys not listed here are refused as typos.",
@@ -234,6 +282,16 @@
         "software"
       ]
     },
+    "chrome": {
+      "description": "The interface code the type turns on, by id: panels, cards and keys that are one kind of diagram's feature (the data flow diagram's Levels panel and rule-check card, the threat model's STRIDE tab and threat table, a decision's branches on Tab, a sequence's message keys, architecture's protocol labels).",
+      "enum": [
+        "architecture",
+        "dataFlow",
+        "flow",
+        "sequence",
+        "threatModel"
+      ]
+    },
     "colorMode": {
       "description": "How the theme colours the type by default.",
       "enum": [
@@ -241,6 +299,34 @@
         "type",
         "risk"
       ]
+    },
+    "colorModeRow": {
+      "additionalProperties": false,
+      "description": "The theme editor's row that sets the type's colour mode. Types with the same label share one row and are set together; the row offers colorMode.",
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "pattern": "^\\P{Cc}+$",
+          "type": "string"
+        },
+        "modes": {
+          "items": {
+            "enum": [
+              "branch",
+              "type",
+              "risk"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "label",
+        "modes"
+      ],
+      "type": "object"
     },
     "connections": {
       "description": "Which flows between node kinds are allowed. The first entry that covers a pair decides; a pair none covers is allowed. A missing from or to covers every kind.",
@@ -282,6 +368,71 @@
         "type": "object"
       },
       "type": "array"
+    },
+    "convert": {
+      "additionalProperties": false,
+      "dependentRequired": {
+        "order": [
+          "tile"
+        ],
+        "tile": [
+          "order"
+        ],
+        "wordOrder": [
+          "words"
+        ],
+        "words": [
+          "wordOrder"
+        ]
+      },
+      "description": "Where the type is offered in Convert, and the words that name it when the assistant is asked to convert a map into a type. Absent: no tile and no words.",
+      "if": {
+        "properties": {
+          "tile": {
+            "const": "featured"
+          }
+        },
+        "required": [
+          "tile"
+        ]
+      },
+      "properties": {
+        "order": {
+          "description": "Its place among its tiles.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tile": {
+          "description": "The numbered tiles at the top, or the tiles under them.",
+          "enum": [
+            "featured",
+            "more"
+          ]
+        },
+        "wordOrder": {
+          "description": "Types are tried by this, lowest first; the first with a word in the request is chosen.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "words": {
+          "description": "Lower case words or phrases found anywhere in the request.",
+          "items": {
+            "pattern": "^[^\\p{Lu}\\p{Cc}]+$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "then": {
+        "properties": {
+          "order": {
+            "maximum": 8
+          }
+        }
+      },
+      "type": "object"
     },
     "drawing": {
       "description": "The scene's drawing code for typed nodes and flows, by id: decorations (captions, numbers, icons, badges) and, for a type without an edge kind, how tree edges draw.",
@@ -354,6 +505,21 @@
         "type": "object"
       },
       "type": "array"
+    },
+    "home": {
+      "additionalProperties": false,
+      "description": "A card among Home's New cards. Absent: the type is made from the starter picker.",
+      "properties": {
+        "order": {
+          "description": "Its place among the cards.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "order"
+      ],
+      "type": "object"
     },
     "id": {
       "description": "The diagram type's id, as .nexus files write it; the folder is named after it.",
@@ -601,6 +767,27 @@
     "threats": {
       "description": "Its canvases list STRIDE threats: the threat table, risk badges, CSV export as threats.",
       "type": "boolean"
+    },
+    "thumbnail": {
+      "description": "The line drawing on the type's cards (Home, recents, the starter picker), by id. Absent draws a mind map's hub.",
+      "enum": [
+        "architecture",
+        "brace",
+        "dataFlow",
+        "fishbone",
+        "flowchart",
+        "logic",
+        "matrix",
+        "mindmap",
+        "org",
+        "sequence",
+        "swimlane",
+        "threatModel",
+        "timeline",
+        "tree",
+        "treeTable",
+        "whiteboard"
+      ]
     },
     "tint": {
       "description": "The type's colour on cards, recents and tabs.",

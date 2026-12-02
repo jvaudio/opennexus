@@ -269,15 +269,15 @@ extension CanvasController {
         }
     }
 
-    static func conversionTarget(_ t: String) -> DiagramType? {
+    static func conversionTarget(
+        _ t: String, among types: [DiagramDescriptor] = DiagramDescriptor.all
+    ) -> DiagramType? {
         let l = t.lowercased()
         guard l.contains("into a") || l.contains("into an") || l.hasPrefix("convert") else { return nil }
-        let table: [(String, DiagramType)] = [
-            ("dfd", .dfd), ("data flow", .dfd), ("flowchart", .flowchart), ("architecture", .architecture),
-            ("sequence", .sequence), ("threat", .threatModel), ("org chart", .org), ("timeline", .timeline),
-            ("fishbone", .fishbone), ("swimlane", .swimlane), ("mind map", .mindmap), ("logic", .logic),
-        ]
-        return table.first { l.contains($0.0) }?.1
+        // Each type's words (`convert.words`), the types tried in their `convert.wordOrder`.
+        let named = types.filter { !$0.convert.words.isEmpty }
+            .sorted { ($0.convert.wordOrder ?? 0, $0.order) < ($1.convert.wordOrder ?? 0, $1.order) }
+        return named.first { d in d.convert.words.contains { l.contains($0) } }?.type
     }
 
     // MARK: AI panel (⇧⌘J)

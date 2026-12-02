@@ -94,6 +94,20 @@ public struct DiagramDescriptor: Sendable {
     /// The theme's default colouring of the type: branch, type or risk (`colorMode`).
     public var colorMode: String?
 
+    // The interface's lists and code, by id (OPN-136 stage B): NexusCanvas reads these and
+    // names no type.
+
+    /// Its panels, cards and keys: NexusCanvas's `DiagramChrome` by id (`chrome`).
+    public var chrome: String?
+    /// The line drawing on its cards, by id (`thumbnail`); nil draws a mind map's hub.
+    public var thumbnail: String?
+    /// Its tile in Convert, and the words the assistant converts to it by (`convert`).
+    public var convert = DiagramTypePackage.Convert()
+    /// Its place among Home's New cards; nil leaves it to the starter picker (`home.order`).
+    public var homeOrder: Int?
+    /// The theme editor's colour-mode row it is set in (`colorModeRow`).
+    public var colorModeRow: DiagramTypePackage.ColorModeRow?
+
     /// Laid out as lifelines (participants across, messages down), chosen by its structure's
     /// family, as every layout engine is: no tree flows, participants only, one slide per message.
     public var drawsLifelines: Bool { structure.family == "sequence" }
@@ -126,8 +140,9 @@ public struct DiagramDescriptor: Sendable {
     /// the agent's tool schemas) read this, so a scope can't leave its types in them.
     public static let builtIn: [DiagramDescriptor] = {
         let admitted = DiagramKit.admit(DiagramKit.builtIns, beside: legacy.map { (type: $0.type, order: $0.order) })
-        DiagramKit.report(admitted.errors)
-        return (legacy + admitted.packages.map(DiagramDescriptor.init(package:))).sorted { $0.order < $1.order }
+        let placed = DiagramKit.place(admitted.packages, beside: legacy)
+        DiagramKit.report(admitted.errors + placed.errors)
+        return (legacy + placed.packages.map(DiagramDescriptor.init(package:))).sorted { $0.order < $1.order }
     }()
 
     /// Each built-in type's default colour mode, by id: the theme's `colorModes` start from it.
@@ -143,9 +158,67 @@ public struct DiagramDescriptor: Sendable {
         return modes
     }
 
-    /// The types not yet on the kit (OPN-136 moves them), with their places in `all`. The
-    /// data flow diagram is a package (`Types/dfd`, OPN-135).
-    static let legacy: [DiagramDescriptor] = [
+    /// The types not yet on the kit (OPN-136 moves them), with their places in `all` and their
+    /// interface (the tables below). The data flow diagram is a package (`Types/dfd`, OPN-135).
+    static let legacy: [DiagramDescriptor] = legacyRows.map { row in
+        var d = row
+        d.chrome = legacyChrome[d.type]
+        d.thumbnail = legacyThumbnails[d.type]
+        d.convert = legacyConvert[d.type] ?? DiagramTypePackage.Convert()
+        d.homeOrder = legacyHome[d.type]
+        d.colorModeRow = legacyColorModeRows[d.type]
+        return d
+    }
+
+    // The legacy types' interface, as NexusCanvas's lists and switches had it (OPN-136 stage
+    // B), until their packages carry it (stage C). The data flow diagram's is in its package.
+
+    /// The panels, cards and keys each turns on.
+    static let legacyChrome: [DiagramType: String] = [
+        .flowchart: "flow", .swimlane: "flow", .threatModel: "threatModel", .architecture: "architecture",
+        .sequence: "sequence",
+    ]
+
+    /// The line drawing on each one's cards.
+    static let legacyThumbnails: [DiagramType: String] = [
+        .mindmap: "mindmap", .logic: "logic", .brace: "brace", .org: "org", .tree: "tree", .treeTable: "treeTable",
+        .timeline: "timeline", .fishbone: "fishbone", .matrix: "matrix", .flowchart: "flowchart",
+        .swimlane: "swimlane", .threatModel: "threatModel", .architecture: "architecture", .sequence: "sequence",
+        .whiteboard: "whiteboard",
+    ]
+
+    /// Convert's tiles, featured 1–8 then more 1–7 (the whiteboard has none), and the words
+    /// the assistant converts by, in the order it tried them.
+    static let legacyConvert: [DiagramType: DiagramTypePackage.Convert] = [
+        .mindmap: .init(tile: .featured, order: 1, words: ["mind map"], wordOrder: 10),
+        .logic: .init(tile: .featured, order: 2, words: ["logic"], wordOrder: 11),
+        .org: .init(tile: .featured, order: 3, words: ["org chart"], wordOrder: 6),
+        .timeline: .init(tile: .featured, order: 4, words: ["timeline"], wordOrder: 7),
+        .flowchart: .init(tile: .featured, order: 5, words: ["flowchart"], wordOrder: 2),
+        .architecture: .init(tile: .featured, order: 7, words: ["architecture"], wordOrder: 3),
+        .sequence: .init(tile: .featured, order: 8, words: ["sequence"], wordOrder: 4),
+        .brace: .init(tile: .more, order: 1),
+        .tree: .init(tile: .more, order: 2),
+        .fishbone: .init(tile: .more, order: 3, words: ["fishbone"], wordOrder: 8),
+        .matrix: .init(tile: .more, order: 4),
+        .treeTable: .init(tile: .more, order: 5),
+        .swimlane: .init(tile: .more, order: 6, words: ["swimlane"], wordOrder: 9),
+        .threatModel: .init(tile: .more, order: 7, words: ["threat"], wordOrder: 5),
+    ]
+
+    /// Home's New cards, in order.
+    static let legacyHome: [DiagramType: Int] = [
+        .mindmap: 1, .flowchart: 2, .architecture: 4, .threatModel: 5, .sequence: 6, .whiteboard: 7,
+    ]
+
+    /// The theme editor's colour-mode rows.
+    static let legacyColorModeRows: [DiagramType: DiagramTypePackage.ColorModeRow] = [
+        .mindmap: .init(label: "Mind maps", modes: ["branch"]),
+        .architecture: .init(label: "DFD · Architecture", modes: ["type", "branch"]),
+        .threatModel: .init(label: "Threat model", modes: ["risk", "type"]),
+    ]
+
+    static let legacyRows: [DiagramDescriptor] = [
         DiagramDescriptor(
             type: .mindmap, name: "Mind Map", summary: "Ideas branching out from one central topic",
             category: .thinking, aliases: ["mind map", "mindmap", "brainstorm"], structure: .mindmapBalanced,
@@ -283,5 +356,10 @@ extension DiagramDescriptor {
         trustMarksRisk = p.trustMarksRisk
         export = p.export
         colorMode = p.colorMode
+        chrome = p.chrome
+        thumbnail = p.thumbnail
+        convert = p.convert
+        homeOrder = p.home?.order
+        colorModeRow = p.colorModeRow
     }
 }

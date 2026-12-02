@@ -14,7 +14,7 @@ struct StrideTab: View {
         let number = DFDRules.numbers(c)[id]
         let threats = Stride.threats(c).filter { $0.element == id }
         let suggestions = Stride.suggestions(for: id, in: c)
-        let applicable = Stride.applicable(to: type)
+        let applicable = Stride.applicable(to: type, in: c.type)
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(

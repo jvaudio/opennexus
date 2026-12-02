@@ -447,7 +447,7 @@ private struct ExportSheet: View {
                 scopeOnly
             } else if state.format == .csv {
                 Text(
-                    controller.canvas.type == .threatModel || !Stride.threats(controller.canvas).isEmpty
+                    DiagramDescriptor[controller.canvas.type].threats || !Stride.threats(controller.canvas).isEmpty
                         ? Loc.t("Threat table: element, STRIDE category, risk, mitigation, status.")
                         : Loc.t(
                             "Every topic, with its task fields: status, priority, owner, dates, progress, dependencies."

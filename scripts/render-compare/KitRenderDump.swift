@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import NexusInterchange
+import SwiftUI
 import Testing
 
 @testable import NexusCanvas
@@ -13,6 +14,9 @@ import Testing
 /// blank) and the technical samples, it writes the exported image (raw RGBA), the SVG and the
 /// Mermaid, PlantUML and CSV text of each canvas; and the live canvas drawn offscreen for
 /// every technical document and every blank (OPN-135, widened to every type for OPN-136).
+/// `interface` writes what the interface lists for each type, which no drawing shows:
+/// Convert's tiles, Home's New cards and each type's card drawing, recents' detail lines,
+/// the slash menu, lane moves and the assistant's "convert into" words (OPN-136 stage B).
 @MainActor
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["OPENNEXUS_KIT_RENDER_DUMP"] != nil))
 struct KitRenderDump {
@@ -30,7 +34,7 @@ struct KitRenderDump {
             let live = DiagramCatalog.isTechnical(s.type) || s.id.hasPrefix("blank.")
             docs.append(("starter-\(s.id)", s.document(), live))
         }
-        let samples: [(String, Canvas)] = [
+        let samples: [(String, NexusCore.Canvas)] = [
             ("sample-flowchart", TechSamples.flowchart()), ("sample-swimlane", TechSamples.swimlane()),
             ("sample-dfd", TechSamples.dfd()), ("sample-threatModel", TechSamples.threatModel()),
             ("sample-architecture", TechSamples.architecture()), ("sample-sequence", TechSamples.sequence()),
@@ -54,5 +58,52 @@ struct KitRenderDump {
             let rep = try #require(h.renderOffscreen(scale: 2))
             Self.write("\(name)-canvas.rgba", RenderDump.pixels(try #require(rep.cgImage)))
         }
+    }
+
+    /// The types the interface knew before OPN-136 stage B.
+    static let types: [DiagramType] = [
+        .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .flowchart, .swimlane, .dfd,
+        .threatModel, .architecture, .sequence, .whiteboard,
+    ]
+
+    @Test func interface() throws {
+        var lines: [String] = []
+        lines.append("featured: \(CanvasController.featuredTypes.map(\.rawValue))")
+        lines.append("more: \(CanvasController.moreTypes.map(\.rawValue))")
+        lines.append("home: \(HomeView.newTypes.map { "\($0.0.rawValue)=\($0.1)" })")
+        let words = [
+            "dfd", "data flow", "flowchart", "architecture", "sequence", "threat", "org chart", "timeline", "fishbone",
+            "swimlane", "mind map", "logic", "poem",
+        ]
+        for a in words {
+            for b in words {
+                for text in ["convert into a \(a) \(b)", "make an \(a) of \(b)"] {
+                    let t = CanvasController.conversionTarget(text)
+                    lines.append("ai “\(text)”: \(t?.rawValue ?? "-")")
+                }
+            }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "kit-interface-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for t in Self.types + [DiagramType(rawValue: "unknownType")] {
+            let c = NexusCore.Canvas(id: "c1", title: "", type: t, rootText: "x")
+            let h = CanvasHarness(model: DocumentModel(canvases: [c]))
+            let slash = h.controller.slashItems().map { "\($0.title)|\($0.slug)|\($0.section)" }
+            lines.append("\(t.rawValue) slash: \(slash)")
+            let lanes = CanvasController.laneMoves.keys.sorted { $0.rawValue < $1.rawValue }
+                .map { "\($0.rawValue)=\(h.controller.canPerform($0))" }
+            lines.append("\(t.rawValue) lanes: \(lanes)")
+            let second = NexusCore.Canvas(id: "c2", title: "", type: t, rootText: "y")
+            let url = folder.appending(path: "\(t.rawValue).nexus")
+            try NexusPackage.write(DocumentModel(canvases: [c, second]), to: url)
+            let home = HomeModel()
+            home.load([url])
+            lines.append("\(t.rawValue) recent: \(home.recents.map(\.detail))")
+            let glyph = ImageRenderer(content: TypeGlyph(type: t, color: .black).frame(width: 64, height: 44))
+            glyph.scale = 2
+            if let img = glyph.cgImage { Self.write("glyph-\(t.rawValue).rgba", RenderDump.pixels(img)) }
+        }
+        Self.write("interface.txt", Data(lines.joined(separator: "\n").utf8))
     }
 }

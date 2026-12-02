@@ -446,10 +446,26 @@ extension DiagramCatalog {
         return icons.first { $0.id == t }?.edgeProtocol
     }
 
+    /// The protocol an edge into a node of kind `t` defaults to on a `diagram`: the kind's own
+    /// among the type's kinds (`nodeKinds[].protocol`; on an architecture diagram, the icon's).
+    public static func defaultProtocol(for t: NodeType?, in diagram: DiagramType) -> String? {
+        guard let t else { return nil }
+        return nodeTypes(for: diagram).first { $0.id == t }?.edgeProtocol
+    }
+
     /// Suggestions while editing an architecture edge label, best first for the target.
     public static func protocolSuggestions(for t: NodeType?) -> [String] {
+        protocolList(first: defaultProtocol(for: t))
+    }
+
+    /// Suggestions while editing an edge label on a `diagram`, its kind's protocol first.
+    public static func protocolSuggestions(for t: NodeType?, in diagram: DiagramType) -> [String] {
+        protocolList(first: defaultProtocol(for: t, in: diagram))
+    }
+
+    static func protocolList(first d: String?) -> [String] {
         let all = ["HTTPS", "gRPC", "SQL · 5432", "RESP", "AMQP", "Kafka", "WebSocket", "GraphQL", "SMTP", "SSH"]
-        guard let d = defaultProtocol(for: t) else { return all }
+        guard let d else { return all }
         return [d] + all.filter { $0 != d }
     }
 }

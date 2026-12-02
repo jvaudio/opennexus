@@ -1,0 +1,56 @@
+import NexusCore
+
+/// Interface code a diagram type turns on by naming it (`DiagramDescriptor.chrome`, a
+/// package's `chrome`; OPN-136): panels, cards and keys that are one kind of diagram's
+/// feature. The canvas asks its type's chrome and never its id, so a new type picks existing
+/// chrome in its package; new chrome is added here and named in `DiagramKit.chromeIDs` (a
+/// test holds the two lists together). The views and key handlers stay where they were; each
+/// asks the flag it needs.
+public struct DiagramChrome: Sendable, Equatable {
+    /// What a recent document's card says under its title (Home); nil says its type and
+    /// topic count.
+    public enum RecentDetail: Sendable, Equatable {
+        /// "Data Flow · 3 canvases": how many levels it has.
+        case dataFlowCanvases
+        /// "Threat Model · 2 open threats".
+        case openThreats
+    }
+
+    /// Tab on a decision adds a branch with its edge label open ("Yes", then "No").
+    public var branches = false
+    /// Tab on a participant adds a message; Tab, ↩, ⌥↩, ↑ and ↓ on a selected message.
+    public var messages = false
+    /// An edge into a new or inserted node takes its kind's protocol, and editing an edge
+    /// label suggests protocols (artboard 22).
+    public var protocols = false
+    /// The Levels and rule-checks panel and the level breadcrumb (artboard 20).
+    public var levels = false
+    /// The card with the rule a flow breaks and its fixes.
+    public var ruleCard = false
+    /// STRIDE (artboard 21): the format panel's tab, the suggestion card and accepting it,
+    /// the guide's ideas, and the threat table, which hides the rule card while it's open.
+    public var stride = false
+    public var recentDetail: RecentDetail?
+
+    /// A type that names none.
+    public static let none = DiagramChrome()
+
+    /// The chrome by name. Its keys are `DiagramKit.chromeIDs`.
+    public static let providers: [String: DiagramChrome] = [
+        "flow": DiagramChrome(branches: true),
+        "sequence": DiagramChrome(messages: true),
+        "architecture": DiagramChrome(protocols: true),
+        "dataFlow": DiagramChrome(levels: true, ruleCard: true, recentDetail: .dataFlowCanvases),
+        "threatModel": DiagramChrome(ruleCard: true, stride: true, recentDetail: .openThreats),
+    ]
+
+    /// The chrome a type names, else none.
+    public static func of(_ type: DiagramType) -> DiagramChrome {
+        DiagramDescriptor[type].chrome.flatMap { providers[$0] } ?? .none
+    }
+}
+
+extension CanvasController {
+    /// The chrome of the canvas's type.
+    public var diagramChrome: DiagramChrome { DiagramChrome.of(canvas.type) }
+}

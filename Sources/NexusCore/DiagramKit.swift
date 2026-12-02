@@ -50,6 +50,21 @@ public enum DiagramKit {
     /// The theme's colour modes a package's `colorMode` can name.
     public static let colorModes = ["branch", "type", "risk"]
 
+    /// The interface code a package's `chrome` can name: panels, cards and keys that are one
+    /// kind of diagram's feature (OPN-136). The code is NexusCanvas's (`DiagramChrome.providers`,
+    /// held to this list by a test), as the drawings are NexusScene's.
+    public static let chromeIDs = ["architecture", "dataFlow", "flow", "sequence", "threatModel"]
+
+    /// The featured Convert tiles, numbered and chosen by the digit keys 1–8.
+    public static let maxFeaturedTiles = 8
+
+    /// The line drawings a package's `thumbnail` can name: NexusCanvas's `TypeGlyph.drawings`,
+    /// held to this list by a test.
+    public static let thumbnailIDs = [
+        "architecture", "brace", "dataFlow", "fishbone", "flowchart", "logic", "matrix", "mindmap", "org", "sequence",
+        "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
+    ]
+
     // MARK: Types added for a call
 
     /// The types `withTypes` adds, with the built-ins, as `DiagramDescriptor` reads them.
@@ -81,6 +96,7 @@ public enum DiagramKit {
             if let other = descriptors.first(where: { $0.order == p.order }) {
                 found.append("its order \(p.order) is “\(other.type.rawValue)”’s")
             }
+            found += placeProblems(p, beside: descriptors)
             guard found.isEmpty else { throw DiagramKitError(package: p.id, problems: found) }
             let d = DiagramDescriptor(package: p)
             descriptors.append(d)
@@ -149,6 +165,45 @@ public enum DiagramKit {
             }
         }
         return (kept, errors)
+    }
+
+    /// The packages whose interface places are free: a Convert tile, a Home card or a turn
+    /// at the assistant's words that a legacy type or an earlier package holds is refused,
+    /// naming the holder, as `admit` refuses a taken `order` (OPN-136 stage B).
+    public static func place(
+        _ packages: [DiagramTypePackage], beside descriptors: [DiagramDescriptor]
+    ) -> (packages: [DiagramTypePackage], errors: [DiagramKitError]) {
+        var taken = descriptors
+        var kept: [DiagramTypePackage] = []
+        var errors: [DiagramKitError] = []
+        for p in packages {
+            let problems = placeProblems(p, beside: taken)
+            if problems.isEmpty {
+                kept.append(p)
+                taken.append(DiagramDescriptor(package: p))
+            } else {
+                errors.append(DiagramKitError(package: p.id, problems: problems))
+            }
+        }
+        return (kept, errors)
+    }
+
+    /// Where `p` takes an interface place one of `descriptors` holds.
+    static func placeProblems(_ p: DiagramTypePackage, beside descriptors: [DiagramDescriptor]) -> [String] {
+        var out: [String] = []
+        let others = descriptors.filter { $0.type != p.type }
+        if let tile = p.convert.tile, let order = p.convert.order,
+            let other = others.first(where: { $0.convert.tile == tile && $0.convert.order == order })
+        {
+            out.append("its Convert tile \(tile.rawValue) \(order) is “\(other.type.rawValue)”’s")
+        }
+        if let order = p.convert.wordOrder, let other = others.first(where: { $0.convert.wordOrder == order }) {
+            out.append("its convert wordOrder \(order) is “\(other.type.rawValue)”’s")
+        }
+        if let order = p.home?.order, let other = others.first(where: { $0.homeOrder == order }) {
+            out.append("its Home card \(order) is “\(other.type.rawValue)”’s")
+        }
+        return out
     }
 
     static let byID: [String: DiagramTypePackage] = Dictionary(
@@ -377,6 +432,47 @@ public enum DiagramKit {
         }
         if let m = p.colorMode {
             need(colorModes.contains(m), "“\(m)” isn’t a colour mode (\(colorModes.joined(separator: ", ")))")
+        }
+
+        // The interface it names (OPN-136 stage B).
+        if let c = p.chrome {
+            need(chromeIDs.contains(c), "no chrome is called “\(c)” (\(chromeIDs.joined(separator: ", ")))")
+        }
+        // Chrome that shows a type's rules or threats needs the type to have them.
+        if p.chrome == "dataFlow" {
+            need(
+                p.rules?.provider == DFDRules.id,
+                "the dataFlow chrome shows the dfd rules’ levels and checks; the type’s rules provider must be dfd")
+        }
+        if p.chrome == "threatModel" {
+            need(p.threats, "the threatModel chrome shows STRIDE threats; the type must declare threats: true")
+        }
+        if let t = p.thumbnail {
+            need(thumbnailIDs.contains(t), "no thumbnail is called “\(t)”")
+        }
+        let cv = p.convert
+        need((cv.tile == nil) == (cv.order == nil), "convert gives its tile and order together")
+        // The featured tiles are numbered 1–8, and the digit keys choose them.
+        need(
+            cv.tile != .featured || (cv.order ?? 1) <= maxFeaturedTiles,
+            "a featured Convert tile’s order is 1 to \(maxFeaturedTiles), its digit key")
+        need(cv.words.isEmpty == (cv.wordOrder == nil), "convert gives its words and wordOrder together")
+        need(Set(cv.words).count == cv.words.count, "convert words repeat")
+        for w in cv.words {
+            need(
+                !w.isEmpty && w == w.lowercased() && !matches(w, "\\p{Cc}"),
+                "convert word “\(w)” must be lower case, on one line")
+        }
+        if let row = p.colorModeRow {
+            need(!row.label.isEmpty && !matches(row.label, "\\p{Cc}"), "a colour mode row needs a one-line label")
+            need(!row.modes.isEmpty, "a colour mode row offers at least one mode")
+            need(Set(row.modes).count == row.modes.count, "colour mode row modes repeat")
+            for m in row.modes {
+                need(colorModes.contains(m), "“\(m)” isn’t a colour mode (\(colorModes.joined(separator: ", ")))")
+            }
+            if let m = p.colorMode {
+                need(row.modes.contains(m), "the colour mode row doesn’t offer the type’s colour mode “\(m)”")
+            }
         }
         if let lanes = p.lanes {
             need(!lanes.isEmpty, "a type with lanes starts with at least one")

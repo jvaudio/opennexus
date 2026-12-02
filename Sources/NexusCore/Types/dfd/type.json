@@ -6,7 +6,15 @@
   ],
   "asksForNodeTypes": true,
   "category": "security",
+  "chrome": "dataFlow",
   "colorMode": "type",
+  "colorModeRow": {
+    "label": "DFD · Architecture",
+    "modes": [
+      "type",
+      "branch"
+    ]
+  },
   "connections": [
     {
       "allowed": true,
@@ -39,6 +47,15 @@
       "why": "Entities exchange data through a process."
     }
   ],
+  "convert": {
+    "order": 6,
+    "tile": "featured",
+    "wordOrder": 1,
+    "words": [
+      "dfd",
+      "data flow"
+    ]
+  },
   "drawing": "dataFlow",
   "edgeKinds": [
     {
@@ -72,6 +89,9 @@
       "label": "drill into process"
     }
   ],
+  "home": {
+    "order": 3
+  },
   "id": "dfd",
   "inference": {
     "byText": [
@@ -244,6 +264,7 @@
   ],
   "summary": "Processes, data stores and the data that moves between them",
   "technical": true,
+  "thumbnail": "dataFlow",
   "tint": "#9B51E0",
   "topicText": {
     "main": "Process",
