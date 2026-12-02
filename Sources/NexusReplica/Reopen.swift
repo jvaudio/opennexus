@@ -31,6 +31,9 @@ public struct Reopening: Sendable {
     public var model: DocumentModel
     /// What both sides changed differently (the session's side kept, the file's copied).
     public var clashes: [MergeClash]
+    /// The conflict-copy canvases added for clashes: each one's id, with the id of the canvas
+    /// it's a copy of (`DocumentMerge.copiedFrom`).
+    public var copiedFrom: [CanvasID: CanvasID] = [:]
     /// Both changed the document's theme differently: the session's is kept (a theme has
     /// no copy to keep beside it).
     public var themeClash: Bool
@@ -75,6 +78,7 @@ public struct Reopening: Sendable {
         self.init(
             kind: first.clashes.isEmpty && !themeClash ? .merged : .keptBoth, model: model, clashes: first.clashes,
             themeClash: themeClash)
+        copiedFrom = m.copiedFrom
     }
 
     init(kind: Kind, model: DocumentModel, clashes: [MergeClash] = [], themeClash: Bool = false) {

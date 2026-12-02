@@ -34,9 +34,24 @@ public enum SessionFile {
 
     /// A save is starting. `inPlace`: it writes the document's own file (not a copy kept
     /// elsewhere, such as an autosave beside it while changes wait to be kept or discarded).
-    public static func willSave(_ store: DocumentStore, inPlace: Bool) {
-        guard inPlace else { return }
+    /// Returns the save's ticket, to hand to `wrote` when it ends.
+    @discardableResult
+    public static func willSave(_ store: DocumentStore, inPlace: Bool) -> SaveTicket? {
+        guard inPlace else { return nil }
+        store.savesStarted += 1
+        let ticket = SaveTicket(number: store.savesStarted)
+        store.onWillSaveFile?(ticket)
         session(store)?.fileWillSave(store.model)
+        return ticket
+    }
+
+    /// A save of the document's own file has ended: written, or failed. `ticket`: what its
+    /// `willSave` returned; nil for a save that made no contents (an end without a start),
+    /// which is ignored. The Mac says so from `FileBase.finished`, the iPad from its
+    /// `UIDocument` save's completion (round 3 of the review of #37, i1).
+    public static func wrote(_ store: DocumentStore, ok: Bool, ticket: SaveTicket?) {
+        guard let ticket else { return }
+        store.onWroteFile?(ticket, ok)
     }
 
     /// That save went through. `written`: what it wrote, when known.
@@ -48,6 +63,7 @@ public enum SessionFile {
     /// The document read its file while open (Revert To Saved, a version restored, a reload).
     public static func read(_ store: DocumentStore, _ doc: DocumentModel) {
         if let s = session(store) { s.fileReverted(doc) } else { store.replace(with: doc) }
+        store.didRead()
     }
 
     /// The file changed on disk while open. Returns the clashes that kept this copy's version
@@ -86,6 +102,11 @@ public enum SessionFile {
     static func session(_ store: DocumentStore) -> CollabSession? { store.collab as? CollabSession }
 }
 
+/// One save of a document's own file, from its contents being made to its end.
+public struct SaveTicket: Hashable, Sendable {
+    let number: Int
+}
+
 /// What a document knows its own file holds: the base for merging a change made to the file
 /// elsewhere (M9, and a live session's `fileChanged`). Moved by reads, and by a save only once
 /// it has written the document's own file, to what that save wrote (OPN-63): a copy saved
@@ -105,6 +126,8 @@ public final class FileBase {
         public let inPlace: Bool
         /// What it writes, taken when the contents are made.
         public internal(set) var written: DocumentModel?
+        /// Its ticket, from `SessionFile.willSave`.
+        var ticket: SaveTicket?
         init(inPlace: Bool) { self.inPlace = inPlace }
     }
 
@@ -116,11 +139,12 @@ public final class FileBase {
     public func writing(_ save: Save?, store: DocumentStore) {
         guard let save else { return }
         save.written = store.model
-        SessionFile.willSave(store, inPlace: save.inPlace)
+        save.ticket = SessionFile.willSave(store, inPlace: save.inPlace)
     }
 
     /// The save finished. Only one that wrote the document's own file moves the base.
     public func finished(_ save: Save, ok: Bool, store: DocumentStore, url: URL?) {
+        if save.inPlace, save.written != nil { SessionFile.wrote(store, ok: ok, ticket: save.ticket) }
         guard ok, save.inPlace, let written = save.written else { return }
         model = written
         SessionFile.saved(store, to: url, inPlace: true, written: written)
