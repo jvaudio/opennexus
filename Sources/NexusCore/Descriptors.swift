@@ -110,7 +110,11 @@ public struct DiagramDescriptor: Sendable {
 
     /// Laid out as lifelines (participants across, messages down), chosen by its structure's
     /// family, as every layout engine is: no tree flows, participants only, one slide per message.
-    public var drawsLifelines: Bool { structure.family == "sequence" }
+    public var drawsLifelines: Bool { structure.family == Self.lifelineFamily }
+
+    /// The structure family laid out as lifelines (`sequence.*`). A package laid out so draws
+    /// no tree edges as flows, so it needs no edge kind (`DiagramKit.problems`).
+    public static let lifelineFamily = "sequence"
 
     /// The graph layout's direction and spacing for a canvas laid out as `structure`.
     public func spacing(for structure: LayoutStructure) -> DiagramTypePackage.Spacing {
@@ -159,7 +163,8 @@ public struct DiagramDescriptor: Sendable {
     /// The types not yet on the kit (OPN-136 moves them), with their places in `all` and their
     /// interface (the tables below). The data flow diagram (`Types/dfd`, OPN-135), the ten
     /// hierarchy types (`Types/mindmap` … `Types/whiteboard`, stage C batch 1), the flowchart and
-    /// the swimlane (`Types/flowchart`, `Types/swimlane`, batch 2) are packages.
+    /// the swimlane (`Types/flowchart`, `Types/swimlane`, batch 2) and the sequence
+    /// (`Types/sequence`, batch 3) are packages.
     static let legacy: [DiagramDescriptor] = legacyRows.map { row in
         var d = row
         d.chrome = legacyChrome[d.type]
@@ -175,25 +180,24 @@ public struct DiagramDescriptor: Sendable {
 
     /// The panels, cards and keys each turns on.
     static let legacyChrome: [DiagramType: String] = [
-        .threatModel: "threatModel", .architecture: "architecture", .sequence: "sequence",
+        .threatModel: "threatModel", .architecture: "architecture",
     ]
 
     /// The line drawing on each one's cards.
     static let legacyThumbnails: [DiagramType: String] = [
-        .threatModel: "threatModel", .architecture: "architecture", .sequence: "sequence",
+        .threatModel: "threatModel", .architecture: "architecture",
     ]
 
-    /// Their Convert tiles (featured 7, 8; more 7), and the words the assistant converts
+    /// Their Convert tiles (featured 7; more 7), and the words the assistant converts
     /// by, in the order it tried them; the packages hold the other tiles and turns.
     static let legacyConvert: [DiagramType: DiagramTypePackage.Convert] = [
         .architecture: .init(tile: .featured, order: 7, words: ["architecture"], wordOrder: 3),
-        .sequence: .init(tile: .featured, order: 8, words: ["sequence"], wordOrder: 4),
         .threatModel: .init(tile: .more, order: 7, words: ["threat"], wordOrder: 5),
     ]
 
     /// Their places among Home's New cards.
     static let legacyHome: [DiagramType: Int] = [
-        .architecture: 4, .threatModel: 5, .sequence: 6,
+        .architecture: 4, .threatModel: 5,
     ]
 
     /// The theme editor's colour-mode rows.
@@ -220,12 +224,6 @@ public struct DiagramDescriptor: Sendable {
             spacing: .init(direction: "right", rankGap: 110, nodeGap: 56), drawing: "architecture",
             relationships: .init(pillLabel: "boxed"), export: .init(mermaid: "flowchart", plantuml: "component"),
             colorMode: "type"),
-        DiagramDescriptor(
-            type: .sequence, name: "Sequence", summary: "Messages between participants, in order",
-            category: .software, aliases: ["sequence", "uml", "lifeline", "messages"], structure: .sequence,
-            rootText: "Sequence", tint: teal, technical: true, rootIsTitle: true, palette: .sequence,
-            inference: .sequence, order: 15, nodeTypes: DiagramCatalog.sequencePalette,
-            inferenceProvider: .participants, drawing: "sequence", export: .init(mermaid: "sequence")),
     ]
 
     static let byType: [DiagramType: DiagramDescriptor] = Dictionary(

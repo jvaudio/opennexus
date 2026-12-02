@@ -159,6 +159,8 @@ public struct CanvasStatusBar: View {
                 Hint(key: child, label: Loc.t("dependency")), Hint(key: sibling, label: Loc.t("peer service")),
                 Hint(key: key(.boundary), label: Loc.t("wrap in VPC/subnet")),
             ]
+        // Still here for the sequence, though its package has moved: its "return message" key
+        // (⌥↩) names no command, which a package's hint must (docs/plans/0.6-kit-types-c3.md).
         case .sequence:
             return [
                 Hint(key: child, label: Loc.t("message to next participant")),

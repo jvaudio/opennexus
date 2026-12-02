@@ -225,19 +225,6 @@ public enum DiagramCatalog {
         ]
     }
 
-    /// A sequence's participants, classes and the four icons it draws as participants.
-    static let sequencePalette: [NodeTypeInfo] =
-        sequenceTypes + icons.filter { ["actor", "client", "service", "db"].contains($0.slug) }
-
-    static let sequenceTypes: [NodeTypeInfo] = [
-        NodeTypeInfo(
-            id: .participant, name: "Participant", caption: "PARTICIPANT", slug: "participant", shape: "rounded",
-            look: .participant, icon: nil, category: "Sequence"),
-        NodeTypeInfo(
-            id: .umlClass, name: "Class", caption: "CLASS", slug: "class", shape: "rectangle", look: .participant,
-            icon: nil, category: "Sequence"),
-    ]
-
     /// Node types a diagram offers in pickers and the slash menu: its descriptor's.
     public static func nodeTypes(for type: DiagramType) -> [NodeTypeInfo] { DiagramDescriptor[type].nodeTypes }
 
