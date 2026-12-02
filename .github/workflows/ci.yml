@@ -23,7 +23,7 @@ jobs:
     env:
       # The tests that time themselves: `Test packages` skips them, `Timing tests` runs them.
       TIMED: >-
-        \.(PerformanceTests|ScalePerformanceTests|MathPerformanceTests)/|GuideTests/matchingBudgets|StarterGalleryTests/pickerAndCreateAreFast|CollabTests/keyToCaretWithTwoPeopleTyping|CollabTests/theBrowserViewStaysWithinSecondsWhileSomeoneTypes|VoiceOverTreeTests/largeMapsCostNothingUntilRead|SyncTests/typingStaysFastWhileALibrarySyncs|PresentMotionTests/flyToFrameTimes|SceneBoundsTests/boundsCostLessThanLayingOutTheRelationships|MathCorpusTests/warmRenderIsFast|GanttTests/thousandTasksLayOutQuickly|HTMLExportTests/aThousandTopicsExportInUnderASecond|AppleEngineTests/firstGhostUnderOneAndAHalfSeconds|SavePathTests/anAutosaveOverlappedByASaveToMovesTheBaseToWhatItWrote
+        \.(PerformanceTests|ScalePerformanceTests|MathPerformanceTests)/|GuideTests/matchingBudgets|StarterGalleryTests/pickerAndCreateAreFast|CollabTests/keyToCaretWithTwoPeopleTyping|CollabTests/theBrowserViewStaysWithinSecondsWhileSomeoneTypes|VoiceOverTreeTests/largeMapsCostNothingUntilRead|SyncTests/typingStaysFastWhileALibrarySyncs|PresentMotionTests/flyToFrameTimes|SceneBoundsTests/boundsCostLessThanLayingOutTheRelationships|MathCorpusTests/warmRenderIsFast|GanttTests/thousandTasksLayOutQuickly|HTMLExportTests/aThousandTopicsExportInUnderASecond|AppleEngineTests/firstGhostUnderOneAndAHalfSeconds|SavePathTests/anAutosaveOverlappedByASaveToMovesTheBaseToWhatItWrote|ImageToMapTests/fileImportReadsAPDFWithVision
     steps:
       - uses: actions/checkout@v7
 
@@ -44,7 +44,8 @@ jobs:
       - name: Timing tests
         # The frame and load budgets (README §12, A4, D297), one test at a time once the
         # rest are done: under the parallel run the 5,000-topic zoom took 13.5 ms against 8.3
-        # (D493).
+        # (D493). Also the File › Import of a PDF with Vision: late in the parallel run Vision's
+        # text recognition once stopped working for the rest of the process (OPN-296).
         run: swift test --no-parallel --filter "$TIMED"
 
       - name: Test the server
