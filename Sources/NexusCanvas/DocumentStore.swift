@@ -187,7 +187,10 @@ public final class DocumentStore {
         }
         // A lock set in the file elsewhere is taken; one lifted elsewhere isn't: this copy
         // stays locked until it's unlocked here (the lock fails closed).
-        if disk.aiLocalOnly, !base.aiLocalOnly { setAILocalOnly(true) }
+        if disk.aiLocalOnly, !base.aiLocalOnly, !model.aiLocalOnly, !ai.sealed {
+            updateDocument { $0.aiLocalOnly = true }
+            onEditedOutsideUndo?()
+        }
         return merge.conflicts
     }
 
@@ -201,11 +204,16 @@ public final class DocumentStore {
     /// Sets whether AI requests for this document use only on-device models (OPN-126): the
     /// lock control, the one way to unlock a document on this device. A document change like
     /// chats: outside undo, it marks the document edited and is saved in the manifest.
-    /// Nothing while the content is sealed: the placeholder's flag isn't the document's.
-    public func setAILocalOnly(_ on: Bool) {
-        guard !ai.sealed, model.aiLocalOnly != on else { return }
+    /// Refused, as the control is, wherever the document's own flag doesn't govern
+    /// (`DocumentAI.flagGoverns`): while the content is sealed (the placeholder's flag isn't
+    /// the document's), in a live session, once closed. Returns whether it applied.
+    @discardableResult
+    public func setAILocalOnly(_ on: Bool) -> Bool {
+        guard ai.flagGoverns else { return false }
+        guard model.aiLocalOnly != on else { return true }
         updateDocument { $0.aiLocalOnly = on }
         onEditedOutsideUndo?()
+        return true
     }
 
     public func addObserver(_ owner: AnyObject, _ handler: @escaping (Patch) -> Void) {

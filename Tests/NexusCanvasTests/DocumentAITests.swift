@@ -150,8 +150,7 @@ import Testing
         #expect(store.ai.router.route() is AppleEngine)
         let provider = try #require(store.ai.router.provider)
         await #expect(throws: ProviderError.localOnly) { _ = try await provider.collect(Self.hi) }
-        store.setAILocalOnly(true)
-        store.setAILocalOnly(false)
+        #expect(!store.setAILocalOnly(true) && !store.setAILocalOnly(false))
         store.replace(with: Self.locked(false))
         #expect(store.ai.lock.read() == nil && store.ai.router.route() is AppleEngine)
         #expect(t.requests.isEmpty)
@@ -296,9 +295,10 @@ import Testing
         #expect(ben.store.ai.router.route() is AppleEngine)
         let provider = try #require(ben.store.ai.router.provider)
         await #expect(throws: ProviderError.localOnly) { _ = try await provider.collect(Self.hi) }
-        // Ana locks her copy: Ben's stays locked, though his flag never changes.
-        ana.store.setAILocalOnly(true)
+        // In the session neither can change a flag (it doesn't govern); both stay locked.
+        #expect(!ana.store.setAILocalOnly(true) && !ben.store.setAILocalOnly(false))
         #expect(!ben.store.model.aiLocalOnly && ben.store.ai.lock.read() == true)
+        #expect(ana.store.ai.lock.read() == true)
         #expect(t.requests.isEmpty)
 
         // Ben leaves: his copy is his alone, with its own (unlocked) flag.

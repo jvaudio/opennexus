@@ -426,7 +426,7 @@ final class Remote: ModelProvider, @unchecked Sendable {
         #expect(parts.last == "Hello, wörld" && t.requests.count == 1)
     }
 
-    /// OPN-126's seam: a document that stays on this Mac refuses cloud providers for every
+    /// OPN-126's seam: a document set to use only on-device AI refuses cloud providers for every
     /// feature, before anything is sent. Since R2 (OPN-174) the router answers on the device
     /// instead of failing, and the provider's own guard still refuses if it's called
     /// directly; local servers still work.
@@ -445,7 +445,7 @@ final class Remote: ModelProvider, @unchecked Sendable {
         await #expect(throws: ProviderError.localOnly) { _ = try await cloud.collect(hi) }
         #expect(ct.requests.isEmpty)
         let why = ProviderError.localOnly.errorDescription
-        #expect(why == "This document stays on this Mac, so cloud AI is off for it.")
+        #expect(why == "AI for this document uses only on-device models, so cloud providers are off for it.")
 
         let local = AIRouter(lock: DocumentLock(true), onDevice: Self.scripted)
         let lt = choose(.ollama, on: local, [.init(text: Fixtures.openAIText)])

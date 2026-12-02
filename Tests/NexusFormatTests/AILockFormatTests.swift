@@ -118,6 +118,29 @@ import Testing
         #expect(older.validate(package: files).isEmpty)
     }
 
+    /// The property itself fails closed (delta review D4): whatever a writer put under
+    /// `manifestExtra["ai"]`, only an absent key, null or false reads as unlocked.
+    @Test func theFlagsGetterFailsClosed() {
+        var doc = Self.locked(false)
+        for odd: JSONValue in [
+            ["localOnly": "yes"], ["localOnly": "false"], ["localOnly": 0], ["localOnly": [:]], ["localOnly": [false]],
+            "on", 0, .bool(false), [false], ["localOnly": true],
+        ] {
+            doc.manifestExtra["ai"] = odd
+            #expect(doc.aiLocalOnly, "\(odd)")
+        }
+        for off: JSONValue in [.null, [:], ["localOnly": .null], ["localOnly": false], ["later": 1]] {
+            doc.manifestExtra["ai"] = off
+            #expect(!doc.aiLocalOnly, "\(off)")
+        }
+        doc.manifestExtra.removeValue(forKey: "ai")
+        #expect(!doc.aiLocalOnly)
+        // The control can still unlock an odd value: the setter writes it in its one form.
+        doc.manifestExtra["ai"] = "on"
+        doc.aiLocalOnly = false
+        #expect(!doc.aiLocalOnly && doc.manifestExtra["ai"] == nil)
+    }
+
     /// A lock that can't be read counts as locked, and is written back as locked.
     @Test func anUnreadableLockReadsAsLocked() throws {
         let plain = NexusPackage.files(for: Self.locked(false))

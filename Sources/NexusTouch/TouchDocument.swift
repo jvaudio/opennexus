@@ -35,6 +35,9 @@ public final class TouchDocument: UIDocument {
     public var isFresh = false
     /// Changes made elsewhere that were merged ("Updated from iCloud · ⌘Z undoes").
     public var onMerged: ((_ conflicts: [String]) -> Void)?
+    /// Told of every change-count update, after it's made: the signal a test waits on for a
+    /// change marked later (the AI lock's, `onEditedOutsideUndo`).
+    var onChangeCount: ((UIDocument.ChangeKind) -> Void)?
     var prefs: Preferences { .shared }
 
     public static let packageType = UTType(exportedAs: "com.opennexus.document", conformingTo: .package)
@@ -52,6 +55,11 @@ public final class TouchDocument: UIDocument {
         }
         guard saved else { throw CocoaError(.fileWriteUnknown) }
         return doc
+    }
+
+    public override func updateChangeCount(_ change: UIDocument.ChangeKind) {
+        super.updateChangeCount(change)
+        onChangeCount?(change)
     }
 
     // MARK: Reading and writing

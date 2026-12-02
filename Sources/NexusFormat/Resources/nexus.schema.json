@@ -725,7 +725,7 @@
           "description": "AI settings of this document. Readers keep keys they don't know.",
           "properties": {
             "localOnly": {
-              "description": "The document stays on this device: AI requests for it use only on-device models (OPN-126). Absent when false.",
+              "description": "AI requests for this document use only on-device models (OPN-126). Absent when false.",
               "type": "boolean"
             }
           },

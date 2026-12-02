@@ -102,6 +102,37 @@ import Testing
         #expect(!h.controller.aiLocalOnly && h.controller.canPerform(.aiLocalOnly))
     }
 
+    /// The store's own setter is refused wherever the control is (delta review D3), so a caller
+    /// that skips `canPerform` can't change the flag where it doesn't govern: sealed, in a live
+    /// session (editing or view only), closed. Nothing changes, nothing is marked edited.
+    @Test func theSetterIsRefusedWhereTheFlagDoesntGovern() {
+        func store(_ edited: @escaping () -> Void) -> DocumentStore {
+            let s = DocumentStore(model: Self.model(locked: false))
+            s.onEditedOutsideUndo = edited
+            return s
+        }
+        var edited = 0
+        let sealed = store { edited += 1 }
+        sealed.ai.contentSealed()
+        #expect(!sealed.setAILocalOnly(true) && !sealed.model.aiLocalOnly && sealed.ai.lock.read() == nil)
+        for canEdit in [true, false] {
+            let live = store { edited += 1 }
+            let session = ReviewBinding(allowsEdits: canEdit)
+            live.collab = session
+            #expect(!live.setAILocalOnly(true) && !live.model.aiLocalOnly)
+            live.collab = nil
+            #expect(live.ai.lock.read() == false)
+        }
+        let closed = store { edited += 1 }
+        closed.ai.close()
+        #expect(!closed.setAILocalOnly(true) && !closed.model.aiLocalOnly && closed.ai.lock.read() == nil)
+        #expect(edited == 0)
+        // Where the flag governs, it applies (and marks the document edited once).
+        let open = store { edited += 1 }
+        #expect(open.setAILocalOnly(true) && open.model.aiLocalOnly && edited == 1)
+        #expect(open.setAILocalOnly(true) && edited == 1)
+    }
+
     // MARK: Reload, revert and restore never lift a lock (F3)
 
     /// Revert To Saved, a version restored, or the file reloaded after a change elsewhere:

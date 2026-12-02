@@ -122,7 +122,7 @@ enum ContextMenus {
     }
 
     /// A menu-bar item's checkmark, for the commands that are on or off for the document:
-    /// File › Keep Document On-Device (OPN-126).
+    /// File › Use Only On-Device AI for This Document (OPN-126).
     static func showState(_ item: NSMenuItem, controller: CanvasController) {
         guard item.representedObject as? String == CommandID.aiLocalOnly.rawValue else { return }
         item.state = controller.aiLocalOnly ? .on : .off

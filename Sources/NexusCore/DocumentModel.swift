@@ -47,7 +47,19 @@ public struct DocumentModel: Equatable, Sendable {
     /// (SIGBUS) in `ElementTests.boundaryAndSummaryRelationshipEnds`, a test that never makes a
     /// `DocumentModel`, while `next/0.6` passes (review of PR 41; the cause isn't found yet).
     public var aiLocalOnly: Bool {
-        get { manifestExtra["ai"]?["localOnly"] == .bool(true) }
+        // Fails closed: anything but an absent key, null or false reads as locked, whoever
+        // wrote it (the package reader writes it back as `true`).
+        get {
+            switch manifestExtra["ai"] {
+            case nil, .null?: return false
+            case .object(let ai)?:
+                switch ai["localOnly"] {
+                case nil, .null?, .bool(false)?: return false
+                default: return true
+                }
+            default: return true
+            }
+        }
         set {
             var ai = manifestExtra["ai"]?.objectValue ?? [:]
             if newValue {
