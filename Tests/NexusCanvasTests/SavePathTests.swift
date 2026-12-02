@@ -32,6 +32,30 @@ final class SaveLog {
     var trashed: [URL] = []
 }
 
+/// iCloud's conflict versions of one document, as `NSFileVersion` keeps them: resolving marks
+/// the ones named resolved, and removes them all when `ICloudVersions`' rule says so against
+/// the list as it is then.
+final class ArrivingVersions: ConflictVersions {
+    var listed: [URL]
+    var resolved: [URL] = []
+    var removed = false
+    init(_ listed: [URL]) { self.listed = listed }
+
+    func unresolved(_ url: URL) -> [ConflictCopy] {
+        listed.map { ConflictCopy(url: $0, source: "iCloud Drive", isVersion: true) }
+    }
+
+    func resolve(_ url: URL, versions: [URL]) {
+        let fresh = listed
+        resolved += versions
+        listed.removeAll { versions.contains($0) }
+        if ICloudVersions.removesOthers(unresolved: fresh, merged: versions) {
+            removed = true
+            listed = []
+        }
+    }
+}
+
 /// OPN-300, OPN-301 and OPN-303: the document's save path, and conflicting copies merged.
 @MainActor
 @Suite(.serialized) struct SavePathTests {
@@ -50,10 +74,11 @@ final class SaveLog {
         return doc
     }
 
-    /// OPN-300. Two saves at once, the document's own file and a Save To, the file held by
+    /// OPN-300 and OPN-303. Two saves at once, the document's own file and a Save To, the file held by
     /// another access meanwhile so both wait their turn: once both are done, what the document
     /// takes its file to hold is what was written there. `autosave`: the in-place one is an
     /// autosave (which AppKit may run without waiting on the main thread), else ⌘S.
+    @discardableResult
     func overlappingSaves(autosave: Bool) async throws -> [String] {
         let url = root.appending(path: "Launch plan \(autosave).nexus")
         try CollabMac.write(launchPlanDocument(), to: url)
@@ -90,13 +115,14 @@ final class SaveLog {
     }
 
     @Test(.timeLimit(.minutes(1))) func anInPlaceSaveOverlappedByASaveToMovesTheBaseToWhatItWrote() async throws {
-        let order = try await overlappingSaves(autosave: false)
-        print("⌘S then Save To, as AppKit ran them: \(order)")
+        // AppKit made the first save's contents before the Save To started (run 46840172901).
+        try await overlappingSaves(autosave: false)
     }
 
     @Test(.timeLimit(.minutes(1))) func anAutosaveOverlappedByASaveToMovesTheBaseToWhatItWrote() async throws {
-        let order = try await overlappingSaves(autosave: true)
-        print("Autosave in place then Save To, as AppKit ran them: \(order)")
+        // Both started before either's contents were made, but AppKit calls `save(to:)` for the
+        // autosave only once its turn comes (run 46840172901).
+        try await overlappingSaves(autosave: true)
     }
 
     /// OPN-301. A Dropbox copy is merged but can't be moved to the Trash: it's said, and
@@ -146,6 +172,34 @@ final class SaveLog {
         try FileManager.default.setAttributes(
             [.modificationDate: Date().addingTimeInterval(120)], ofItemAtPath: copy.path(percentEncoded: false))
         #expect(try window().conflictCopies.count == 1)
+    }
+
+    /// OPN-302 (the iPad's Resolve Conflicts). A version arrives while the others are being
+    /// merged, and one can't be read: only the one read and merged is resolved, nothing is
+    /// removed, and the two others are still offered. With nothing else left, all are removed.
+    @Test func onlyVersionsReadAndMergedAreResolvedAgainstAFreshList() throws {
+        let url = root.appending(path: "Plan.nexus")
+        let mine = launchPlanDocument()
+        var theirs = mine
+        theirs.canvases["c9"] = NexusCore.Canvas(id: "c9", title: "From iCloud", rootText: "From iCloud")
+        theirs.canvasOrder.append("c9")
+        let v1 = root.appending(path: "v1.nexus")
+        let v2 = root.appending(path: "v2.nexus")
+        let v3 = root.appending(path: "v3.nexus")
+        let versions = ArrivingVersions([v1, v2])
+        let store = DocumentStore(model: mine)
+        let clashes = ConflictCopies.mergeVersions(of: url, into: store, base: mine, versions: versions) { u in
+            guard u == v1 else { return nil }  // v2 is still downloading
+            versions.listed.append(v3)  // v3 arrives meanwhile
+            return theirs
+        }
+        #expect(clashes.isEmpty && store.model.canvases["c9"]?.title == "From iCloud")
+        #expect(versions.resolved == [v1])
+        #expect(!versions.removed, "a version that arrived during the merge was removed unread")
+        #expect(versions.unresolved(url).map(\.url) == [v2, v3])
+        // Once the others are read too, nothing is left and they're removed.
+        let rest = ConflictCopies.mergeVersions(of: url, into: store, base: mine, versions: versions) { _ in mine }
+        #expect(rest.isEmpty && versions.resolved == [v1, v2, v3] && versions.removed)
     }
 }
 

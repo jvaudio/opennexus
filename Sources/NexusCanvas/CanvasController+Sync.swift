@@ -118,8 +118,11 @@ extension CanvasController {
     // MARK: Conflict copies
 
     /// Copies other apps' sync left (the app looks when the document opens).
+    /// A copy merged before that couldn't be moved to the Trash isn't offered again, unless
+    /// it changed since (OPN-301).
     public func offerConflictCopies(_ copies: [ConflictCopy]) {
-        conflictCopies = copies
+        let merged = ConflictCopies.merged(prefs)
+        conflictCopies = copies.filter { !ConflictCopies.wasMerged($0, in: merged) }
     }
 
     public func dismissConflictCopies() { conflictCopies = [] }
@@ -168,10 +171,11 @@ extension CanvasController {
             showToast(Loc.f("Couldn’t read the %@ · it stays as it is", names))
         }
         if queue.isEmpty {
-            copiesDone(merged)
             if unread.isEmpty {
                 showToast(Loc.n("Merged %lld copy · ⌘Z undoes", "Merged %lld copies · ⌘Z undoes", merged.count))
             }
+            // After the toast: finishing says so if a copy couldn't be moved to the Trash.
+            copiesDone(merged)
         } else {
             resolveState = queue.removeFirst()
             resolveQueue = queue
@@ -183,12 +187,18 @@ extension CanvasController {
     }
 
     /// After merging, as the apps finish (`onConflictCopiesMerged`): the iCloud versions
-    /// merged are resolved and the copies merged go to the Trash.
+    /// merged are resolved and the copies merged go to the Trash. One that can't be moved
+    /// there is remembered as merged, so it isn't merged a second time, and it's said
+    /// (OPN-301).
     public func finishConflictCopies(
         _ copies: [ConflictCopy], of url: URL, versions: any ConflictVersions = ICloudVersions(),
         trash: (URL) throws -> Void = ConflictCopies.moveToTrash
     ) {
-        ConflictCopies.finish(copies, of: url, versions: versions, trash: trash)
+        let stayed = ConflictCopies.finish(copies, of: url, versions: versions, trash: trash)
+        guard !stayed.isEmpty else { return }
+        ConflictCopies.remember(stayed, in: prefs)
+        let names = stayed.map(\.label).joined(separator: ", ")
+        showToast(Loc.f("Couldn’t move the %@ to the Trash · it won’t be merged again", names))
     }
 
     // MARK: Sync History

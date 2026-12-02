@@ -56,8 +56,16 @@ public struct ICloudVersions: ConflictVersions {
     public func resolve(_ url: URL, versions: [URL]) {
         let all = NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
         for v in all where versions.contains(v.url) { v.isResolved = true }
-        // One not read, or one that arrived since, keeps every version where it is.
-        if all.allSatisfy({ versions.contains($0.url) }) { try? NSFileVersion.removeOtherVersionsOfItem(at: url) }
+        if Self.removesOthers(unresolved: all.map(\.url), merged: versions) {
+            try? NSFileVersion.removeOtherVersionsOfItem(at: url)
+        }
+    }
+
+    /// Whether the versions can be removed: every one unresolved now, listed again after
+    /// merging, was merged. One not read, or one that arrived since, keeps every version where
+    /// it is.
+    public static func removesOthers(unresolved: [URL], merged: [URL]) -> Bool {
+        unresolved.allSatisfy { merged.contains($0) }
     }
 }
 
@@ -119,20 +127,80 @@ public enum ConflictCopies {
         return try NexusPackage.read(from: copy.url)
     }
 
+    /// The iPad's Resolve Conflicts (M45): each of iCloud's conflict versions of the document
+    /// at `url` that `read` can read is merged into `store` three ways against `base`, both
+    /// sides of a clash kept (this copy's in place, the version's beside it). Only those are
+    /// resolved, against a fresh list (`ConflictVersions.resolve`), so a version that can't be
+    /// read, or that arrives meanwhile, stays offered (OPN-302). Returns the clashes.
+    @MainActor
+    public static func mergeVersions(
+        of url: URL, into store: DocumentStore, base: DocumentModel, versions: any ConflictVersions = ICloudVersions(),
+        read: (URL) -> DocumentModel?
+    ) -> [String] {
+        var conflicts: [String] = []
+        var merged: [URL] = []
+        for v in versions.unresolved(url) where v.isVersion {
+            // Unreadable: left for iCloud, not resolved away.
+            guard let m = read(v.url) else { continue }
+            conflicts += store.mergeExternal(
+                m, base: base, focus: store.model.canvasOrder.first ?? "c1", keepBoth: Loc.t("iCloud version"))
+            merged.append(v.url)
+        }
+        if !merged.isEmpty { versions.resolve(url, versions: merged) }
+        return conflicts
+    }
+
     /// Where a merged copy goes.
     public static func moveToTrash(_ url: URL) throws {
         try FileManager.default.trashItem(at: url, resultingItemURL: nil)
     }
 
     /// After merging: the iCloud versions merged are resolved, and the copies merged go to
-    /// the Trash. Pass only what was read and merged (OPN-63).
+    /// the Trash. Pass only what was read and merged (OPN-63). Returns the copies that couldn't
+    /// be moved there (OPN-301).
+    @discardableResult
     public static func finish(
         _ copies: [ConflictCopy], of url: URL, versions: any ConflictVersions = ICloudVersions(),
         trash: (URL) throws -> Void = ConflictCopies.moveToTrash
-    ) {
+    ) -> [ConflictCopy] {
         let merged = copies.filter(\.isVersion).map(\.url)
         if !merged.isEmpty { versions.resolve(url, versions: merged) }
-        for c in copies where !c.isVersion { try? trash(c.url) }
+        return copies.filter { c in
+            guard !c.isVersion else { return false }
+            do {
+                try trash(c.url)
+                return false
+            } catch {
+                return true
+            }
+        }
+    }
+
+    /// Copies merged that couldn't be moved to the Trash (OPN-301), by path, with the date
+    /// each was last changed then: one that changes later has something new and is offered
+    /// again. Kept in the app's settings, as `files.mergedCopies`.
+    static let mergedKey = "files.mergedCopies"
+
+    static func key(_ c: ConflictCopy) -> String {
+        (c.url.path(percentEncoded: false) as NSString).standardizingPath
+    }
+
+    @MainActor
+    static func merged(_ prefs: Preferences) -> [String: Double] {
+        prefs.data(mergedKey).flatMap { try? JSONDecoder().decode([String: Double].self, from: $0) } ?? [:]
+    }
+
+    @MainActor
+    static func remember(_ copies: [ConflictCopy], in prefs: Preferences) {
+        // Copies that are gone since are forgotten.
+        var kept = merged(prefs).filter { FileManager.default.fileExists(atPath: $0.key) }
+        for c in copies { kept[key(c)] = c.modified?.timeIntervalSince1970 ?? 0 }
+        prefs.setData(mergedKey, try? JSONEncoder().encode(kept))
+    }
+
+    /// Whether `c` was merged before and hasn't changed since.
+    static func wasMerged(_ c: ConflictCopy, in merged: [String: Double]) -> Bool {
+        !c.isVersion && merged[key(c)] == (c.modified?.timeIntervalSince1970 ?? 0)
     }
 }
 
