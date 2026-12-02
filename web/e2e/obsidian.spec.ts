@@ -239,27 +239,10 @@ async function watchConvert(page: Page, out: string): Promise<void> {
       }
     });
     notices.observe(document.body, { childList: true, subtree: true });
-    // OPN-333 diagnostics: when `nexus import` starts and ends.
-    type ExecFile = (...a: unknown[]) => unknown;
-    const cp = (window as unknown as { require(n: string): { execFile: ExecFile } }).require("child_process");
-    const execFile = cp.execFile;
-    cp.execFile = function (this: unknown, ...a: unknown[]): unknown {
-      const args = a[1] as string[];
-      const done = a.at(-1);
-      if (args[0] === "import" && typeof done === "function") {
-        at("nexus import starts");
-        a[a.length - 1] = (...r: unknown[]): unknown => {
-          at(`nexus import ends: ${r[0] instanceof Error ? r[0].message : "ok"}`);
-          return (done as ExecFile)(...r);
-        };
-      }
-      return execFile.apply(this, a);
-    };
     window.__convert = {
       t0,
       log,
       stop: () => {
-        cp.execFile = execFile;
         notices.disconnect();
         for (const r of fromVault) vault.offref(r);
         for (const r of fromWorkspace) workspace.offref(r);
@@ -631,7 +614,6 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
     }
     const converted = await convertReport(s, "Trip.nexusjson", ran);
     test.info().annotations.push({ type: "convert", description: converted });
-    console.log(`---- OPN-333 convert: ${converted.replace(/\n/g, " | ")}`);
     await expect(page.locator(`${MAP} .onx-topic`, { hasText: "Sintra" })).toBeVisible();
     expect(await page.locator(`${MAP} .onx`).evaluate(drawing)).toEqual(fromNote);
     const imported = path.join(s.base, "Trip.nexusjson");
