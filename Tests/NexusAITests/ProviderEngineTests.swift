@@ -24,8 +24,9 @@ private func configured(
     let config = ProviderConfig(id: ProviderID(rawValue: preset.rawValue), preset: preset, baseURL: base, model: "m")
     var on = config
     on.enabled = true
+    let network = ProviderNetwork(t) { true }
     let p = ProviderFactory.make(
-        on, allowList: HostAllowList(), transport: t, key: { "sk-test" }, localOnly: { lock.state })!
+        on, allowList: HostAllowList(), network: network, key: { "sk-test" }, localOnly: { lock.state })!
     return (p, t)
 }
 
@@ -63,6 +64,28 @@ private struct PlainProvider: ModelProvider {
         let reply = reply
         return AsyncThrowingStream { c in
             c.yield(.text(reply))
+            c.yield(.finished(.stop))
+            c.finish()
+        }
+    }
+}
+
+/// A provider off this Mac made outside NexusAI (a sign-in provider, say): it records what it's sent.
+final class Remote: ModelProvider, @unchecked Sendable {
+    private let l = NSLock()
+    private var texts: [String] = []
+    var seen: [String] { l.withLock { texts } }
+    var id: ProviderID { "remote" }
+    var name: String { "Remote" }
+    var locality: ProviderLocality { .remote }
+    var capabilities: AICapabilities {
+        AICapabilities(streaming: true, tools: false, images: false, structuredOutput: true, contextTokens: 4096)
+    }
+    var availability: AIAvailability { .ready }
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
+        l.withLock { texts += [request.system] + request.messages.map(\.text) }
+        return AsyncThrowingStream { c in
+            c.yield(.text("Done."))
             c.yield(.finished(.stop))
             c.finish()
         }
@@ -343,6 +366,26 @@ private struct PlainProvider: ModelProvider {
         #expect(t.requests.count == 1)
     }
 
+    /// A provider made outside NexusAI gets the same guard through `ProviderFactory.guarded`,
+    /// and a guarded provider is never wrapped twice (second review, item 2).
+    @Test func anOutsideProviderIsGuardedOnce() async throws {
+        let outside = Remote()
+        let lock = Lock(true)
+        let guarded = ProviderFactory.guarded(outside, localOnly: { lock.state })
+        let hi = ModelRequest(system: "", messages: [.user("Tim Cook approved the budget. Ask maria.lopez@acme.io")])
+        await #expect(throws: ProviderError.localOnly) { _ = try await guarded.collect(hi) }
+        #expect(outside.seen.isEmpty)
+        lock.state = false
+        _ = try await guarded.collect(hi)
+        let sent = outside.seen.joined().lowercased()
+        #expect(!sent.contains("maria.lopez") && !sent.contains("tim cook") && sent.contains("[email_1]"))
+        let again = ProviderFactory.guarded(guarded, localOnly: { false })
+        #expect(again.inner is Remote, "not wrapped twice")
+        let router = AIRouter(onDevice: AIRouterTests.scripted)
+        router.provider = again
+        #expect(router.route() is ProviderEngine)
+    }
+
     /// A server on this Mac: nothing leaves, so no lock and no masking.
     @Test func loopbackIsNeitherLockedNorMasked() async throws {
         let (p, t) = configured(.ollama, lock: Lock(nil), [.init(text: Fixtures.openAIText)])
@@ -367,7 +410,7 @@ private struct PlainProvider: ModelProvider {
         #expect(app.onDevice is AppleEngine)
         #expect(app.route() is AppleEngine)
         // Choosing Apple's model as the provider is the same thing.
-        app.provider = AppleEngine()
+        app.provider = ProviderFactory.guarded(AppleEngine(), localOnly: { nil })
         #expect(app.route() is AppleEngine)
     }
 

@@ -145,14 +145,15 @@ final class XPCSocket: NSObject, RoomSocket, NetSocketEvents, @unchecked Sendabl
 /// An AI provider's requests through the network service (OPN-127): one XPC connection per
 /// request, the response passed on as it arrives (OPN-176). The key travels in the job's
 /// headers to the service, which never logs them; the log gets host, method, status, sizes.
-public struct XPCProviderTransport: ProviderTransport {
-    public var onLog: @Sendable ([NetLogEntry]) -> Void
+/// Internal: app code reaches it only through `PlatformNetwork.providerNetwork`, gated.
+struct XPCProviderTransport: ProviderTransport {
+    var onLog: @Sendable ([NetLogEntry]) -> Void
 
-    public init(onLog: @escaping @Sendable ([NetLogEntry]) -> Void) {
+    init(onLog: @escaping @Sendable ([NetLogEntry]) -> Void) {
         self.onLog = onLog
     }
 
-    public func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
+    func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
         let onLog = onLog
         return AsyncThrowingStream { c in
             let call = XPCStream(c, onLog: onLog)

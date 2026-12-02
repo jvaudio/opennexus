@@ -122,20 +122,29 @@ extension NexusNetTests {
         #expect(Stub.requests.isEmpty)
     }
 
-    /// A streamed request follows no redirect, even to its own host: the 3xx comes back to
-    /// the adapter, and the key went only to the host it was meant for.
+    /// A streamed request follows no redirect: the stub answers with a real redirect (URLSession
+    /// asks `NoRedirects`), and the other host would answer if it were reached. The 3xx comes
+    /// back to the adapter, and no request, so no key, reaches the other host. URLSession
+    /// itself would carry a custom header such as Anthropic's `x-api-key` across hosts.
     @Test func aStreamFollowsNoRedirect() async throws {
-        Stub.reset { _ in (302, ["Location": "https://evil.example.com/steal"], Data()) }
-        let job = Self.streamJob("https://api.deepseek.com/chat/completions", allowed: ["api.deepseek.com"])
+        Stub.reset { seen in
+            seen.url.host() == "evil.example.com"
+                ? (200, [:], Data("data: stolen\n\n".utf8))
+                : (302, ["Location": "https://evil.example.com/steal"], Data())
+        }
+        var job = Self.streamJob("https://api.deepseek.com/chat/completions", allowed: ["api.deepseek.com"])
+        job.headers["x-api-key"] = "sk-ant-test"
         let parts = await Self.parts(Self.service.stream(job, body: Data()))
-        guard case .head(let status, let headers) = parts.first else {
+        #expect(!Stub.requests.contains { $0.url.host() == "evil.example.com" }, "the redirect was followed")
+        #expect(!Stub.requests.contains { $0.header("x-api-key") != nil && $0.url.host() != "api.deepseek.com" })
+        #expect(!Stub.requests.contains { $0.header("Authorization") != nil && $0.url.host() != "api.deepseek.com" })
+        #expect(Stub.requests.count == 1)
+        guard case .head(let status, _) = parts.first else {
             Issue.record("no head: \(parts)")
             return
         }
-        #expect(status == 302 && headers["location"] == "https://evil.example.com/steal")
-        #expect(Stub.requests.count == 1)
-        #expect(Stub.requests.allSatisfy { $0.url.host() == "api.deepseek.com" })
-        #expect(!Stub.requests.contains { $0.url.host() == "evil.example.com" && $0.header("Authorization") != nil })
+        #expect(status == 302)
+        #expect(!parts.contains(.bytes(Data("data: stolen\n\n".utf8))))
     }
 
     /// The log, and an error, never carry a header or a body: not the key, not the prompt.

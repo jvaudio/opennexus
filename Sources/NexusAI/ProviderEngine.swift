@@ -292,19 +292,20 @@ public struct ProviderEngine: AIEngine {
 
 /// Picks the provider behind every AI feature (OPN-120). With no provider chosen, which is
 /// how OpenNexus starts, every request goes to Apple's on-device model unchanged. A chosen
-/// provider (from `ProviderFactory`, so a `GuardedProvider` that applies the document's lock
-/// and masking to every request) is used through `ProviderEngine`.
+/// provider is always a `GuardedProvider` (from `ProviderFactory.make` or `.guarded`), which
+/// applies the document's lock and masking to every request, and is used through
+/// `ProviderEngine`.
 public final class AIRouter: AIEngine, @unchecked Sendable {
     public let onDevice: any AIEngine
     private let lock = NSLock()
-    private var chosen: (any ModelProvider)?
+    private var chosen: GuardedProvider?
 
     public init(onDevice: any AIEngine = AppleEngine()) {
         self.onDevice = onDevice
     }
 
     /// The provider Settings › AI turned on (OPN-123); nil for the on-device model.
-    public var provider: (any ModelProvider)? {
+    public var provider: GuardedProvider? {
         get { lock.withLock { chosen } }
         set { lock.withLock { chosen = newValue } }
     }

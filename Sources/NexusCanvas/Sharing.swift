@@ -33,7 +33,9 @@ extension ShareTransport {
 public protocol NetworkProvider {
     func transport() -> any ShareTransport
     func connector(purpose: String, log: NetworkLog) -> any RoomConnector
-    /// AI providers' requests (OPN-127), streamed.
+    /// AI providers' requests (OPN-127), streamed: the platform's ungated way out, which only
+    /// `PlatformNetwork.providerNetwork` uses, behind the switches. `ProviderFactory` takes
+    /// nothing else.
     func providerTransport(log: NetworkLog) -> any ProviderTransport
 }
 
@@ -74,9 +76,7 @@ public enum PlatformNetwork {
     /// behind the switches (D313). Requests off this Mac go only while Privacy & Data ›
     /// Network and its AI switch are on, read at each request; loopback servers always work.
     /// Every request is in `log`.
-    public static func providerTransport(log: NetworkLog, prefs: Preferences = .shared)
-        -> any ProviderTransport
-    {
+    public static func providerNetwork(log: NetworkLog, prefs: Preferences = .shared) -> ProviderNetwork {
         #if os(macOS)
         let base: any ProviderTransport = XPCProviderTransport { entries in
             Task { @MainActor in log.append(entries) }
@@ -84,7 +84,7 @@ public enum PlatformNetwork {
         #else
         let base = provider?.providerTransport(log: log) ?? NoProviderTransport(NoNetwork.why)
         #endif
-        return GatedTransport(base, remoteAllowed: aiNetworkOn(prefs.defaults))
+        return ProviderNetwork(base, remoteAllowed: aiNetworkOn(prefs.defaults))
     }
 
     /// The AI switches as a check any thread may make: the master switch and `network.ai`,

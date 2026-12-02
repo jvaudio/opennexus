@@ -144,19 +144,33 @@ public enum ProviderFactory {
     /// `key` reads the Keychain at request time, so the key is never kept in memory longer.
     /// `localOnly` reads the document's lock at request time; nil (unreadable) counts as
     /// locked. `masking` is Settings › Privacy & Data › Data masking.
+    /// `network` is the switches' transport (`PlatformNetwork.providerNetwork` in the app):
+    /// nothing else can be passed.
     public static func make(
-        _ config: ProviderConfig, allowList: HostAllowList, transport: any ProviderTransport,
+        _ config: ProviderConfig, allowList: HostAllowList, network: ProviderNetwork,
         key: @escaping @Sendable () -> String?, localOnly: @escaping @Sendable () -> Bool?,
         masking: Masker.Options = Masker.Options()
     ) -> GuardedProvider? {
         guard config.enabled else { return nil }
-        let adapter: any ModelProvider & ModelLister =
+        let transport = network.transport
+        let adapter: any ModelProvider =
             switch config.preset.api {
             case .chatCompletions:
                 OpenAICompatibleProvider(config, allowList: allowList, transport: transport, key: key)
             case .messages: AnthropicProvider(config, allowList: allowList, transport: transport, key: key)
             }
         return GuardedProvider(adapter, localOnly: localOnly, masking: masking)
+    }
+
+    /// Any other provider (one made outside NexusAI, such as a sign-in provider), behind the
+    /// same lock and masking: the only form `AIRouter` takes. A guarded provider comes back as
+    /// it is, never wrapped twice.
+    public static func guarded(
+        _ provider: any ModelProvider, localOnly: @escaping @Sendable () -> Bool?,
+        masking: Masker.Options = Masker.Options()
+    ) -> GuardedProvider {
+        if let g = provider as? GuardedProvider { return g }
+        return GuardedProvider(provider, localOnly: localOnly, masking: masking)
     }
 }
 

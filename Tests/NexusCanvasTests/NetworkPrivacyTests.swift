@@ -122,7 +122,7 @@ import Testing
         #expect(on())
         prefs.defaults.set(false, forKey: "network.enabled")
         #expect(!on())
-        let transport = PlatformNetwork.providerTransport(log: NetworkLog(file: nil), prefs: prefs)
+        let transport = PlatformNetwork.providerNetwork(log: NetworkLog(file: nil), prefs: prefs).transport
         #expect(transport is GatedTransport)
         let request = ProviderHTTPRequest(
             "POST", URL(string: "https://api.openai.com/v1/chat/completions")!, headers: [:],

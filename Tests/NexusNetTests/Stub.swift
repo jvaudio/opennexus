@@ -49,6 +49,17 @@ final class Stub: URLProtocol, @unchecked Sendable {
         }
         let response = HTTPURLResponse(
             url: request.url!, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: answer.headers)!
+        // A 3xx with a Location is a real redirect, as the network would give it: URLSession
+        // asks the task's delegate (`NoRedirects`), and follows only if it says so. Refused,
+        // the 3xx itself is the answer, delivered below.
+        let location = answer.headers.first { $0.key.lowercased() == "location" }?.value
+        if (300..<400).contains(answer.status), let location,
+            let next = URL(string: location, relativeTo: request.url)?.absoluteURL
+        {
+            var redirected = request
+            redirected.url = next
+            client?.urlProtocol(self, wasRedirectedTo: redirected, redirectResponse: response)
+        }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: answer.body)
         client?.urlProtocolDidFinishLoading(self)

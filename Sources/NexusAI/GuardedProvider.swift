@@ -10,12 +10,12 @@ import NexusCore
 /// tool-call arguments string by string). Loopback servers on this Mac are neither locked
 /// out nor masked: nothing leaves the machine.
 public struct GuardedProvider: ModelProvider {
-    let inner: any ModelProvider & ModelLister
+    let inner: any ModelProvider
     let localOnly: @Sendable () -> Bool?
     let masking: Masker.Options
 
     init(
-        _ inner: any ModelProvider & ModelLister, localOnly: @escaping @Sendable () -> Bool?, masking: Masker.Options
+        _ inner: any ModelProvider, localOnly: @escaping @Sendable () -> Bool?, masking: Masker.Options
     ) {
         self.inner = inner
         self.localOnly = localOnly
@@ -30,7 +30,10 @@ public struct GuardedProvider: ModelProvider {
 
     /// The models the provider offers, for Settings › AI's picker. Sends only the key, to the
     /// provider's own host: no document content.
-    public func listModels() async throws -> [String] { try await inner.listModels() }
+    public func listModels() async throws -> [String] {
+        guard let lister = inner as? any ModelLister else { return [] }
+        return try await lister.listModels()
+    }
 
     public func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
         guard inner.locality.leavesDevice else { return inner.stream(request) }

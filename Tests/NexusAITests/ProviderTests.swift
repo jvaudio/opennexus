@@ -448,6 +448,18 @@ private let weather = ToolSpec(
         #expect(t.requests.isEmpty && at.requests.isEmpty)
     }
 
+    /// The factory takes only a gated network, so its providers obey the switches (second
+    /// review, item 3).
+    @Test func theFactorysProvidersObeyTheSwitches() async {
+        let base = RecordedTransport([.init(text: Fixtures.openAIText)])
+        let off = ProviderNetwork(base) { false }
+        let config = ProviderConfig(id: "openai", preset: .openAI, model: "m", enabled: true)
+        let p = ProviderFactory.make(
+            config, allowList: HostAllowList(), network: off, key: { "sk" }, localOnly: { false })
+        if case .unreachable? = await events(p!).error {} else { Issue.record("not refused") }
+        #expect(base.requests.isEmpty)
+    }
+
     /// The network's master switch: off, only this Mac is reachable.
     @Test func theGateRefusesRemoteHostsWhileOff() async {
         let base = RecordedTransport([.init(text: Fixtures.openAIText), .init(text: Fixtures.openAIText)])
@@ -466,16 +478,16 @@ private let weather = ToolSpec(
     @Test func providersAreOffUntilTurnedOn() {
         let config = ProviderConfig(id: "openai", preset: .openAI)
         #expect(!config.enabled && config.keyAccount == "ai.openai")
-        let t = RecordedTransport([])
+        let t = ProviderNetwork(RecordedTransport([])) { true }
         let none = HostAllowList()
-        #expect(ProviderFactory.make(config, allowList: none, transport: t, key: { "sk" }, localOnly: { false }) == nil)
+        #expect(ProviderFactory.make(config, allowList: none, network: t, key: { "sk" }, localOnly: { false }) == nil)
         var on = config
         on.enabled = true
         // The factory hands out only the guarded form; the adapter is inside it.
-        let openAI = ProviderFactory.make(on, allowList: none, transport: t, key: { "sk" }, localOnly: { false })
+        let openAI = ProviderFactory.make(on, allowList: none, network: t, key: { "sk" }, localOnly: { false })
         #expect(openAI?.inner is OpenAICompatibleProvider)
         let claude = ProviderConfig(id: "claude", preset: .anthropic, enabled: true)
-        let guarded = ProviderFactory.make(claude, allowList: none, transport: t, key: { "sk" }, localOnly: { false })
+        let guarded = ProviderFactory.make(claude, allowList: none, network: t, key: { "sk" }, localOnly: { false })
         #expect(guarded?.inner is AnthropicProvider && guarded?.id == "claude" && guarded?.locality == .remote)
     }
 }

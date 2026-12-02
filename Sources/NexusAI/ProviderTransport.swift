@@ -54,18 +54,29 @@ public struct NoProviderTransport: ProviderTransport {
     }
 }
 
+/// The way providers reach the network, as `ProviderFactory` takes it: always behind the
+/// switches. Only code in this package can make one (`PlatformNetwork.providerNetwork`, and
+/// tests), so the app and its extensions can't hand the factory an ungated transport.
+public struct ProviderNetwork: Sendable {
+    package let transport: any ProviderTransport
+
+    package init(_ base: any ProviderTransport, remoteAllowed: @escaping @Sendable () -> Bool) {
+        transport = GatedTransport(base, remoteAllowed: remoteAllowed)
+    }
+}
+
 /// Refuses every request outside this Mac while `remoteAllowed` says no (the network's
 /// master switch, D313); requests to a loopback host go through.
-public struct GatedTransport: ProviderTransport {
-    public var base: any ProviderTransport
-    public var remoteAllowed: @Sendable () -> Bool
+package struct GatedTransport: ProviderTransport {
+    package var base: any ProviderTransport
+    package var remoteAllowed: @Sendable () -> Bool
 
-    public init(_ base: any ProviderTransport, remoteAllowed: @escaping @Sendable () -> Bool) {
+    package init(_ base: any ProviderTransport, remoteAllowed: @escaping @Sendable () -> Bool) {
         self.base = base
         self.remoteAllowed = remoteAllowed
     }
 
-    public func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
+    package func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
         if HostAllowList.isLoopback(request.url) || remoteAllowed() { return base.send(request) }
         return AsyncThrowingStream {
             $0.finish(throwing: ProviderError.unreachable("the network is off in Settings › Privacy & Data"))
