@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import NexusCanvas
@@ -73,7 +74,8 @@ import Testing
     /// types, the short list first.
     @Test func slashMenusAreAsBefore() {
         for t in Self.types + [DiagramType(rawValue: "unknownType")] {
-            let h = CanvasHarness(model: DocumentModel(canvases: [Canvas(id: "c1", title: "", type: t, rootText: "x")]))
+            let c = NexusCore.Canvas(id: "c1", title: "", type: t, rootText: "x")
+            let h = CanvasHarness(model: DocumentModel(canvases: [c]))
             var before = DiagramCatalog.nodeTypes(for: t).map { "\($0.slug)|\(Loc.t(t.displayName))" }
             if t != .architecture {
                 for info in DiagramCatalog.icons where !before.contains(where: { $0.hasPrefix("\(info.slug)|") }) {
@@ -175,12 +177,12 @@ import Testing
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         for t in Self.types + [DiagramType(rawValue: "unknownType")] {
-            var c = Canvas(id: "c1", title: "", type: t, rootText: "x")
+            var c = NexusCore.Canvas(id: "c1", title: "", type: t, rootText: "x")
             if t == .threatModel {
                 c = TechSamples.threatModel()
                 c.id = "c1"
             }
-            let doc = DocumentModel(canvases: [c, Canvas(id: "c2", title: "", type: t, rootText: "y")])
+            let doc = DocumentModel(canvases: [c, NexusCore.Canvas(id: "c2", title: "", type: t, rootText: "y")])
             let url = folder.appending(path: "\(t.rawValue).nexus")
             try NexusPackage.write(doc, to: url)
             let home = HomeModel()
@@ -275,15 +277,136 @@ import Testing
         let broken = DiagramDescriptor.builtIn.filter { $0.type != .dfd }
         let featured: [DiagramType] = [.mindmap, .logic, .org, .timeline, .flowchart, .architecture, .sequence]
         #expect(CanvasController.convertTiles(.featured, of: broken) == featured)
+        // Tiles keep their numbers and digit keys: architecture stays 7, sequence 8; 6 is free.
+        let numbers = featured.map { DiagramDescriptor[$0].convert.order ?? 0 }
+        #expect(numbers == [1, 2, 3, 4, 5, 7, 8])
+        #expect(CanvasController.featuredType(number: 7, among: broken) == .architecture)
+        #expect(CanvasController.featuredType(number: 6, among: broken) == nil)
         #expect(CanvasController.convertTiles(.more, of: broken) == CanvasController.moreTypes)
         #expect(HomeView.newCards(of: broken).map(\.0) == HomeView.newTypes.map(\.0).filter { $0 != .dfd })
         #expect(CanvasController.conversionTarget("convert into a dfd", among: broken) == nil)
         #expect(CanvasController.conversionTarget("convert into a data flowchart", among: broken) == .flowchart)
         let missing = DiagramType(rawValue: "dfdWithoutItsPackage")
         #expect(DiagramChrome.of(missing) == .none && TypeGlyph.drawing(for: missing) == "mindmap")
-        // The shared row is keyed by architecture, and comes after the threat model's.
+        // The shared row is keyed by architecture, and comes after the threat model's (left so:
+        // it sets the same modes; only its place in the sheet moves).
         let keys = ThemeBuilder.colorModeRows(broken).map(\.key)
         #expect(keys == ["mindmap", "threatModel", "architecture"])
+    }
+
+    /// Digit keys choose the featured tile with that number, 1–8, as they chose the tile at
+    /// that place before; other digits filter.
+    @Test func digitKeysChooseTheTileWithTheirNumber() {
+        let featured = CanvasController.featuredTypes
+        for n in 0...9 {
+            let before: DiagramType? = (1...featured.count).contains(n) ? featured[n - 1] : nil
+            #expect(CanvasController.featuredType(number: n) == before, "\(n)")
+        }
+    }
+
+    /// Every card drawing and every chrome id has code behind it: each named drawing draws
+    /// its own lines (only "mindmap" and an unknown name draw the hub), each chrome turns
+    /// something on, and no two are the same.
+    @Test func namedInterfaceHasCodeBehindIt() throws {
+        let size = CGSize(width: 64, height: 44)
+        let hub = TypeGlyph.path("mindmap", in: size)
+        #expect(TypeGlyph.path("noSuchDrawing", in: size) == hub)
+        var seen: [Path] = [hub]
+        for id in TypeGlyph.drawings where id != "mindmap" {
+            let p = TypeGlyph.path(id, in: size)
+            #expect(!p.isEmpty && !seen.contains(p), "“\(id)” draws its own lines")
+            seen.append(p)
+        }
+        var chromes: [DiagramChrome] = []
+        for id in DiagramKit.chromeIDs {
+            let c = try #require(DiagramChrome.providers[id], "\(id)")
+            #expect(c != .none && !chromes.contains(c), "“\(id)” turns its own interface on")
+            chromes.append(c)
+        }
+    }
+
+    /// Every string in a type's data that reaches `Loc.t` (names, summaries, kind names, theme
+    /// row labels, key hint labels, refusal reasons) is among the strings the catalog is
+    /// written from and in the catalog, so rewriting the catalog keeps them. Convert's words
+    /// are matched against what the user typed and never shown; Home's cards and Convert's
+    /// tiles show the type's name.
+    @Test func dataDrivenLabelsAreInTheCatalogsSources() throws {
+        let sources = Set(LocalizationTests.sourceStrings().keys)
+        let catalog = try LocalizationTests.catalogKeys()
+        for d in DiagramDescriptor.builtIn {
+            var shown = [d.name, d.summary] + DiagramCatalog.nodeTypes(for: d.type).map(\.name)
+            if let row = d.colorModeRow { shown.append(row.label) }
+            shown += (d.kit?.hints ?? []).map(\.label)
+            shown += ((d.ruleSource ?? d.kit)?.connections ?? []).compactMap(\.why)
+            for text in shown {
+                #expect(sources.contains(text), "\(d.type.rawValue): “\(text)” isn’t among the catalog’s sources")
+                #expect(catalog.contains(text), "\(d.type.rawValue): “\(text)” isn’t in the catalog")
+            }
+        }
+    }
+
+    /// The fixture's package with `change` made to its manifest.
+    static func erd(_ change: (inout [String: JSONValue]) -> Void) throws -> DiagramTypePackage {
+        let data = try Data(contentsOf: KitLookupTests.fixture.appending(path: "type.json"))
+        var m = try JSONDecoder().decode(JSONValue.self, from: data).objectValue ?? [:]
+        change(&m)
+        return try DiagramKit.decode(manifest: JSONEncoder().encode(JSONValue.object(m)), files: [:], source: "erd")
+    }
+
+    /// The problems `withTypes` refuses `packages` with.
+    static func refused(_ packages: [DiagramTypePackage]) -> [String] {
+        do {
+            try DiagramKit.withTypes(packages) {}
+            return []
+        } catch let e as DiagramKitError {
+            return e.problems
+        } catch {
+            return ["\(error)"]
+        }
+    }
+
+    /// A package can't take a Convert tile, a Home card or a turn at the assistant's words
+    /// that a built-in or another package holds, and has at most eight featured tiles.
+    @Test func interfacePlacesCantBeTaken() throws {
+        let tile = try Self.erd { $0["convert"] = ["tile": "featured", "order": 6] }
+        #expect(Self.refused([tile]) == ["its Convert tile featured 6 is “dfd”’s"])
+        let words = try Self.erd { $0["convert"] = ["words": ["erd"], "wordOrder": 1] }
+        #expect(Self.refused([words]) == ["its convert wordOrder 1 is “dfd”’s"])
+        let home = try Self.erd { $0["home"] = ["order": 1] }
+        #expect(Self.refused([home]) == ["its Home card 1 is “mindmap”’s"])
+        let p = try DiagramKit.load(folder: KitLookupTests.fixture)
+        let twin = try Self.erd {
+            $0["id"] = "testErdTwo"
+            $0["order"] = 91
+        }
+        let clashes = [
+            "its Convert tile more 8 is “testErd”’s", "its convert wordOrder 20 is “testErd”’s",
+            "its Home card 8 is “testErd”’s",
+        ]
+        #expect(Self.refused([p, twin]) == clashes)
+        let ninth = try KitLookupTests.refusal { $0["convert"] = ["tile": "featured", "order": 9] }
+        #expect(ninth.loader.contains("a featured Convert tile’s order is 1 to 8, its digit key"))
+        // Built-ins are placed the same way when they load.
+        #expect(DiagramKit.place(DiagramKit.builtIns, beside: DiagramDescriptor.legacy).errors.isEmpty)
+        let brace = try Self.erd { $0["convert"] = ["tile": "more", "order": 1] }
+        let placed = DiagramKit.place([brace], beside: DiagramDescriptor.legacy)
+        #expect(placed.packages.isEmpty && placed.errors.first?.problems == ["its Convert tile more 1 is “brace”’s"])
+    }
+
+    /// Chrome that shows rules or threats needs a type that has them.
+    @Test func chromeNeedsWhatItShows() throws {
+        func refusal(_ change: (inout [String: JSONValue]) -> Void) throws -> (loader: String, schema: Bool) {
+            try KitLookupTests.refusal(change)
+        }
+        let levels = try refusal { $0["chrome"] = "dataFlow" }
+        #expect(levels.loader.contains("the dataFlow chrome shows the dfd rules’ levels and checks"))
+        let stride = try refusal { $0["chrome"] = "threatModel" }
+        #expect(stride.loader.contains("the threatModel chrome shows STRIDE threats"))
+        let ok = try refusal {
+            $0["chrome"] = "threatModel"
+            $0["threats"] = true
+        }
+        #expect(ok.loader == "" && ok.schema, "\(ok.loader)")
     }
 
     // MARK: A type that is only its package

@@ -767,111 +767,116 @@ struct TypeGlyph: View {
     var body: some View {
         let drawing = TypeGlyph.drawing(for: type)
         Canvas { ctx, s in
-            let w = s.width
-            let h = s.height
-            var p = Path()
-            func box(_ x: CGFloat, _ y: CGFloat, _ bw: CGFloat, _ bh: CGFloat) {
-                p.addRect(CGRect(x: x * w, y: y * h, width: bw * w, height: bh * h))
-            }
-            func line(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat)) {
-                p.move(to: CGPoint(x: a.0 * w, y: a.1 * h))
-                p.addLine(to: CGPoint(x: b.0 * w, y: b.1 * h))
-            }
-            switch drawing {
-            case "logic":
-                box(0.0, 0.4, 0.22, 0.2)
-                for y in [0.08, 0.4, 0.72] {
-                    line((0.22, 0.5), (0.36, 0.5)); line((0.36, 0.5), (0.36, y + 0.1));
-                    line((0.36, y + 0.1), (0.5, y + 0.1))
-                    box(0.5, y, 0.24, 0.2)
-                }
-            case "brace":
-                box(0.0, 0.4, 0.22, 0.2)
-                p.move(to: CGPoint(x: w * 0.42, y: h * 0.06))
-                p.addQuadCurve(to: CGPoint(x: w * 0.34, y: h * 0.5), control: CGPoint(x: w * 0.32, y: h * 0.1))
-                p.addQuadCurve(to: CGPoint(x: w * 0.42, y: h * 0.94), control: CGPoint(x: w * 0.32, y: h * 0.9))
-                for y in [0.04, 0.4, 0.76] { box(0.5, y, 0.3, 0.2) }
-            case "org":
-                box(0.36, 0.0, 0.28, 0.24)
-                line((0.5, 0.24), (0.5, 0.42)); line((0.14, 0.42), (0.86, 0.42))
-                for x in [0.02, 0.38, 0.74] { line((x + 0.12, 0.42), (x + 0.12, 0.6)); box(x, 0.6, 0.24, 0.24) }
-            case "tree":
-                box(0.0, 0.0, 0.3, 0.2)
-                line((0.1, 0.2), (0.1, 0.9))
-                for y in [0.26, 0.52, 0.78] { line((0.1, y + 0.1), (0.24, y + 0.1)); box(0.24, y, 0.36, 0.2) }
-            case "fishbone":
-                line((0.0, 0.5), (0.78, 0.5)); box(0.78, 0.38, 0.22, 0.24)
-                for x in [0.12, 0.42] {
-                    line((x, 0.08), (x + 0.16, 0.5)); line((x, 0.92), (x + 0.16, 0.5))
-                }
-            case "matrix":
-                box(0.06, 0.04, 0.88, 0.92)
-                line((0.5, 0.04), (0.5, 0.96)); line((0.06, 0.5), (0.94, 0.5))
-            case "swimlane":
-                for y in [0.0, 0.5] { box(0.0, y, 1.0, 0.48) }
-                box(0.14, 0.12, 0.22, 0.24); line((0.36, 0.24), (0.5, 0.24)); line((0.5, 0.24), (0.5, 0.62))
-                box(0.5, 0.62, 0.22, 0.24)
-            case "flowchart":
-                p.addRoundedRect(
-                    in: CGRect(x: w * 0.36, y: 0, width: w * 0.28, height: h * 0.2),
-                    cornerSize: CGSize(width: h * 0.1, height: h * 0.1))
-                line((0.5, 0.2), (0.5, 0.32))
-                p.move(to: CGPoint(x: w * 0.5, y: h * 0.32))
-                p.addLine(to: CGPoint(x: w * 0.62, y: h * 0.48))
-                p.addLine(to: CGPoint(x: w * 0.5, y: h * 0.64))
-                p.addLine(to: CGPoint(x: w * 0.38, y: h * 0.48))
-                p.closeSubpath()
-                line((0.38, 0.48), (0.12, 0.48)); line((0.12, 0.48), (0.12, 0.72)); box(0.02, 0.72, 0.2, 0.26)
-                line((0.62, 0.48), (0.88, 0.48)); line((0.88, 0.48), (0.88, 0.72)); box(0.78, 0.72, 0.2, 0.26)
-            case "dataFlow":
-                box(0.02, 0.32, 0.2, 0.36)
-                line((0.22, 0.5), (0.36, 0.5))
-                p.addEllipse(in: CGRect(x: w * 0.36, y: h * 0.18, width: w * 0.28, height: h * 0.64))
-                line((0.64, 0.5), (0.78, 0.5))
-                line((0.78, 0.32), (0.98, 0.32)); line((0.78, 0.32), (0.78, 0.68)); line((0.78, 0.68), (0.98, 0.68))
-            case "architecture":
-                box(0.0, 0.18, 0.16, 0.2); line((0.16, 0.28), (0.3, 0.28))
-                box(0.3, 0.0, 0.38, 0.96)
-                for y in [0.1, 0.38, 0.66] { box(0.38, y, 0.22, 0.2) }
-                line((0.68, 0.48), (0.82, 0.48)); box(0.82, 0.38, 0.16, 0.2)
-            case "threatModel":
-                p.move(to: CGPoint(x: w * 0.5, y: 0))
-                p.addLine(to: CGPoint(x: w * 0.68, y: h * 0.48))
-                p.addLine(to: CGPoint(x: w * 0.32, y: h * 0.48))
-                p.closeSubpath()
-                line((0.5, 0.16), (0.5, 0.32))
-                box(0.04, 0.68, 0.26, 0.22); line((0.3, 0.79), (0.7, 0.79)); box(0.7, 0.68, 0.26, 0.22)
-            case "sequence":
-                for x in [0.05, 0.38, 0.71] { box(x, 0.0, 0.24, 0.18); line((x + 0.12, 0.18), (x + 0.12, 0.98)) }
-                line((0.17, 0.45), (0.83, 0.45)); line((0.17, 0.28), (0.5, 0.28))
-            case "whiteboard":
-                box(0.04, 0.04, 0.32, 0.36); box(0.36, 0.2, 0.28, 0.34); box(0.12, 0.6, 0.3, 0.36)
-                p.move(to: CGPoint(x: w * 0.7, y: h * 0.7))
-                p.addCurve(
-                    to: CGPoint(x: w * 0.96, y: h * 0.7), control1: CGPoint(x: w * 0.78, y: h * 0.5),
-                    control2: CGPoint(x: w * 0.88, y: h * 0.9))
-            case "treeTable":
-                box(0.0, 0.0, 1.0, 0.96)
-                line((0.0, 0.24), (1.0, 0.24)); line((0.0, 0.48), (1.0, 0.48)); line((0.0, 0.72), (1.0, 0.72))
-                line((0.34, 0.0), (0.34, 0.96))
-                line((0.08, 0.36), (0.2, 0.36)); line((0.14, 0.6), (0.26, 0.6)); line((0.14, 0.84), (0.26, 0.84))
-            case "timeline":
-                line((0.0, 0.25), (1.0, 0.25))
-                for x in [0.12, 0.42, 0.72] { box(x, 0.12, 0.18, 0.26) }
-                line((0.21, 0.38), (0.21, 0.92)); line((0.21, 0.92), (0.32, 0.92))
-                line((0.51, 0.38), (0.51, 0.92)); line((0.51, 0.65), (0.62, 0.65)); line((0.51, 0.92), (0.62, 0.92))
-            default:
-                // Mind map: a hub with spokes.
-                p.addEllipse(in: CGRect(x: w * 0.42, y: h * 0.38, width: w * 0.16, height: h * 0.24))
-                let spokes: [((CGFloat, CGFloat), (CGFloat, CGFloat))] = [
-                    ((0.0, 0.1), (0.42, 0.45)), ((0.0, 0.9), (0.42, 0.55)), ((1.0, 0.1), (0.58, 0.45)),
-                    ((1.0, 0.9), (0.58, 0.55)),
-                    ((0.58, 0.5), (1.0, 0.5)),
-                ]
-                for (a, b) in spokes { line(a, b) }
-            }
-            ctx.stroke(p, with: .color(color), lineWidth: max(1.6, w / 40))
+            ctx.stroke(TypeGlyph.path(drawing, in: s), with: .color(color), lineWidth: max(1.6, s.width / 40))
         }
         .accessibilityHidden(true)
+    }
+
+    /// The line drawing called `drawing`, in a card of size `s`.
+    nonisolated static func path(_ drawing: String, in s: CGSize) -> Path {
+        let w = s.width
+        let h = s.height
+        var p = Path()
+        func box(_ x: CGFloat, _ y: CGFloat, _ bw: CGFloat, _ bh: CGFloat) {
+            p.addRect(CGRect(x: x * w, y: y * h, width: bw * w, height: bh * h))
+        }
+        func line(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat)) {
+            p.move(to: CGPoint(x: a.0 * w, y: a.1 * h))
+            p.addLine(to: CGPoint(x: b.0 * w, y: b.1 * h))
+        }
+        switch drawing {
+        case "logic":
+            box(0.0, 0.4, 0.22, 0.2)
+            for y in [0.08, 0.4, 0.72] {
+                line((0.22, 0.5), (0.36, 0.5)); line((0.36, 0.5), (0.36, y + 0.1));
+                line((0.36, y + 0.1), (0.5, y + 0.1))
+                box(0.5, y, 0.24, 0.2)
+            }
+        case "brace":
+            box(0.0, 0.4, 0.22, 0.2)
+            p.move(to: CGPoint(x: w * 0.42, y: h * 0.06))
+            p.addQuadCurve(to: CGPoint(x: w * 0.34, y: h * 0.5), control: CGPoint(x: w * 0.32, y: h * 0.1))
+            p.addQuadCurve(to: CGPoint(x: w * 0.42, y: h * 0.94), control: CGPoint(x: w * 0.32, y: h * 0.9))
+            for y in [0.04, 0.4, 0.76] { box(0.5, y, 0.3, 0.2) }
+        case "org":
+            box(0.36, 0.0, 0.28, 0.24)
+            line((0.5, 0.24), (0.5, 0.42)); line((0.14, 0.42), (0.86, 0.42))
+            for x in [0.02, 0.38, 0.74] { line((x + 0.12, 0.42), (x + 0.12, 0.6)); box(x, 0.6, 0.24, 0.24) }
+        case "tree":
+            box(0.0, 0.0, 0.3, 0.2)
+            line((0.1, 0.2), (0.1, 0.9))
+            for y in [0.26, 0.52, 0.78] { line((0.1, y + 0.1), (0.24, y + 0.1)); box(0.24, y, 0.36, 0.2) }
+        case "fishbone":
+            line((0.0, 0.5), (0.78, 0.5)); box(0.78, 0.38, 0.22, 0.24)
+            for x in [0.12, 0.42] {
+                line((x, 0.08), (x + 0.16, 0.5)); line((x, 0.92), (x + 0.16, 0.5))
+            }
+        case "matrix":
+            box(0.06, 0.04, 0.88, 0.92)
+            line((0.5, 0.04), (0.5, 0.96)); line((0.06, 0.5), (0.94, 0.5))
+        case "swimlane":
+            for y in [0.0, 0.5] { box(0.0, y, 1.0, 0.48) }
+            box(0.14, 0.12, 0.22, 0.24); line((0.36, 0.24), (0.5, 0.24)); line((0.5, 0.24), (0.5, 0.62))
+            box(0.5, 0.62, 0.22, 0.24)
+        case "flowchart":
+            p.addRoundedRect(
+                in: CGRect(x: w * 0.36, y: 0, width: w * 0.28, height: h * 0.2),
+                cornerSize: CGSize(width: h * 0.1, height: h * 0.1))
+            line((0.5, 0.2), (0.5, 0.32))
+            p.move(to: CGPoint(x: w * 0.5, y: h * 0.32))
+            p.addLine(to: CGPoint(x: w * 0.62, y: h * 0.48))
+            p.addLine(to: CGPoint(x: w * 0.5, y: h * 0.64))
+            p.addLine(to: CGPoint(x: w * 0.38, y: h * 0.48))
+            p.closeSubpath()
+            line((0.38, 0.48), (0.12, 0.48)); line((0.12, 0.48), (0.12, 0.72)); box(0.02, 0.72, 0.2, 0.26)
+            line((0.62, 0.48), (0.88, 0.48)); line((0.88, 0.48), (0.88, 0.72)); box(0.78, 0.72, 0.2, 0.26)
+        case "dataFlow":
+            box(0.02, 0.32, 0.2, 0.36)
+            line((0.22, 0.5), (0.36, 0.5))
+            p.addEllipse(in: CGRect(x: w * 0.36, y: h * 0.18, width: w * 0.28, height: h * 0.64))
+            line((0.64, 0.5), (0.78, 0.5))
+            line((0.78, 0.32), (0.98, 0.32)); line((0.78, 0.32), (0.78, 0.68)); line((0.78, 0.68), (0.98, 0.68))
+        case "architecture":
+            box(0.0, 0.18, 0.16, 0.2); line((0.16, 0.28), (0.3, 0.28))
+            box(0.3, 0.0, 0.38, 0.96)
+            for y in [0.1, 0.38, 0.66] { box(0.38, y, 0.22, 0.2) }
+            line((0.68, 0.48), (0.82, 0.48)); box(0.82, 0.38, 0.16, 0.2)
+        case "threatModel":
+            p.move(to: CGPoint(x: w * 0.5, y: 0))
+            p.addLine(to: CGPoint(x: w * 0.68, y: h * 0.48))
+            p.addLine(to: CGPoint(x: w * 0.32, y: h * 0.48))
+            p.closeSubpath()
+            line((0.5, 0.16), (0.5, 0.32))
+            box(0.04, 0.68, 0.26, 0.22); line((0.3, 0.79), (0.7, 0.79)); box(0.7, 0.68, 0.26, 0.22)
+        case "sequence":
+            for x in [0.05, 0.38, 0.71] { box(x, 0.0, 0.24, 0.18); line((x + 0.12, 0.18), (x + 0.12, 0.98)) }
+            line((0.17, 0.45), (0.83, 0.45)); line((0.17, 0.28), (0.5, 0.28))
+        case "whiteboard":
+            box(0.04, 0.04, 0.32, 0.36); box(0.36, 0.2, 0.28, 0.34); box(0.12, 0.6, 0.3, 0.36)
+            p.move(to: CGPoint(x: w * 0.7, y: h * 0.7))
+            p.addCurve(
+                to: CGPoint(x: w * 0.96, y: h * 0.7), control1: CGPoint(x: w * 0.78, y: h * 0.5),
+                control2: CGPoint(x: w * 0.88, y: h * 0.9))
+        case "treeTable":
+            box(0.0, 0.0, 1.0, 0.96)
+            line((0.0, 0.24), (1.0, 0.24)); line((0.0, 0.48), (1.0, 0.48)); line((0.0, 0.72), (1.0, 0.72))
+            line((0.34, 0.0), (0.34, 0.96))
+            line((0.08, 0.36), (0.2, 0.36)); line((0.14, 0.6), (0.26, 0.6)); line((0.14, 0.84), (0.26, 0.84))
+        case "timeline":
+            line((0.0, 0.25), (1.0, 0.25))
+            for x in [0.12, 0.42, 0.72] { box(x, 0.12, 0.18, 0.26) }
+            line((0.21, 0.38), (0.21, 0.92)); line((0.21, 0.92), (0.32, 0.92))
+            line((0.51, 0.38), (0.51, 0.92)); line((0.51, 0.65), (0.62, 0.65)); line((0.51, 0.92), (0.62, 0.92))
+        default:
+            // Mind map: a hub with spokes.
+            p.addEllipse(in: CGRect(x: w * 0.42, y: h * 0.38, width: w * 0.16, height: h * 0.24))
+            let spokes: [((CGFloat, CGFloat), (CGFloat, CGFloat))] = [
+                ((0.0, 0.1), (0.42, 0.45)), ((0.0, 0.9), (0.42, 0.55)), ((1.0, 0.1), (0.58, 0.45)),
+                ((1.0, 0.9), (0.58, 0.55)),
+                ((0.58, 0.5), (1.0, 0.5)),
+            ]
+            for (a, b) in spokes { line(a, b) }
+        }
+        return p
     }
 }

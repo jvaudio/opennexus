@@ -151,7 +151,7 @@ struct ConvertSheetView: View {
             }
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(150), spacing: 12), count: 4), spacing: 12) {
                 ForEach(featured, id: \.self) { t in
-                    tile(t, number: (CanvasController.featuredTypes.firstIndex(of: t) ?? 0) + 1, s: s)
+                    tile(t, number: DiagramDescriptor[t].convert.order ?? 0, s: s)
                 }
             }
             .accessibilityElement(children: .contain)

@@ -140,8 +140,9 @@ public struct DiagramDescriptor: Sendable {
     /// the agent's tool schemas) read this, so a scope can't leave its types in them.
     public static let builtIn: [DiagramDescriptor] = {
         let admitted = DiagramKit.admit(DiagramKit.builtIns, beside: legacy.map { (type: $0.type, order: $0.order) })
-        DiagramKit.report(admitted.errors)
-        return (legacy + admitted.packages.map(DiagramDescriptor.init(package:))).sorted { $0.order < $1.order }
+        let placed = DiagramKit.place(admitted.packages, beside: legacy)
+        DiagramKit.report(admitted.errors + placed.errors)
+        return (legacy + placed.packages.map(DiagramDescriptor.init(package:))).sorted { $0.order < $1.order }
     }()
 
     /// Each built-in type's default colour mode, by id: the theme's `colorModes` start from it.

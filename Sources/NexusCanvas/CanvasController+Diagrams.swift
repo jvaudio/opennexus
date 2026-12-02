@@ -237,6 +237,14 @@ extension CanvasController {
     /// The tiles under them.
     public static var moreTypes: [DiagramType] { convertTiles(.more) }
 
+    /// The featured tile a digit key chooses: the one whose `convert.order` is the digit, so
+    /// a tile keeps its number when another type is missing.
+    static func featuredType(
+        number n: Int, among descriptors: [DiagramDescriptor] = DiagramDescriptor.all
+    ) -> DiagramType? {
+        descriptors.first { $0.convert.tile == .featured && $0.convert.order == n }?.type
+    }
+
     static func convertTiles(
         _ tile: DiagramTypePackage.Convert.Tile, of descriptors: [DiagramDescriptor] = DiagramDescriptor.all
     ) -> [DiagramType] {
@@ -306,9 +314,9 @@ extension CanvasController {
             guard chord.modifiers.subtracting(.shift).isEmpty, let c = characters, !c.isEmpty,
                 c.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
             else { return true }
-            if s.filter.isEmpty, let n = Int(c), n >= 1, n <= Self.featuredTypes.count {
+            if s.filter.isEmpty, let n = Int(c), let t = Self.featuredType(number: n) {
                 convert = s
-                chooseConvertType(Self.featuredTypes[n - 1])
+                chooseConvertType(t)
                 return true
             }
             s.filter += c

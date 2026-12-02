@@ -208,6 +208,54 @@
           "technical"
         ]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "chrome": {
+            "const": "dataFlow"
+          }
+        },
+        "required": [
+          "chrome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "rules": {
+            "properties": {
+              "provider": {
+                "const": "dfd"
+              }
+            }
+          }
+        },
+        "required": [
+          "rules"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "chrome": {
+            "const": "threatModel"
+          }
+        },
+        "required": [
+          "chrome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "threats": {
+            "const": true
+          }
+        },
+        "required": [
+          "threats"
+        ]
+      }
     }
   ],
   "description": "A diagram type's package (OPN-134), as its type.json: what the type is called, its node and edge kinds, layout, allowed connections, rules, guide, starters, key hints, export mapping, and the traits the code reads instead of switching on the type (OPN-136): drawing, colour mode, lanes, threats, trust boundaries, relationship style. A package is a folder holding type.json and the files it names (a guide in the guide schema, starters in the starter schema). The built-ins live in Sources/NexusCore/Types/<id>/. Keys not listed here are refused as typos.",
@@ -338,6 +386,16 @@
         ]
       },
       "description": "Where the type is offered in Convert, and the words that name it when the assistant is asked to convert a map into a type. Absent: no tile and no words.",
+      "if": {
+        "properties": {
+          "tile": {
+            "const": "featured"
+          }
+        },
+        "required": [
+          "tile"
+        ]
+      },
       "properties": {
         "order": {
           "description": "Its place among its tiles.",
@@ -365,6 +423,13 @@
           "minItems": 1,
           "type": "array",
           "uniqueItems": true
+        }
+      },
+      "then": {
+        "properties": {
+          "order": {
+            "maximum": 8
+          }
         }
       },
       "type": "object"
