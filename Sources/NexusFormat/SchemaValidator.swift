@@ -4,7 +4,7 @@ import NexusCore
 /// A small JSON Schema (draft 2020-12) validator covering the keywords the
 /// published `nexus.schema.json` uses: `type`, `properties`, `required`,
 /// `additionalProperties`, `patternProperties`, `items`, `enum`, `const`,
-/// `minimum`, `maximum`, `minLength`, `minItems`, `maxItems`, `pattern`, `uniqueItems`,
+/// `minimum`, `maximum`, `minLength`, `minItems`, `maxItems`, `minProperties`, `pattern`, `uniqueItems`,
 /// `$ref` (local), `anyOf`, `oneOf` and `allOf`; and `viewer.schema.json` (M43).
 public struct SchemaValidator: Sendable {
     public struct Issue: Equatable, Sendable, CustomStringConvertible {
@@ -189,6 +189,9 @@ public struct SchemaValidator: Sendable {
                 for (i, item) in a.enumerated() { check(item, items, path: "\(path)[\(i)]", &issues) }
             }
         case .object(let o):
+            if let min = s["minProperties"]?.doubleValue, Double(o.count) < min {
+                issues.append(Issue(path: path, message: "needs at least \(Int(min)) keys"))
+            }
             for req in s["required"]?.arrayValue?.compactMap(\.stringValue) ?? [] where o[req] == nil {
                 issues.append(Issue(path: path, message: "missing required key “\(req)”"))
             }

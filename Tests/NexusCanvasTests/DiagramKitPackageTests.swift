@@ -75,6 +75,14 @@ import Testing
                 kinds[0] = .object(k)
                 $0["nodeKinds"] = .array(kinds)
             }, "looks are listed")
+        #expect(
+            !valid {
+                var kinds = $0["nodeKinds"]?.arrayValue ?? []
+                var k = kinds[0].objectValue ?? [:]
+                k["style"] = .object([:])
+                kinds[0] = .object(k)
+                $0["nodeKinds"] = .array(kinds)
+            }, "a kind's style isn't empty")
     }
 
     /// Hints name real commands, and every word a package shows is in the string catalog.

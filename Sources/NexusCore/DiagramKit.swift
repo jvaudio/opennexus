@@ -138,6 +138,8 @@ public enum DiagramKit {
         let files: [String: Data]
         do {
             files = try readFiles(folder)
+        } catch let e as DiagramKitError {
+            throw e
         } catch {
             throw DiagramKitError(package: name, problems: ["can’t be read (\(error.localizedDescription))"])
         }
@@ -161,18 +163,46 @@ public enum DiagramKit {
         return p
     }
 
-    /// Every file under `folder`, by path relative to it.
+    /// The most files a package may hold, the largest one file may be, and the most they
+    /// may weigh together: far above any built-in (the data flow package is 6 files and
+    /// 13 KB), and checked from the files' sizes before any is read, so a stray folder or
+    /// a huge file in a pack (0.9) is refused rather than loaded.
+    public static let maxFiles = 256
+    public static let maxFileBytes = 1 << 20
+    public static let maxTotalBytes = 8 << 20
+
+    /// Every file under `folder`, by path relative to it, within the limits above.
     static func readFiles(_ folder: URL) throws -> [String: Data] {
+        let name = folder.lastPathComponent
         let base = folder.resolvingSymlinksInPath().path
-        var out: [String: Data] = [:]
-        guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
-        else { return out }
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+        guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys))
+        else { return [:] }
+        var found: [(path: String, url: URL)] = []
+        var total = 0
         for case let url as URL in e where !url.lastPathComponent.hasPrefix(".") {
-            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            let values = try? url.resourceValues(forKeys: keys)
+            guard values?.isRegularFile == true else { continue }
             let path = url.resolvingSymlinksInPath().path
             guard path.hasPrefix(base + "/") else { continue }
-            out[String(path.dropFirst(base.count + 1))] = try Data(contentsOf: url)
+            let relative = String(path.dropFirst(base.count + 1))
+            let size = values?.fileSize ?? 0
+            guard size <= maxFileBytes else {
+                throw DiagramKitError(
+                    package: name, problems: ["“\(relative)” is \(size) bytes; a file may be \(maxFileBytes) at most"])
+            }
+            total += size
+            found.append((relative, url))
+            guard found.count <= maxFiles else {
+                throw DiagramKitError(package: name, problems: ["has more than \(maxFiles) files"])
+            }
+            guard total <= maxTotalBytes else {
+                throw DiagramKitError(
+                    package: name, problems: ["its files come to more than \(maxTotalBytes) bytes"])
+            }
         }
+        var out: [String: Data] = [:]
+        for f in found { out[f.path] = try Data(contentsOf: f.url) }
         return out
     }
 

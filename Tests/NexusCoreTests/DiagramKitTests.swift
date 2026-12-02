@@ -174,6 +174,25 @@ import Testing
             ])
     }
 
+    /// A package folder is sized up before it's read: too large a file, or too many, is
+    /// refused naming the limit.
+    @Test func oversizedPackagesAreRefusedBeforeReading() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "kit-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let big = root.appending(path: "big")
+        try FileManager.default.createDirectory(at: big, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: big.appending(path: "type.json"))
+        try Data(count: DiagramKit.maxFileBytes + 1).write(to: big.appending(path: "huge.json"))
+        let tooBig = #expect(throws: DiagramKitError.self) { _ = try DiagramKit.load(folder: big) }
+        let limit = DiagramKit.maxFileBytes
+        #expect(tooBig?.problems == ["“huge.json” is \(limit + 1) bytes; a file may be \(limit) at most"])
+        let many = root.appending(path: "many")
+        try FileManager.default.createDirectory(at: many, withIntermediateDirectories: true)
+        for i in 0...DiagramKit.maxFiles { try Data("{}".utf8).write(to: many.appending(path: "f\(i).json")) }
+        let tooMany = #expect(throws: DiagramKitError.self) { _ = try DiagramKit.load(folder: many) }
+        #expect(tooMany?.problems == ["has more than \(DiagramKit.maxFiles) files"])
+    }
+
     /// A package can't take the id or the order of a type still in the legacy table; a type
     /// moving onto the kit loses its legacy row in the same change, and then it fits.
     @Test func packagesCantTakeALegacyTypesIdOrOrder() throws {

@@ -93,6 +93,7 @@
         },
         "style": {
           "description": "The style layer the kind adds under a topic's own style: TopicStyle's keys (nexus.schema.json).",
+          "minProperties": 1,
           "type": "object"
         }
       },
@@ -112,6 +113,57 @@
   "$id": "https://opennexus.app/schema/diagram-type.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "technical": {
+            "const": true
+          }
+        },
+        "required": [
+          "technical"
+        ]
+      },
+      "then": {
+        "properties": {
+          "edgeKinds": {
+            "minItems": 1
+          },
+          "nodeKinds": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "nodeKinds",
+          "edgeKinds"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "asksForNodeTypes": {
+            "const": true
+          }
+        },
+        "required": [
+          "asksForNodeTypes"
+        ]
+      },
+      "then": {
+        "properties": {
+          "technical": {
+            "const": true
+          }
+        },
+        "required": [
+          "inference",
+          "technical"
+        ]
+      }
+    }
+  ],
   "description": "A diagram type's package (OPN-134), as its type.json: what the type is called, its node and edge kinds, layout, allowed connections, rules, guide, starters, key hints and export mapping. A package is a folder holding type.json and the files it names (a guide in the guide schema, starters in the starter schema). The built-ins live in Sources/NexusCore/Types/<id>/. Keys not listed here are refused as typos.",
   "properties": {
     "aliases": {
@@ -140,6 +192,13 @@
       "description": "Which flows between node kinds are allowed. The first entry that covers a pair decides; a pair none covers is allowed. A missing from or to covers every kind.",
       "items": {
         "additionalProperties": false,
+        "if": {
+          "properties": {
+            "allowed": {
+              "const": false
+            }
+          }
+        },
         "properties": {
           "allowed": {
             "type": "boolean"
@@ -161,6 +220,11 @@
         "required": [
           "allowed"
         ],
+        "then": {
+          "required": [
+            "why"
+          ]
+        },
         "type": "object"
       },
       "type": "array"
@@ -267,6 +331,20 @@
     },
     "layout": {
       "additionalProperties": false,
+      "dependentRequired": {
+        "direction": [
+          "rankGap",
+          "nodeGap"
+        ],
+        "nodeGap": [
+          "direction",
+          "rankGap"
+        ],
+        "rankGap": [
+          "direction",
+          "nodeGap"
+        ]
+      },
       "properties": {
         "direction": {
           "description": "Graph layouts: which way the flow runs. Given with rankGap and nodeGap.",
