@@ -2,9 +2,9 @@ name: Quick check
 
 # A fast compile-and-test loop for work-in-progress branches (`wip/**`), so a change can be
 # checked on the Mac runner without the whole of ci.yml: format, build (incremental: the
-# checkout keeps `.build`), then only the tests the last commit names in a
-# `Quick-Test: <regex>` line. A pull request still runs all of ci.yml, which is the gate.
-# A `Quick-Test-Serial: <regex>` line runs those tests afterwards one at a time
+# checkout keeps `.build`, but not its resource bundles), then only the tests the last commit
+# names in a `Quick-Test: <regex>` line. A pull request still runs all of ci.yml, which is
+# the gate. A `Quick-Test-Serial: <regex>` line runs those tests afterwards one at a time
 # (`--no-parallel`), as ci.yml's "Timing tests" step does.
 #
 # Web tests the same way: a `Quick-Web: <arguments>` line runs `playwright test <arguments>`
@@ -29,6 +29,16 @@ jobs:
         with:
           clean: false
 
+      - name: Fresh resource bundles
+        # `.build` is kept across runs, and so across branches of every release line, whose
+        # resources differ (next/0.6 moved the starters from NexusCanvas into NexusCore). Every
+        # resource bundle under SwiftPM's products goes, inside test bundles too, so the build
+        # below copies this branch's resources and a test can't read another branch's (OPN-332).
+        # Copying them again takes seconds; nothing is recompiled. The Obsidian e2e's own
+        # `swift build --product nexus` gets fresh ones the same way.
+        run: |
+          find .build/out/Products .build/*-apple-macosx -maxdepth 5 -name '*.bundle' -prune -exec rm -rf {} + 2>/dev/null || true
+
       - name: What to run
         id: lines
         run: |
@@ -46,9 +56,6 @@ jobs:
             echo "QUICK_WEB_END"
             echo "load=${load:-0}"
           } >> "$GITHUB_OUTPUT"
-
-      - name: OPN-332 probe (temporary)
-        run: scripts/opn-332-probe.sh
 
       - name: Format
         # Lint as CI does. On a failure, print the diff `swift format` would make.
