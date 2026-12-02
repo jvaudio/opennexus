@@ -381,7 +381,7 @@ import Vision
     /// says now. In ci.yml's serial step (OPN-296): late in the parallel run on the CI Mac,
     /// Vision's text recognition stopped working for the rest of the test process
     /// (TextRecognition.CRImageReaderError 1 on every request), and this test, the last to
-    /// use it, was the one that met it; alone it passed 150 times in a row.
+    /// use it, was the one that met it; alone it passed 201 times out of 201.
     @Test func fileImportReadsAPDFWithVision() async throws {
         let data = try Self.deck()
         let got = await Self.run(ImageImportProgress(name: "deck.pdf"), data)
