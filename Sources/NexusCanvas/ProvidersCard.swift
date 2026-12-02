@@ -72,6 +72,13 @@ struct ProviderRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 modelRow(c)
+                if let m = settings.modelMessage(id) {
+                    Text(m)
+                        .font(.chrome(12.5))
+                        .foregroundStyle(settings.modelRefused[id] == nil ? Color.orange : Color.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("settings.provider.\(id.rawValue).model")
+                }
                 if let m = settings.message(id) {
                     Text(m)
                         .font(.chrome(12.5))
@@ -114,7 +121,9 @@ struct ProviderRow: View {
         let busy = settings.testing.contains(id)
         return HStack(spacing: 8) {
             TextField(
-                "", text: Binding(get: { settings.config(id)?.model ?? "" }, set: { settings.setModel($0, for: id) }),
+                "",
+                text: Binding(
+                    get: { settings.config(id)?.model ?? "" }, set: { _ = settings.setModel($0, for: id) }),
                 prompt: Text(Loc.t("Model"))
             )
             .textFieldStyle(.roundedBorder)
@@ -124,7 +133,7 @@ struct ProviderRow: View {
             if !listed.isEmpty {
                 Menu(Loc.t("Choose Model")) {
                     ForEach(listed, id: \.self) { m in
-                        Button(m) { settings.setModel(m, for: id) }
+                        Button(m) { _ = settings.setModel(m, for: id) }
                     }
                 }
                 .fixedSize()

@@ -53,6 +53,10 @@
       "comment" : "Text with values filled in (ProviderSettings.swift)",
       "extractionState" : "migrated"
     },
+    "%@ isn’t in the models %@ lists. It’s kept as typed." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
     "%@ may not reach %@. Nothing was sent." : {
       "comment" : "Text with values filled in (ProviderSettings.swift)",
       "extractionState" : "migrated"
@@ -333,6 +337,10 @@
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
     },
+    "A model’s name has no spaces, so that wasn’t kept." : {
+      "comment" : "UI text (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
     "AI providers" : {
       "comment" : "Settings row",
       "extractionState" : "migrated"
@@ -351,6 +359,14 @@
     },
     "Apple’s on-device model on this Mac is the default. Other providers stay off until you turn one on." : {
       "comment" : "Settings pane subtitle",
+      "extractionState" : "migrated"
+    },
+    "That looks like an API key, so it wasn’t kept as the model. Paste keys in the key field." : {
+      "comment" : "UI text (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "That’s longer than a model’s name, so it wasn’t kept." : {
+      "comment" : "UI text (ProviderSettings.swift)",
       "extractionState" : "migrated"
     },
     "changed on disk" : {

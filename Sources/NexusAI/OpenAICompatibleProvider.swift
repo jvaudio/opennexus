@@ -9,6 +9,8 @@ struct OpenAICompatibleProvider: ModelProvider, ModelLister {
     public var allowList: HostAllowList
     public var transport: any ProviderTransport
     public var key: @Sendable () -> String?
+    /// How long a request may stall or run (OPN-318).
+    var timeouts = ProviderTimeouts.standard
 
     public init(
         _ config: ProviderConfig, allowList: HostAllowList, transport: any ProviderTransport,
@@ -44,9 +46,12 @@ struct OpenAICompatibleProvider: ModelProvider, ModelLister {
                 "POST", url, headers: headers(secret), body: ProviderHTTP.json(Self.body(request, config: config)),
                 allowedHosts: [host], purpose: "AI: \(config.name)")
         } catch {
-            return AsyncThrowingStream { $0.finish(throwing: error) }
+            let failure = ProviderError.redacted(error, secret)
+            return AsyncThrowingStream { $0.finish(throwing: failure) }
         }
-        let events = ProviderHTTP.events(transport, call) { Self.failure(status: $0, headers: $1, body: $2) }
+        let events = ProviderHTTP.events(transport, call, timeouts: timeouts) {
+            Self.failure(status: $0, headers: $1, body: $2)
+        }
         return AsyncThrowingStream { c in
             let task = Task {
                 var state = StreamState()
@@ -57,7 +62,8 @@ struct OpenAICompatibleProvider: ModelProvider, ModelLister {
                     for m in try state.finish() { c.yield(m) }
                     c.finish()
                 } catch {
-                    c.finish(throwing: error)
+                    // Every error leaves without the key this request sent (review F5).
+                    c.finish(throwing: ProviderError.redacted(error, secret))
                 }
             }
             c.onTermination = { _ in task.cancel() }
@@ -67,18 +73,21 @@ struct OpenAICompatibleProvider: ModelProvider, ModelLister {
     /// The models the server offers (`GET {base}/models`), for Settings › AI's picker.
     public func listModels() async throws -> [String] {
         let secret = self.key()
-        let (url, host) = try ProviderHTTP.checked(config, path: "/models", allowList: allowList, key: secret)
-        var h = headers(secret)
-        h["Accept"] = "application/json"
-        let r = try await ProviderHTTP.data(
-            transport,
-            ProviderHTTPRequest("GET", url, headers: h, allowedHosts: [host], purpose: "AI: \(config.name)"))
-        guard (200..<300).contains(r.status) else {
-            throw Self.failure(status: r.status, headers: r.headers, body: r.body)
+        return try await ProviderHTTP.redacting(secret) {
+            let (url, host) = try ProviderHTTP.checked(config, path: "/models", allowList: allowList, key: secret)
+            var h = headers(secret)
+            h["Accept"] = "application/json"
+            let r = try await ProviderHTTP.data(
+                transport,
+                ProviderHTTPRequest("GET", url, headers: h, allowedHosts: [host], purpose: "AI: \(config.name)"),
+                timeouts: timeouts)
+            guard (200..<300).contains(r.status) else {
+                throw Self.failure(status: r.status, headers: r.headers, body: r.body)
+            }
+            let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]
+            let ids = (o?["data"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+            return ids.sorted()
         }
-        let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]
-        let ids = (o?["data"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
-        return ids.sorted()
     }
 
     /// OpenRouter's key check (`GET {base}/key`): its model list is public, so a wrong key
@@ -86,15 +95,17 @@ struct OpenAICompatibleProvider: ModelProvider, ModelLister {
     func verifyKey() async throws {
         guard let path = config.preset.keyCheckPath else { return }
         let secret = self.key()
-        let (url, host) = try ProviderHTTP.checked(config, path: path, allowList: allowList, key: secret)
-        var h = headers(secret)
-        h["Accept"] = "application/json"
-        let r = try await ProviderHTTP.data(
-            transport,
-            ProviderHTTPRequest("GET", url, headers: h, allowedHosts: [host], purpose: "AI: \(config.name)"),
-            limit: 1 << 20)
-        guard (200..<300).contains(r.status) else {
-            throw Self.failure(status: r.status, headers: r.headers, body: r.body)
+        try await ProviderHTTP.redacting(secret) {
+            let (url, host) = try ProviderHTTP.checked(config, path: path, allowList: allowList, key: secret)
+            var h = headers(secret)
+            h["Accept"] = "application/json"
+            let r = try await ProviderHTTP.data(
+                transport,
+                ProviderHTTPRequest("GET", url, headers: h, allowedHosts: [host], purpose: "AI: \(config.name)"),
+                limit: 1 << 20, timeouts: timeouts)
+            guard (200..<300).contains(r.status) else {
+                throw Self.failure(status: r.status, headers: r.headers, body: r.body)
+            }
         }
     }
 
@@ -118,6 +129,7 @@ struct OpenAICompatibleProvider: ModelProvider, ModelLister {
             }
         }
         var body: [String: Any] = ["model": config.model, "stream": true, "messages": messages]
+        body[config.preset.tokenLimitField] = outputCap(r.maxTokens)
         if config.preset.streamsUsage { body["stream_options"] = ["include_usage": true] }
         if !r.tools.isEmpty {
             body["tools"] = r.tools.map { t -> [String: Any] in
@@ -137,6 +149,14 @@ struct OpenAICompatibleProvider: ModelProvider, ModelLister {
         }
         return body
     }
+
+    /// The cap on an answer's tokens (OPN-318): the request's own, but never under 4,096.
+    /// Reasoning models (OpenAI's, and DeepSeek's and Kimi's thinking modes) count their
+    /// thinking in it, so a feature that asks for a short answer (400 tokens for ghost ideas)
+    /// still leaves them room to think. It stays within every listed provider's documented
+    /// output limit (DeepSeek's non-thinking model allows 8,192): the cap ends a runaway
+    /// answer, it doesn't shape one.
+    static func outputCap(_ maxTokens: Int) -> Int { max(maxTokens, 4096) }
 
     // MARK: Errors (OPN-161)
 

@@ -94,7 +94,8 @@ extension CanvasController {
             } catch {
                 self?.ghosts = nil
                 if !(error is CancellationError) {
-                    self?.showToast(HostDevice.current.says(error.localizedDescription))
+                    // Never a key, even one a provider echoed (review F5).
+                    self?.showToast(HostDevice.current.says(KeyRedaction.line(for: error)))
                 }
             }
             self?.aiAvailability = engine.availability
@@ -374,7 +375,8 @@ extension CanvasController {
                 }
             } catch {
                 if !(error is CancellationError) {
-                    let why = HostDevice.current.says(error.localizedDescription)
+                    // Saved in the document (`ai/chats.json`): never a key (review F5).
+                    let why = HostDevice.current.says(KeyRedaction.line(for: error))
                     self?.updateChat(chatID) {
                         $0.messages.append(AIMessage(role: "assistant", text: Loc.f("Couldn’t answer: %@", why)))
                     }

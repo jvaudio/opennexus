@@ -80,38 +80,14 @@ public enum ProviderCheck {
         case .badKey?: .badKey
         case .hostNotAllowed(let h)?: .hostNotAllowed(redact(h, secret))
         case .unreachable(let why)?: .unreachable(redact(why, secret))
+        case .timedOut?: .timedOut
         case let e?: .failed(e.redacting(secret))
         case nil:
             error is CancellationError ? .timedOut : .unreachable(redact(String(describing: error), secret))
         }
     }
 
-    /// `text` without the key: every copy of it, and any word holding its first or last 8
-    /// characters (a provider may echo part of a key back).
-    public static func redact(_ text: String, _ secret: String?) -> String {
-        let secret = (secret ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !secret.isEmpty else { return text }
-        let out = text.replacingOccurrences(of: secret, with: "[key]")
-        guard secret.count >= 12 else { return out }
-        let ends = [String(secret.prefix(8)), String(secret.suffix(8))]
-        return out.split(separator: " ", omittingEmptySubsequences: false)
-            .map { w in ends.contains { w.contains($0) } ? "[key]" : String(w) }
-            .joined(separator: " ")
-    }
-}
-
-extension ProviderError {
-    /// The same error with the key taken out of every text it carries.
-    func redacting(_ secret: String?) -> ProviderError {
-        func r(_ s: String) -> String { ProviderCheck.redact(s, secret) }
-        switch self {
-        case .usageLimit(let s): return .usageLimit(r(s))
-        case .badRequest(let s): return .badRequest(r(s))
-        case .malformedStream(let s): return .malformedStream(r(s))
-        case .hostNotAllowed(let s): return .hostNotAllowed(r(s))
-        case .unsupported(let s): return .unsupported(r(s))
-        case .unreachable(let s): return .unreachable(r(s))
-        default: return self
-        }
-    }
+    /// `text` without the key (`KeyRedaction.redact`, the one implementation the adapters
+    /// use too).
+    public static func redact(_ text: String, _ secret: String?) -> String { KeyRedaction.redact(text, secret) }
 }

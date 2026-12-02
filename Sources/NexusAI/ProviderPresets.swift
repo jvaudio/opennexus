@@ -90,6 +90,11 @@ public enum ProviderPreset: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    /// Where a Chat Completions request puts its cap on the answer's tokens (OPN-318): OpenAI
+    /// documents `max_completion_tokens` (its reasoning models refuse `max_tokens`); DeepSeek,
+    /// Kimi, OpenRouter, Ollama and LM Studio document `max_tokens`.
+    public var tokenLimitField: String { self == .openAI ? "max_completion_tokens" : "max_tokens" }
+
     /// The stream's last chunk carries token counts (`stream_options.include_usage`).
     public var streamsUsage: Bool { [.openAI, .deepSeek, .kimi, .openRouter, .ollama].contains(self) }
 
@@ -139,6 +144,29 @@ public struct ProviderConfig: Codable, Equatable, Sendable, Identifiable {
 
     public var locality: ProviderLocality {
         url.map { HostAllowList.isLoopback($0) ? .loopback : .remote } ?? .remote
+    }
+}
+
+/// What a provider's Model field takes (OPN-329): a model's id, never a key. A key pasted
+/// there would be kept in preferences in the clear and sent as the model. Every model the
+/// listed providers document is a short id with no spaces ("gpt-5", "claude-sonnet-4-5",
+/// "deepseek-flash", "openai/gpt-4o", "llama3.2:latest"), and every key they issue starts
+/// `sk-`, so the rule refuses a value shaped like a key (`KeyRedaction.looksLikeKey`), one
+/// with a space or a line break, and one longer than any model id.
+public enum ModelName {
+    public enum Problem: Equatable, Sendable {
+        case looksLikeKey, hasSpaces, tooLong
+    }
+
+    public static let maxLength = 128
+
+    /// Why `model` can't be a model's id, or nil when it can (an empty value is "none chosen").
+    public static func problem(_ model: String) -> Problem? {
+        let m = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if KeyRedaction.looksLikeKey(m) { return .looksLikeKey }
+        if m.contains(where: { $0.isWhitespace || $0.isNewline }) { return .hasSpaces }
+        if m.count > maxLength { return .tooLong }
+        return nil
     }
 }
 
@@ -210,6 +238,17 @@ enum ProviderHTTP {
         return (url, host)
     }
 
+    /// What `body` returns, or its error without the key `secret` that its requests sent
+    /// (review F5): the adapters' plain requests go through here, their streams through
+    /// `ProviderError.redacted`.
+    static func redacting<T>(_ secret: String?, _ body: () async throws -> T) async throws -> T {
+        do {
+            return try await body()
+        } catch {
+            throw ProviderError.redacted(error, secret)
+        }
+    }
+
     static func json(_ object: [String: Any]) -> Data {
         (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
     }
@@ -229,39 +268,44 @@ enum ProviderHTTP {
     }
 
     /// The server-sent events of a 2xx response. Any other status fails with what `failure`
-    /// makes of its body (read up to 64 KB, never logged).
+    /// makes of its body (read up to 64 KB, never logged). A response that stalls, or runs
+    /// too long, fails with `.timedOut` (`timeouts`).
     /// The most an answer may be, in bytes (a stream, or a model list).
     static let maxResponseBytes = 16 << 20
 
     static func events(
         _ transport: any ProviderTransport, _ request: ProviderHTTPRequest, limit: Int = maxResponseBytes,
+        timeouts: ProviderTimeouts = .standard,
         failure: @escaping @Sendable (Int, [String: String], Data) -> ProviderError
     ) -> AsyncThrowingStream<SSEEvent, any Error> {
         AsyncThrowingStream { c in
             let task = Task {
-                var parser = SSEParser()
-                var status = 0
-                var headers: [String: String] = [:]
-                var errorBody = Data()
-                var total = 0
                 do {
-                    for try await part in transport.send(request) {
-                        switch part {
-                        case .head(let s, let h):
-                            status = s
-                            headers = h
-                        case .bytes(let d):
-                            total += d.count
-                            guard total <= limit else { throw ProviderError.answerTooLarge }
-                            if (200..<300).contains(status) {
-                                for e in try parser.feed(d) { c.yield(e) }
-                            } else if errorBody.count < 65_536 {
-                                errorBody.append(d)
+                    try await bounded(timeouts) { alive in
+                        var parser = SSEParser()
+                        var status = 0
+                        var headers: [String: String] = [:]
+                        var errorBody = Data()
+                        var total = 0
+                        for try await part in transport.send(request) {
+                            alive()
+                            switch part {
+                            case .head(let s, let h):
+                                status = s
+                                headers = h
+                            case .bytes(let d):
+                                total += d.count
+                                guard total <= limit else { throw ProviderError.answerTooLarge }
+                                if (200..<300).contains(status) {
+                                    for e in try parser.feed(d) { c.yield(e) }
+                                } else if errorBody.count < 65_536 {
+                                    errorBody.append(d)
+                                }
                             }
                         }
+                        guard status != 0 else { throw ProviderError.malformedStream("no response") }
+                        guard (200..<300).contains(status) else { throw failure(status, headers, errorBody) }
                     }
-                    guard status != 0 else { throw ProviderError.malformedStream("no response") }
-                    guard (200..<300).contains(status) else { throw failure(status, headers, errorBody) }
                     c.finish()
                 } catch {
                     c.finish(throwing: error)
@@ -271,23 +315,91 @@ enum ProviderHTTP {
         }
     }
 
-    /// A whole response (model lists).
+    /// A whole response (model lists), within the same time limits as a stream.
     static func data(
-        _ transport: any ProviderTransport, _ request: ProviderHTTPRequest, limit: Int = maxResponseBytes
+        _ transport: any ProviderTransport, _ request: ProviderHTTPRequest, limit: Int = maxResponseBytes,
+        timeouts: ProviderTimeouts = .standard
     ) async throws -> (status: Int, headers: [String: String], body: Data) {
+        let whole = try await bounded(timeouts) { alive -> Whole in
+            var whole = Whole()
+            for try await part in transport.send(request) {
+                alive()
+                switch part {
+                case .head(let s, let h):
+                    whole.status = s
+                    whole.headers = h
+                case .bytes(let d):
+                    guard whole.body.count + d.count <= limit else { throw ProviderError.answerTooLarge }
+                    whole.body.append(d)
+                }
+            }
+            return whole
+        }
+        return (whole.status, whole.headers, whole.body)
+    }
+
+    struct Whole: Sendable {
         var status = 0
         var headers: [String: String] = [:]
         var body = Data()
-        for try await part in transport.send(request) {
-            switch part {
-            case .head(let s, let h):
-                status = s
-                headers = h
-            case .bytes(let d):
-                guard body.count + d.count <= limit else { throw ProviderError.answerTooLarge }
-                body.append(d)
+    }
+
+    /// Runs `work`, which calls `alive()` as each piece of the response arrives, and fails it
+    /// with `.timedOut` once nothing has arrived for `timeouts.idle` or it has run for
+    /// `timeouts.total`. The quiet is checked in quarters of `idle`, so a stall ends between
+    /// `idle` and 1¼ × `idle` after the last piece. Cancelling the caller cancels `work`.
+    static func bounded<T: Sendable>(
+        _ timeouts: ProviderTimeouts,
+        _ work: @escaping @Sendable (_ alive: @escaping @Sendable () -> Void) async throws -> T
+    ) async throws -> T {
+        let pulse = Pulse()
+        return try await withThrowingTaskGroup(of: T?.self) { group in
+            group.addTask { try await work { pulse.beat() } }
+            group.addTask {
+                var quiet = 0
+                while quiet < 4 {
+                    try await timeouts.sleep(timeouts.idle / 4)
+                    quiet = pulse.take() ? 0 : quiet + 1
+                }
+                throw ProviderError.timedOut
+            }
+            group.addTask {
+                try await timeouts.sleep(timeouts.total)
+                throw ProviderError.timedOut
+            }
+            defer { group.cancelAll() }
+            // The first to end decides: the answer, its error, or a time limit.
+            guard let first = try await group.next(), let value = first else { throw ProviderError.timedOut }
+            return value
+        }
+    }
+
+    /// Whether anything arrived since the watchdog last looked.
+    final class Pulse: @unchecked Sendable {
+        private let lock = NSLock()
+        private var beaten = false
+        func beat() { lock.withLock { beaten = true } }
+        /// Whether it beat since the last call, and resets it.
+        func take() -> Bool {
+            lock.withLock {
+                defer { beaten = false }
+                return beaten
             }
         }
-        return (status, headers, body)
     }
+}
+
+/// How long a provider request may take (OPN-318): it fails with `ProviderError.timedOut`
+/// when nothing arrives for `idle` (before the response starts, or between two pieces of
+/// it), or when the whole answer takes longer than `total`. The standard limits are the
+/// network service's own (60 s, 10 minutes), held here too so that every way out (the
+/// network service, the iPad's adapter, anything later) ends a stalled answer with a clear
+/// error instead of waiting.
+struct ProviderTimeouts: Sendable {
+    var idle: Duration
+    var total: Duration
+    /// How the time limits wait: `Task.sleep`, or a test's signal.
+    var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
+    static let standard = ProviderTimeouts(idle: .seconds(60), total: .seconds(600))
 }

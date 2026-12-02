@@ -573,4 +573,92 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
         let pad = NetworkActivity.summary(prefs, log: [], on: .iPad)
         #expect(pad.contains("The network is on for AI providers,"), "\(pad)")
     }
+
+    // MARK: R1 · keys never in the log, never in the Model field (review F5, OPN-329)
+
+    /// A feature's request through the network service, answered with an error that echoes
+    /// the key: the error has no key, and nor does the Privacy card's log (it keeps no error
+    /// text, header or body at all).
+    @Test func aStreamedErrorEchoingTheKeyReachesNoLog() async throws {
+        FakeProviders.reset { _ in .reply(400, #"{"error":{"message":"Bad key \#(Self.key) here"}}"#) }
+        let transport = ServiceProviderTransport()
+        let config = ProviderConfig(id: "openai", preset: .openAI, model: "gpt-a", enabled: true)
+        let provider = try #require(
+            ProviderFactory.make(
+                config, allowList: HostAllowList(), network: ProviderNetwork(transport) { true }, key: { Self.key },
+                localOnly: { false }))
+        var failure: (any Error)?
+        do {
+            for try await _ in provider.stream(ModelRequest(system: "s", messages: [.user("Hi")])) {}
+        } catch { failure = error }
+        let error = try #require(failure)
+        #expect(error as? ProviderError == .badRequest("Bad key [key] here"))
+        for text in [error.localizedDescription, "\(error)"] {
+            #expect(!text.contains(Self.key) && !text.contains("TEST0123"), "\(text)")
+        }
+        #expect(FakeProviders.requests.first?.url.absoluteString == "https://api.openai.com/v1/chat/completions")
+        #expect(transport.entries.count == 1 && transport.entries.first?.status == 400)
+        try Self.expectNoKey(in: transport.entries)
+    }
+
+    /// Fake keys in each listed provider's format (OpenAI, Anthropic, DeepSeek, Kimi,
+    /// OpenRouter).
+    nonisolated static let fakeKeys = [
+        "sk-proj-TEST" + String(repeating: "0aB", count: 50),
+        "sk-ant-api03-TEST" + String(repeating: "0aB_", count: 23),
+        "sk-" + String(repeating: "0f", count: 16), "sk-" + String(repeating: "0aB", count: 16),
+        "sk-or-v1-" + String(repeating: "0f", count: 32), Self.key,
+    ]
+
+    /// A key pasted into a provider's Model field is refused for every provider: the model
+    /// stays, preferences never hold the key, and the row says why. A model the provider
+    /// didn't list is kept as typed, and the row says so.
+    @Test func aKeyInTheModelFieldIsRefused() async {
+        let prefs = Preferences.isolated()
+        let (s, _) = Self.make(prefs)
+        for c in s.configs {
+            let before = c.model
+            for k in Self.fakeKeys + ["  \(Self.key)\n", "Bearer \(Self.key)"] {
+                #expect(!s.setModel(k, for: c.id), "\(c.id.rawValue)")
+                #expect(s.config(c.id)?.model == before)
+                #expect(
+                    s.modelMessage(c.id)
+                        == "That looks like an API key, so it wasn’t kept as the model. Paste keys in the key field.")
+            }
+            #expect(s.setModel("model-\(c.id.rawValue)", for: c.id) && s.modelMessage(c.id) == nil)
+        }
+        #expect(!s.setModel("gpt 5", for: "openai"))
+        #expect(s.modelMessage("openai") == "A model’s name has no spaces, so that wasn’t kept.")
+        #expect(!s.setModel(String(repeating: "m-", count: 70), for: "openai"))
+        #expect(s.modelMessage("openai") == "That’s longer than a model’s name, so it wasn’t kept.")
+        for (name, value) in prefs.defaults.dictionaryRepresentation() {
+            let text = (value as? Data).map { String(decoding: $0, as: UTF8.self) } ?? "\(value)"
+            for k in Self.fakeKeys { #expect(!text.contains(k), "\(name)") }
+        }
+        // Listed models: one not in the list is kept, and said to be.
+        FakeProviders.reset { _ in .reply(200, Self.models) }
+        Self.networkOn(prefs)
+        s.saveKey(Self.key, for: "openai")
+        s.setEnabled(true, for: "openai")
+        #expect(await s.test("openai") == .works(models: ["gpt-a", "gpt-b"]))
+        #expect(s.setModel("gpt-a", for: "openai") && s.modelMessage("openai") == nil)
+        #expect(s.setModel("gpt-custom", for: "openai") && s.config("openai")?.model == "gpt-custom")
+        #expect(s.modelMessage("openai") == "gpt-custom isn’t in the models OpenAI lists. It’s kept as typed.")
+    }
+
+    /// A key saved as a model before the field refused one is dropped from preferences the
+    /// next time the settings load; the provider gets its default model back.
+    @Test func aKeySavedAsAModelBeforeIsDropped() throws {
+        let prefs = Preferences.isolated()
+        let old = [
+            ProviderConfig(id: "deepseek", preset: .deepSeek, model: Self.key, enabled: true),
+            ProviderConfig(id: "openai", preset: .openAI, model: "gpt-a", enabled: true),
+        ]
+        prefs.setData(ProviderSettings.configsKey, try JSONEncoder().encode(old))
+        let (s, _) = Self.make(prefs)
+        #expect(s.config("deepseek")?.model == "deepseek-flash" && s.config("deepseek")?.enabled == true)
+        #expect(s.config("openai")?.model == "gpt-a")
+        let stored = try #require(prefs.data(ProviderSettings.configsKey))
+        #expect(!String(decoding: stored, as: UTF8.self).contains(Self.key))
+    }
 }

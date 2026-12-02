@@ -98,6 +98,8 @@ public final class ProviderSettings {
     public private(set) var keyed: Set<ProviderID> = []
     /// Providers whose last key the Keychain refused to save.
     public private(set) var keyFailed: Set<ProviderID> = []
+    /// Why the last value typed or pasted into a provider's Model field wasn't kept (OPN-329).
+    public private(set) var modelRefused: [ProviderID: ModelName.Problem] = [:]
     /// Bumped by what changes what a test would send or whether it may (the switch, the
     /// key): a test whose provider changed while it ran records nothing.
     @ObservationIgnored var generations: [ProviderID: Int] = [:]
@@ -115,16 +117,23 @@ public final class ProviderSettings {
         let configs = Self.load(prefs, device: device)
         self.configs = configs
         keyed = Set(configs.filter { $0.preset.needsKey && keys.hasKey(for: $0) }.map(\.id))
+        // A key saved as a model before the Model field refused one leaves preferences now.
+        if Self.saved(prefs).contains(where: { ModelName.problem($0.model) != nil }) { save() }
+    }
+
+    static func saved(_ prefs: Preferences) -> [ProviderConfig] {
+        prefs.data(configsKey).flatMap { try? JSONDecoder().decode([ProviderConfig].self, from: $0) } ?? []
     }
 
     /// The saved settings over each listed preset's defaults: off, its default model. What
-    /// can't be read stays off.
+    /// can't be read stays off; a saved model that isn't a model's id (a key) is dropped.
     static func load(_ prefs: Preferences, device: HostDevice) -> [ProviderConfig] {
-        let saved = prefs.data(configsKey).flatMap { try? JSONDecoder().decode([ProviderConfig].self, from: $0) } ?? []
+        let saved = Self.saved(prefs)
         return presets(for: device).map { preset in
             let pid = Self.id(preset)
             let s = saved.first { $0.id == pid && $0.preset == preset }
-            return ProviderConfig(id: pid, preset: preset, model: s?.model, enabled: s?.enabled ?? false)
+            let model = s.flatMap { ModelName.problem($0.model) == nil ? $0.model : nil }
+            return ProviderConfig(id: pid, preset: preset, model: model, enabled: s?.enabled ?? false)
         }
     }
 
@@ -160,8 +169,38 @@ public final class ProviderSettings {
         invalidate(id, models: !on)
     }
 
-    public func setModel(_ model: String, for id: ProviderID) {
+    /// Sets a provider's model. A value shaped like a key, with a space, or longer than a
+    /// model's id is refused (OPN-329): it never reaches preferences, the model stays as it
+    /// was, and `modelMessage` says why. Whether it was kept.
+    @discardableResult
+    public func setModel(_ model: String, for id: ProviderID) -> Bool {
+        if let problem = ModelName.problem(model) {
+            modelRefused[id] = problem
+            return false
+        }
+        modelRefused[id] = nil
         update(id) { $0.model = model.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return true
+    }
+
+    /// A line under a provider's Model field: why a value wasn't kept, or that the model
+    /// kept isn't one the provider listed when last tested (kept as typed, never silently).
+    public func modelMessage(_ id: ProviderID) -> String? {
+        guard let c = config(id) else { return nil }
+        if let problem = modelRefused[id] { return Self.message(problem) }
+        if let listed = models[id], !listed.isEmpty, !c.model.isEmpty, !listed.contains(c.model) {
+            return Loc.f("%@ isn’t in the models %@ lists. It’s kept as typed.", c.model, c.name)
+        }
+        return nil
+    }
+
+    static func message(_ problem: ModelName.Problem) -> String {
+        switch problem {
+        case .looksLikeKey:
+            Loc.t("That looks like an API key, so it wasn’t kept as the model. Paste keys in the key field.")
+        case .hasSpaces: Loc.t("A model’s name has no spaces, so that wasn’t kept.")
+        case .tooLong: Loc.t("That’s longer than a model’s name, so it wasn’t kept.")
+        }
     }
 
     public func hasKey(_ id: ProviderID) -> Bool { keyed.contains(id) }
