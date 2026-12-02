@@ -31,7 +31,7 @@ extension HTTPClient {
         var status = 0
         var received = 0
         do {
-            let (bytes, response) = try await session.bytes(for: u, delegate: NoRedirects())
+            let (bytes, response) = try await session.bytes(for: u, delegate: nil)
             let http = response as? HTTPURLResponse
             var headers: [String: String] = [:]
             for (k, v) in http?.allHeaderFields ?? [:] {
