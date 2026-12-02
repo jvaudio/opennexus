@@ -43,6 +43,10 @@ final class CollabMac {
     let share: ShareCenter
     let center: CollabCenter
     var harness: CanvasHarness?
+    /// The document's file, for the tests that keep it on disk (`CollabFileTests`).
+    var fileURL: URL?
+    /// What the window knows its file holds, as NexusDocument keeps it.
+    let fileBase = FileBase()
     var documentID = UUID().uuidString
     var announcements: [String] = []
 
@@ -85,6 +89,8 @@ final class CollabMac {
         // the test that made this Mac has ended (CI crashed reading a freed one).
         h.controller.documentIDProvider = { [weak self] in self?.documentID ?? "" }
         h.controller.onAnnounce = { [weak self] in self?.announcements.append($0) }
+        // As NexusDocument.attachSession and TouchDocumentModel.attach do.
+        h.controller.onCollabAttached = { [weak self] s in SessionFile.attached(s, fileURL: self?.fileURL) }
         harness = h
     }
 
@@ -96,7 +102,8 @@ final class CollabMac {
         controller.setCollab(s)
         await controller.startCollab()
         let session = try #require(controller.collabSession)
-        session.viewDelay = .milliseconds(20)
+        session.viewQuiet = .milliseconds(20)
+        session.viewMaxWait = .milliseconds(60)
         return session
     }
 
@@ -105,6 +112,12 @@ final class CollabMac {
         let s = try center.join(link)
         s.onReady = { [weak self] model in
             guard let self else { return }
+            // As CollabJoin.open does: the copy is written, then opened from its file.
+            if let fileURL {
+                try? Self.write(model, to: fileURL)
+                _ = try? openFile()
+                return
+            }
             open(model)
             if let bound = center.resume(store: store, documentID: documentID) { controller.attach(bound) }
         }
@@ -119,6 +132,37 @@ final class CollabMac {
     }
 
     func text(_ id: NodeID) -> String? { store.model.canvases["c1"]?.nodes[id]?.text }
+
+    /// Autosave, in memory: the app's calls around a save of the document's own file.
+    /// Returns what was written. (`CollabFileTests` saves to disk.)
+    @discardableResult
+    func saveFile() -> DocumentModel {
+        var m = store.model
+        m.idSuffix = ""
+        SessionFile.willSave(store, inPlace: true)
+        SessionFile.saved(store, to: fileURL, inPlace: true)
+        return m
+    }
+
+    /// Closes the document and opens it again from `file`, as the app does.
+    func reopen(_ file: DocumentModel) throws -> CollabSession {
+        center.suspend(documentID)
+        return try reopenClosed(file)
+    }
+
+    func reopenClosed(_ file: DocumentModel) throws -> CollabSession {
+        open(file)
+        let s = try #require(center.resume(store: store, documentID: documentID))
+        controller.attach(s)
+        return s
+    }
+}
+
+/// A document as an agent or the CLI leaves it: `id`'s text changed in place.
+func editedFile(_ d: DocumentModel, _ id: NodeID, _ text: String) -> DocumentModel {
+    var d = d
+    d.canvases["c1"]?.nodes[id]?.text = text
+    return d
 }
 
 @MainActor
@@ -372,6 +416,188 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         relay.offline = false
         try await waitUntil("Ben gets the offline edit") { b.text(goals) == "Channels (offline)" }
         #expect(sharedCanonical(a.store.model) == sharedCanonical(b.store.model))
+    }
+
+    // MARK: The browser view (OPN-62)
+
+    /// The join page's view as the relay keeps it, opened with the session's key.
+    func view(_ s: CollabSession) -> JSONValue? {
+        relay.room(s.invite.room)?.view.flatMap { try? Sealed.openBundle($0, key: s.invite.symmetricKey).bundle }
+    }
+
+    func views(_ s: CollabSession) -> [String] { relay.room(s.invite.room)?.views ?? [] }
+
+    /// The view goes once its editor pauses, and never later than its bound after the
+    /// first edit it lacks, however long they keep typing.
+    @Test func theViewWaitsForAPauseButNoLongerThanItsBound() {
+        let t0 = ContinuousClock.now
+        let (q, m) = (Duration.seconds(1), Duration.seconds(3))
+        #expect(CollabSession.viewWait(first: t0, now: t0, quiet: q, maxWait: m) == .seconds(1))
+        // An edit every half second: each pushes the view back, never past 3 s after the first.
+        let due = (0..<6).map { i in
+            let now = t0 + .milliseconds(500 * i)
+            return now + CollabSession.viewWait(first: t0, now: now, quiet: q, maxWait: m)
+        }
+        #expect(due.allSatisfy { $0 <= t0 + m })
+        #expect(due.last == t0 + m)
+        #expect(CollabSession.viewWait(first: t0, now: t0 + .seconds(4), quiet: q, maxWait: m) == .zero)
+    }
+
+    /// With the host away and Ben typing for four seconds, with the app's own timings: the
+    /// view goes while he types (within 3 s of his first edit) and reaches the relay with his
+    /// last edit about a second after it. Before, only the host sent it, at most every 30 s.
+    @Test func theBrowserViewStaysWithinSecondsWhileSomeoneTypes() async throws {
+        let (a, b) = try await pair()
+        let session = try #require(b.session)
+        session.viewQuiet = .seconds(1)
+        session.viewMaxWait = .seconds(3)
+        a.center.suspend(a.documentID)
+        let pricing = try topic(b, "Pricing")
+        let before = views(session).count
+        var lastEdit = ContinuousClock.now
+        for i in 1...16 {
+            b.rename(pricing, "Pricing \(i)")
+            lastEdit = .now
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        #expect(views(session).count > before, "the view went while Ben kept typing")
+        // A view that reaches the relay after the last edit was made after it, so it has it.
+        func arrived() -> ContinuousClock.Instant? { relay.room(session.invite.room)?.viewTimes.last }
+        try await waitUntil("a view after the last edit", seconds: 4) { (arrived() ?? lastEdit) > lastEdit }
+        #expect(view(session) == b.controller.collabViewBundle())
+        let behind = try #require(arrived()) - lastEdit
+        print("browser view behind the last edit: \(ms(behind)) ms")
+        #expect(behind < .seconds(2))
+        #expect(Set(views(session).dropFirst(before)) == [session.client.member ?? "?"])
+    }
+
+    /// The host is away: Ben's edit still reaches the view, sent by Ben.
+    @Test func aParticipantRefreshesTheViewWhileTheHostIsAway() async throws {
+        let (a, b) = try await pair()
+        let session = try #require(b.session)
+        session.viewQuiet = .milliseconds(20)
+        session.viewMaxWait = .milliseconds(60)
+        a.center.suspend(a.documentID)
+        b.rename(try topic(b, "Pricing"), "Pricing (Ben)")
+        let expected = b.controller.collabViewBundle()
+        try await waitUntil("Ben's view is the session's") { self.view(session) == expected }
+        #expect(views(session).last == session.client.member)
+        // Sealed with the session's key like every other message: the relay never sees the text.
+        let traffic = relay.allTraffic()
+        #expect(!traffic.isEmpty && !traffic.contains { $0.contains("Pricing (Ben)") || $0.contains("Launch plan") })
+    }
+
+    /// Nothing goes while nothing changes (selections and the camera aren't changes), and
+    /// an edit is refreshed by its author alone, not by everyone who receives it.
+    @Test func noViewGoesWhenNothingChangedAndOnlyTheAuthorSendsOne() async throws {
+        let (a, b) = try await pair()
+        let session = try #require(b.session)
+        session.viewQuiet = .milliseconds(20)
+        session.viewMaxWait = .milliseconds(60)
+        try await Task.sleep(for: .milliseconds(200))
+        let settled = views(session).count
+        a.controller.select(try topic(a, "Pricing"))
+        b.controller.select(try topic(b, "Channels"))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(views(session).count == settled)
+        let channels = try topic(b, "Channels")
+        b.rename(channels, "Channels (Ben)")
+        try await waitUntil("Ana has it") { a.text(channels) == "Channels (Ben)" }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(Array(views(session).dropFirst(settled)) == [session.client.member ?? "?"])
+    }
+
+    // MARK: Edits made to the file while it was closed (OPN-63)
+
+    /// An agent edits the file while Ana's window is closed; Ben edits in the session
+    /// meanwhile. Reopening merges the agent's edit in and sends it to Ben: before, the
+    /// replica's state replaced the file's and the edit was lost without a word.
+    @Test func editsMadeToTheFileWhileClosedReachTheSession() async throws {
+        let (a, b) = try await pair()
+        let pricing = try topic(a, "Pricing")
+        let channels = try topic(a, "Channels")
+        let timeline = try topic(a, "Timeline")
+        a.rename(channels, "Channels (Ana)")
+        try await waitUntil("saved") { a.center.record(a.documentID)?.saved.outbox.isEmpty == true }
+        let file = a.saveFile()
+        a.center.suspend(a.documentID)
+        b.rename(timeline, "Timeline (Ben)")
+        try await waitUntil("Ben's edit is in") { relay.room(b.session!.invite.room)?.seq ?? 0 >= 3 }
+        let resumed = try a.reopenClosed(editedFile(file, pricing, "Pricing (agent)"))
+        #expect(a.text(pricing) == "Pricing (agent)")
+        #expect(a.text(channels) == "Channels (Ana)")
+        #expect(resumed.reopened?.kind == .merged)
+        #expect(a.controller.toast?.text == "Merged edits made while this was closed")
+        try await waitUntil("Ben gets the agent's edit") { b.text(pricing) == "Pricing (agent)" }
+        try await waitUntil("Ana gets Ben's") { a.text(timeline) == "Timeline (Ben)" }
+        try await waitUntil("converged") { sharedCanonical(a.store.model) == sharedCanonical(b.store.model) }
+        // ⌘Z doesn't take the merge back: undo starts with the session (D376).
+        #expect(!resumed.client.canUndo)
+    }
+
+    /// The file was edited elsewhere and the session changed the same topic since the file
+    /// was last written: the session's side stays, and the file's is kept beside it as a
+    /// conflict copy that everyone gets. Nothing is picked silently.
+    @Test func clashingEditsMadeWhileClosedKeepBoth() async throws {
+        let (a, b) = try await pair()
+        let pricing = try topic(a, "Pricing")
+        let file = a.saveFile()
+        // Ana renames, and the app quits before the file is written again.
+        a.rename(pricing, "Pricing (Ana)")
+        try await waitUntil("saved") { a.center.record(a.documentID)?.saved.outbox.isEmpty == true }
+        let resumed = try a.reopen(editedFile(file, pricing, "Pricing (agent)"))
+        #expect(resumed.reopened?.kind == .keptBoth)
+        #expect(a.text(pricing) == "Pricing (Ana)")
+        let copy = try #require(a.store.model.canvases.values.first { $0.title == "Launch plan (edited while closed)" })
+        #expect(copy.nodes.values.contains { $0.text == "Pricing (agent)" })
+        let toast = "Edits made while this was closed clashed · kept both versions of “Pricing (Ana)”"
+        #expect(a.controller.toast?.text == toast)
+        try await waitUntil("Ben gets the copy") { b.store.model.canvasOrder.count == 2 }
+        try await waitUntil("converged") { sharedCanonical(a.store.model) == sharedCanonical(b.store.model) }
+    }
+
+    /// Ana's replica is lost while her document is closed and an agent edits the file: the
+    /// merge waits for the session's state, then the agent's edit joins it.
+    @Test func editsMadeWhileClosedWithALostReplicaMergeOnceLive() async throws {
+        let (a, b) = try await pair()
+        let pricing = try topic(a, "Pricing")
+        let file = a.saveFile()
+        a.center.suspend(a.documentID)
+        try FileManager.default.removeItem(at: a.center.file(a.documentID, "replica"))
+        let resumed = try a.reopenClosed(editedFile(file, pricing, "Pricing (agent)"))
+        try await waitUntil("merged once live") { resumed.reopened?.kind == .merged }
+        #expect(a.controller.toast?.text == "Merged edits made while this was closed")
+        try await waitUntil("Ben gets the agent's edit") { b.text(pricing) == "Pricing (agent)" }
+        try await waitUntil("converged") { sharedCanonical(a.store.model) == sharedCanonical(b.store.model) }
+    }
+
+    /// A file that's only behind the replica (the app quit before saving its last edits)
+    /// still takes the replica's state, quietly (D372).
+    @Test func aFileBehindTheReplicaTakesTheReplicasState() async throws {
+        let (a, _) = try await pair()
+        let pricing = try topic(a, "Pricing")
+        let file = a.saveFile()
+        a.rename(pricing, "Pricing (Ana)")
+        try await waitUntil("saved") { a.center.record(a.documentID)?.saved.outbox.isEmpty == true }
+        let resumed = try a.reopen(file)
+        #expect(resumed.reopened == nil)
+        #expect(a.text(pricing) == "Pricing (Ana)")
+        #expect(a.controller.toast == nil)
+    }
+
+    /// Revert To Saved (or a version restored) during a session goes to the others, and new
+    /// ids keep the session's suffix.
+    @Test func revertingInASessionReachesTheOthers() async throws {
+        let (a, b) = try await pair()
+        let pricing = try topic(a, "Pricing")
+        let saved = a.saveFile()
+        a.rename(pricing, "Pricing (Ana)")
+        try await waitUntil("Ben has it") { b.text(pricing) == "Pricing (Ana)" }
+        SessionFile.read(a.store, saved)  // NexusDocument.read(from:) on Revert To Saved
+        #expect(a.text(pricing) == "Pricing")
+        #expect(a.store.model.idSuffix == a.session?.client.replica.idSuffix)
+        try await waitUntil("Ben sees the revert") { b.text(pricing) == "Pricing" }
+        try await waitUntil("converged") { sharedCanonical(a.store.model) == sharedCanonical(b.store.model) }
     }
 
     /// The host ends the session: the server's data goes, everyone keeps their copy.

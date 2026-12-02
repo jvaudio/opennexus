@@ -4,6 +4,12 @@ name: Quick check
 # checked on the Mac runner without the whole of ci.yml: format, build (incremental: the
 # checkout keeps `.build`), then only the tests the last commit names in a
 # `Quick-Test: <regex>` line. A pull request still runs all of ci.yml, which is the gate.
+#
+# Web tests the same way: a `Quick-Web: <arguments>` line runs `playwright test <arguments>`
+# in web/ (quoted arguments are kept whole, e.g. `--project=obsidian -g "links in a map"`).
+# With only a Quick-Web line the Swift steps are skipped, so the loop stays short; the
+# Obsidian e2e still builds `nexus` itself. A `Quick-Web-Load: <n>` line keeps n busy
+# processes running alongside, as on a Mac that's doing other work.
 
 on:
   push:
@@ -21,8 +27,26 @@ jobs:
         with:
           clean: false
 
+      - name: What to run
+        id: lines
+        run: |
+          message=$(git log -1 --format=%B)
+          test=$(printf '%s\n' "$message" | sed -n 's/^Quick-Test: *//p' | head -1)
+          web=$(printf '%s\n' "$message" | sed -n 's/^Quick-Web: *//p' | head -1)
+          load=$(printf '%s\n' "$message" | sed -n 's/^Quick-Web-Load: *\([0-9][0-9]*\) *$/\1/p' | head -1)
+          swift=true
+          if [ -n "$web" ] && [ -z "$test" ]; then swift=false; fi
+          {
+            echo "swift=$swift"
+            echo "web<<QUICK_WEB_END"
+            echo "$web"
+            echo "QUICK_WEB_END"
+            echo "load=${load:-0}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Format
         # Lint as CI does. On a failure, print the diff `swift format` would make.
+        if: steps.lines.outputs.swift == 'true'
         run: |
           paths=(Sources Tests App/OpenNexus App/Services App/iOS server/Sources server/Tests)
           if ! swift format lint --strict -r "${paths[@]}"; then
@@ -33,9 +57,11 @@ jobs:
           fi
 
       - name: Build
+        if: steps.lines.outputs.swift == 'true'
         run: swift build --build-tests
 
       - name: Named tests
+        if: steps.lines.outputs.swift == 'true'
         run: |
           filter=$(git log -1 --format=%B | sed -n 's/^Quick-Test: *//p' | head -1)
           if [ -n "$filter" ]; then
@@ -59,3 +85,30 @@ jobs:
             exit 1
           fi
           scripts/render-compare.sh "$base" "$(git rev-parse HEAD)"
+
+      - uses: actions/setup-node@v7
+        # The Node ci.yml uses (see there).
+        if: steps.lines.outputs.web != ''
+        with:
+          node-version: 26
+
+      - name: Named web tests
+        if: steps.lines.outputs.web != ''
+        working-directory: web
+        env:
+          QUICK_WEB: ${{ steps.lines.outputs.web }}
+          QUICK_WEB_LOAD: ${{ steps.lines.outputs.load }}
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install chromium webkit
+          npm run build
+          busy=()
+          # A counter, not seq: BSD seq 1 0 counts down and prints 1 and 0.
+          for ((i = 0; i < QUICK_WEB_LOAD; i++)); do
+            (while :; do :; done) &
+            busy+=($!)
+          done
+          echo "Busy processes: ${#busy[@]}"
+          trap '[ ${#busy[@]} -eq 0 ] || kill "${busy[@]}" 2>/dev/null || true' EXIT
+          # xargs splits the line as a shell would quote it, without running it through one.
+          printf '%s\n' "$QUICK_WEB" | xargs npx playwright test

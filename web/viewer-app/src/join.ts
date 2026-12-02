@@ -1,12 +1,16 @@
 // The viewer site's join page (/join/, M46): a live session's invite. It opens the session
 // in OpenNexus (`opennexus://join#…` until universal links can, D366), says where to get
-// the app, and draws the host's last shared view, read-only, decrypted here with the
+// the app, and draws the session's last shared view, read-only, decrypted here with the
 // invite's key. The fragment stays in the page: only the read capability goes to the
 // session's server, as the request's credential, so the server can tell readers from
 // strangers without seeing the map.
+//
+// The view follows the session (OPN-62): whoever edits shares a new one within a few
+// seconds, and the page asks again every few seconds while it's showing, with the last
+// view's tag, so an unchanged view costs the server a 304 and the page nothing.
 
-import { BundleError, parseBundle } from "../../viewer-core/src/bundle";
-import { mount } from "../../viewer-core/src/viewer";
+import { BundleError, parseBundle, type Bundle } from "../../viewer-core/src/bundle";
+import { mount, type ViewerHandle } from "../../viewer-core/src/viewer";
 import { appLink, parseInvite, viewURL, type Invite } from "./invite";
 import { importKey, openBundle, SealedError } from "./sealed";
 
@@ -22,24 +26,64 @@ declare global {
   }
 }
 
-/** The host's sealed view, or why there isn't one to show. */
-export async function fetchView(i: Invite): Promise<Uint8Array | ViewState> {
+/** How often the page asks for a newer view while it's showing. */
+export const POLL_MS = 3000;
+/** The longest it waits between asks after the server couldn't be reached. */
+export const POLL_MAX_MS = 60_000;
+
+/** A view and its tag (the server's ETag; null from a server that doesn't send one). */
+export interface Fetched {
+  bytes: Uint8Array;
+  tag: string | null;
+}
+
+/**
+ * The session's sealed view, "unchanged" when it still has `tag`, or why there isn't one
+ * to show.
+ */
+export async function pollView(i: Invite, tag: string | null = null): Promise<Fetched | "unchanged" | ViewState> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${i.read}` };
+  if (tag !== null) headers["If-None-Match"] = tag;
   let r: Response;
   try {
-    r = await fetch(viewURL(i), {
-      credentials: "omit",
-      cache: "no-store",
-      referrerPolicy: "no-referrer",
-      headers: { Authorization: `Bearer ${i.read}` },
-    });
+    r = await fetch(viewURL(i), { credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", headers });
   } catch {
     return "unreachable";
   }
+  if (r.status === 304) return "unchanged";
   // 404: no view shared yet, or the session has ended (the server deletes everything).
   if (r.status === 404) return "none";
   if (r.status === 401 || r.status === 403) return "refused";
   if (!r.ok) return "unreachable";
-  return new Uint8Array(await r.arrayBuffer());
+  return { bytes: new Uint8Array(await r.arrayBuffer()), tag: r.headers.get("ETag") };
+}
+
+/** The session's sealed view, or why there isn't one to show. */
+export async function fetchView(i: Invite): Promise<Uint8Array | ViewState> {
+  const r = await pollView(i);
+  return typeof r === "string" ? (r === "unchanged" ? "unreachable" : r) : r.bytes;
+}
+
+/** Waits `ms`, and while the page is hidden, until it shows again (nothing is asked meanwhile). */
+function pause(ms: number): Promise<void> {
+  return new Promise((done) => {
+    setTimeout(() => {
+      if (document.visibilityState !== "hidden") {
+        done();
+        return;
+      }
+      const shown = (): void => {
+        if (document.visibilityState === "hidden") return;
+        document.removeEventListener("visibilitychange", shown);
+        done();
+      };
+      document.addEventListener("visibilitychange", shown);
+    }, ms);
+  });
+}
+
+function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((x, k) => x === b[k]);
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: string): HTMLElementTagNameMap[K] {
@@ -96,7 +140,31 @@ function invalid(): void {
   document.documentElement.dataset.onxState = "damaged";
 }
 
+/** Each start of the page (a new fragment is a new invite): older polls stop. */
+let generation = 0;
+
+/** Stops asking for newer views (tests; a new invite does it too). */
+export function stopJoin(): void {
+  generation += 1;
+}
+
+/** Why a view can't be drawn: damaged, or for a newer viewer. */
+async function open(bytes: Uint8Array, key: Uint8Array): Promise<{ text: string; bundle: Bundle } | "damaged" | "newer"> {
+  let text: string;
+  try {
+    text = (await openBundle(bytes, await importKey(key))).text;
+  } catch (e) {
+    return e instanceof SealedError && e.kind === "newer" ? "newer" : "damaged";
+  }
+  try {
+    return { text, bundle: parseBundle(text) };
+  } catch (e) {
+    return e instanceof BundleError && e.message.includes("version") ? "newer" : "damaged";
+  }
+}
+
 export async function startJoin(fragment = location.hash): Promise<void> {
+  const mine = ++generation;
   const invite = parseInvite(fragment);
   if (invite === null) {
     invalid();
@@ -113,41 +181,83 @@ export async function startJoin(fragment = location.hash): Promise<void> {
   document.title = "Live session · OpenNexus";
   document.documentElement.dataset.onxState = "loading";
 
-  const view = await fetchView(invite);
-  if (typeof view === "string") {
-    status.textContent = notes[view];
-    document.documentElement.dataset.onxState = view;
-    return;
-  }
-  let text: string;
-  try {
-    text = (await openBundle(view, await importKey(invite.key))).text;
-  } catch (e) {
-    const state = e instanceof SealedError && e.kind === "newer" ? "newer" : "damaged";
-    status.textContent = notes[state];
-    document.documentElement.dataset.onxState = state;
-    return;
-  }
-  let bundle;
-  try {
-    bundle = parseBundle(text);
-  } catch (e) {
-    const state = e instanceof BundleError && e.message.includes("version") ? "newer" : "damaged";
-    status.textContent = notes[state];
-    document.documentElement.dataset.onxState = state;
-    return;
-  }
-  // The viewer brings its own main landmark: the view replaces the page's.
-  const host = el("div");
-  host.id = "opennexus-viewer";
-  const area = el("div", undefined, "join-main");
-  area.append(host);
-  main.replaceWith(area);
-  header.querySelector(".join-text")?.append(
-    el("p", "Below is the host’s last shared view, read-only. Open it in OpenNexus to see it live."),
-  );
-  mount(host, bundle);
-  if (bundle.title !== "") document.title = `${bundle.title} · Live session · OpenNexus`;
-  window.OpenNexusJoin = { text };
-  document.documentElement.dataset.onxState = "ready";
+  let handle: ViewerHandle | undefined;
+  let canvas: string | undefined;
+  let shown: Uint8Array | undefined;
+  let tag: string | null = null;
+
+  /** Draws a view, or redraws it in place keeping the canvas and camera being looked at. */
+  const draw = (text: string, bundle: Bundle): void => {
+    if (handle === undefined) {
+      // The viewer brings its own main landmark: the view replaces the page's.
+      const host = el("div");
+      host.id = "opennexus-viewer";
+      const area = el("div", undefined, "join-main");
+      area.append(host);
+      main.replaceWith(area);
+      header.querySelector(".join-text")?.append(
+        el("p", "Below is the session’s last shared view, read-only. It follows the session within a few seconds."),
+      );
+      handle = mount(host, bundle, { onSelect: (c) => (canvas = c) });
+    } else {
+      const host = handle.element.parentElement ?? document.getElementById("opennexus-viewer");
+      const view = handle.view();
+      handle.destroy();
+      if (host === null) return;
+      handle = mount(host, bundle, { onSelect: (c) => (canvas = c) });
+      const at = canvas === undefined ? -1 : bundle.canvases.findIndex((c) => c.id === canvas);
+      if (at > 0) handle.show(at);
+      if (at >= 0) handle.setView(view);
+    }
+    if (bundle.title !== "") document.title = `${bundle.title} · Live session · OpenNexus`;
+    window.OpenNexusJoin = { text };
+    document.documentElement.dataset.onxState = "ready";
+  };
+
+  let wait = POLL_MS;
+  /** 404s in a row since a view was shown (one may be a server restarting). */
+  let gone = 0;
+  /** One ask; false when there's no point asking again. */
+  const step = async (): Promise<boolean> => {
+    const r = await pollView(invite, tag);
+    if (mine !== generation) return false;
+    wait = r === "unreachable" ? Math.min(wait * 2, POLL_MAX_MS) : POLL_MS;
+    gone = r === "none" ? gone + 1 : 0;
+    if (r === "unchanged") return true;
+    if (typeof r === "string") {
+      // Before a view is shown, say why there isn't one; once one is, it stays. A view that
+      // has gone (404 twice in a row) means the session ended: the page says so and stops.
+      if (handle === undefined) {
+        status.textContent = notes[r];
+        document.documentElement.dataset.onxState = r;
+      } else if (r === "none" && gone >= 2) {
+        const ended = el("p", "The session has ended. This was its last view.", "join-ended");
+        ended.setAttribute("role", "status");
+        header.querySelector(".join-text")?.append(ended);
+        document.documentElement.dataset.onxState = "ended";
+        return false;
+      }
+      return r !== "refused";
+    }
+    tag = r.tag;
+    if (shown !== undefined && equalBytes(shown, r.bytes)) return true;
+    const opened = await open(r.bytes, invite.key);
+    if (mine !== generation) return false;
+    if (typeof opened === "string") {
+      if (handle !== undefined) return true;
+      status.textContent = notes[opened];
+      document.documentElement.dataset.onxState = opened;
+      return false;
+    }
+    shown = r.bytes;
+    draw(opened.text, opened.bundle);
+    return true;
+  };
+  if (!(await step())) return;
+  void (async () => {
+    while (mine === generation) {
+      await pause(wait);
+      if (mine !== generation || !(await step())) return;
+    }
+  })();
 }

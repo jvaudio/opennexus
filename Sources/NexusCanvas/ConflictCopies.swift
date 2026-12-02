@@ -37,8 +37,9 @@ public struct ConflictCopy: Equatable, Hashable, Sendable, Identifiable {
 /// Where iCloud keeps a document's conflict versions (a protocol, so tests can supply some).
 public protocol ConflictVersions {
     func unresolved(_ url: URL) -> [ConflictCopy]
-    /// Marks every conflict version of `url` resolved and removes them.
-    func resolve(_ url: URL)
+    /// Marks `versions` (conflict versions of `url` that were merged) resolved, and removes
+    /// the versions once none is left unresolved; others stay iCloud's.
+    func resolve(_ url: URL, versions: [URL])
 }
 
 public struct ICloudVersions: ConflictVersions {
@@ -52,9 +53,11 @@ public struct ICloudVersions: ConflictVersions {
         }
     }
 
-    public func resolve(_ url: URL) {
-        for v in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? [] { v.isResolved = true }
-        try? NSFileVersion.removeOtherVersionsOfItem(at: url)
+    public func resolve(_ url: URL, versions: [URL]) {
+        let all = NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
+        for v in all where versions.contains(v.url) { v.isResolved = true }
+        // One not read, or one that arrived since, keeps every version where it is.
+        if all.allSatisfy({ versions.contains($0.url) }) { try? NSFileVersion.removeOtherVersionsOfItem(at: url) }
     }
 }
 
@@ -116,12 +119,14 @@ public enum ConflictCopies {
         return try NexusPackage.read(from: copy.url)
     }
 
-    /// After merging: iCloud's versions are resolved, and copies go to the Trash.
+    /// After merging: the iCloud versions merged are resolved, and the copies merged go to
+    /// the Trash. Pass only what was read and merged (OPN-63).
     public static func finish(
         _ copies: [ConflictCopy], of url: URL, versions: any ConflictVersions = ICloudVersions(),
         trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     ) {
-        if copies.contains(where: \.isVersion) { versions.resolve(url) }
+        let merged = copies.filter(\.isVersion).map(\.url)
+        if !merged.isEmpty { versions.resolve(url, versions: merged) }
         for c in copies where !c.isVersion { try? trash(c.url) }
     }
 }

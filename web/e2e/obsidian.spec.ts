@@ -52,6 +52,8 @@ declare global {
     __pwned?: unknown;
     /** Each embed's file as it starts drawing (the test's own record). */
     __started?: string[];
+    /** The Obsidian window it last saw focused: where notices and menus go. */
+    activeWindow: Window;
   }
 }
 
@@ -141,6 +143,21 @@ async function launch(): Promise<Session> {
   await page.keyboard.press("Escape");
   await expect(page.locator(".modal")).toHaveCount(0);
   return s;
+}
+
+/**
+ * Makes Obsidian's window the one it shows things in, as it is for a reader working in it.
+ * Obsidian puts a notice in `activeWindow`, which it sets when a window gets a focus event.
+ * Launched from the CI runner, Obsidian isn't always made the active app (macOS doesn't
+ * activate apps a background process starts), so its window may never get that event and
+ * `activeWindow` stays one of Obsidian's other windows: notices then never reach this page
+ * (OPN-291). The page itself has focus (CDP), so this gives the window the event a reader's
+ * click into it would.
+ */
+async function inWindow(page: Page): Promise<void> {
+  if (await page.evaluate(() => window.activeWindow === window)) return;
+  await page.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+  await expect.poll(() => page.evaluate(() => window.activeWindow === window)).toBe(true);
 }
 
 async function quit(s: Session): Promise<void> {
@@ -265,6 +282,9 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
   });
   test.afterAll(async () => {
     await quit(s);
+  });
+  test.beforeEach(async () => {
+    await inWindow(s.page);
   });
 
   test("A5 · the release assets install by hand and load", async () => {
