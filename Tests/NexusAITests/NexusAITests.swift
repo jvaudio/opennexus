@@ -193,7 +193,13 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
 
     static func ms(_ d: Duration) -> String { String(format: "%.0f", d / .milliseconds(1)) }
 
+    /// Printed at once, so a request that never returns still shows where it stopped.
+    static func log(_ line: String) {
+        FileHandle.standardOutput.write(Data((line + "\n").utf8))
+    }
+
     static func measure(_ label: String, prewarm: Bool, wait: Duration) async throws {
+        log("probe begin \(label) at=\(ms(ContinuousClock.now - born))")
         let r = request()
         let session = LanguageModelSession(model: .default, instructions: AppleEngine.base)
         let t0 = ContinuousClock.now
@@ -217,14 +223,15 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
         let total = ContinuousClock.now - start
         let head = "probe \(label) at=\(ms(start - born)) prewarmCall=\(ms(prewarmCall)) wait=\(ms(wait))"
         let tail = "ghost=\(ms(ghost ?? total)) total=\(ms(total)) ideas=\(count) n=\(partials)"
-        print("\(head) partial=\(ms(partial ?? total)) \(tail)")
+        log("\(head) partial=\(ms(partial ?? total)) \(tail)")
     }
 
     /// The Mac's state: thermal pressure, power source, and what else is busy.
     static func machine(_ label: String) {
         let info = ProcessInfo.processInfo
-        print("probe machine \(label) thermal=\(info.thermalState.rawValue) lowPower=\(info.isLowPowerModeEnabled)")
+        log("probe machine \(label) thermal=\(info.thermalState.rawValue) lowPower=\(info.isLowPowerModeEnabled)")
         for command in ["pmset -g therm", "pmset -g batt", "ps -A -r -o %cpu=,comm= | head -12"] {
+            log("probe machine $ \(command)")
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/sh")
             p.arguments = ["-c", command]
@@ -233,21 +240,22 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
             try? p.run()
             p.waitUntilExit()
             let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            for line in out.split(separator: "\n") { print("probe machine | \(line)") }
+            for line in out.split(separator: "\n") { log("probe machine | \(line)") }
         }
     }
 
     /// A tiny request, as a baseline for how fast the system model answers at all.
     static func baseline() async throws {
+        log("probe begin baseline at=\(ms(ContinuousClock.now - born))")
         let session = LanguageModelSession(model: .default)
         let start = ContinuousClock.now
         _ = try await session.respond(to: "Reply with the single word OK.")
         let thermal = ProcessInfo.processInfo.thermalState.rawValue
-        print("probe baseline at=\(ms(start - born)) total=\(ms(ContinuousClock.now - start)) thermal=\(thermal)")
+        log("probe baseline at=\(ms(start - born)) total=\(ms(ContinuousClock.now - start)) thermal=\(thermal)")
     }
 
     @Test(.enabled(if: AppleEngine().availability == .ready)) func whereTheTimeGoes() async throws {
-        print("probe start cpus=\(ProcessInfo.processInfo.activeProcessorCount) born=\(Self.born)")
+        log("probe start cpus=\(ProcessInfo.processInfo.activeProcessorCount) born=\(Self.born)")
         Self.machine("before")
         let priorities: [(String, TaskPriority)] = [
             ("medium", .medium), ("userInitiated", .userInitiated), ("utility", .utility),

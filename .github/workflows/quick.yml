@@ -65,6 +65,8 @@ jobs:
 
       - name: Named tests
         if: steps.lines.outputs.swift == 'true'
+        # A test that never returns (a model request that hangs) must not hold the one runner.
+        timeout-minutes: 20
         run: |
           filter=$(git log -1 --format=%B | sed -n 's/^Quick-Test: *//p' | head -1)
           serial=$(git log -1 --format=%B | sed -n 's/^Quick-Test-Serial: *//p' | head -1)
