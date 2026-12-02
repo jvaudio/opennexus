@@ -304,9 +304,12 @@ import Vision
         let pages = Pages()
         let stopped = ImageImportProgress(name: "deck.pdf") { data, name, refine, report in
             // Announce the pages, then wait for the cancel to arrive before reading any, so
-            // the check doesn't depend on how fast this Mac reads a page.
+            // the check doesn't depend on how fast this Mac reads a page, nor on how soon the
+            // main actor gets to the cancel: the sleep ends when the cancel comes (under the
+            // parallel run that took over the five seconds this once polled for). Two minutes
+            // only stops a hang if it never does.
             report(.pages(0, 3))
-            for _ in 0..<500 where !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            try? await Task.sleep(for: .seconds(120))
             return try await ImageToMap.importImage(data, name: name, refine: refine) { done, total in
                 pages.lock.withLock { pages.read.append(done) }
                 report(.pages(done, total))
