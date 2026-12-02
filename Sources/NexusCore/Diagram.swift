@@ -200,26 +200,9 @@ public enum DiagramCatalog {
         }
     }()
 
-    static let flowTypes: [NodeTypeInfo] = [
-        NodeTypeInfo(
-            id: .start, name: "Start", caption: "START", slug: "start", shape: "stadium", look: .terminal, icon: nil,
-            category: "Flow"),
-        NodeTypeInfo(
-            id: .process, name: "Process", caption: "PROCESS", slug: "step", shape: "rounded", look: .step,
-            icon: nil, category: "Flow"),
-        NodeTypeInfo(
-            id: .decision, name: "Decision", caption: "DECISION", slug: "decision", shape: "diamond",
-            look: .decision, icon: nil, category: "Flow"),
-        NodeTypeInfo(
-            id: .io, name: "Input / output", caption: "I/O", slug: "io", shape: "parallelogram", look: .io,
-            icon: nil, category: "Flow"),
-        NodeTypeInfo(
-            id: .document, name: "Document", caption: "DOCUMENT", slug: "document", shape: "document", look: .io,
-            icon: nil, category: "Flow"),
-        NodeTypeInfo(
-            id: .end, name: "End", caption: "END", slug: "end", shape: "stadium", look: .terminal, icon: nil,
-            category: "Flow"),
-    ]
+    /// The flowchart's kinds, from its package (OPN-136 stage C): a flow kind on a canvas of a
+    /// type that doesn't offer it draws as the flowchart's.
+    static let flowTypes: [NodeTypeInfo] = DiagramKit.package("flowchart")?.nodeTypes ?? []
 
     /// The data flow diagram's kinds, from its package (OPN-135). The threat model starts
     /// from them.
@@ -294,12 +277,16 @@ public enum DiagramCatalog {
 /// decision or a participant being the root's child. Data-only packs can name these and no other.
 public struct DiagramInferenceProvider: Sendable {
     public let id: String
+    /// Every kind it can return. A package naming it must have each among its node kinds
+    /// (`DiagramKit.problems`), so an inferred kind always draws as the package says.
+    public let kinds: [NodeType]
     /// The kind of the untyped topic `id` (`node`) on `canvas`; `parents` when the caller has them.
     let kind: @Sendable (_ id: NodeID, _ node: Node, _ canvas: Canvas, _ parents: [NodeID: NodeID]?) -> NodeType?
 
     /// Flowcharts and swimlanes: the root starts, a question decides, a leaf that reads as an
     /// ending ends, the rest are steps.
-    public static let flow = DiagramInferenceProvider(id: "flow") { id, node, canvas, _ in
+    public static let flow = DiagramInferenceProvider(id: "flow", kinds: [.start, .decision, .end, .process]) {
+        id, node, canvas, _ in
         if id == canvas.root { return .start }
         let text = node.text.trimmingCharacters(in: .whitespaces)
         if text.hasSuffix("?") { return .decision }
@@ -308,7 +295,8 @@ public struct DiagramInferenceProvider: Sendable {
     }
 
     /// Sequences: the root's children are the participants; nothing else is typed.
-    public static let participants = DiagramInferenceProvider(id: "participants") { id, _, canvas, parents in
+    public static let participants = DiagramInferenceProvider(id: "participants", kinds: [.participant]) {
+        id, _, canvas, parents in
         guard id != canvas.root else { return nil }
         let p = parents ?? canvas.parentMap()
         return p[id] == canvas.root ? .participant : nil

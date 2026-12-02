@@ -47,6 +47,12 @@ public enum DiagramKit {
     /// this list by a test); NexusCore keeps the names so a package is checked where it loads.
     public static let drawingIDs = ["architecture", "dataFlow", "flowchart", "sequence", "swimlane", "threatModel"]
 
+    /// The drawings whose code draws a type's tree edges as flows (`TechDrawing.flow`): what
+    /// can't be one edge kind, such as the flowchart's decision branches leaving sideways and
+    /// the swimlane's hand-off labels. A technical type naming one may leave out `edgeKinds`
+    /// (OPN-136 stage C). NexusScene's, held to `SceneBuilder.drawings` by a test.
+    public static let flowDrawingIDs = ["architecture", "flowchart", "swimlane", "threatModel"]
+
     /// The theme's colour modes a package's `colorMode` can name.
     public static let colorModes = ["branch", "type", "risk"]
 
@@ -358,7 +364,9 @@ public enum DiagramKit {
         let kinds = Set(p.nodeKinds.map(\.id))
         if p.technical {
             need(!p.nodeKinds.isEmpty, "a technical type needs node kinds")
-            need(!p.edgeKinds.isEmpty, "a technical type needs an edge kind for its flows")
+            need(
+                !p.edgeKinds.isEmpty || p.drawing.map(flowDrawingIDs.contains) == true,
+                "a technical type needs an edge kind for its flows")
         }
         need(kinds.count == p.nodeKinds.count, "node kind ids repeat")
         need(Set(p.nodeKinds.map(\.slug)).count == p.nodeKinds.count, "node kind slugs repeat")
@@ -425,7 +433,16 @@ public enum DiagramKit {
 
         // Traits and the code they name (OPN-136).
         if let id = p.inference?.provider {
-            need(inferenceProvider(id) != nil, "no inference provider is called “\(id)”")
+            if let provider = inferenceProvider(id) {
+                // What it infers is drawn and offered as the package's kinds, so it must have them.
+                for k in provider.kinds {
+                    need(
+                        kinds.contains(k),
+                        "inference provider “\(id)” returns “\(k.rawValue)”, which isn’t one of the type’s kinds")
+                }
+            } else {
+                need(false, "no inference provider is called “\(id)”")
+            }
         }
         if let d = p.drawing {
             need(drawingIDs.contains(d), "no drawing is called “\(d)” (\(drawingIDs.joined(separator: ", ")))")

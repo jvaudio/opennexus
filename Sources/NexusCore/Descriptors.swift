@@ -158,8 +158,9 @@ public struct DiagramDescriptor: Sendable {
     }
 
     /// The types not yet on the kit (OPN-136 moves them), with their places in `all` and their
-    /// interface (the tables below). The data flow diagram (`Types/dfd`, OPN-135) and the ten
-    /// hierarchy types (`Types/mindmap` … `Types/whiteboard`, stage C batch 1) are packages.
+    /// interface (the tables below). The data flow diagram (`Types/dfd`, OPN-135), the ten
+    /// hierarchy types (`Types/mindmap` … `Types/whiteboard`, stage C batch 1) and the flowchart
+    /// (`Types/flowchart`, batch 2) are packages.
     static let legacy: [DiagramDescriptor] = legacyRows.map { row in
         var d = row
         d.chrome = legacyChrome[d.type]
@@ -175,20 +176,17 @@ public struct DiagramDescriptor: Sendable {
 
     /// The panels, cards and keys each turns on.
     static let legacyChrome: [DiagramType: String] = [
-        .flowchart: "flow", .swimlane: "flow", .threatModel: "threatModel", .architecture: "architecture",
-        .sequence: "sequence",
+        .swimlane: "flow", .threatModel: "threatModel", .architecture: "architecture", .sequence: "sequence",
     ]
 
     /// The line drawing on each one's cards.
     static let legacyThumbnails: [DiagramType: String] = [
-        .flowchart: "flowchart", .swimlane: "swimlane", .threatModel: "threatModel", .architecture: "architecture",
-        .sequence: "sequence",
+        .swimlane: "swimlane", .threatModel: "threatModel", .architecture: "architecture", .sequence: "sequence",
     ]
 
-    /// Their Convert tiles (featured 5, 7, 8; more 6, 7), and the words the assistant converts
+    /// Their Convert tiles (featured 7, 8; more 6, 7), and the words the assistant converts
     /// by, in the order it tried them; the packages hold the other tiles and turns.
     static let legacyConvert: [DiagramType: DiagramTypePackage.Convert] = [
-        .flowchart: .init(tile: .featured, order: 5, words: ["flowchart"], wordOrder: 2),
         .architecture: .init(tile: .featured, order: 7, words: ["architecture"], wordOrder: 3),
         .sequence: .init(tile: .featured, order: 8, words: ["sequence"], wordOrder: 4),
         .swimlane: .init(tile: .more, order: 6, words: ["swimlane"], wordOrder: 9),
@@ -197,7 +195,7 @@ public struct DiagramDescriptor: Sendable {
 
     /// Their places among Home's New cards.
     static let legacyHome: [DiagramType: Int] = [
-        .flowchart: 2, .architecture: 4, .threatModel: 5, .sequence: 6,
+        .architecture: 4, .threatModel: 5, .sequence: 6,
     ]
 
     /// The theme editor's colour-mode rows.
@@ -207,14 +205,6 @@ public struct DiagramDescriptor: Sendable {
     ]
 
     static let legacyRows: [DiagramDescriptor] = [
-        DiagramDescriptor(
-            type: .flowchart, name: "Flowchart", summary: "Steps and decisions from start to finish",
-            category: .process, aliases: ["flowchart", "flow", "process", "workflow"], structure: .flowDown,
-            rootText: "Start", mainTopicText: "Step", subtopicText: "Step", tint: violet, technical: true,
-            palette: .flow, inference: .flow, order: 10, nodeTypes: DiagramCatalog.flowTypes,
-            inferenceProvider: .flow, importKind: .process,
-            spacing: .init(direction: "down", rankGap: 64, nodeGap: 64), drawing: "flowchart",
-            relationships: .init(routedLine: "flow-vh"), export: .init(mermaid: "flowchart")),
         DiagramDescriptor(
             type: .swimlane, name: "Swimlane", summary: "A process split into lanes by who does each step",
             category: .process, aliases: ["swimlane", "swim lane", "cross-functional", "lanes"], structure: .swimlanes,

@@ -146,6 +146,9 @@ public struct CanvasStatusBar: View {
         let child = key(.addChild)
         let sibling = key(.addSiblingAfter)
         switch controller.canvas.type {
+        // Still here for the flowchart and swimlane, though their packages have moved: their
+        // "connect" isn't looked up in the catalog, and a package's labels always are, so the
+        // pseudo-localised bar would change (docs/plans/0.6-kit-types-c2.md, Known gaps).
         case .flowchart, .swimlane:
             return [
                 Hint(key: child, label: Loc.t("next step")), Hint(key: sibling, label: Loc.t("parallel step")),
