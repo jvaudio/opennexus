@@ -31,18 +31,34 @@ public enum KeyRedaction {
     /// was sent: a bearer token, a word starting `sk-` (every listed provider's keys do), and
     /// a run of 32 or more letters and digits holding both.
     public static func scrub(_ text: String) -> String {
-        var out = text.replacing((#/\bbearer\s+\S+/#).ignoresCase()) { _ in "Bearer \(mark)" }
-        out = out.replacing((#/\bsk-[A-Za-z0-9_-]{8,}/#).ignoresCase()) { _ in mark }
-        out = out.replacing(#/[A-Za-z0-9]{32,}/#) { m in
+        scrubShapes(text).replacing(#/[A-Za-z0-9]{32,}/#) { m in
             m.output.contains(where: \.isLetter) && m.output.contains(where: \.isNumber) ? mark : String(m.output)
         }
-        return out
     }
 
-    /// Whether a value meant as something else (a model's name) is a key, or holds one.
+    /// `text` without bearer tokens and `sk-` words: the shapes no model's name has.
+    /// `\b` uses simple word boundaries (between a letter, digit or `_` and anything else):
+    /// Swift Regex's default, Unicode's, finds none after `:` or `.` between letters, so it
+    /// missed `key:sk-…`, `a.sk-…` and `Authorization:Bearer …` (review of PR 35, F1).
+    static func scrubShapes(_ text: String) -> String {
+        let bearer = (#/\bbearer\s+\S+/#).ignoresCase().wordBoundaryKind(.simple)
+        let sk = (#/\bsk-[A-Za-z0-9_-]{8,}/#).ignoresCase().wordBoundaryKind(.simple)
+        return text.replacing(bearer) { _ in "Bearer \(mark)" }.replacing(sk) { _ in mark }
+    }
+
+    /// Whether a value starts as a key does (`sk-`, `Bearer`) or holds an `sk-` word or a
+    /// bearer token: what no provider's model id looks like, so a value is refused for this
+    /// even when a provider lists it.
+    public static func hasKeyShape(_ value: String) -> Bool {
+        let v = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return v.hasPrefix("sk-") || v.hasPrefix("bearer") || scrubShapes(v) != v
+    }
+
+    /// Whether a value meant as something else (a model's name) is a key, or holds one: the
+    /// shapes of `hasKeyShape`, or a run of 32 or more letters and digits holding both.
     public static func looksLikeKey(_ value: String) -> Bool {
         let v = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return v.hasPrefix("sk-") || v.hasPrefix("bearer") || scrub(v) != v
+        return hasKeyShape(v) || scrub(v) != v
     }
 
     /// An AI error as a line to show or save: its description without anything shaped like

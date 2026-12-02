@@ -45,10 +45,10 @@ private func kind(_ error: (any Error)?) -> String {
 
 private func adapter(
     _ preset: ProviderPreset, _ responses: [RecordedTransport.Response], transport: (any ProviderTransport)? = nil,
-    timeouts: ProviderTimeouts = .standard
+    timeouts: ProviderTimeouts = .standard, model: String = "test-model"
 ) -> (any ModelProvider & ModelLister, RecordedTransport) {
     let t = RecordedTransport(responses)
-    let config = ProviderConfig(id: ProviderID(rawValue: preset.rawValue), preset: preset, model: "test-model")
+    let config = ProviderConfig(id: ProviderID(rawValue: preset.rawValue), preset: preset, model: model)
     let way = transport ?? t
     if preset.api == .messages {
         var p = AnthropicProvider(config, allowList: HostAllowList(), transport: way, key: { key })
@@ -268,6 +268,49 @@ extension ProviderRedactionTests {
     @Test func everyModelIdIsAccepted() {
         for preset in ProviderPreset.allCases { #expect(ModelName.problem(preset.defaultModel) == nil, "\(preset)") }
         for m in Self.models { #expect(ModelName.problem(m) == nil, "\(m)") }
+    }
+
+    /// An id the provider itself listed is taken whatever it looks like (a long digest, a
+    /// space, over 128 characters), unless it has a key's shape or holds the saved key
+    /// (review of PR 35, F3). Typed, the same ids are refused.
+    @Test func aListedModelIsAcceptedUnlessShapedLikeAKey() {
+        let digest = "ft-model-" + String(repeating: "0a1b", count: 10)
+        let spaced = "My fine-tuned model"
+        let long = String(repeating: "model-", count: 25)
+        let listed = [digest, spaced, long, Self.fakeKeys[0]]
+        #expect(ModelName.problem(digest) == .looksLikeKey)
+        #expect(ModelName.problem(spaced) == .hasSpaces && ModelName.problem(long) == .tooLong)
+        for m in [digest, spaced, long] { #expect(ModelName.problem(m, listed: listed) == nil, "\(m)") }
+        #expect(ModelName.problem(Self.fakeKeys[0], listed: listed) == .looksLikeKey)
+        // A saved key without the `sk-` shape: refused typed, listed, or inside a value.
+        let plain = "plainTESTkey0123"
+        #expect(ModelName.problem(plain) == nil)
+        #expect(ModelName.problem(plain, key: plain) == .looksLikeKey)
+        let holding = "x/\(plain.lowercased())"
+        #expect(ModelName.problem(holding, listed: [holding], key: plain) == .looksLikeKey)
+        #expect(ModelName.problem("gpt-5", listed: ["gpt-5"], key: plain) == nil)
+    }
+
+    /// On a server on this Mac a typed name may hold spaces (users name their own models
+    /// there); a cloud model's may not. A line break never.
+    @Test func spacesAreTakenOnlyOnLocalServers() {
+        #expect(ModelName.problem("My local model", spaces: true) == nil)
+        #expect(ModelName.problem("My local model") == .hasSpaces)
+        #expect(ModelName.problem("my\nmodel", spaces: true) == .hasSpaces)
+        #expect(ModelName.problem("Bearer \(key)", spaces: true) == .looksLikeKey)
+    }
+
+    /// Code that builds a configuration without Settings can't send a key as the model:
+    /// the request is refused before anything is sent, and the error doesn't repeat it.
+    @Test func aKeyShapedModelIsNeverSent() async {
+        for preset in [ProviderPreset.openAI, .anthropic, .ollama] {
+            let (p, t) = adapter(preset, [.init(text: "")], model: key)
+            let (_, error) = await run(p)
+            #expect(kind(error) == "badRequest", "\(preset)")
+            expectNoKey(in: error)
+            do { _ = try await p.listModels() } catch { expectNoKey(in: error) }
+            #expect(t.requests.isEmpty, "\(preset)")
+        }
     }
 }
 

@@ -43,6 +43,7 @@ struct ProviderRow: View {
     let id: ProviderID
     /// The key being typed or pasted: cleared once saved, never filled from the Keychain.
     @State private var key = ""
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         if let c = settings.config(id) {
@@ -116,16 +117,26 @@ struct ProviderRow: View {
         if settings.saveKey(key, for: id) { key = "" }
     }
 
+    /// Keeps the model, or refuses it; a refused key is also taken out of the window's
+    /// undo, so ⌘Z can't bring it back into the field.
+    func setModel(_ model: String) {
+        let resets = settings.modelFieldResets[id, default: 0]
+        if !settings.setModel(model, for: id), settings.modelFieldResets[id, default: 0] != resets {
+            undoManager?.removeAllActions()
+        }
+    }
+
     func modelRow(_ c: ProviderConfig) -> some View {
         let listed = settings.models[id] ?? []
         let busy = settings.testing.contains(id)
         return HStack(spacing: 8) {
             TextField(
                 "",
-                text: Binding(
-                    get: { settings.config(id)?.model ?? "" }, set: { _ = settings.setModel($0, for: id) }),
+                text: Binding(get: { settings.config(id)?.model ?? "" }, set: setModel),
                 prompt: Text(Loc.t("Model"))
             )
+            // A refused key rebuilds the field from the stored model (OPN-329).
+            .id(settings.modelFieldResets[id, default: 0])
             .textFieldStyle(.roundedBorder)
             .font(.chrome(13, design: .monospaced))
             .frame(width: 220)
@@ -133,7 +144,7 @@ struct ProviderRow: View {
             if !listed.isEmpty {
                 Menu(Loc.t("Choose Model")) {
                     ForEach(listed, id: \.self) { m in
-                        Button(m) { _ = settings.setModel(m, for: id) }
+                        Button(m) { setModel(m) }
                     }
                 }
                 .fixedSize()

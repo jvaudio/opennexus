@@ -100,6 +100,12 @@ public final class ProviderSettings {
     public private(set) var keyFailed: Set<ProviderID> = []
     /// Why the last value typed or pasted into a provider's Model field wasn't kept (OPN-329).
     public private(set) var modelRefused: [ProviderID: ModelName.Problem] = [:]
+    /// Providers whose saved model was shaped like a key, so it was dropped when the
+    /// settings loaded (it was saved before the Model field refused keys); their row says so.
+    public private(set) var modelDropped: Set<ProviderID> = []
+    /// Bumped when the Model field refuses a key: the view rebuilds the field from the
+    /// stored model, so the typed key isn't left in it, its undo, or its accessibility value.
+    public private(set) var modelFieldResets: [ProviderID: Int] = [:]
     /// Bumped by what changes what a test would send or whether it may (the switch, the
     /// key): a test whose provider changed while it ran records nothing.
     @ObservationIgnored var generations: [ProviderID: Int] = [:]
@@ -117,8 +123,11 @@ public final class ProviderSettings {
         let configs = Self.load(prefs, device: device)
         self.configs = configs
         keyed = Set(configs.filter { $0.preset.needsKey && keys.hasKey(for: $0) }.map(\.id))
-        // A key saved as a model before the Model field refused one leaves preferences now.
-        if Self.saved(prefs).contains(where: { ModelName.problem($0.model) != nil }) { save() }
+        // A key saved as a model before the Model field refused one leaves preferences now,
+        // and the row says so.
+        let dropped = Self.saved(prefs).filter { KeyRedaction.hasKeyShape($0.model) }.map(\.id)
+        modelDropped = Set(dropped).intersection(configs.map(\.id))
+        if !dropped.isEmpty { save() }
     }
 
     static func saved(_ prefs: Preferences) -> [ProviderConfig] {
@@ -126,13 +135,14 @@ public final class ProviderSettings {
     }
 
     /// The saved settings over each listed preset's defaults: off, its default model. What
-    /// can't be read stays off; a saved model that isn't a model's id (a key) is dropped.
+    /// can't be read stays off; a saved model shaped like a key is dropped. Other saved
+    /// models stay: one the provider listed may be any id, and the list isn't known yet.
     static func load(_ prefs: Preferences, device: HostDevice) -> [ProviderConfig] {
         let saved = Self.saved(prefs)
         return presets(for: device).map { preset in
             let pid = Self.id(preset)
             let s = saved.first { $0.id == pid && $0.preset == preset }
-            let model = s.flatMap { ModelName.problem($0.model) == nil ? $0.model : nil }
+            let model = s.flatMap { KeyRedaction.hasKeyShape($0.model) ? nil : $0.model }
             return ProviderConfig(id: pid, preset: preset, model: model, enabled: s?.enabled ?? false)
         }
     }
@@ -169,16 +179,30 @@ public final class ProviderSettings {
         invalidate(id, models: !on)
     }
 
-    /// Sets a provider's model. A value shaped like a key, with a space, or longer than a
-    /// model's id is refused (OPN-329): it never reaches preferences, the model stays as it
-    /// was, and `modelMessage` says why. Whether it was kept.
+    /// Sets a provider's model (`ModelName.problem`): a value shaped like a key, or holding
+    /// the provider's saved key, is refused even if the provider listed it; a value the
+    /// provider listed is otherwise taken as it is; a typed one with a long letters-and-digits
+    /// run, a space (on a cloud provider) or over 128 characters is refused. A refused value
+    /// never reaches preferences, the model stays as it was, and `modelMessage` says why; a
+    /// refused key also resets the field (`modelFieldResets`). Whether it was kept.
     @discardableResult
     public func setModel(_ model: String, for id: ProviderID) -> Bool {
-        if let problem = ModelName.problem(model) {
+        guard let c = config(id) else { return false }
+        let listed = models[id] ?? []
+        let spaces = c.locality == .loopback
+        var problem = ModelName.problem(model, listed: listed, spaces: spaces)
+        // The saved key is read only for a value that passed the rest, to refuse the key
+        // itself whatever its shape.
+        if problem == nil, keyed.contains(id), let key = keys.key(for: c) {
+            problem = ModelName.problem(model, listed: listed, key: key, spaces: spaces)
+        }
+        if let problem {
             modelRefused[id] = problem
+            if problem == .looksLikeKey { modelFieldResets[id, default: 0] += 1 }
             return false
         }
         modelRefused[id] = nil
+        modelDropped.remove(id)
         update(id) { $0.model = model.trimmingCharacters(in: .whitespacesAndNewlines) }
         return true
     }
@@ -188,6 +212,9 @@ public final class ProviderSettings {
     public func modelMessage(_ id: ProviderID) -> String? {
         guard let c = config(id) else { return nil }
         if let problem = modelRefused[id] { return Self.message(problem) }
+        if modelDropped.contains(id) {
+            return Loc.t("The saved model looked like an API key, so it was removed. Choose the model again.")
+        }
         if let listed = models[id], !listed.isEmpty, !c.model.isEmpty, !listed.contains(c.model) {
             return Loc.f("%@ isn’t in the models %@ lists. It’s kept as typed.", c.model, c.name)
         }

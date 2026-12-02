@@ -148,11 +148,16 @@ public struct ProviderConfig: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// What a provider's Model field takes (OPN-329): a model's id, never a key. A key pasted
-/// there would be kept in preferences in the clear and sent as the model. Every model the
-/// listed providers document is a short id with no spaces ("gpt-5", "claude-sonnet-4-5",
-/// "deepseek-flash", "openai/gpt-4o", "llama3.2:latest"), and every key they issue starts
-/// `sk-`, so the rule refuses a value shaped like a key (`KeyRedaction.looksLikeKey`), one
-/// with a space or a line break, and one longer than any model id.
+/// there would be kept in preferences in the clear and sent as the model. Every key the
+/// listed providers issue starts `sk-`; no model id does.
+/// - Always refused, even when the provider lists it: a value shaped like a key
+///   (`KeyRedaction.hasKeyShape`: `sk-…`, `Bearer …`), one holding the provider's saved
+///   key, and a line break.
+/// - Accepted as listed: anything else the provider's own model list holds (it came from
+///   the provider, so it can't be the user's key unless it has the shapes above).
+/// - Refused when typed: a run of 32 or more letters and digits (`looksLikeKey`), a
+///   space (except on a server on this Mac, where users name their own models and nothing
+///   typed leaves the Mac), and anything longer than 128 characters.
 public enum ModelName {
     public enum Problem: Equatable, Sendable {
         case looksLikeKey, hasSpaces, tooLong
@@ -160,11 +165,21 @@ public enum ModelName {
 
     public static let maxLength = 128
 
-    /// Why `model` can't be a model's id, or nil when it can (an empty value is "none chosen").
-    public static func problem(_ model: String) -> Problem? {
+    /// Why `model` can't be a model's id, or nil when it can (an empty value is "none
+    /// chosen"). `listed` is what the provider listed; `key` its saved key, if read;
+    /// `spaces` whether a typed value may hold spaces (servers on this Mac).
+    public static func problem(
+        _ model: String, listed: [String] = [], key: String? = nil, spaces: Bool = false
+    ) -> Problem? {
         let m = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !m.isEmpty else { return nil }
+        if KeyRedaction.hasKeyShape(m) { return .looksLikeKey }
+        let k = (key ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !k.isEmpty, m.range(of: k, options: .caseInsensitive) != nil { return .looksLikeKey }
+        if m.contains(where: \.isNewline) { return .hasSpaces }
+        if listed.contains(m) { return nil }
         if KeyRedaction.looksLikeKey(m) { return .looksLikeKey }
-        if m.contains(where: { $0.isWhitespace || $0.isNewline }) { return .hasSpaces }
+        if !spaces, m.contains(where: \.isWhitespace) { return .hasSpaces }
         if m.count > maxLength { return .tooLong }
         return nil
     }
@@ -233,6 +248,11 @@ enum ProviderHTTP {
         else { throw ProviderError.badRequest("the provider’s address isn’t valid") }
         guard allowList.permits(url, for: config) else {
             throw ProviderError.hostNotAllowed(host)
+        }
+        // A key saved as the model (by code that skipped Settings' check) is never sent
+        // (OPN-329). The error doesn't repeat the value.
+        if KeyRedaction.hasKeyShape(config.model) {
+            throw ProviderError.badRequest("the model’s name looks like an API key. Choose a model in Settings › AI")
         }
         if config.preset.needsKey, (key ?? "").isEmpty { throw ProviderError.noKey }
         return (url, host)

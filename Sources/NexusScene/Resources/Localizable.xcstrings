@@ -369,6 +369,10 @@
       "comment" : "UI text (ProviderSettings.swift)",
       "extractionState" : "migrated"
     },
+    "The saved model looked like an API key, so it was removed. Choose the model again." : {
+      "comment" : "UI text (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
     "changed on disk" : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
