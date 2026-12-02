@@ -46,6 +46,19 @@ public final class DiagramTypePackage: Sendable {
     public let export: Export
     public let guide: Guide?
     public let starters: [StarterFile]
+    /// The drawing code the scene runs for the type's typed nodes and flows: an id from
+    /// `DiagramKit.drawingIDs` (OPN-136). Nil draws them with no decorations.
+    public let drawing: String?
+    /// How the theme colours the type by default: `branch`, `type` or `risk`.
+    public let colorMode: String?
+    /// How relationships (not flows) draw on the type.
+    public let relationships: Relationships
+    /// The lanes a new canvas of the type starts with; nil for a type without lanes.
+    public let lanes: [Lane]?
+    /// Its canvases list STRIDE threats: the threat table, risk badges, CSV as threats.
+    public let threats: Bool
+    /// A trust boundary marks risk: drawn red, implying medium trust (artboard 21).
+    public let trustMarksRisk: Bool
     /// The node kinds as the catalogue's entries: pickers, the slash menu and the scene read these.
     public let nodeTypes: [NodeTypeInfo]
 
@@ -59,6 +72,28 @@ public final class DiagramTypePackage: Sendable {
         public var direction: String?
         public var rankGap: Double?
         public var nodeGap: Double?
+        /// Spacing for other structures of the type (a swimlane's columns run down).
+        public var byStructure: [LayoutStructure: Spacing] = [:]
+    }
+
+    /// How a graph layout runs and is spaced.
+    public struct Spacing: Sendable, Equatable {
+        /// `right` or `down`.
+        public var direction: String
+        public var rankGap: Double
+        public var nodeGap: Double
+
+        /// Rightward, 120 between ranks and 56 between nodes: a graph type's spacing when its
+        /// package gives none.
+        public static let standard = Spacing(direction: "right", rankGap: 120, nodeGap: 56)
+    }
+
+    /// How relationships draw on a technical type.
+    public struct Relationships: Sendable, Equatable {
+        /// What a relationship's `pill` label draws as.
+        public var pillLabel = "plain"
+        /// The line elbow and curved relationships take instead; nil keeps theirs.
+        public var routedLine: String?
     }
 
     public struct NodeKind: Sendable, Equatable {
@@ -72,6 +107,10 @@ public final class DiagramTypePackage: Sendable {
         public var category: String
         /// The style layer the kind adds under a topic's own style.
         public var style: TopicStyle
+        /// The protocol an edge into the kind is labelled with by default.
+        public var edgeProtocol: String?
+        /// The STRIDE categories that apply to the kind (STRIDE per element).
+        public var stride: [Stride] = []
     }
 
     /// How a flow is drawn: a tree edge on a technical canvas (`SceneBuilder.virtualFlow`).
@@ -104,6 +143,13 @@ public final class DiagramTypePackage: Sendable {
         public var root: NodeType?
         public var byText: [ByText]
         public var otherwise: NodeType?
+        /// Inference that is code: an id from `DiagramKit.inferenceProviders`, which then
+        /// types every topic; `byText` still gives Convert's suggestions.
+        public var provider: String?
+        /// The kind an importer writes onto a node whose shape names none (a Mermaid `A[x]`
+        /// imported as a flowchart: process). Not `otherwise`: that is only inference's
+        /// fallback, and an untyped node keeps being inferred. Nil leaves such nodes untyped.
+        public var imported: NodeType?
 
         public func kind(for text: String) -> NodeType? {
             for rule in byText where NodeTypeSuggester.matches(text, rule.words) { return rule.kind }
@@ -152,6 +198,8 @@ public final class DiagramTypePackage: Sendable {
     public struct Export: Sendable, Equatable {
         /// The Mermaid flavour that suits the type (`mindmap`, `flowchart`, `sequence`, `class`).
         public var mermaid: String?
+        /// The PlantUML element a node declares as when its kind names none (`rectangle`).
+        public var plantuml: String?
     }
 
     /// A starter file the package carries, read by the starter library (NexusCanvas).
@@ -216,10 +264,19 @@ public final class DiagramTypePackage: Sendable {
         let asksForNodeTypes = try r.bool("asksForNodeTypes", default: false)
 
         var l = try r.part("layout")
-        let layout = Layout(
+        var layout = Layout(
             structure: LayoutStructure(rawValue: try l.required("structure")),
             direction: try l.optionalString("direction"), rankGap: try l.optionalDouble("rankGap"),
             nodeGap: try l.optionalDouble("nodeGap"))
+        let layoutPath = l.path
+        for (key, v) in try l.object("byStructure") ?? [:] {
+            var sp = try ObjectReader(v, path: "\(layoutPath).byStructure.\(key)")
+            let spacing = Spacing(
+                direction: try sp.required("direction"), rankGap: try sp.requiredDouble("rankGap"),
+                nodeGap: try sp.requiredDouble("nodeGap"))
+            try sp.finish()
+            layout.byStructure[LayoutStructure(rawValue: key)] = spacing
+        }
         try l.finish()
 
         let nodeKinds: [NodeKind] = try r.array("nodeKinds").enumerated().map { i, v in
@@ -242,10 +299,19 @@ public final class DiagramTypePackage: Sendable {
             let shape = try k.required("shape")
             let icon = try k.optionalString("icon")
             let kindCategory = try k.required("category")
+            let edgeProtocol = try k.optionalString("protocol")
+            let strideLetters = try k.strings("stride")
+            let stride: [Stride] = try strideLetters.map { letter in
+                guard let s = Stride(rawValue: letter) else {
+                    throw ModelDecodingError(
+                        path: "\(k.path).stride", "“\(letter)” isn’t a STRIDE letter (S, T, R, I, D, E)")
+                }
+                return s
+            }
             try k.finish()
             return NodeKind(
                 id: NodeType(rawValue: kindID), name: kindName, caption: caption, slug: slug, shape: shape, look: look,
-                icon: icon, category: kindCategory, style: style)
+                icon: icon, category: kindCategory, style: style, edgeProtocol: edgeProtocol, stride: stride)
         }
 
         let edgeKinds: [EdgeKind] = try r.array("edgeKinds").enumerated().map { i, v in
@@ -272,7 +338,9 @@ public final class DiagramTypePackage: Sendable {
             }
             inference = Inference(
                 root: try inf.optionalString("root").map(NodeType.init(rawValue:)), byText: byText,
-                otherwise: try inf.optionalString("otherwise").map(NodeType.init(rawValue:)))
+                otherwise: try inf.optionalString("otherwise").map(NodeType.init(rawValue:)),
+                provider: try inf.optionalString("provider"),
+                imported: try inf.optionalString("imported").map(NodeType.init(rawValue:)))
             try inf.finish()
         }
 
@@ -315,8 +383,30 @@ public final class DiagramTypePackage: Sendable {
         var export = Export()
         if var x = try r.optionalPart("export") {
             export.mermaid = try x.optionalString("mermaid")
+            export.plantuml = try x.optionalString("plantuml")
             try x.finish()
         }
+
+        var relationships = Relationships()
+        if var rel = try r.optionalPart("relationships") {
+            relationships.pillLabel = try rel.optionalString("pillLabel") ?? "plain"
+            relationships.routedLine = try rel.optionalString("routedLine")
+            try rel.finish()
+        }
+
+        var lanes: [Lane]?
+        if r.has("lanes") {
+            lanes = try r.array("lanes").enumerated().map { i, v in
+                var ln = try ObjectReader(v, path: "type.json.lanes[\(i)]")
+                let lane = Lane(id: try ln.required("id"), title: try ln.required("title"))
+                try ln.finish()
+                return lane
+            }
+        }
+        let drawing = try r.optionalString("drawing")
+        let colorMode = try r.optionalString("colorMode")
+        let threats = try r.bool("threats", default: false)
+        let trustMarksRisk = try r.bool("trustMarksRisk", default: false)
 
         var guide: Guide?
         if let path = try r.optionalString("guide") {
@@ -362,10 +452,16 @@ public final class DiagramTypePackage: Sendable {
         self.export = export
         self.guide = guide
         self.starters = starters
+        self.drawing = drawing
+        self.colorMode = colorMode
+        self.relationships = relationships
+        self.lanes = lanes
+        self.threats = threats
+        self.trustMarksRisk = trustMarksRisk
         self.nodeTypes = nodeKinds.map {
             NodeTypeInfo(
                 id: $0.id, name: $0.name, caption: $0.caption, slug: $0.slug, shape: $0.shape, look: $0.look,
-                icon: $0.icon, category: $0.category, style: $0.style)
+                icon: $0.icon, category: $0.category, style: $0.style, edgeProtocol: $0.edgeProtocol, stride: $0.stride)
         }
     }
 
@@ -395,6 +491,12 @@ extension ObjectReader {
     fileprivate mutating func required(_ key: String) throws -> String {
         guard has(key) else { throw DiagramTypePackage.missing(self, key) }
         return try string(key)
+    }
+
+    /// A number that must be there.
+    fileprivate mutating func requiredDouble(_ key: String) throws -> Double {
+        guard let d = try optionalDouble(key) else { throw DiagramTypePackage.missing(self, key) }
+        return d
     }
 
     fileprivate mutating func has(_ key: String) -> Bool {

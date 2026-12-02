@@ -1,4 +1,5 @@
 import Foundation
+import NexusCore
 
 /// A theme supplies colour, the diagram font and the base node and line character.
 /// Node styles supply shape and weight; structures supply layout. Themes are plain
@@ -121,11 +122,9 @@ public struct Theme: Sendable, Identifiable, Equatable, Codable {
     public var contrastTarget: Double = 4.5
     /// The theme designed as this one's light or dark partner.
     public var counterpart: String?
-    /// How each diagram family is coloured: by branch, by node type, or by risk.
-    public var colorModes: [String: String] = [
-        "mindmap": "branch", "dfd": "type", "architecture": "type",
-        "threatModel": "risk",
-    ]
+    /// How each diagram family is coloured: by branch, by node type, or by risk. Starts from
+    /// each type's own (`DiagramDescriptor.colorModes`).
+    public var colorModes: [String: String] = DiagramDescriptor.colorModes
 
     public func branchColor(index: Int, shift: Int = 0) -> RGBA {
         guard !palette.isEmpty else { return ring }

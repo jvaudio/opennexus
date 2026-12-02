@@ -8,7 +8,8 @@ import NexusTheme
 /// tree edges as flows, and structure decor.
 extension SceneBuilder {
     /// The style layer a node type adds under the topic's own style: a kit type's kind
-    /// brings its own (its package's `nodeKinds[].style`), the rest are drawn by look.
+    /// brings its own (its package's `nodeKinds[].style`), the rest are drawn by look
+    /// (`lookLayers`) over a base of the kind's shape.
     package static func typeLayer(_ info: NodeTypeInfo, diagram: DiagramType) -> TopicStyle {
         if let style = info.style { return style }
         var t = TopicStyle()
@@ -18,86 +19,110 @@ extension SceneBuilder {
         t.border = "solid"
         t.shadow = "none"
         t.fontWeight = "medium"
-        // A sequence draws every participant alike, an icon type only adding its icon
-        // (artboard 23).
-        let look: NodeTypeInfo.Look = diagram == .sequence && info.look == .icon ? .participant : info.look
-        switch look {
-        case .terminal:
-            t.shape = "pill"
-            t.fillColor = "ink"
-            t.textColor = "canvas"
-            t.border = "none"
-            t.fontWeight = "semibold"
-        case .step, .io:
-            // Steps are rounded, outlined in the secondary ink (artboard 19).
-            t.fillColor = "canvas"
-            t.textColor = "ink"
-            t.borderColor = "ink2"
-            t.cornerRadius = 8
-        case .participant:
-            t.fillColor = "canvas"
-            t.textColor = "ink"
-            t.borderColor = "ink"
-            t.cornerRadius = 8
-            t.borderWidth = 2
-            t.fontWeight = "semibold"
-        case .decision:
-            t.fillColor = "decision"
-            t.border = "none"
-            t.fontWeight = "semibold"
-            // A question wraps onto two lines in a compact diamond rather than one wide, flat
-            // one ("Account / exists?", artboard 19), wide enough that no word breaks.
-            t.width = 130
-        case .entity:
-            t.shape = "rectangle"
-            t.fillColor = "entity"
-            t.borderColor = "entityLine"
-            t.borderWidth = 2
-            t.shadow = "hard"
-            t.shadowColor = "entityLine"
-            t.fontWeight = "semibold"
-        case .process:
-            t.shape = "pill"
-            t.fillColor = "process"
-            t.borderColor = "processLine"
-            t.borderWidth = 2
-        case .store:
-            t.shape = "rectangle"
-            t.fillColor = "store"
-            t.borderColor = "storeLine"
-            t.border = "none"
-            t.align = "left"
-        case .threat:
-            t.shape = "rounded"
-            t.fillColor = "critical@0.1"
-            t.borderColor = "critical"
-            t.borderWidth = 2
-            t.cornerRadius = 8
-        case .mitigation:
-            t.shape = "rounded"
-            t.fillColor = "#2E8B57@0.1"
-            t.borderColor = "#2E8B57"
-            t.borderWidth = 2
-            t.cornerRadius = 8
-        case .asset:
-            // Violet, as artboard 21 draws assets: teal is the AI colour.
-            t.shape = "rounded"
-            t.fillColor = "#9B51E0@0.08"
-            t.borderColor = "#9B51E0"
-            t.borderWidth = 2
-            t.cornerRadius = 8
-        case .icon:
-            t.shape = "rounded"
-            t.fillColor = "mainBg"
-            t.borderColor = "ink2"
-            t.cornerRadius = 4
-            t.font = "mono"
-            t.align = "left"
-            // A third-party service sits outside the system: dashed (artboard 22).
-            if info.id == "saas" { t.border = "dashed" }
-        }
+        // A lifeline diagram draws every participant alike, an icon type only adding its
+        // icon (artboard 23).
+        let look: NodeTypeInfo.Look =
+            DiagramDescriptor[diagram].drawsLifelines && info.look == .icon ? .participant : info.look
+        if let layer = lookLayers[look] { t = layer.merged(over: t) }
+        // A third-party service sits outside the system: dashed (artboard 22).
+        if look == .icon && info.id == "saas" { t.border = "dashed" }
         return t
     }
+
+    /// What each look adds over a kind's base layer: the legacy types' kinds, which carry no
+    /// style of their own until their types move onto the kit (OPN-136 stage C).
+    package nonisolated static let lookLayers: [NodeTypeInfo.Look: TopicStyle] = {
+        func layer(_ set: (inout TopicStyle) -> Void) -> TopicStyle {
+            var t = TopicStyle()
+            set(&t)
+            return t
+        }
+        // Steps are rounded, outlined in the secondary ink (artboard 19).
+        let step = layer {
+            $0.fillColor = "canvas"
+            $0.textColor = "ink"
+            $0.borderColor = "ink2"
+            $0.cornerRadius = 8
+        }
+        return [
+            .terminal: layer {
+                $0.shape = "pill"
+                $0.fillColor = "ink"
+                $0.textColor = "canvas"
+                $0.border = "none"
+                $0.fontWeight = "semibold"
+            },
+            .step: step, .io: step,
+            .participant: layer {
+                $0.fillColor = "canvas"
+                $0.textColor = "ink"
+                $0.borderColor = "ink"
+                $0.cornerRadius = 8
+                $0.borderWidth = 2
+                $0.fontWeight = "semibold"
+            },
+            // A question wraps onto two lines in a compact diamond rather than one wide, flat
+            // one ("Account / exists?", artboard 19), wide enough that no word breaks.
+            .decision: layer {
+                $0.fillColor = "decision"
+                $0.border = "none"
+                $0.fontWeight = "semibold"
+                $0.width = 130
+            },
+            .entity: layer {
+                $0.shape = "rectangle"
+                $0.fillColor = "entity"
+                $0.borderColor = "entityLine"
+                $0.borderWidth = 2
+                $0.shadow = "hard"
+                $0.shadowColor = "entityLine"
+                $0.fontWeight = "semibold"
+            },
+            .process: layer {
+                $0.shape = "pill"
+                $0.fillColor = "process"
+                $0.borderColor = "processLine"
+                $0.borderWidth = 2
+            },
+            .store: layer {
+                $0.shape = "rectangle"
+                $0.fillColor = "store"
+                $0.borderColor = "storeLine"
+                $0.border = "none"
+                $0.align = "left"
+            },
+            .threat: layer {
+                $0.shape = "rounded"
+                $0.fillColor = "critical@0.1"
+                $0.borderColor = "critical"
+                $0.borderWidth = 2
+                $0.cornerRadius = 8
+            },
+            .mitigation: layer {
+                $0.shape = "rounded"
+                $0.fillColor = "#2E8B57@0.1"
+                $0.borderColor = "#2E8B57"
+                $0.borderWidth = 2
+                $0.cornerRadius = 8
+            },
+            // Violet, as artboard 21 draws assets: teal is the AI colour.
+            .asset: layer {
+                $0.shape = "rounded"
+                $0.fillColor = "#9B51E0@0.08"
+                $0.borderColor = "#9B51E0"
+                $0.borderWidth = 2
+                $0.cornerRadius = 8
+            },
+            .icon: layer {
+                $0.shape = "rounded"
+                $0.fillColor = "mainBg"
+                $0.borderColor = "ink2"
+                $0.cornerRadius = 4
+                $0.font = "mono"
+                $0.align = "left"
+            },
+        ]
+    }()
 
     /// The root as the diagram's title (DFD, threat model, architecture, sequence).
     package static let titleLayer: TopicStyle = {
@@ -113,68 +138,15 @@ extension SceneBuilder {
         return t
     }()
 
-    /// Decorations for one typed node.
+    /// Decorations for one typed node: the type's drawing code's (`DiagramDescriptor.drawing`).
     package static func techDecor(
         _ id: NodeID, info: NodeTypeInfo, canvas: Canvas, numbers: [NodeID: String],
         threats: [NodeID: Stride.Threat], env: StyleEnvironment
     ) -> TechDecor {
-        var d = TechDecor()
-        let t = env.theme
-        switch canvas.type {
-        case .flowchart:
-            // Captions keep clear of the arriving flow: END under the terminal, I/O and
-            // DOCUMENT beside the slanted shape (artboard 19). Swimlane steps have none.
-            d.caption = info.caption
-            d.captionPlacement =
-                info.id == .end ? .below : info.look == .io ? .trailing : .above
-            d.tint = t.ink2
-        case .swimlane:
-            d.tint = t.ink2
-        case .dfd, .threatModel:
-            switch info.look {
-            case .process:
-                d.caption = "PROCESS"
-                d.kicker = numbers[id]
-                d.tint = t.processLine
-            case .store:
-                d.caption = Loc.t("DATA STORE")
-                d.leadText = numbers[id]
-                d.accent = t.storeLine
-                d.tint = t.storeLine
-            case .entity:
-                d.caption = Loc.t("EXTERNAL ENTITY")
-                d.tint = t.entityLine
-            case .threat:
-                d.icon = "threat"
-                d.tint = t.critical
-                if let th = threats[id] {
-                    d.badge = String(th.risk.prefix(1))
-                    d.badgeColor = th.risk == "High" ? t.critical : th.risk == "Low" ? t.ink2 : t.amber
-                }
-            case .mitigation:
-                d.icon = "mitigation"
-                d.tint = RGBA(hex: "#2E8B57")
-            case .asset:
-                d.icon = "asset"
-                d.badge = "ASSET"
-                d.tint = RGBA(hex: "#9B51E0")
-                d.badgeColor = RGBA(hex: "#9B51E0")
-            default:
-                break
-            }
-        case .architecture:
-            d.icon = info.icon
-            d.kicker = info.caption
-            d.tint = t.entityLine
-        case .sequence:
-            if let icon = info.icon, info.look == .icon {
-                d.icon = icon
-                d.tint = icon == "db" ? t.storeLine : t.entityLine
-            }
-        default:
-            break
+        guard let name = DiagramDescriptor[canvas.type].drawing, let drawing = drawings[name] else {
+            return TechDecor()
         }
-        return d
+        return drawing.decor(id, info, numbers, threats, env.theme)
     }
 
     // MARK: Layout
@@ -192,11 +164,12 @@ extension SceneBuilder {
     ) -> TechLayout {
         var out = TechLayout()
         let type = canvas.type
+        let traits = DiagramDescriptor[type]
         let titleRoot = DiagramCatalog.rootIsTitle(type)
         let included = order.filter { !(titleRoot && $0 == canvas.root) && sizes[$0] != nil }
         let set = Set(included)
 
-        if type == .sequence {
+        if traits.drawsLifelines {
             let ps = (canvas.nodes[canvas.root]?.children ?? []).filter { set.contains($0) }
             let msgs = canvas.relationships.filter { $0.connects(within: Set(ps)) }
             let font = Fonts.mono(12.5)
@@ -243,22 +216,15 @@ extension SceneBuilder {
                 edges.append((from, to))
             }
             var o = GraphLayout.Options()
-            if let k = DiagramDescriptor[type].kit?.layout, let rankGap = k.rankGap, let nodeGap = k.nodeGap {
-                // A kit type's direction and spacing come from its package.
-                o.direction = k.direction == "down" ? .down : .right
-                o.rankGap = CGFloat(rankGap)
-                o.nodeGap = CGFloat(nodeGap)
-            } else {
-                // Swimlanes in columns flow down them, spaced as a flowchart (OPN-60).
-                let down = type == .flowchart || (type == .swimlane && canvas.layout.structure == .swimlaneColumns)
-                o.direction = down ? .down : .right
-                o.rankGap = down ? 64 : type == .architecture ? 110 : 120
-                o.nodeGap = type == .flowchart ? 64 : 56
-            }
+            // The type's direction and spacing, for the structure the canvas is laid out as.
+            let spacing = traits.spacing(for: canvas.layout.structure)
+            o.direction = spacing.direction == "down" ? .down : .right
+            o.rankGap = CGFloat(spacing.rankGap)
+            o.nodeGap = CGFloat(spacing.nodeGap)
             for (i, b) in canvas.boundaries.enumerated() {
                 for n in b.nodes where set.contains(n) { o.groups[n] = i }
             }
-            if type == .swimlane {
+            if traits.lanes != nil {
                 let lanes = canvas.diagram.lanes
                 let index = Dictionary(uniqueKeysWithValues: lanes.enumerated().map { ($1.id, $0) })
                 var laneOf: [NodeID: Int] = [:]
@@ -317,43 +283,9 @@ extension SceneBuilder {
             r.color = color.hex
             return SceneRelationship(relationship: r, color: color, isVirtual: true)
         }
-        switch canvas.type {
-        case .flowchart:
-            r.line = types[parent] == .decision ? "flow-hv" : "flow-vh"
-            if types[parent] == .decision { r.labelPosition = "start" }
-        case .swimlane:
-            r.line = "elbow"
-            let lane: (NodeID) -> String? = { canvas.nodes[$0]?.lane }
-            if r.label.isEmpty, let a = lane(parent), let b = lane(child), a != b { r.label = "HAND-OFF" }
-        case .architecture:
-            r.line = "elbow"
-            r.labelStyle = "boxed"
-            // Calls leaving the system for a third-party service are dashed (artboard 22).
-            if types[child] == "saas" { r.dash = "dashed" }
-        case .threatModel:
-            r.line = "elbow"
-            switch types[child] {
-            case .threat?:
-                // A threat points at the element it threatens.
-                r.from = .topic(child)
-                r.to = .topic(parent)
-                r.dash = "dashed"
-                color = t.critical
-                r.line = "curved"
-            case .mitigation?:
-                r.ends = ["none", "none"]
-                color = RGBA(hex: "#2E8B57")
-                r.line = "straight"
-            case .asset?:
-                r.ends = ["none", "none"]
-                r.dash = "dotted"
-                color = RGBA(hex: "#9B51E0")
-                r.line = "straight"
-            default:
-                break
-            }
-        default:
-            r.line = "elbow"
+        r.line = "elbow"
+        if let name = DiagramDescriptor[canvas.type].drawing, let flow = Self.drawings[name]?.flow {
+            flow(&r, &color, parent, child, canvas, types, t)
         }
         r.color = color.hex
         return SceneRelationship(relationship: r, color: color, isVirtual: true)

@@ -534,6 +534,8 @@ public struct SceneBuilder {
         let collapsedMembers = Set(canvas.zones.filter(\.collapsed).flatMap(\.members))
         // Technical canvases: node types, numbering, threats.
         let diagramType = canvas.type
+        // The type's traits: what the scene draws differently for it (OPN-136).
+        let typeTraits = DiagramDescriptor[diagramType]
         let technical = DiagramCatalog.isTechnical(diagramType)
         let titleRoot = DiagramCatalog.rootIsTitle(diagramType)
         var nodeTypes: [NodeID: NodeType] = [:]
@@ -548,7 +550,7 @@ public struct SceneBuilder {
         // A kit type draws its flows as its package's edge kind says.
         let flowKind = DiagramDescriptor[diagramType].kit?.edgeKinds.first
         let dfdNumbers = isDFD ? DFDRules.numbers(canvas) : [:]
-        let threatList = diagramType == .threatModel ? Stride.threats(canvas) : []
+        let threatList = typeTraits.threats ? Stride.threats(canvas) : []
         let threats = Dictionary(threatList.map { ($0.node, $0) }, uniquingKeysWith: { a, _ in a })
         // Colour by risk: each element's highest open risk.
         var riskOf: [NodeID: String] = [:]
@@ -600,8 +602,8 @@ public struct SceneBuilder {
                 }
                 var tech = TechDecor()
                 if technical {
-                    // Sequence diagrams show participants; deeper topics stay in the outline.
-                    if diagramType == .sequence && depth >= 2 && topKind == "root" { continue }
+                    // Lifeline diagrams show participants; deeper topics stay in the outline.
+                    if typeTraits.drawsLifelines && depth >= 2 && topKind == "root" { continue }
                     if role != .root { role = .main }
                     if titleRoot && id == canvas.root {
                         node.style = (node.style ?? TopicStyle()).merged(over: Self.titleLayer)
@@ -1053,7 +1055,7 @@ public struct SceneBuilder {
                 scene.order.append(id)
                 if technical {
                     if let parent = allParents[id], frames[parent] != nil, !(titleRoot && parent == canvas.root),
-                        diagramType != .sequence
+                        !typeTraits.drawsLifelines
                     {
                         scene.relationships.append(
                             virtualFlow(
@@ -1128,7 +1130,7 @@ public struct SceneBuilder {
             let color = b.drawnColor(
                 theme: env.theme, canvasType: canvas.type, canvasDefault: canvas.style.elements.boundary.color)
             let implied =
-                b.meaning == "zone" || (b.meaning == "trust" && canvas.type == .threatModel) ? "medium" : nil
+                b.meaning == "zone" || (b.meaning == "trust" && typeTraits.trustMarksRisk) ? "medium" : nil
             scene.boundaries.append(
                 SceneBoundary(boundary: b, rect: r, color: color, level: level, impliedTrust: implied))
         }
@@ -1150,13 +1152,13 @@ public struct SceneBuilder {
                 // Technical canvases draw relationships as flows: neutral arrows, quiet labels.
                 if r.color == "theme" { sr.color = env.theme.arrow }
                 if r.labelStyle == "pill" {
-                    sr.relationship.labelStyle = diagramType == .architecture ? "boxed" : "plain"
+                    sr.relationship.labelStyle = typeTraits.relationships.pillLabel
                 }
-                if diagramType == .flowchart && (r.line == "elbow" || r.line == "curved") {
-                    sr.relationship.line = "flow-vh"
+                if let routed = typeTraits.relationships.routedLine, r.line == "elbow" || r.line == "curved" {
+                    sr.relationship.line = routed
                 }
             }
-            if diagramType == .sequence, sr.points != nil {
+            if typeTraits.drawsLifelines, sr.points != nil {
                 // Messages: solid calls numbered in time order, dashed returns with open arrows.
                 let isReturn = r.kind == "return"
                 messageIndex += 1

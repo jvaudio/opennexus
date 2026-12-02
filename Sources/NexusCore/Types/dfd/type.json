@@ -6,6 +6,7 @@
   ],
   "asksForNodeTypes": true,
   "category": "security",
+  "colorMode": "type",
   "connections": [
     {
       "allowed": true,
@@ -38,6 +39,7 @@
       "why": "Entities exchange data through a process."
     }
   ],
+  "drawing": "dataFlow",
   "edgeKinds": [
     {
       "dash": "solid",
@@ -135,6 +137,10 @@
       "name": "External entity",
       "shape": "rectangle",
       "slug": "entity",
+      "stride": [
+        "S",
+        "R"
+      ],
       "style": {
         "border": "solid",
         "borderColor": "entityLine",
@@ -155,6 +161,14 @@
       "name": "Process",
       "shape": "stadium",
       "slug": "process",
+      "stride": [
+        "S",
+        "T",
+        "R",
+        "I",
+        "D",
+        "E"
+      ],
       "style": {
         "border": "solid",
         "borderColor": "processLine",
@@ -174,6 +188,12 @@
       "name": "Data store",
       "shape": "rectangle",
       "slug": "store",
+      "stride": [
+        "T",
+        "R",
+        "I",
+        "D"
+      ],
       "style": {
         "align": "left",
         "border": "none",

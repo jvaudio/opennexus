@@ -262,7 +262,8 @@ public struct MapTools {
                 ], required: ["path", "starter"]), readOnly: false),
     ]
 
-    static let types: [DiagramType] = DiagramDescriptor.all.map(\.type)
+    /// The built-in types (never ones a `withTypes` call adds: the tool schemas keep them).
+    static let types: [DiagramType] = DiagramDescriptor.builtIn.map(\.type)
 
     static func tool(_ name: String, _ title: String, _ desc: String, _ schema: JSONValue, readOnly: Bool) -> JSONValue
     {

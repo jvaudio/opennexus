@@ -745,7 +745,7 @@ public enum CSVFormat {
     /// to-dos (on any canvas).
     public static func export(_ c: Canvas, tasksOnly: Bool = false) -> String {
         let threats = Stride.threats(c)
-        if !tasksOnly, c.type == .threatModel || !threats.isEmpty { return Stride.csv(threats) }
+        if !tasksOnly, DiagramDescriptor[c.type].threats || !threats.isEmpty { return Stride.csv(threats) }
         var out = "Topic,Path,Status,Priority,Owner,Start,Due,Working days,Progress,Depends on,Labels,Note\n"
         let cal = c.workCalendar
         c.walk { id, n, d in

@@ -1,6 +1,7 @@
 #!/bin/bash
-# Draws the data flow and threat model starters and samples on two commits and compares the
-# results file by file (OPN-135: the data flow diagram on the kit draws as it did).
+# Draws every starter (so every diagram type) and the technical samples on two commits and
+# compares the results file by file (OPN-135: the data flow diagram on the kit draws as it
+# did; OPN-136: every type draws and exports as it did once its traits are lookups).
 #
 #   scripts/render-compare.sh <base-sha> <head-sha>
 #
@@ -8,9 +9,9 @@
 # runs (OPENNEXUS_RENDER_CACHE, default ~/Library/Caches/opennexus-render-compare), so its
 # .build is reused and only what changed rebuilds. scripts/render-compare/KitRenderDump.swift
 # (from this checkout) is copied into both worktrees' NexusCanvasTests and run with
-# OPENNEXUS_KIT_RENDER_DUMP set: exported images (raw RGBA), SVGs and the live canvas drawn
-# offscreen, for every dfd and threatModel starter and sample, with flowchart and
-# architecture as a control. scripts/render-compare/compare.py prints a per-file table and
+# OPENNEXUS_KIT_RENDER_DUMP set: exported images (raw RGBA), SVGs and Mermaid, PlantUML and
+# CSV text for every starter and technical sample, and the live canvas drawn offscreen for
+# every technical document and every type's blank. scripts/render-compare/compare.py prints a per-file table and
 # fails on any difference. Nothing is normalised: the dumps hold no dates or random ids.
 # Run by quick.yml for a `Quick-Render-Compare: <base-sha>` line in the last commit.
 set -euo pipefail

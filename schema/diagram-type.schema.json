@@ -81,6 +81,11 @@
           "minLength": 1,
           "type": "string"
         },
+        "protocol": {
+          "description": "The protocol an edge into the kind is labelled with by default.",
+          "minLength": 1,
+          "type": "string"
+        },
         "shape": {
           "description": "A shape from the shape library.",
           "minLength": 1,
@@ -90,6 +95,21 @@
           "description": "The slash-menu slug.",
           "pattern": "^[a-z][a-z0-9-]*$",
           "type": "string"
+        },
+        "stride": {
+          "description": "The STRIDE categories that apply to the kind (STRIDE per element).",
+          "items": {
+            "enum": [
+              "S",
+              "T",
+              "R",
+              "I",
+              "D",
+              "E"
+            ]
+          },
+          "type": "array",
+          "uniqueItems": true
         },
         "style": {
           "description": "The style layer the kind adds under a topic's own style: TopicStyle's keys (nexus.schema.json).",
@@ -106,6 +126,32 @@
         "look",
         "category",
         "style"
+      ],
+      "type": "object"
+    },
+    "spacing": {
+      "additionalProperties": false,
+      "description": "How a graph layout runs and is spaced.",
+      "properties": {
+        "direction": {
+          "enum": [
+            "right",
+            "down"
+          ]
+        },
+        "nodeGap": {
+          "minimum": 1,
+          "type": "number"
+        },
+        "rankGap": {
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "required": [
+        "direction",
+        "rankGap",
+        "nodeGap"
       ],
       "type": "object"
     }
@@ -164,7 +210,7 @@
       }
     }
   ],
-  "description": "A diagram type's package (OPN-134), as its type.json: what the type is called, its node and edge kinds, layout, allowed connections, rules, guide, starters, key hints and export mapping. A package is a folder holding type.json and the files it names (a guide in the guide schema, starters in the starter schema). The built-ins live in Sources/NexusCore/Types/<id>/. Keys not listed here are refused as typos.",
+  "description": "A diagram type's package (OPN-134), as its type.json: what the type is called, its node and edge kinds, layout, allowed connections, rules, guide, starters, key hints, export mapping, and the traits the code reads instead of switching on the type (OPN-136): drawing, colour mode, lanes, threats, trust boundaries, relationship style. A package is a folder holding type.json and the files it names (a guide in the guide schema, starters in the starter schema). The built-ins live in Sources/NexusCore/Types/<id>/. Keys not listed here are refused as typos.",
   "properties": {
     "aliases": {
       "description": "Search terms for the picker, in English.",
@@ -186,6 +232,14 @@
         "architecture",
         "security",
         "software"
+      ]
+    },
+    "colorMode": {
+      "description": "How the theme colours the type by default.",
+      "enum": [
+        "branch",
+        "type",
+        "risk"
       ]
     },
     "connections": {
@@ -229,6 +283,17 @@
       },
       "type": "array"
     },
+    "drawing": {
+      "description": "The scene's drawing code for typed nodes and flows, by id: decorations (captions, numbers, icons, badges) and, for a type without an edge kind, how tree edges draw.",
+      "enum": [
+        "architecture",
+        "dataFlow",
+        "flowchart",
+        "sequence",
+        "swimlane",
+        "threatModel"
+      ]
+    },
     "edgeKinds": {
       "items": {
         "$ref": "#/$defs/edgeKind"
@@ -246,6 +311,12 @@
             "sequence",
             "class"
           ]
+        },
+        "plantuml": {
+          "description": "The PlantUML element a node declares as when its kind names none (rectangle by default).",
+          "minLength": 1,
+          "pattern": "^\\P{Cc}+$",
+          "type": "string"
         }
       },
       "required": [
@@ -291,7 +362,7 @@
     },
     "inference": {
       "additionalProperties": false,
-      "description": "How an untyped topic gets a kind: the first byText entry whose words its text has, else otherwise. The root takes root, or stays untyped.",
+      "description": "How an untyped topic gets a kind: the first byText entry whose words its text has, else otherwise. The root takes root, or stays untyped. A provider, when named, decides instead.",
       "properties": {
         "byText": {
           "items": {
@@ -318,9 +389,21 @@
           },
           "type": "array"
         },
+        "imported": {
+          "description": "The kind an importer writes onto a node whose shape names none. Not otherwise, which only inference falls back to; absent leaves such nodes untyped, and inferred.",
+          "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
+          "type": "string"
+        },
         "otherwise": {
           "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
           "type": "string"
+        },
+        "provider": {
+          "description": "Inference that is code, by id; it then types every topic, and byText still gives Convert's suggestions.",
+          "enum": [
+            "flow",
+            "participants"
+          ]
         },
         "root": {
           "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
@@ -328,6 +411,29 @@
         }
       },
       "type": "object"
+    },
+    "lanes": {
+      "description": "The lanes a new canvas of the type starts with; a type with lanes lays its steps out in them.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
     },
     "layout": {
       "additionalProperties": false,
@@ -346,6 +452,16 @@
         ]
       },
       "properties": {
+        "byStructure": {
+          "additionalProperties": false,
+          "description": "Spacing for other variants of the type's own structure family, by structure (a swimlane's columns run down); not its own structure, whose spacing is at the top of layout.",
+          "patternProperties": {
+            "^[A-Za-z]+\\.[A-Za-z]+$": {
+              "$ref": "#/$defs/spacing"
+            }
+          },
+          "type": "object"
+        },
         "direction": {
           "description": "Graph layouts: which way the flow runs. Given with rankGap and nodeGap.",
           "enum": [
@@ -387,6 +503,25 @@
       "description": "Where the type sorts in lists of every type. Unique.",
       "minimum": 1,
       "type": "integer"
+    },
+    "relationships": {
+      "additionalProperties": false,
+      "description": "How relationships (not flows) draw on the type.",
+      "properties": {
+        "pillLabel": {
+          "description": "What a pill label draws as (plain by default).",
+          "minLength": 1,
+          "pattern": "^\\P{Cc}+$",
+          "type": "string"
+        },
+        "routedLine": {
+          "description": "The line elbow and curved relationships take instead.",
+          "minLength": 1,
+          "pattern": "^\\P{Cc}+$",
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "root": {
       "additionalProperties": false,
@@ -463,6 +598,10 @@
       "description": "Carries node kinds and a graph layout.",
       "type": "boolean"
     },
+    "threats": {
+      "description": "Its canvases list STRIDE threats: the threat table, risk badges, CSV export as threats.",
+      "type": "boolean"
+    },
     "tint": {
       "description": "The type's colour on cards, recents and tabs.",
       "pattern": "^#[0-9A-Fa-f]{6}$",
@@ -480,6 +619,10 @@
         }
       },
       "type": "object"
+    },
+    "trustMarksRisk": {
+      "description": "A trust boundary marks risk: drawn red, implying medium trust.",
+      "type": "boolean"
     },
     "version": {
       "description": "The package's own version, major.minor.patch.",
