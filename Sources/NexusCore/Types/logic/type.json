@@ -1,0 +1,43 @@
+{
+  "aliases": [
+    "logic chart",
+    "logic",
+    "outline"
+  ],
+  "category": "thinking",
+  "convert": {
+    "order": 2,
+    "tile": "featured",
+    "wordOrder": 11,
+    "words": [
+      "logic"
+    ]
+  },
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "id": "logic",
+  "layout": {
+    "structure": "logic.right"
+  },
+  "name": "Logic Chart",
+  "order": 2,
+  "root": {
+    "text": "Central Topic"
+  },
+  "starters": [
+    "starters/attackTree.json",
+    "starters/essay.json",
+    "starters/okrTree.json",
+    "starters/teamCharter.json",
+    "starters/prd.json",
+    "starters/fiveWhys.json",
+    "starters/researchPlan.json",
+    "starters/readingList.json"
+  ],
+  "summary": "A hierarchy that reads from left to right",
+  "thumbnail": "logic",
+  "tint": "#0F9F9A",
+  "version": "1.0.0"
+}

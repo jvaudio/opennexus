@@ -181,7 +181,7 @@ public struct DiagramDescriptor: Sendable {
 
     /// The line drawing on each one's cards.
     static let legacyThumbnails: [DiagramType: String] = [
-        .mindmap: "mindmap", .logic: "logic", .brace: "brace", .org: "org", .tree: "tree", .treeTable: "treeTable",
+        .mindmap: "mindmap", .brace: "brace", .org: "org", .tree: "tree", .treeTable: "treeTable",
         .timeline: "timeline", .fishbone: "fishbone", .matrix: "matrix", .flowchart: "flowchart",
         .swimlane: "swimlane", .threatModel: "threatModel", .architecture: "architecture", .sequence: "sequence",
         .whiteboard: "whiteboard",
@@ -191,7 +191,6 @@ public struct DiagramDescriptor: Sendable {
     /// the assistant converts by, in the order it tried them.
     static let legacyConvert: [DiagramType: DiagramTypePackage.Convert] = [
         .mindmap: .init(tile: .featured, order: 1, words: ["mind map"], wordOrder: 10),
-        .logic: .init(tile: .featured, order: 2, words: ["logic"], wordOrder: 11),
         .org: .init(tile: .featured, order: 3, words: ["org chart"], wordOrder: 6),
         .timeline: .init(tile: .featured, order: 4, words: ["timeline"], wordOrder: 7),
         .flowchart: .init(tile: .featured, order: 5, words: ["flowchart"], wordOrder: 2),
@@ -223,10 +222,6 @@ public struct DiagramDescriptor: Sendable {
             type: .mindmap, name: "Mind Map", summary: "Ideas branching out from one central topic",
             category: .thinking, aliases: ["mind map", "mindmap", "brainstorm"], structure: .mindmapBalanced,
             rootText: "Central Topic", tint: teal, order: 1, colorMode: "branch"),
-        DiagramDescriptor(
-            type: .logic, name: "Logic Chart", summary: "A hierarchy that reads from left to right",
-            category: .thinking, aliases: ["logic chart", "logic", "outline"], structure: .logicRight,
-            rootText: "Central Topic", tint: teal, order: 2),
         DiagramDescriptor(
             type: .brace, name: "Brace Map", summary: "A whole and its parts, grouped by braces", category: .thinking,
             aliases: ["brace map", "brace", "parts"], structure: .braceRight, rootText: "Central Topic", tint: teal,
