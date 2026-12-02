@@ -637,8 +637,12 @@ struct NoVersions: ConflictVersions {
         }
         a.controller.offerConflictCopies(found)
         a.controller.mergeConflictCopies()
-        #expect(trashed == [readable] && versions.resolved == [goodVersion])
-        #expect(Set(a.controller.conflictCopies.map(\.url)) == [unreadable, badVersion])
+        // (`find` marks copies as directories, so names are compared, not URLs.)
+        #expect(trashed.map(\.lastPathComponent) == [readable.lastPathComponent])
+        #expect(versions.resolved.map(\.lastPathComponent) == ["v1.nexus"])
+        #expect(
+            Set(a.controller.conflictCopies.map(\.url.lastPathComponent))
+                == [unreadable.lastPathComponent, badVersion.lastPathComponent])
         #expect(a.controller.toast?.text.hasPrefix("Couldn’t read the ") == true)
         #expect(FileManager.default.fileExists(atPath: unreadable.path(percentEncoded: false)))
         try await waitUntil("Ben has both") { b.store.model.canvasOrder.count == 3 }
