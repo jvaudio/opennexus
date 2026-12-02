@@ -273,6 +273,7 @@ import Vision
         progress.onShow = { totals.append(progress.total) }
         var titles: [String] = []
         var got = "no outcome"
+        var shown = (done: 0, total: 0, fraction: 0.0)
         await progress.start(data, refine: false) { outcome in
             switch outcome {
             case .imported(let im):
@@ -281,12 +282,15 @@ import Vision
             case .failed(let error): got = "failed: \(error)"
             case .cancelled: got = "cancelled"
             }
-            steps.note("finished with \(progress.done) of \(progress.total) shown")
+            // Each page's report reaches the main actor before the outcome does, so the
+            // window shows every page read when the import ends; nothing to wait for.
+            shown = (progress.done, progress.total, progress.fraction)
+            steps.note("finished showing \(progress.done) of \(progress.total)")
         }.value
-        await settle { progress.done == 3 }
         let story = "\(got); \(steps.log.joined(separator: ", "))"
+        print("OPN-296 diagnostics: \(story)")
         #expect(totals == [3], "the window is asked for before the first page is read")
-        #expect(progress.done == 3 && progress.total == 3 && progress.fraction == 1, "\(story)")
+        #expect(shown.done == 3 && shown.total == 3 && shown.fraction == 1, "\(story)")
         #expect(titles == ["Kickoff", "Timeline", "Budget"], "\(story)")
         if titles != ["Kickoff", "Timeline", "Budget"] {
             print("fileImportReadsEveryPageWithProgress, read again: " + Self.pagesRead(data))
