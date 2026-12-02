@@ -195,6 +195,10 @@ public final class DiagramTypePackage: Sendable {
         /// A `DiagramRuleProvider`'s id.
         public var provider: String
         public var checks: [Check]
+        /// The node kinds the checks treat as the diagram's elements; flows to or from any other
+        /// kind aren't checked (the threat model's threats, mitigations and assets). Nil: every
+        /// kind the package has.
+        public var kinds: [NodeType]?
 
         /// Nil when the package doesn't switch the check on.
         public func severity(of check: String) -> Severity? { checks.first { $0.id == check }?.severity }
@@ -430,8 +434,9 @@ public final class DiagramTypePackage: Sendable {
                 try c.finish()
                 return Rules.Check(id: checkID, severity: severity)
             }
+            let kinds: [NodeType]? = try ru.has("kinds") ? ru.strings("kinds").map(NodeType.init(rawValue:)) : nil
             try ru.finish()
-            rules = Rules(provider: provider, checks: checks)
+            rules = Rules(provider: provider, checks: checks, kinds: kinds)
         }
 
         let hints: [Hint] = try r.array("hints").enumerated().map { i, v in

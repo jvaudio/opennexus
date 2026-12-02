@@ -8,6 +8,9 @@ public protocol DiagramRuleProvider {
     static var id: String { get }
     /// The checks it can run, by id.
     static var checkIDs: [String] { get }
+    /// The node kinds its code names (a fix inserts one, a check or a number looks for one). A
+    /// package naming it must have each among the kinds its rules see (`DiagramKit.problems`).
+    static var kinds: [NodeType] { get }
 }
 
 /// A package that can't be used, and every reason why.
@@ -419,6 +422,18 @@ public enum DiagramKit {
             }
             need(!r.checks.isEmpty, "rules switch on at least one check")
             need(Set(r.checks.map(\.id)).count == r.checks.count, "rule checks repeat")
+            if let ruled = r.kinds {
+                need(!ruled.isEmpty, "rules.kinds lists at least one kind")
+                need(Set(ruled).count == ruled.count, "rules.kinds repeat")
+                for t in ruled { known(t, "rules.kinds") }
+            }
+            // What the provider's code names, it must see among the kinds the rules check.
+            let seen = Set(r.kinds ?? p.nodeKinds.map(\.id))
+            for k in ruleProviders.first(where: { $0.id == r.provider })?.kinds ?? [] {
+                need(
+                    seen.contains(k),
+                    "rule provider “\(r.provider)” checks “\(k.rawValue)”, which isn’t among the kinds its rules see")
+            }
         }
 
         // Guide, starters, hints, export.

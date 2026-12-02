@@ -24,13 +24,15 @@ import Testing
         let schemaData = try Data(contentsOf: Self.schemaURL)
         #expect(CanonicalJSON.data(try CanonicalJSON.parse(schemaData)) == schemaData, "the schema is canonical")
         let validator = SchemaValidator(schema: try CanonicalJSON.parse(schemaData))
-        let folder = try #require(GuideLibrary.folder)
-        for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+        // Every built-in guide file is in its diagram type's package (OPN-136 stage C).
+        let types = try #require(DiagramKit.builtInFolder)
+        for p in DiagramKit.builtIns where p.guide != nil {
+            let url = types.appending(path: "\(p.id)/guide.json")
             let data = try Data(contentsOf: url)
             let json = try CanonicalJSON.parse(data)
-            #expect(validator.validate(json).isEmpty, "\(url.lastPathComponent): \(validator.validate(json))")
-            #expect(CanonicalJSON.data(json) == data, "\(url.lastPathComponent) is canonical")
-            #expect(json["id"] == .string(url.deletingPathExtension().lastPathComponent))
+            #expect(validator.validate(json).isEmpty, "\(p.id)/guide.json: \(validator.validate(json))")
+            #expect(CanonicalJSON.data(json) == data, "\(p.id)/guide.json is canonical")
+            #expect(json["id"] == .string(p.id))
         }
         let registry = CommandRegistry.standard
         for g in guides {

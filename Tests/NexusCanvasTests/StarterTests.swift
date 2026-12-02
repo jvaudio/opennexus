@@ -58,8 +58,11 @@ import Testing
         let validator = SchemaValidator(schema: try CanonicalJSON.parse(schemaData))
         // Installing checks files against the copy NexusFormat carries (M50).
         #expect(try Data(contentsOf: Self.bundledSchemaURL) == schemaData, "the bundled schema is the published one")
-        let folder = try #require(StarterLibrary.folder)
-        for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+        // Every built-in starter file is in a diagram type's package (OPN-136 stage C).
+        let types = try #require(DiagramKit.builtInFolder)
+        let files = DiagramKit.builtIns.flatMap { p in p.starters.map { types.appending(path: "\(p.id)/\($0.path)") } }
+        #expect(files.count == 100)
+        for url in files {
             let data = try Data(contentsOf: url)
             let json = try CanonicalJSON.parse(data)
             #expect(validator.validate(json).isEmpty, "\(url.lastPathComponent): \(validator.validate(json))")

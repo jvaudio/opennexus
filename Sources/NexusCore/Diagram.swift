@@ -170,26 +170,10 @@ public enum DiagramCatalog {
     /// type that doesn't offer it draws as the flowchart's.
     static let flowTypes: [NodeTypeInfo] = DiagramKit.package("flowchart")?.nodeTypes ?? []
 
-    /// The data flow diagram's kinds, from its package (OPN-135). The threat model starts
-    /// from them.
-    static let dfdTypes: [NodeTypeInfo] = DiagramKit.package("dfd")?.nodeTypes ?? []
-
-    static let threatTypes = threatPalette(dfd: dfdTypes)
-
-    /// The threat model's kinds: the data flow diagram's `dfd`, then its own.
-    static func threatPalette(dfd: [NodeTypeInfo]) -> [NodeTypeInfo] {
-        dfd + [
-            NodeTypeInfo(
-                id: .threat, name: "Threat", caption: "THREAT", slug: "threat", shape: "rounded", look: .threat,
-                icon: "threat", category: "Threats"),
-            NodeTypeInfo(
-                id: .mitigation, name: "Mitigation", caption: "MITIGATION", slug: "mitigation", shape: "rounded",
-                look: .mitigation, icon: "mitigation", category: "Threats"),
-            NodeTypeInfo(
-                id: .asset, name: "Asset", caption: "ASSET", slug: "asset", shape: "rounded", look: .asset,
-                icon: "asset", category: "Threats"),
-        ]
-    }
+    /// The threat model's kinds, from its package (OPN-136 stage C): a data flow, threat,
+    /// mitigation or asset kind on a canvas of a type that doesn't offer it draws as the threat
+    /// model's.
+    static let threatTypes: [NodeTypeInfo] = DiagramKit.package("threatModel")?.nodeTypes ?? []
 
     /// Node types a diagram offers in pickers and the slash menu: its descriptor's.
     public static func nodeTypes(for type: DiagramType) -> [NodeTypeInfo] { DiagramDescriptor[type].nodeTypes }
@@ -287,17 +271,6 @@ public enum NodeTypeSuggester {
     }
 
     static let architectureInference = DiagramKit.package("architecture")?.inference
-
-    /// The threat model's inference until it has a package: the data flow diagram's, with the
-    /// root left as the title; every other topic a process if that package didn't load, as
-    /// `dfd(_:)` falls back.
-    static let threatModelInference = threatModelTable(dfd: dfdInference)
-
-    static func threatModelTable(dfd: DiagramTypePackage.Inference?) -> DiagramTypePackage.Inference {
-        var i = dfd ?? DiagramTypePackage.Inference(root: nil, byText: [], otherwise: .process)
-        i.root = nil
-        return i
-    }
 
     /// A suggestion for the Convert dialog's "Confirm node types" step: the type's words,
     /// else the data flow diagram's.

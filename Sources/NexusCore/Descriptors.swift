@@ -160,11 +160,11 @@ public struct DiagramDescriptor: Sendable {
         return modes
     }
 
-    /// The types not yet on the kit (OPN-136 moves them), with their places in `all` and their
-    /// interface (the tables below). The data flow diagram (`Types/dfd`, OPN-135), the ten
-    /// hierarchy types (`Types/mindmap` … `Types/whiteboard`, stage C batch 1), the flowchart and
-    /// the swimlane (`Types/flowchart`, `Types/swimlane`, batch 2), the architecture diagram and
-    /// the sequence (`Types/architecture`, `Types/sequence`, batch 3) are packages.
+    /// The types not yet on the kit: none since OPN-136 stage C batch 4, when the threat model
+    /// (`Types/threatModel`) joined the data flow diagram (`Types/dfd`, OPN-135), the ten
+    /// hierarchy types (batch 1), the flowchart and the swimlane (batch 2), the architecture
+    /// diagram and the sequence (batch 3) as packages. Emptied here; deleted with its tables
+    /// in the next change.
     static let legacy: [DiagramDescriptor] = legacyRows.map { row in
         var d = row
         d.chrome = legacyChrome[d.type]
@@ -175,39 +175,12 @@ public struct DiagramDescriptor: Sendable {
         return d
     }
 
-    // The legacy types' interface, as NexusCanvas's lists and switches had it (OPN-136 stage
-    // B), until their packages carry it (stage C). The packages' types carry their own.
-
-    /// The panels, cards and keys it turns on.
-    static let legacyChrome: [DiagramType: String] = [.threatModel: "threatModel"]
-
-    /// The line drawing on its cards.
-    static let legacyThumbnails: [DiagramType: String] = [.threatModel: "threatModel"]
-
-    /// Its Convert tile (more 7), and the words the assistant converts by and its turn at them;
-    /// the packages hold the other tiles and turns.
-    static let legacyConvert: [DiagramType: DiagramTypePackage.Convert] = [
-        .threatModel: .init(tile: .more, order: 7, words: ["threat"], wordOrder: 5)
-    ]
-
-    /// Its place among Home's New cards.
-    static let legacyHome: [DiagramType: Int] = [.threatModel: 5]
-
-    /// Its row of the theme editor's colour modes.
-    static let legacyColorModeRows: [DiagramType: DiagramTypePackage.ColorModeRow] = [
-        .threatModel: .init(label: "Threat model", modes: ["risk", "type"])
-    ]
-
-    static let legacyRows: [DiagramDescriptor] = [
-        DiagramDescriptor(
-            type: .threatModel, name: "Threat Model", summary: "A data flow with STRIDE threats for each element",
-            category: .security, aliases: ["threat model", "threat", "stride", "security"], structure: .graphRight,
-            rootText: "System", tint: "#D93A3F", technical: true, asksForNodeTypes: true, rootIsTitle: true,
-            palette: .threat, inference: .dfd, order: 13, ruleSource: DiagramKit.package("dfd"),
-            nodeTypes: DiagramCatalog.threatTypes, inferenceTable: NodeTypeSuggester.threatModelInference,
-            drawing: "threatModel", threats: true, trustMarksRisk: true, export: .init(mermaid: "flowchart"),
-            colorMode: "risk")
-    ]
+    static let legacyChrome: [DiagramType: String] = [:]
+    static let legacyThumbnails: [DiagramType: String] = [:]
+    static let legacyConvert: [DiagramType: DiagramTypePackage.Convert] = [:]
+    static let legacyHome: [DiagramType: Int] = [:]
+    static let legacyColorModeRows: [DiagramType: DiagramTypePackage.ColorModeRow] = [:]
+    static let legacyRows: [DiagramDescriptor] = []
 
     static let byType: [DiagramType: DiagramDescriptor] = Dictionary(
         builtIn.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first })

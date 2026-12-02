@@ -773,6 +773,16 @@
           "minItems": 1,
           "type": "array"
         },
+        "kinds": {
+          "description": "The node kinds the checks treat as the diagram's elements; flows to or from any other kind aren't checked. Absent: every kind the type has.",
+          "items": {
+            "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
         "provider": {
           "enum": [
             "dfd"
