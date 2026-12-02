@@ -10,7 +10,8 @@ import UIKit
 #endif
 
 /// Settings › Shortcuts (artboard 08): profiles, the Hyper key, a searchable table of every
-/// command, and a recorder that checks conflicts against OpenNexus, the menu bar and macOS.
+/// command, and a recorder that checks conflicts against OpenNexus, the menu bar and the
+/// system's own shortcuts (macOS's, or with a hardware keyboard iPadOS's or iOS's).
 struct ShortcutsPane: View {
     var prefs: Preferences
     /// Opened from the palette: show this command and start recording its new key.
@@ -599,7 +600,7 @@ struct ShortcutsPane: View {
                             .borderedProminent)
                     }
                 }
-                Text("Conflicts are checked against OpenNexus, the menu bar and macOS system shortcuts.")
+                Text(Self.conflictNote(on: .current))
                     .font(.chrome(12.5)).foregroundStyle(.chromeSecondary)
             }
             .padding(18)
@@ -650,8 +651,8 @@ struct ShortcutsPane: View {
 
     func record(_ id: CommandID, _ chord: KeyChord) {
         stopRecording()
-        if let name = SystemShortcuts.reserved[chord] {
-            systemClash = Loc.f("%@ is a macOS shortcut (%@); choose another.", chord.glyphs, name)
+        if let clash = Self.systemClash(chord, on: .current) {
+            systemClash = clash
             return
         }
         var c = customization
@@ -661,6 +662,36 @@ struct ShortcutsPane: View {
         }
         c.record(id, chord: chord, registry: .standard)
         save(c)
+    }
+
+    /// The shortcuts the system keeps for itself on a device, which no command may take
+    /// (OPN-54): macOS's, or iPadOS's and iOS's with a hardware keyboard.
+    static func systemShortcuts(on device: HostDevice) -> [KeyChord: String] {
+        switch device {
+        case .mac: SystemShortcuts.reserved
+        case .iPad: SystemShortcuts.reservedOnIPad
+        case .iPhone: SystemShortcuts.reservedOnIPhone
+        }
+    }
+
+    /// Why a recorded chord is refused: it's one of the system's on this device.
+    static func systemClash(_ chord: KeyChord, on device: HostDevice) -> String? {
+        guard let name = systemShortcuts(on: device)[chord] else { return nil }
+        return switch device {
+        case .mac: Loc.f("%@ is a macOS shortcut (%@); choose another.", chord.glyphs, name)
+        case .iPad: Loc.f("%@ is an iPadOS shortcut (%@); choose another.", chord.glyphs, name)
+        case .iPhone: Loc.f("%@ is an iOS shortcut (%@); choose another.", chord.glyphs, name)
+        }
+    }
+
+    /// The conflict card's footnote: what a new key is checked against. The iPhone has no
+    /// menu bar.
+    static func conflictNote(on device: HostDevice) -> String {
+        switch device {
+        case .mac: Loc.t("Conflicts are checked against OpenNexus, the menu bar and macOS system shortcuts.")
+        case .iPad: Loc.t("Conflicts are checked against OpenNexus, the menu bar and iPadOS system shortcuts.")
+        case .iPhone: Loc.t("Conflicts are checked against OpenNexus and iOS system shortcuts.")
+        }
     }
 
     func resolve(_ r: KeyCustomization.Resolution) {

@@ -58,40 +58,63 @@ public enum XmindFormat {
     // MARK: Shared mapping
 
     /// Xmind marker ids → OpenNexus markers (nil: no equivalent).
-    static func marker(_ id: String) -> String? {
-        if id.hasPrefix("priority-"), let n = Int(id.dropFirst(9)), (1...9).contains(n) { return "priority-\(n)" }
+    static func marker(_ id: String) -> String? { markerMatch(id)?.id }
+
+    /// The OpenNexus marker for an Xmind one, and whether it is the same marker or only the
+    /// nearest (a purple flag drawn blue), which the import reports as approximated (OPN-59).
+    /// Zen files also use `c_simbol-*` ids for the symbols.
+    static func markerMatch(_ id: String) -> (id: String, exact: Bool)? {
+        if id.hasPrefix("priority-"), let n = Int(id.dropFirst(9)), (1...9).contains(n) {
+            return ("priority-\(n)", true)
+        }
         switch id {
-        case "task-start": return "progress-0"
+        case "task-start": return ("progress-0", true)
         // Eighths have markers of their own (D247).
-        case "task-oct": return "progress-13"
-        case "task-quarter": return "progress-25"
-        case "task-3oct": return "progress-38"
-        case "task-half": return "progress-50"
-        case "task-5oct": return "progress-63"
-        case "task-3quar": return "progress-75"
-        case "task-7oct": return "progress-88"
-        case "task-done": return "progress-100"
-        case "flag-red", "flag-orange", "flag-green", "flag-blue": return id
-        case "flag-purple", "flag-dark-blue": return "flag-blue"
-        case "flag-yellow": return "flag-orange"
-        case "star-red": return "star-red"
-        case "star-blue", "star-dark-blue": return "star-blue"
-        case _ where id.hasPrefix("star-"): return "star-gold"
-        case "symbol-question": return "symbol-question"
-        case "symbol-exclam", "symbol-attention": return "symbol-exclaim"
-        case "symbol-right", "symbol-check": return "symbol-check"
-        case "symbol-wrong", "symbol-minus": return "symbol-cross"
-        case _ where id.hasPrefix("arrow-"): return "symbol-arrow"
-        case "people-red", "people-orange", "c_simbol-person": return "people-me"
-        case _ where id.hasPrefix("people-"): return "people-team"
+        case "task-oct": return ("progress-13", true)
+        case "task-quarter": return ("progress-25", true)
+        case "task-3oct": return ("progress-38", true)
+        case "task-half": return ("progress-50", true)
+        case "task-5oct": return ("progress-63", true)
+        case "task-3quar": return ("progress-75", true)
+        case "task-7oct": return ("progress-88", true)
+        case "task-done": return ("progress-100", true)
+        case "flag-red", "flag-orange", "flag-green", "flag-blue": return (id, true)
+        case "flag-purple", "flag-dark-blue": return ("flag-blue", false)
+        case "flag-dark-green": return ("flag-green", false)
+        case "flag-yellow": return ("flag-orange", false)
+        case "star-red", "star-blue": return (id, true)
+        case "star-yellow": return ("star-gold", true)
+        case "star-dark-blue": return ("star-blue", false)
+        case _ where id.hasPrefix("star-"): return ("star-gold", false)
+        case "symbol-question", "c_simbol-question": return ("symbol-question", true)
+        case "symbol-exclam", "c_simbol-exclam": return ("symbol-exclaim", true)
+        case "symbol-attention": return ("symbol-exclaim", false)
+        case "symbol-right", "symbol-check", "c_simbol-right": return ("symbol-check", true)
+        case "symbol-wrong", "c_simbol-wrong": return ("symbol-cross", true)
+        case "symbol-minus", "c_simbol-minus": return ("symbol-cross", false)
+        case "arrow-right": return ("symbol-arrow", true)
+        case _ where id.hasPrefix("arrow-"): return ("symbol-arrow", false)
+        case "people-red", "people-orange", "c_simbol-person": return ("people-me", false)
+        case _ where id.hasPrefix("people-"): return ("people-team", false)
         default: return nil
         }
     }
 
+    /// A topic's Xmind marker, mapped and reported.
+    static func add(marker id: String, to it: inout ITopic, report: inout ImportReport) {
+        guard let match = markerMatch(id) else {
+            report.skip("Marker “\(id)” (no equivalent)")
+            return
+        }
+        it.markers.append(match.id)
+        if !match.exact { report.approximate("Marker “\(id)” shown as “\(match.id)”") }
+    }
+
     static func structure(_ cls: String?) -> LayoutStructure? {
         guard let c = cls else { return nil }
-        if c.contains("logic.left") { return .logicLeft }
-        if c.contains("logic.right") { return .logicRight }
+        // `logic-chart` is the older spelling, still in some files.
+        if c.contains("logic.left") || c.contains("logic-chart.left") { return .logicLeft }
+        if c.contains("logic.right") || c.contains("logic-chart.right") { return .logicRight }
         // Xmind's default mind map (`map.unbalanced`) puts branches on both sides (D169).
         if c.contains("map.clockwise") { return .mindmapRight }
         if c.contains("map.anticlockwise") { return .mindmapLeft }
@@ -108,6 +131,81 @@ public enum XmindFormat {
         if c.contains("brace") { return .braceRight }
         if c.contains("matrix") { return .matrix }
         return nil
+    }
+
+    /// Classes drawn only nearly as Xmind draws them, and how (OPN-59).
+    static let nearStructures: [(String, String)] = [
+        ("org-chart.up", "drawn downward"), ("tree.left", "drawn to the right"),
+        ("timeline.horizontal.up", "drawn with branches above and below"),
+        ("timeline.horizontal.down", "drawn with branches above and below"),
+        ("map.floating", "drawn as a mind map"), ("spreadsheet", "drawn as a tree table"),
+    ]
+
+    /// The structure an Xmind class names, reporting a class drawn only nearly so, and one
+    /// with no equivalent, whose topics take their parent's layout (OPN-59). Fishbone and
+    /// spreadsheet sub-structures belong to their parent's layout: nil, and nothing lost.
+    static func structure(_ cls: String?, report: inout ImportReport) -> LayoutStructure? {
+        guard let c = cls, !c.isEmpty else { return nil }
+        if c.contains("fishbone.structure") || c.contains("ui.structure.") { return nil }
+        let short = c.hasPrefix("org.xmind.ui.") ? String(c.dropFirst(13)) : c
+        guard let s = structure(c) else {
+            report.approximate("Structure “\(short)” (no equivalent; laid out as its parent)")
+            return nil
+        }
+        if let near = nearStructures.first(where: { c.contains($0.0) }) {
+            report.approximate("Structure “\(short)” \(near.1)")
+        }
+        return s
+    }
+
+    /// Rich text as plain text: a line per paragraph, tags dropped, entities read.
+    static func plainText(html: String) -> String {
+        var s = html.replacingOccurrences(
+            of: "<br\\s*/?>|</(p|div|li|h[1-6])>", with: "\n", options: [.regularExpression, .caseInsensitive])
+        s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        s = decodeEntities(s)
+        s = s.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Named entities rich-text editors write, besides `&amp;`.
+    static let namedEntities: [String: String] = [
+        "nbsp": "\u{A0}", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "mdash": "\u{2014}",
+        "ndash": "\u{2013}", "hellip": "\u{2026}", "rsquo": "\u{2019}", "lsquo": "\u{2018}", "ldquo": "\u{201C}",
+        "rdquo": "\u{201D}", "amp": "&",
+    ]
+
+    /// `&name;`, `&#8217;` and `&#x2019;` as the characters they stand for, in one pass, so
+    /// `&amp;#39;` reads as the text `&#39;`. A reference to no character stays as written.
+    static func decodeEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        var out = ""
+        var rest = Substring(text)
+        while let amp = rest.firstIndex(of: "&") {
+            out += rest[..<amp]
+            let after = rest[rest.index(after: amp)...]
+            if let semi = after.prefix(12).firstIndex(of: ";"), let char = entity(after[..<semi]) {
+                out += char
+                rest = after[after.index(after: semi)...]
+            } else {
+                out += "&"
+                rest = after
+            }
+        }
+        return out + rest
+    }
+
+    static func entity(_ name: Substring) -> String? {
+        guard name.hasPrefix("#") else { return namedEntities[String(name)] }
+        let digits = name.dropFirst()
+        let value: UInt32?
+        if digits.first == "x" || digits.first == "X" {
+            value = UInt32(digits.dropFirst(), radix: 16)
+        } else {
+            value = UInt32(digits, radix: 10)
+        }
+        guard let value, value != 0, let scalar = Unicode.Scalar(value) else { return nil }
+        return String(Character(scalar))
     }
 
     static func type(for s: LayoutStructure?) -> DiagramType {
@@ -224,7 +322,8 @@ public enum XmindFormat {
                 }
                 return t
             }
-            let structure = XmindFormat.structure(rt["structureClass"] as? String)
+            // The central topic's class is the canvas's structure (read, and reported, once).
+            let structure = root.structure
             root.structure = nil
             let title = (s["title"] as? String).flatMap { $0.trimmed.isEmpty ? nil : $0 } ?? root.text
             var ic = ICanvas(title: title, root: root)
@@ -235,7 +334,10 @@ public enum XmindFormat {
             ic.summaries = summaries
             ic.callouts = callouts
             for r in (s["relationships"] as? [[String: Any]]) ?? [] {
-                guard let a = r["end1Id"] as? String, let b = r["end2Id"] as? String else { continue }
+                guard let a = r["end1Id"] as? String, let b = r["end2Id"] as? String else {
+                    report.skip("Relationship to a missing topic")
+                    continue
+                }
                 var link = ICanvas.Link(from: a, to: b, label: (r["title"] as? String) ?? "")
                 link.ref = r["id"] as? String
                 // Its own properties; the theme's class is the canvas's default (D245).
@@ -299,15 +401,19 @@ public enum XmindFormat {
             MathInterchange.read(&it)
             if let notes = t["notes"] as? [String: Any] {
                 it.note = (notes["plain"] as? [String: Any])?["content"] as? String
-                if it.note == nil, notes["realHTML"] != nil { report.skip("Rich-text note without plain text") }
+                if it.note == nil, notes["realHTML"] != nil || notes["html"] != nil {
+                    // Xmind writes plain text beside rich; without it, the text is kept.
+                    if let rich = Self.richNote(notes) {
+                        it.note = rich
+                        report.approximate("Rich-text note kept as plain text")
+                    } else {
+                        report.skip("Rich-text note without text (an image or empty markup)")
+                    }
+                }
             }
             for m in (t["markers"] as? [[String: Any]]) ?? [] {
                 guard let id = m["markerId"] as? String else { continue }
-                if let mapped = XmindFormat.marker(id) {
-                    it.markers.append(mapped)
-                } else {
-                    report.skip("Marker “\(id)” (no equivalent)")
-                }
+                XmindFormat.add(marker: id, to: &it, report: &report)
             }
             it.labels = (t["labels"] as? [String]) ?? []
             if let href = t["href"] as? String {
@@ -321,6 +427,9 @@ public enum XmindFormat {
                     report.skip("Link to a local file")
                 }
             }
+            if t["image"] != nil, (t["image"] as? [String: Any])?["src"] as? String == nil {
+                report.skip("Image without a source")
+            }
             if let img = t["image"] as? [String: Any], let src = img["src"] as? String {
                 if let data = file(src) {
                     let name = CanvasBuilder.assetName(data, ext: XmindFormat.ext(src))
@@ -331,7 +440,7 @@ public enum XmindFormat {
                 }
             }
             if t["branch"] as? String == "folded" { it.folded = true }
-            it.structure = XmindFormat.structure(t["structureClass"] as? String)
+            it.structure = XmindFormat.structure(t["structureClass"] as? String, report: &report)
             if let raw = t["comments"] {
                 it.comments = XmindComments.list(raw)
                 if it.comments.isEmpty, !XmindComments.isEmpty(raw) { report.skip("Comment in an unknown form") }
@@ -345,13 +454,15 @@ public enum XmindFormat {
                     XmindTask.read(content, into: &task, zone: zone, report: &report)
                     it.task = task
                 } else if p.contains("audio") {
-                    report.skip("Audio note on “\(it.text)” (kept as attachment)")
+                    report.skip("Audio note on “\(it.text)” (not imported)")
                 } else if p != XmindStyle.provider {
                     // Pitch slides and other extensions travel with the topic (D242).
                     kept.extensions.append(e)
                 }
             }
             for (k, v) in t where !Self.topicKeys.contains(k) { kept.keys[k] = v }
+            // Kept for export back to Xmind (D242), so not lost, but not drawn here either.
+            if t["numbering"] != nil { report.approximate("Numbering kept for export, not shown") }
             it.extra = kept.json.map { [XmindKept.key: $0] } ?? [:]
             let props = Self.properties(t)
             if let record = Self.record(t["extensions"]), let own = XmindStyle.restore(record, written: props) {
@@ -375,6 +486,7 @@ public enum XmindFormat {
                     // Around the topic and its whole branch.
                     groups.append(ICanvas.Group(refs: [parent], title: title, ref: b["id"] as? String))
                 } else {
+                    report.skip("Boundary with a missing range")
                     continue
                 }
                 groupProps.append(Self.properties(b) ?? [:])
@@ -383,7 +495,10 @@ public enum XmindFormat {
             for s in (t["summaries"] as? [[String: Any]]) ?? [] {
                 guard let r = XmindFormat.range(s["range"] as? String, count: kidRefs.count), let parent = it.ref,
                     let st = summaryTopics.first(where: { ($0["id"] as? String) == (s["topicId"] as? String) })
-                else { continue }
+                else {
+                    report.skip("Summary with a missing range")
+                    continue
+                }
                 summaries.append(
                     ICanvas.Brace(
                         parent: parent, from: kidRefs[r.lowerBound], to: kidRefs[r.upperBound], topic: topic(st),
@@ -391,9 +506,29 @@ public enum XmindFormat {
                 summaryProps.append(Self.properties(s) ?? [:])
             }
             for c in (children["callout"] as? [[String: Any]]) ?? [] {
-                if let host = it.ref { callouts.append(ICanvas.Bubble(host: host, topic: topic(c))) }
+                if let host = it.ref {
+                    callouts.append(ICanvas.Bubble(host: host, topic: topic(c)))
+                } else {
+                    report.skip("Callout on a missing topic")
+                }
             }
             return it
+        }
+
+        /// A note's text when it has no plain text: `realHTML`, or else the paragraphs of
+        /// `html`; nil when neither holds any.
+        static func richNote(_ notes: [String: Any]) -> String? {
+            if let html = (notes["realHTML"] as? [String: Any])?["content"] as? String {
+                let text = XmindFormat.plainText(html: html)
+                if !text.isEmpty { return text }
+            }
+            let paragraphs =
+                (((notes["html"] as? [String: Any])?["content"] as? [String: Any])?["paragraphs"]
+                    as? [[String: Any]]) ?? []
+            let text = paragraphs.map { p in
+                ((p["spans"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined()
+            }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
         }
 
         /// An object's `style.properties` (topics, relationships, boundaries, summaries).
@@ -513,8 +648,8 @@ public enum XmindFormat {
                     floating.append(t)
                 }
             }
-            let structure = XmindFormat.structure(rt.attr("structure-class"))
             // The central topic's class is the canvas's structure, as in Zen files.
+            let structure = root.structure
             root.structure = nil
             let title = s.kid("title")?.stringValue?.trimmed ?? root.text
             var ic = ICanvas(title: title.isEmpty ? root.text : title, root: root)
@@ -525,7 +660,10 @@ public enum XmindFormat {
             ic.summaries = summaries
             ic.callouts = callouts
             for r in s.kid("relationships")?.kids("relationship") ?? [] {
-                guard let a = r.attr("end1"), let b = r.attr("end2") else { continue }
+                guard let a = r.attr("end1"), let b = r.attr("end2") else {
+                    report.skip("Relationship to a missing topic")
+                    continue
+                }
                 var link = ICanvas.Link(from: a, to: b, label: r.kid("title")?.stringValue ?? "")
                 link.ref = r.attr("id")
                 if let p = style(r) { XmindStyle.apply(p, to: &link) }
@@ -545,14 +683,23 @@ public enum XmindFormat {
         mutating func topic(_ e: XMLElement) -> ITopic {
             var it = ITopic(e.kid("title")?.stringValue ?? "", ref: e.attr("id"))
             MathInterchange.read(&it)
-            if let plain = e.kid("notes")?.kid("plain")?.stringValue { it.note = plain }
+            if let plain = e.kid("notes")?.kid("plain")?.stringValue {
+                it.note = plain
+            } else if let html = e.kid("notes")?.kid("html") {
+                // XMind 8 writes plain text beside the HTML; without it, the text is kept.
+                let paragraphs = html.descendants("p").compactMap(\.stringValue)
+                let text = (paragraphs.isEmpty ? [html.stringValue ?? ""] : paragraphs).joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    it.note = text
+                    report.approximate("Rich-text note kept as plain text")
+                } else {
+                    report.skip("Rich-text note without text (an image or empty markup)")
+                }
+            }
             for m in e.kid("marker-refs")?.kids("marker-ref") ?? [] {
                 guard let id = m.attr("marker-id") else { continue }
-                if let mapped = XmindFormat.marker(id) {
-                    it.markers.append(mapped)
-                } else {
-                    report.skip("Marker “\(id)” (no equivalent)")
-                }
+                XmindFormat.add(marker: id, to: &it, report: &report)
             }
             it.labels = e.kid("labels")?.kids("label").compactMap { $0.stringValue?.trimmed } ?? []
             if let href = e.attr("xlink:href") {
@@ -569,6 +716,10 @@ public enum XmindFormat {
                     it.link = href
                 }
             }
+            if let img = e.kid("img"), img.attr("xhtml:src") == nil, img.attr("src") == nil {
+                report.skip("Image without a source")
+            }
+            if e.kid("numbering") != nil { report.skip("Numbering (not imported)") }
             if let img = e.kid("img"), let src = img.attr("xhtml:src") ?? img.attr("src") {
                 let path = src.hasPrefix("xap:") ? String(src.dropFirst(4)) : src
                 if let data = files[path] {
@@ -583,7 +734,7 @@ public enum XmindFormat {
             }
             if e.attr("branch") == "folded" { it.folded = true }
             if let id = it.ref, let more = pending.removeValue(forKey: id) { it.comments = more }
-            it.structure = XmindFormat.structure(e.attr("structure-class"))
+            it.structure = XmindFormat.structure(e.attr("structure-class"), report: &report)
             if let record = Self.record(e), let own = XmindStyle.restore(record, written: style(e)) {
                 it.quickStyle = own.quickStyle
                 it.style = own.style
@@ -620,10 +771,16 @@ public enum XmindFormat {
                 case "summary": summaryTopics += ts.kids("topic")
                 case "callout":
                     for c in ts.kids("topic") {
-                        if let host = it.ref { callouts.append(ICanvas.Bubble(host: host, topic: topic(c))) }
+                        if let host = it.ref {
+                            callouts.append(ICanvas.Bubble(host: host, topic: topic(c)))
+                        } else {
+                            report.skip("Callout on a missing topic")
+                        }
                     }
                 case "detached": break
-                default: break
+                default:
+                    let n = ts.kids("topic").count
+                    if n > 0 { report.skip("Topics of an unknown kind", n) }
                 }
             }
             let kidRefs = it.children.map { $0.ref ?? "" }
@@ -635,6 +792,7 @@ public enum XmindFormat {
                     groups.append(
                         ICanvas.Group(refs: [parent], title: b.kid("title")?.stringValue ?? "", ref: b.attr("id")))
                 } else {
+                    report.skip("Boundary with a missing range")
                     continue
                 }
                 groupProps.append(style(b) ?? [:])
@@ -642,7 +800,10 @@ public enum XmindFormat {
             for s in e.kid("summaries")?.kids("summary") ?? [] {
                 guard let r = XmindFormat.range(s.attr("range"), count: kidRefs.count), let parent = it.ref,
                     let st = summaryTopics.first(where: { $0.attr("id") == s.attr("topic-id") })
-                else { continue }
+                else {
+                    report.skip("Summary with a missing range")
+                    continue
+                }
                 summaries.append(
                     ICanvas.Brace(
                         parent: parent, from: kidRefs[r.lowerBound], to: kidRefs[r.upperBound], topic: topic(st),

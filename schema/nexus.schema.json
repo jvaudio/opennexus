@@ -665,6 +665,10 @@
           "description": "The hierarchy structure before converting to a technical type.",
           "type": "string"
         },
+        "swimlaneStructure": {
+          "description": "A swimlane's lane structure when it isn't rows (swimlane.columns), kept while the canvas is another type and restored when converting back.",
+          "type": "string"
+        },
         "view": {
           "description": "level (default) or context.",
           "type": "string"

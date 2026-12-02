@@ -31,7 +31,8 @@ extension CanvasController {
     func aiCanRun() -> Bool {
         aiAvailability = ai.availability
         guard aiAvailability.canRun else {
-            aiNotice = aiAvailability.explanation
+            // NexusCore writes "This Mac can’t run…": the iPad and the iPhone name themselves (OPN-54).
+            aiNotice = HostDevice.current.says(aiAvailability.explanation)
             onSceneChange?(true)
             return false
         }
@@ -92,7 +93,9 @@ extension CanvasController {
                 }
             } catch {
                 self?.ghosts = nil
-                if !(error is CancellationError) { self?.showToast(error.localizedDescription) }
+                if !(error is CancellationError) {
+                    self?.showToast(HostDevice.current.says(error.localizedDescription))
+                }
             }
             self?.aiAvailability = engine.availability
             self?.refreshView()
@@ -371,10 +374,9 @@ extension CanvasController {
                 }
             } catch {
                 if !(error is CancellationError) {
+                    let why = HostDevice.current.says(error.localizedDescription)
                     self?.updateChat(chatID) {
-                        $0.messages.append(
-                            AIMessage(role: "assistant", text: Loc.f("Couldn’t answer: %@", error.localizedDescription))
-                        )
+                        $0.messages.append(AIMessage(role: "assistant", text: Loc.f("Couldn’t answer: %@", why)))
                     }
                 }
             }

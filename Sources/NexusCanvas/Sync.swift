@@ -156,7 +156,10 @@ public final class SyncCenter {
         try? data.write(to: directory.appending(path: "sync-log.json"), options: [.atomic])
     }
 
+    /// A line in the sync log. NexusSync's reasons are written for the Mac ("this Mac’s
+    /// recovery key", "Another Mac kept changing it"), so they name this device (OPN-54).
     func note(_ lib: SyncLibrary, _ text: String, problem: Bool = false, save: Bool = true) {
+        let text = HostDevice.current.says(text)
         log.insert(SyncLogLine(date: Date(), library: lib.name, text: text, problem: problem), at: 0)
         if log.count > Self.maxLog { log.removeLast(log.count - Self.maxLog) }
         if save { saveLog() }
@@ -336,7 +339,7 @@ public final class SyncCenter {
             conflicts[lib.id] = c
             status[lib.id] = c.isEmpty ? .synced(Date()) : .conflicts(c.count)
         } catch {
-            status[lib.id] = .offline(String(describing: error))
+            status[lib.id] = .offline(HostDevice.current.says(String(describing: error)))
             note(lib, String(describing: error), problem: true)
         }
     }

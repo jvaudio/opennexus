@@ -18,7 +18,7 @@ extension DocumentWindowController {
         .duplicateCanvas, .deleteCanvas, .copyCanvas, .pasteCanvas, .saveCanvasAsDocument, .mergeDocuments,
         .printDocument, .export, .exportHTML, .shareLink, .manageShareLinks, .mapShot, .splitByBranch, .nextPanel,
         .previousPanel, .syncHistory, .resolveConflicts, .mergeConflictCopies, .collaborate, .joinSession,
-        .saveCanvasAsStarter, .installStarter,
+        .saveCanvasAsStarter, .installStarter, .openXmind,
     ]
 
     func runWindowCommand(_ id: CommandID) {
@@ -26,6 +26,7 @@ extension DocumentWindowController {
         case .newCanvas: addCanvas()
         case .inspector: toggleFormatPanel()
         case .importFile: (NSApp.delegate as? AppDelegate)?.importDocument(nil)
+        case .openXmind: (NSApp.delegate as? AppDelegate)?.openXmindFile(nil)
         case .setPassword: controller.documentEncrypted = document_.cryptoKey != nil; controller.passwordSheet = true
         case .recoverySnapshots: controller.snapshots = document_.snapshots
         case .renameCanvas: renameCanvas()

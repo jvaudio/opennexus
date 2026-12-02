@@ -1,0 +1,8 @@
+{
+  "name": "opennexus-xmind-corpus",
+  "private": true,
+  "description": "Builds the Xmind import corpus with Xmind's open-source SDK (OPN-117).",
+  "license": "MIT",
+  "scripts": { "corpus": "node make-corpus.cjs" },
+  "dependencies": { "xmind": "2.2.33" }
+}

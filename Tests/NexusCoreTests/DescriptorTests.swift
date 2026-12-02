@@ -110,6 +110,22 @@ import Testing
         for (s, t) in expected { #expect(DiagramDescriptor.hierarchyType(for: s) == t, "\(s.rawValue)") }
     }
 
+    /// OPN-288: a technical structure is named after the canvas's own type, or the first
+    /// technical type that lays out that way; a hierarchy structure after its hierarchy type.
+    @Test func structuresAreNamedAfterTheCanvasType() {
+        for d in DiagramDescriptor.all {
+            let t = DiagramDescriptor.namingType(for: d.structure, on: d.type)
+            let expected = d.technical ? d.type : DiagramDescriptor.hierarchyType(for: d.structure)
+            #expect(t == expected, "\(d.type.rawValue)")
+        }
+        #expect(DiagramDescriptor.namingType(for: .graphRight, on: .mindmap) == .dfd)
+        #expect(DiagramDescriptor.namingType(for: .graphRight, on: .flowchart) == .dfd)
+        #expect(DiagramDescriptor.namingType(for: .swimlaneColumns, on: .swimlane) == .swimlane)
+        #expect(DiagramDescriptor.namingType(for: .flowDown, on: .threatModel) == .flowchart)
+        #expect(DiagramDescriptor.namingType(for: .logicLeft, on: .flowchart) == .logic)
+        #expect(DiagramDescriptor.namingType(for: LayoutStructure(rawValue: "kanban.board"), on: .mindmap) == .mindmap)
+    }
+
     @Test func pickerDataIsComplete() {
         for d in DiagramDescriptor.all {
             #expect(!d.summary.isEmpty && !d.aliases.isEmpty, "\(d.type.rawValue)")

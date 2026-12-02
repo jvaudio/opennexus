@@ -27,6 +27,23 @@ import Testing
         }
     }
 
+    /// OPN-54: the iPad's and the iPhone's system shortcuts are all ones the Mac keeps too,
+    /// so no profile's defaults take them either.
+    @Test func iPadAndIPhoneShortcutsAreTheMacsToo() {
+        #expect(!SystemShortcuts.reservedOnIPad.isEmpty)
+        #expect(SystemShortcuts.reservedOnIPad.keys.allSatisfy { SystemShortcuts.reserved[$0] != nil })
+        #expect(Set(SystemShortcuts.reservedOnIPhone.keys).isSubset(of: SystemShortcuts.reservedOnIPad.keys))
+        #expect(SystemShortcuts.reservedOnIPhone[KeyChord([.command], .space)] == "Spotlight")
+        // The iPhone has no windows: it keeps the iPad's shortcuts except ⌘W and ⌘M.
+        let w = KeyChord([.command], .character("w"))
+        let m = KeyChord([.command], .character("m"))
+        #expect(SystemShortcuts.reservedOnIPad[w] != nil && SystemShortcuts.reservedOnIPad[m] != nil)
+        #expect(SystemShortcuts.reservedOnIPhone[w] == nil && SystemShortcuts.reservedOnIPhone[m] == nil)
+        #expect(
+            Set(SystemShortcuts.reservedOnIPhone.keys)
+                == Set(SystemShortcuts.reservedOnIPad.keys).subtracting([w, m]))
+    }
+
     @Test func xmindKeysUnchanged() {
         func key(_ id: CommandID) -> String? { registry.primaryBinding(for: id)?.glyphs }
         #expect(key(.addChild) == "⇥")
@@ -94,5 +111,21 @@ import Testing
         #expect(!KeyProfile.vim.typingReplacesSelection)
         #expect(registry.command(for: KeyChord("j")!, in: .canvas, profile: .vim) == .selectDown)
         #expect(registry.command(for: KeyChord("j")!, in: .canvas, profile: .openNexus) == nil)
+    }
+
+    /// OPN-57: the Xmind key profile is the default one, with Xmind's keys and the Xmind
+    /// alias set (D11); "xmind" names it, and an unknown id falls back to the default.
+    @Test func xmindProfileIsTheDefaultWithItsAliases() {
+        #expect(KeyProfile.xmind == .openNexus)
+        #expect(KeyProfile.named("xmind") == .xmind && KeyProfile.named("opennexus") == .xmind)
+        #expect(KeyProfile.named("vim") == .vim && KeyProfile.named("nonsense") == .openNexus)
+        var custom = KeyCustomization()
+        custom.profile = "xmind"
+        #expect(custom.keyProfile == .xmind)
+        #expect(registry.command(for: KeyChord("tab")!, in: .canvas, profile: .xmind) == .addChild)
+        #expect(registry.command(for: KeyChord("return")!, in: .canvas, profile: .xmind) == .addSiblingAfter)
+        #expect(registry.command(for: KeyChord("cmd+r")!, in: .canvas, profile: .xmind) == .connect)
+        #expect(registry.command(for: KeyChord("cmd+delete")!, in: .canvas, profile: .xmind) == .deleteKeepChildren)
+        #expect(registry.command(for: KeyChord("cmd+;")!, in: .canvas, profile: .xmind) == .focusBranch)
     }
 }
