@@ -427,7 +427,7 @@ enum ResponsesFixtures {
         // Each reason says something different, in a line.
         let reasons: [PlanRefusal] = [
             .usageLimit, .usageUnavailable, .notEligible, .unsupported(param: "x"), .userUnavailable, .invalidUser,
-            .notPermitted(code: "c"), .signedOut,
+            .notPermitted(code: "c"), .signedOut, .tokenUnavailable,
         ]
         let lines = reasons.map { ProviderError.plan($0).localizedDescription }
         #expect(Set(lines).count == reasons.count && !lines.contains { $0.contains("\n") || $0.isEmpty })
@@ -603,6 +603,120 @@ enum ResponsesFixtures {
         } catch {
             #expect(error as? ProviderError == .timedOut)
         }
+    }
+}
+
+// MARK: Review of PR 40: the token closure's errors (F1), a real token's sections (F2)
+
+extension ResponsesSafetyTests {
+    /// `bytes` as base64url, without padding, as a JWT writes its sections.
+    static func base64url(_ bytes: Data) -> String {
+        bytes.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    /// A token of a real one's shape and size (about 1 KB): an RS256 header, claims holding an
+    /// email, and a 256-byte signature whose base64url has `-` and `_`.
+    static let realToken: String = {
+        let header = ResponsesSafetyTests.base64url(Data(#"{"alg":"RS256","kid":"TEST-KEY-1","typ":"JWT"}"#.utf8))
+        let claims =
+            #"{"iss":"https://auth.openai.com","sub":"user-TESTsubject0123456789","aud":["https://api.openai.com/v1"],"#
+            + #""email":"test.person@example.com","scp":["openid","profile","email","offline_access"],"#
+            + #""https://api.openai.com/auth":{"chatgpt_account_id":"TEST-0000-1111-2222-333344445555","#
+            + #""chatgpt_plan_type":"plus","chatgpt_user_id":"user-TESTuser0123456789abcdef"},"#
+            + #""iat":1764000000,"exp":1764003600,"jti":"TEST-jti-0123456789abcdef0123456789"}"#
+        let signature = ResponsesSafetyTests.base64url(Data((0..<256).map { UInt8(($0 * 7 + 3) % 256) }))
+        return [header, ResponsesSafetyTests.base64url(Data(claims.utf8)), signature].joined(separator: ".")
+    }()
+
+    static var sections: [String] { realToken.split(separator: ".").map(String.init) }
+
+    /// No copy of the token or of any section, nor a section's first or last 16 characters.
+    static func expectNoRealToken(in error: (any Error)?, sourceLocation: SourceLocation = #_sourceLocation) {
+        guard let error else {
+            Issue.record("no error", sourceLocation: sourceLocation)
+            return
+        }
+        for text in [error.localizedDescription, "\(error)", String(reflecting: error)] {
+            let t = text.lowercased()
+            var parts = [realToken]
+            for s in sections { parts += [s, String(s.prefix(16)), String(s.suffix(16))] }
+            for part in parts {
+                #expect(!t.contains(part.lowercased()), "\(text.prefix(200))", sourceLocation: sourceLocation)
+            }
+        }
+    }
+
+    @Test func theRealTokenIsRealistic() {
+        #expect(Self.realToken.count > 900 && Self.sections.count == 3)
+        #expect(Self.sections.allSatisfy { $0.count >= ResponsesProvider.minimumSection })
+        #expect(Self.sections[2].contains("-") && Self.sections[2].contains("_"))
+    }
+
+    /// The whole token, each section alone, and a section inside a JSON body, echoed in a
+    /// status error, a mid-stream `error` event and `response.failed`: none of it survives,
+    /// in any case.
+    @Test func aRealTokensSectionsAreRedactedEachAlone() async {
+        let echoes =
+            [Self.realToken, Self.realToken.uppercased()] + Self.sections
+            + Self.sections.map { #"{"claims":"\#($0)","ok":false}"# } + Self.sections.map { "bad part \($0) here" }
+        for echo in echoes {
+            let responses: [RecordedTransport.Response] = [
+                .init(status: 400, text: ResponsesFixtures.httpError("invalid_value", echo)),
+                .init(status: 400, text: ResponsesFixtures.httpError("invalid_value", "claims " + echo + " rejected")),
+                .init(
+                    status: 400,
+                    text: ResponsesFixtures.httpError("subscription_sharing_unsupported_capability", param: echo)),
+                .init(text: ResponsesFixtures.delta("Part") + ResponsesFixtures.errorEvent("invalid_value", echo)),
+                .init(text: ResponsesFixtures.delta("Part") + ResponsesFixtures.failed("invalid_prompt", echo)),
+            ]
+            for response in responses {
+                let t = RecordedTransport([response, response])
+                let p = ResponsesProvider(model: model, transport: t, token: { Self.realToken })
+                Self.expectNoRealToken(in: await events(p).error)
+                do { _ = try await p.models() } catch { Self.expectNoRealToken(in: error) }
+                #expect(t.requests.first?.headers["Authorization"] == "Bearer \(Self.realToken)")
+            }
+        }
+        // A short section is left alone: ordinary text isn't taken for one.
+        let e = ResponsesProvider.redacted(ProviderError.badRequest("model gpt-6 is busy"), "ab.gpt-6.cd")
+        #expect(e as? ProviderError == .badRequest("model gpt-6 is busy"))
+    }
+
+    /// An error thrown by the token closure (a failed refresh) leaves as a fixed reason: none
+    /// of its text, whether shaped like a token or not, and nothing is sent. Cancelling stays
+    /// cancelling.
+    @Test func theTokenClosuresErrorsCarryNoText() async {
+        let secret = "correct horse battery staple 42"
+        let thrown: [any Error] = [
+            NSError(
+                domain: "auth", code: 400,
+                userInfo: [
+                    NSLocalizedDescriptionKey: "refresh failed for \(Self.realToken)",
+                    "response": #"{"refresh_token":"rt_\#(Self.sections[1])","id_token":"\#(Self.realToken)"}"#,
+                ]),
+            NSError(domain: "auth", code: 1, userInfo: [NSLocalizedDescriptionKey: "server said \(secret)"]),
+            ProviderError.unreachable("refresh: \(secret)"),
+        ]
+        for error in thrown {
+            let t = RecordedTransport([.init(text: ResponsesFixtures.text)])
+            let p = ResponsesProvider(model: model, transport: t, token: { throw error })
+            var failures: [(any Error)?] = [await events(p).error]
+            do { _ = try await p.models() } catch { failures.append(error) }
+            #expect(failures.count == 2)
+            for f in failures {
+                #expect(f as? ProviderError == .plan(.tokenUnavailable))
+                Self.expectNoRealToken(in: f)
+                for text in [f?.localizedDescription ?? "", "\(String(describing: f))", String(reflecting: f)] {
+                    #expect(!text.contains("horse") && !text.contains("refresh"), "\(text)")
+                }
+            }
+            #expect(t.requests.isEmpty)
+        }
+        let t = RecordedTransport([.init(text: ResponsesFixtures.text)])
+        let p = ResponsesProvider(model: model, transport: t, token: { throw CancellationError() })
+        #expect(await events(p).error is CancellationError)
+        #expect(t.requests.isEmpty)
     }
 }
 

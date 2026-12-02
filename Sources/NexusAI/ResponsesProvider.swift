@@ -79,11 +79,41 @@ struct ResponsesProvider: ModelProvider, ModelLister {
         return (url, host)
     }
 
-    /// The token for one request, or the reason there is none.
+    /// The token for one request, or the reason there is none. An error the token closure
+    /// throws (a failed refresh, later) leaves as a fixed reason that carries none of its text:
+    /// that text could hold an old access token, a refresh token or an ID token, which no
+    /// redaction here knows (review of PR 40, F1). Cancelling stays cancelling.
     static func bearer(_ token: @Sendable () async throws -> String?) async throws -> String {
-        let t = (try await token() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw: String?
+        do {
+            raw = try await token()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw ProviderError.plan(.tokenUnavailable)
+        }
+        let t = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { throw ProviderError.plan(.signedOut) }
         return t
+    }
+
+    /// The shortest part of a token, between its dots, that is redacted on its own. A JWT's
+    /// sections are base64url; 16 of those characters (96 bits) don't occur in ordinary words
+    /// or model names by chance, while every section of a real token (the 20-character RS256
+    /// header and up) is longer, so a provider that echoes one section (the claims, which hold
+    /// the account's email) without the token's ends is caught (review of PR 40, F2).
+    static let minimumSection = 16
+
+    /// `error` as the adapter passes it on: R1's redaction with the token this request sent,
+    /// then with each of its dot-separated sections of `minimumSection` characters or more.
+    /// `KeyRedaction` itself is unchanged, so the API-key adapters redact as before.
+    static func redacted(_ error: any Error, _ token: String?) -> any Error {
+        var out = ProviderError.redacted(error, token)
+        let sections = (token ?? "").split(separator: ".").map(String.init).filter {
+            $0.count >= minimumSection && $0.count < (token ?? "").count
+        }
+        for section in sections { out = ProviderError.redacted(out, section) }
+        return out
     }
 
     func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
@@ -124,7 +154,7 @@ struct ResponsesProvider: ModelProvider, ModelLister {
                     // Every error leaves without the token this request sent (review F5).
                     // OPN-183 hooks in here: when `state.streamed` is true, the text and whole
                     // tool calls already yielded are the partial answer to keep.
-                    c.finish(throwing: ProviderError.redacted(error, secret))
+                    c.finish(throwing: Self.redacted(error, secret))
                 }
             }
             c.onTermination = { _ in task.cancel() }
@@ -164,7 +194,7 @@ struct ResponsesProvider: ModelProvider, ModelLister {
                 return PlanModel(slug: slug, displayName: (m["display_name"] as? String) ?? slug)
             }
         } catch {
-            throw ProviderError.redacted(error, secret)
+            throw Self.redacted(error, secret)
         }
     }
 
@@ -409,6 +439,8 @@ public enum PlanRefusal: Equatable, Sendable {
     case notPermitted(code: String)
     /// No token: nobody is signed in to ChatGPT. Nothing was sent.
     case signedOut
+    /// The token couldn't be had (a refresh failed). Carries none of that error's text.
+    case tokenUnavailable
 
     init?(code: String, param: String?) {
         switch code {
@@ -435,6 +467,7 @@ public enum PlanRefusal: Equatable, Sendable {
         case .invalidUser: "ChatGPT couldn’t confirm your account."
         case .notPermitted: "ChatGPT didn’t allow this request."
         case .signedOut: "Sign in with ChatGPT first. Nothing was sent."
+        case .tokenUnavailable: "Your ChatGPT sign-in couldn’t be renewed. Nothing was sent. Try again in a moment."
         }
     }
 
