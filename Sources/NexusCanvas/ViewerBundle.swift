@@ -168,7 +168,7 @@ public enum ViewerBundle {
             ])
         }
         let threats = Stride.threats(c).filter { keep?.contains($0.node) ?? true }
-        if c.type == .threatModel || !threats.isEmpty {
+        if DiagramDescriptor[c.type].threats || !threats.isEmpty {
             out["threats"] = .object([
                 "columns": .array(Stride.tableHeader.map { .string(Loc.t($0)) }),
                 "rows": .array(threats.map { .array(Stride.row($0).map(JSONValue.string)) }),

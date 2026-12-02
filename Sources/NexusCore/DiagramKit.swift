@@ -50,6 +50,18 @@ public enum DiagramKit {
     /// The theme's colour modes a package's `colorMode` can name.
     public static let colorModes = ["branch", "type", "risk"]
 
+    /// The interface code a package's `chrome` can name: panels, cards and keys that are one
+    /// kind of diagram's feature (OPN-136). The code is NexusCanvas's (`DiagramChrome.providers`,
+    /// held to this list by a test), as the drawings are NexusScene's.
+    public static let chromeIDs = ["architecture", "dataFlow", "flow", "sequence", "threatModel"]
+
+    /// The line drawings a package's `thumbnail` can name: NexusCanvas's `TypeGlyph.drawings`,
+    /// held to this list by a test.
+    public static let thumbnailIDs = [
+        "architecture", "brace", "dataFlow", "fishbone", "flowchart", "logic", "matrix", "mindmap", "org", "sequence",
+        "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
+    ]
+
     // MARK: Types added for a call
 
     /// The types `withTypes` adds, with the built-ins, as `DiagramDescriptor` reads them.
@@ -377,6 +389,34 @@ public enum DiagramKit {
         }
         if let m = p.colorMode {
             need(colorModes.contains(m), "“\(m)” isn’t a colour mode (\(colorModes.joined(separator: ", ")))")
+        }
+
+        // The interface it names (OPN-136 stage B).
+        if let c = p.chrome {
+            need(chromeIDs.contains(c), "no chrome is called “\(c)” (\(chromeIDs.joined(separator: ", ")))")
+        }
+        if let t = p.thumbnail {
+            need(thumbnailIDs.contains(t), "no thumbnail is called “\(t)”")
+        }
+        let cv = p.convert
+        need((cv.tile == nil) == (cv.order == nil), "convert gives its tile and order together")
+        need(cv.words.isEmpty == (cv.wordOrder == nil), "convert gives its words and wordOrder together")
+        need(Set(cv.words).count == cv.words.count, "convert words repeat")
+        for w in cv.words {
+            need(
+                !w.isEmpty && w == w.lowercased() && !matches(w, "\\p{Cc}"),
+                "convert word “\(w)” must be lower case, on one line")
+        }
+        if let row = p.colorModeRow {
+            need(!row.label.isEmpty && !matches(row.label, "\\p{Cc}"), "a colour mode row needs a one-line label")
+            need(!row.modes.isEmpty, "a colour mode row offers at least one mode")
+            need(Set(row.modes).count == row.modes.count, "colour mode row modes repeat")
+            for m in row.modes {
+                need(colorModes.contains(m), "“\(m)” isn’t a colour mode (\(colorModes.joined(separator: ", ")))")
+            }
+            if let m = p.colorMode {
+                need(row.modes.contains(m), "the colour mode row doesn’t offer the type’s colour mode “\(m)”")
+            }
         }
         if let lanes = p.lanes {
             need(!lanes.isEmpty, "a type with lanes starts with at least one")

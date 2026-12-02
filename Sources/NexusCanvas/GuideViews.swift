@@ -226,7 +226,7 @@ struct GuidePanelView: View {
     @ViewBuilder
     func strideSuggestions(_ g: Guide, _ step: Guide.Step) -> some View {
         let sel = controller.selection.primary
-        if g.type == .threatModel, step.match.nodeTypes.contains(.threat), sel != controller.canvas.root {
+        if DiagramChrome.of(g.type).stride, step.match.nodeTypes.contains(.threat), sel != controller.canvas.root {
             let ideas = Stride.suggestions(for: sel, in: controller.canvas).prefix(3)
             if !ideas.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {

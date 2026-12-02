@@ -62,14 +62,13 @@ extension CanvasController {
                     title: Loc.t(info.name), slug: info.slug, section: Loc.t(type.displayName), icon: info.icon,
                     glyph: String(info.name.prefix(1)), action: .nodeType(info.id)))
         }
-        if type != .architecture {
-            // The icon slugs work everywhere (artboard 13: /client, /db …).
-            for info in DiagramCatalog.icons where !out.contains(where: { $0.slug == info.slug }) {
-                out.append(
-                    SlashItem(
-                        title: Loc.t(info.name), slug: info.slug, section: Loc.t("Icons"), icon: info.icon, glyph: "",
-                        action: .nodeType(info.id)))
-            }
+        // The icon slugs work everywhere (artboard 13: /client, /db …); a type whose own kinds
+        // are the icons (architecture) has listed them all above.
+        for info in DiagramCatalog.icons where !out.contains(where: { $0.slug == info.slug }) {
+            out.append(
+                SlashItem(
+                    title: Loc.t(info.name), slug: info.slug, section: Loc.t("Icons"), icon: info.icon, glyph: "",
+                    action: .nodeType(info.id)))
         }
         let content: [(String, String, String, SlashAction)] = [
             (Loc.t("Equation"), "math", "∑", .textFormat("math")),
@@ -233,13 +232,18 @@ extension CanvasController {
 
     // MARK: Convert (⌥⌘T)
 
-    /// The eight tiles on artboard 10, numbered 1–8.
-    public static let featuredTypes: [DiagramType] = [
-        .mindmap, .logic, .org, .timeline, .flowchart, .dfd, .architecture, .sequence,
-    ]
-    public static let moreTypes: [DiagramType] = [
-        .brace, .tree, .fishbone, .matrix, .treeTable, .swimlane, .threatModel,
-    ]
+    /// The eight tiles on artboard 10, numbered 1–8: each type's `convert` tile, in its order.
+    public static var featuredTypes: [DiagramType] { convertTiles(.featured) }
+    /// The tiles under them.
+    public static var moreTypes: [DiagramType] { convertTiles(.more) }
+
+    static func convertTiles(
+        _ tile: DiagramTypePackage.Convert.Tile, of descriptors: [DiagramDescriptor] = DiagramDescriptor.all
+    ) -> [DiagramType] {
+        descriptors.filter { $0.convert.tile == tile }
+            .sorted { ($0.convert.order ?? 0, $0.order) < ($1.convert.order ?? 0, $1.order) }
+            .map(\.type)
+    }
 
     public var convertResults: [DiagramType] {
         let all = Self.featuredTypes + Self.moreTypes
@@ -379,8 +383,9 @@ extension CanvasController {
     func techAddChild() -> Bool {
         let id = selection.primary
         let c = canvas
-        switch c.type {
-        case .flowchart, .swimlane:
+        let chrome = DiagramChrome.of(c.type)
+        let lanes = DiagramDescriptor[c.type].lanes != nil
+        if chrome.branches {
             guard DiagramCatalog.effectiveType(id, in: c) == .decision else { return false }
             // A decision's branches open their edge label pre-filled: "Yes", then "No".
             let count = c.nodes[id]?.children.count ?? 0
@@ -392,7 +397,7 @@ extension CanvasController {
                         let n = try e.addChild(of: id)
                         e.update(n) {
                             $0.edgeLabel = label.isEmpty ? nil : label
-                            if c.type == .swimlane { $0.lane = c.nodes[id]?.lane }
+                            if lanes { $0.lane = c.nodes[id]?.lane }
                         }
                         return n
                     })
@@ -406,13 +411,13 @@ extension CanvasController {
                 onEditChange?(edit)
             }
             return true
-        case .sequence:
+        }
+        if chrome.messages {
             guard c.parent(of: id) == c.root else { return false }
             addMessage(from: id, after: nil)
             return true
-        default:
-            return false
         }
+        return false
     }
 
     /// ⌥↑ / ⌥↓: move a step to the lane above or below (swimlanes). In a swimlane whose
@@ -420,7 +425,8 @@ extension CanvasController {
     /// left or right instead (`columns`), and ⌥↑ / ⌥↓ do nothing; in rows, the reverse.
     public func moveLane(_ delta: Int, columns: Bool = false) {
         let c = canvas
-        guard c.type == .swimlane, !c.diagram.lanes.isEmpty, columns == (c.layout.structure == .swimlaneColumns)
+        guard DiagramDescriptor[c.type].lanes != nil, !c.diagram.lanes.isEmpty,
+            columns == (c.layout.structure == .swimlaneColumns)
         else { return }
         let lanes = c.diagram.lanes
         let ids = selection.nodes
@@ -443,20 +449,21 @@ extension CanvasController {
     /// Architecture: an edge into a newly named node defaults to its protocol.
     func defaultProtocolLabel(for id: NodeID, text: String) -> String? {
         let c = canvas
-        guard c.type == .architecture, let n = c.nodes[id], n.edgeLabel == nil, let p = c.parent(of: id), p != c.root
+        guard DiagramChrome.of(c.type).protocols, let n = c.nodes[id], n.edgeLabel == nil, let p = c.parent(of: id),
+            p != c.root
         else { return nil }
-        let t = n.nodeType ?? NodeTypeSuggester.architecture(text)
-        return DiagramCatalog.defaultProtocol(for: t)
+        let t = n.nodeType ?? NodeTypeSuggester.suggest(text, for: c.type)
+        return DiagramCatalog.defaultProtocol(for: t, in: c.type)
     }
 
     /// Suggestions under an architecture edge label while it's edited (artboard 22).
     public var protocolSuggestions: [String] {
-        guard canvas.type == .architecture, let e = edit, case .relationship(let rid)? = e.element else { return [] }
+        guard diagramChrome.protocols, let e = edit, case .relationship(let rid)? = e.element else { return [] }
         let target: NodeID? =
             rid.hasPrefix("t:")
             ? NodeID(String(rid.dropFirst(2))) : canvas.relationships.first { $0.id == rid }?.to.topic
         let t = target.flatMap { DiagramCatalog.effectiveType($0, in: canvas) }
-        let all = DiagramCatalog.protocolSuggestions(for: t)
+        let all = DiagramCatalog.protocolSuggestions(for: t, in: canvas.type)
         let q = e.text.lowercased()
         return q.isEmpty ? all : all.filter { $0.lowercased().hasPrefix(q) || $0.lowercased().contains(q) }
     }
@@ -520,7 +527,7 @@ extension CanvasController {
 
     /// Keys on a selected sequence message.
     func sequenceMessageKey(_ chord: KeyChord, _ id: String) -> KeyResult? {
-        guard canvas.type == .sequence, let r = canvas.relationships.first(where: { $0.id == id })?.topics else {
+        guard diagramChrome.messages, let r = canvas.relationships.first(where: { $0.id == id })?.topics else {
             return nil
         }
         let messages = Mermaid.messages(canvas)
@@ -544,7 +551,9 @@ extension CanvasController {
     }
 
     public func copyMermaid() {
-        let text = canvas.type == .sequence ? Mermaid.sequence(canvas) : Mermaid.flowchart(canvas)
+        // The type's Mermaid flavour picks the writer: sequence, else a flowchart.
+        let sequence = DiagramDescriptor[canvas.type].export.mermaid == "sequence"
+        let text = sequence ? Mermaid.sequence(canvas) : Mermaid.flowchart(canvas)
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         showToast(Loc.t("Copied as Mermaid"))
@@ -659,7 +668,7 @@ extension CanvasController {
     // MARK: Threat model
 
     public var strideSuggestionsForSelection: [(Stride, String, String)] {
-        guard canvas.type == .threatModel else { return [] }
+        guard diagramChrome.stride else { return [] }
         return Stride.suggestions(for: selection.primary, in: canvas)
     }
 
@@ -738,7 +747,7 @@ extension CanvasController {
     /// child of the topic it lands on (artboard 22).
     public func insertIcon(_ info: NodeTypeInfo, under target: NodeID? = nil) {
         let parent = target ?? selection.primary
-        let label = canvas.type == .architecture ? DiagramCatalog.defaultProtocol(for: info.id) : nil
+        let label = diagramChrome.protocols ? DiagramCatalog.defaultProtocol(for: info.id, in: canvas.type) : nil
         let c = canvas
         if let id = perform(
             Loc.f("Insert %@", Loc.t(info.name)), selectionAfter: { Selection($0) },

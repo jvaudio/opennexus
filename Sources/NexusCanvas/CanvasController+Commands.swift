@@ -210,7 +210,7 @@ extension CanvasController {
             if id == .exportZones || id == .selectAllZones, canvas.zones.isEmpty { return false }
             if legendHandlers[id] != nil, !canPerformLegend(id) { return false }
             // A swimlane's lane moves follow its lanes: ⌥↑ ⌥↓ for rows, ⌥← ⌥→ for columns.
-            if let columns = Self.laneMoves[id], canvas.type == .swimlane,
+            if let columns = Self.laneMoves[id], DiagramDescriptor[canvas.type].lanes != nil,
                 columns != (canvas.layout.structure == .swimlaneColumns)
             {
                 return false

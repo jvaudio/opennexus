@@ -88,15 +88,15 @@ public final class StarterGallery {
     public func starters(in section: Section) -> [Starter] {
         _ = revision
         switch section {
-        case .all: return StarterLibrary.all + mine.all
+        case .all: return StarterLibrary.typeBlanks + StarterLibrary.templates + mine.all
         case .recent: return recent
         case .favourites: return favourites
         // The role from onboarding: its Home shelf, then the Blank starters of its kinds of work.
         case .forYou:
             return StarterLibrary.shelf(role.shelf)
-                + StarterLibrary.blanks.filter { role.categories.contains($0.category) }
+                + StarterLibrary.typeBlanks.filter { role.categories.contains($0.category) }
         case .mine: return mine.all
-        case .blank: return StarterLibrary.blanks
+        case .blank: return StarterLibrary.typeBlanks
         case .collection(let c): return (StarterLibrary.templates + mine.all).filter { $0.collection == c }
         }
     }

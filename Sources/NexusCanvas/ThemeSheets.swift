@@ -160,13 +160,7 @@ struct ThemeBuilder: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Per diagram type").font(.chrome(13, weight: .semibold))
-                    modeRow(Loc.t("Mind maps"), "mindmap", ["branch": Loc.t("Colour by branch")])
-                    modeRow(
-                        Loc.t("DFD · Architecture"), "dfd",
-                        ["type": Loc.t("Colour by node type"), "branch": Loc.t("Colour by branch")])
-                    modeRow(
-                        Loc.t("Threat model"), "threatModel",
-                        ["risk": Loc.t("Colour by risk"), "type": Loc.t("Colour by node type")])
+                    ForEach(Self.colorModeRows(), id: \.key) { row in modeRow(row) }
                 }
                 .font(.chrome(12))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -200,17 +194,50 @@ struct ThemeBuilder: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    func modeRow(_ label: String, _ key: String, _ options: [String: String]) -> some View {
-        HStack {
-            Text(label).foregroundStyle(.chromeSecondary)
+    /// A row of the theme's colour modes per diagram type (OPN-136): each type's
+    /// `colorModeRow`. Types whose rows have one label share it: it reads the first type's
+    /// mode and sets every one of theirs, and offers the first type's modes.
+    struct ColorModeRow: Equatable {
+        var label: String
+        /// The first type's id: the mode the row shows.
+        var key: String
+        /// Every type the row sets, by id.
+        var types: [String]
+        var modes: [String]
+    }
+
+    /// The rows, in the order of each row's first type.
+    static func colorModeRows(_ descriptors: [DiagramDescriptor] = DiagramDescriptor.all) -> [ColorModeRow] {
+        var rows: [ColorModeRow] = []
+        for d in descriptors {
+            guard let r = d.colorModeRow else { continue }
+            if let i = rows.firstIndex(where: { $0.label == r.label }) {
+                rows[i].types.append(d.type.rawValue)
+            } else {
+                let id = d.type.rawValue
+                rows.append(ColorModeRow(label: r.label, key: id, types: [id], modes: r.modes))
+            }
+        }
+        return rows
+    }
+
+    /// What each colour mode is called in a row.
+    static var modeTitles: [String: String] {
+        ["branch": Loc.t("Colour by branch"), "type": Loc.t("Colour by node type"), "risk": Loc.t("Colour by risk")]
+    }
+
+    func modeRow(_ row: ColorModeRow) -> some View {
+        let key = row.key
+        let options = Dictionary(row.modes.map { ($0, Self.modeTitles[$0] ?? $0) }, uniquingKeysWith: { a, _ in a })
+        return HStack {
+            Text(Loc.t(row.label)).foregroundStyle(.chromeSecondary)
             Spacer()
             Picker(
                 "",
                 selection: Binding(
                     get: { theme.colorModes[key] ?? options.keys.first! },
                     set: { v in
-                        theme.colorModes[key] = v
-                        if key == "dfd" { theme.colorModes["architecture"] = v }
+                        for t in row.types { theme.colorModes[t] = v }
                     })
             ) {
                 ForEach(options.sorted(by: { $0.key < $1.key }), id: \.key) { Text($0.value).tag($0.key) }

@@ -25,7 +25,7 @@ public struct FormatPanel: View {
             HStack(spacing: 18) {
                 ForEach(
                     [("style", Loc.t("Style")), ("map", Loc.t("Map")), ("data", Loc.t("Data"))]
-                        + (controller.canvas.type == .threatModel ? [("stride", "STRIDE")] : []), id: \.0
+                        + (controller.diagramChrome.stride ? [("stride", "STRIDE")] : []), id: \.0
                 ) { id, title in
                     Button {
                         tab = id
@@ -51,7 +51,7 @@ public struct FormatPanel: View {
                     switch tab {
                     case "map": MapTab(controller: controller)
                     case "data": DataTab(controller: controller)
-                    case "stride" where controller.canvas.type == .threatModel: StrideTab(controller: controller)
+                    case "stride" where controller.diagramChrome.stride: StrideTab(controller: controller)
                     default:
                         if let ref = controller.selectedElement, !(ref.isCallout) {
                             ElementStyleTab(controller: controller, ref: ref)

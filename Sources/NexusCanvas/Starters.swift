@@ -392,6 +392,14 @@ public enum StarterLibrary {
     public static let blanks: [Starter] = DiagramDescriptor.builtIn.map(Starter.blank)
     public static var all: [Starter] { blanks + templates }
 
+    /// The Blank starter of every type the picker lists (`DiagramDescriptor.all`): `blanks`,
+    /// and inside `DiagramKit.withTypes` the added types' too (OPN-136), in type order.
+    public static var typeBlanks: [Starter] {
+        let types = DiagramDescriptor.all
+        guard types.count != blanks.count else { return blanks }
+        return types.map { d in blanks.first { $0.type == d.type } ?? Starter.blank(d) }
+    }
+
     /// A built-in, else one of the user's own.
     public static func starter(_ id: String, mine: MyStarters = .shared) -> Starter? {
         all.first { $0.id == id } ?? mine.starter(id)
