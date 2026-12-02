@@ -17,9 +17,11 @@ public enum ImageText {
     /// Each page's text: a picture is one page, a PDF or multi-page TIFF up to `maxPages`.
     /// `progress` gets (0, pages to read) once the source is open, so page counts show from
     /// the first page (D238), then (pages read, pages to read) after each page. Checks for
-    /// cancellation between pages.
+    /// cancellation between pages. `page` reads a rendered page (and its index) in place of
+    /// Vision: tests of paging and progress pass their own (OPN-296).
     public static func recognize(
-        _ data: Data, name: String, progress: (@Sendable (Int, Int) -> Void)? = nil
+        _ data: Data, name: String, progress: (@Sendable (Int, Int) -> Void)? = nil,
+        page read: (@Sendable (CGImage, Int) throws -> RecognisedImage)? = nil
     ) throws -> [RecognisedImage] {
         let source = try Source(data, name: name)
         let count = min(source.count, maxPages)
@@ -27,7 +29,8 @@ public enum ImageText {
         var pages: [RecognisedImage] = []
         for i in 0..<count {
             try Task.checkCancellation()
-            var page = try recognize(try source.image(i, name: name), name: name)
+            let image = try source.image(i, name: name)
+            var page = try read?(image, i) ?? recognize(image, name: name)
             page.page = i + 1
             page.pages = source.count
             pages.append(page)
@@ -353,11 +356,12 @@ public enum ImageText {
 
 extension ImageOutline {
     /// Reads an image or every page of a PDF and rebuilds the structure with the layout
-    /// heuristics alone.
+    /// heuristics alone. `page` stands in for Vision, as in `ImageText.recognize`.
     public static func read(
-        _ data: Data, name: String, progress: (@Sendable (Int, Int) -> Void)? = nil
+        _ data: Data, name: String, progress: (@Sendable (Int, Int) -> Void)? = nil,
+        page: (@Sendable (CGImage, Int) throws -> RecognisedImage)? = nil
     ) throws -> ImageImport {
-        let pages = try ImageText.recognize(data, name: name, progress: progress)
+        let pages = try ImageText.recognize(data, name: name, progress: progress, page: page)
         let base = ((name as NSString).lastPathComponent as NSString).deletingPathExtension
         let result = build(pages: pages, title: base)
         guard result.outlines.contains(where: { !$0.units.isEmpty }) else {
