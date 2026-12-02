@@ -56,6 +56,9 @@ public enum ProviderCheck {
             group.addTask {
                 do {
                     try await provider.verifyKey()
+                    // Turned off or its key changed meanwhile (the caller cancels): the
+                    // second request would carry a key that's gone.
+                    try Task.checkCancellation()
                     return .works(models: try await provider.listModels())
                 } catch {
                     return ProviderCheck.outcome(error, secret: secret)

@@ -16,7 +16,10 @@ public struct ProviderKeys: Sendable {
     public static let label = "OpenNexus AI provider key"
     let store: any SecretStore
 
-    public init(store: any SecretStore = KeychainSecrets(service: ProviderKeys.service, label: ProviderKeys.label)) {
+    public init(
+        store: any SecretStore = KeychainSecrets(
+            service: ProviderKeys.service, label: ProviderKeys.label, thisDeviceOnly: true)
+    ) {
         self.store = store
     }
 
@@ -24,18 +27,22 @@ public struct ProviderKeys: Sendable {
         Self.read(store, config.keyAccount)
     }
 
-    public func hasKey(for config: ProviderConfig) -> Bool { key(for: config) != nil }
+    /// Whether a key is saved, without reading it.
+    public func hasKey(for config: ProviderConfig) -> Bool { store.hasSecret(config.keyAccount) }
 
     /// Saves `key` in place of any saved one, without any space, tab or line break a paste
     /// brings, anywhere in it: no provider listed here (OpenAI, Anthropic, DeepSeek, Kimi,
     /// OpenRouter) issues keys with whitespace. An empty key saves nothing.
+    /// Whether it was written: false for an empty key, or a write the Keychain refused (the
+    /// saved key, if any, is then unchanged).
     @discardableResult
     public func save(_ key: String, for config: ProviderConfig) -> Bool {
-        let k = String(key.filter { !$0.isWhitespace && !$0.isNewline })
+        let k = Self.clean(key)
         guard !k.isEmpty else { return false }
-        store.setSecret(Data(k.utf8), config.keyAccount)
-        return true
+        return store.storeSecret(Data(k.utf8), config.keyAccount)
     }
+
+    static func clean(_ key: String) -> String { String(key.filter { !$0.isWhitespace && !$0.isNewline }) }
 
     public func remove(for config: ProviderConfig) { store.deleteSecret(config.keyAccount) }
 
@@ -89,9 +96,14 @@ public final class ProviderSettings {
     public private(set) var testing: Set<ProviderID> = []
     /// Providers with a key saved (the Keychain itself isn't observable).
     public private(set) var keyed: Set<ProviderID> = []
+    /// Providers whose last key the Keychain refused to save.
+    public private(set) var keyFailed: Set<ProviderID> = []
     /// Bumped by what changes what a test would send or whether it may (the switch, the
     /// key): a test whose provider changed while it ran records nothing.
     @ObservationIgnored var generations: [ProviderID: Int] = [:]
+    /// The test running for each provider, cancelled by the same changes, so a request
+    /// it hasn't sent yet never goes (OpenRouter's model list after its key check).
+    @ObservationIgnored var running: [ProviderID: Task<ProviderCheck.Outcome, Never>] = [:]
 
     public init(
         prefs: Preferences, keys: ProviderKeys, device: HostDevice = .current,
@@ -122,6 +134,12 @@ public final class ProviderSettings {
 
     public func config(_ id: ProviderID) -> ProviderConfig? { configs.first { $0.id == id } }
 
+    /// Whether a server on this Mac (Ollama, LM Studio) is turned on: Test Connection
+    /// reaches it through the network service even with the network off (D563).
+    public static func localServersOn(_ prefs: Preferences, device: HostDevice) -> Bool {
+        load(prefs, device: device).contains { $0.enabled && $0.locality == .loopback }
+    }
+
     func update(_ id: ProviderID, _ change: (inout ProviderConfig) -> Void) {
         guard let i = configs.firstIndex(where: { $0.id == id }) else { return }
         change(&configs[i])
@@ -131,6 +149,7 @@ public final class ProviderSettings {
     /// Forgets the last test, and drops the answer of one still running.
     func invalidate(_ id: ProviderID, models clear: Bool) {
         generations[id, default: 0] += 1
+        running[id]?.cancel()
         outcomes[id] = nil
         if clear { models[id] = nil }
     }
@@ -148,9 +167,15 @@ public final class ProviderSettings {
     public func hasKey(_ id: ProviderID) -> Bool { keyed.contains(id) }
 
     /// Saves a key to the Keychain, replacing any saved one. Only providers that take a key.
+    /// A write the Keychain refuses is in `keyFailed`, and the key saved before stays.
     @discardableResult
     public func saveKey(_ key: String, for id: ProviderID) -> Bool {
-        guard let c = config(id), c.preset.needsKey, keys.save(key, for: c) else { return false }
+        guard let c = config(id), c.preset.needsKey, !ProviderKeys.clean(key).isEmpty else { return false }
+        guard keys.save(key, for: c) else {
+            keyFailed.insert(id)
+            return false
+        }
+        keyFailed.remove(id)
         keyed.insert(id)
         invalidate(id, models: true)
         return true
@@ -160,6 +185,7 @@ public final class ProviderSettings {
         guard let c = config(id) else { return }
         keys.remove(for: c)
         keyed.remove(id)
+        keyFailed.remove(id)
         invalidate(id, models: true)
     }
 
@@ -171,8 +197,15 @@ public final class ProviderSettings {
         testing.insert(id)
         outcomes[id] = nil
         let generation = generations[id, default: 0]
-        let o = await ProviderCheck.run(
-            c, allowList: HostAllowList(), network: network(), key: keys.reader(for: c), timeout: timeout)
+        let net = self.network()
+        let key = keys.reader(for: c)
+        let limit = self.timeout
+        let task = Task {
+            await ProviderCheck.run(c, allowList: HostAllowList(), network: net, key: key, timeout: limit)
+        }
+        running[id] = task
+        let o = await task.value
+        running[id] = nil
         testing.remove(id)
         // Turned off, or its key removed or replaced, while it ran: the answer is about
         // settings that are gone, so the row stays "not tested".

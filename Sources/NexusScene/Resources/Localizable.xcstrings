@@ -413,6 +413,10 @@
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
+    "Local AI servers are on: the network service connects to Ollama or LM Studio on this Mac only, even with the network off." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
     "Maps save as .nexus files as you work. To send one back, export it as .xmind (%@)." : {
       "comment" : "Text with values filled in (XmindSwitch.swift)",
       "extractionState" : "migrated"
@@ -485,6 +489,14 @@
       "comment" : "Text with values filled in (ProvidersCard.swift)",
       "extractionState" : "migrated"
     },
+    "The Keychain didn’t save the key, so nothing changed. Try again." : {
+      "comment" : "UI text (ProvidersCard.swift)",
+      "extractionState" : "migrated"
+    },
+    "The network is off (Privacy & Data › Network), so nothing leaves this Mac." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
     "The network is off (Privacy & Data › Network), so OpenNexus connects to nothing." : {
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
@@ -502,6 +514,10 @@
       "extractionState" : "migrated"
     },
     "The network is on, but share links, library sync and live co-editing are off, so OpenNexus connects to nothing." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "The network is on, but share links, library sync, live co-editing and AI providers are off, so nothing leaves this Mac." : {
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },

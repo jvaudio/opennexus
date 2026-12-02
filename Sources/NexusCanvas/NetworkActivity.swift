@@ -60,15 +60,31 @@ public enum NetworkActivity {
         )
         // Each sentence follows the switch the feature's own gate reads, so none can say the
         // service connects to nothing while one of them may connect (review on PR #30).
+        // A local AI server is reached through the service with the network off (D563).
+        let local = ProviderSettings.localServersOn(prefs, device: .mac)
         if !networkOn(prefs) {
             s +=
                 " "
-                + Loc.t("The network is off (Privacy & Data › Network), so the network service connects to nothing.")
+                + (local
+                    ? Loc.t("The network is off (Privacy & Data › Network), so nothing leaves this Mac.")
+                    : Loc.t(
+                        "The network is off (Privacy & Data › Network), so the network service connects to nothing."))
         } else if !(sharingOn(prefs) || syncOn(prefs) || collabOn(prefs) || aiOn(prefs)) {
             s +=
                 " "
+                + (local
+                    ? Loc.t(
+                        "The network is on, but share links, library sync, live co-editing and AI providers are off, so nothing leaves this Mac."
+                    )
+                    : Loc.t(
+                        "The network is on, but share links, library sync, live co-editing and AI providers are off, so the network service connects to nothing."
+                    ))
+        }
+        if local {
+            s +=
+                " "
                 + Loc.t(
-                    "The network is on, but share links, library sync, live co-editing and AI providers are off, so the network service connects to nothing."
+                    "Local AI servers are on: the network service connects to Ollama or LM Studio on this Mac only, even with the network off."
                 )
         }
         if sharingOn(prefs) {

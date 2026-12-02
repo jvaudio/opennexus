@@ -65,6 +65,12 @@ struct ProviderRow: View {
                     .accessibilityLabel(Loc.f("Use %@", c.name))
                 }
                 if c.preset.needsKey { keyRow(c) }
+                if settings.keyFailed.contains(id) {
+                    Text(Loc.t("The Keychain didn’t save the key, so nothing changed. Try again."))
+                        .font(.chrome(12.5))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 modelRow(c)
                 if let m = settings.message(id) {
                     Text(m)
