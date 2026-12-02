@@ -254,7 +254,7 @@ describe("following the session (OPN-62)", () => {
     expect(seen.length).toBe(asked);
   });
 
-  it("stops asking once a shown view has gone (the session ended), and says so", async () => {
+  it("stops asking once a shown view has gone twice in a row (the session ended), and says so", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const sealed = await sealedView();
     let answer: () => Response = () => new Response(sealed);
@@ -262,6 +262,9 @@ describe("following the session (OPN-62)", () => {
     await startJoin(`#${fragment}`);
     expect(document.documentElement.dataset.onxState).toBe("ready");
     answer = () => new Response("", { status: 404 });
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    // One 404 may be a server restarting: still showing, still asking.
+    expect(document.documentElement.dataset.onxState).toBe("ready");
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(document.documentElement.dataset.onxState).toBe("ended");
     expect(document.body.textContent).toContain("The session has ended. This was its last view.");

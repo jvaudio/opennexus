@@ -13,8 +13,12 @@ public enum SessionFile {
     public static func opened(
         _ controller: CanvasController, documentID: String?, fileURL: URL?, center: CollabCenter = .shared
     ) -> CollabSession? {
-        guard let documentID, let s = center.resume(store: controller.store, documentID: documentID, fileURL: fileURL)
-        else { return nil }
+        guard let documentID else { return nil }
+        guard let s = center.resume(store: controller.store, documentID: documentID, fileURL: fileURL) else {
+            // A copy of the session's file, or the same file in a second window: said so.
+            if let note = center.takeNote() { controller.showToast(note) }
+            return nil
+        }
         controller.attach(s)
         return s
     }
@@ -52,10 +56,25 @@ public enum SessionFile {
         return store.mergeExternal(disk, base: base, focus: focus)
     }
 
+    /// The iPad starts closing the document; its last save is still to come. Returns the
+    /// session, to hand to `closed` when the close is done.
+    public static func closing(documentID: String?, center: CollabCenter = .shared) -> CollabSession? {
+        guard let documentID, let s = center.sessions[documentID] else { return nil }
+        s.closing = true
+        return s
+    }
+
     /// The document closed. `confirmedWrite`: its last save is known to be done (the iPad
-    /// says so only when closing).
-    public static func closed(documentID: String?, confirmedWrite: Bool = false, center: CollabCenter = .shared) {
+    /// says so only when closing). `session`: the one `closing` returned; if the document
+    /// was opened again meanwhile, that window has the session now and nothing happens.
+    public static func closed(
+        documentID: String?, confirmedWrite: Bool = false, session: CollabSession? = nil,
+        center: CollabCenter = .shared
+    ) {
         guard let documentID else { return }
+        if let session {
+            guard center.sessions[documentID] === session || center.sessions[documentID] == nil else { return }
+        }
         center.suspend(documentID)
         if confirmedWrite { center.confirmFileWrite(documentID) }
     }

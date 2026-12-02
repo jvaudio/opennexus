@@ -78,6 +78,12 @@ extension CollabMac {
     }
 }
 
+/// No iCloud versions (only files beside the document).
+struct NoVersions: ConflictVersions {
+    func unresolved(_ url: URL) -> [ConflictCopy] { [] }
+    func resolve(_ url: URL) {}
+}
+
 @MainActor
 @Suite(.serialized) struct CollabFileTests {
     let relay = MemoryRelay()
@@ -402,6 +408,152 @@ extension CollabMac {
         #expect(s.reopened == nil && a.store.collab === s)
         try a.closeFile()
         #expect(try a.fileText(pricing) == "Pricing")
+    }
+
+    // MARK: Second review (N1 to N5)
+
+    /// N1. A view-only window offered a Dropbox-style conflicting copy: nothing can be merged
+    /// here, so nothing is resolved or moved to the Trash, and the toast says so.
+    @Test func aViewOnlyWindowLeavesConflictingCopiesAlone() async throws {
+        let (_, v) = try await session(canEdit: false)
+        let pricing = try topic(v, "Pricing")
+        let url = try #require(v.fileURL)
+        let copyURL = url.deletingLastPathComponent().appending(
+            path: "Launch plan (Jerry's conflicted copy 2026-12-01).nexus")
+        try CollabMac.write(editedFile(try v.readFile(), pricing, "Pricing (Dropbox)"), to: copyURL)
+        let found = ConflictCopies.find(for: url, versions: NoVersions())
+        #expect(found.map(\.url.lastPathComponent) == [copyURL.lastPathComponent])
+        var trashed: [URL] = []
+        v.controller.onConflictCopiesMerged = { copies in
+            ConflictCopies.finish(copies, of: url, versions: NoVersions(), trash: { trashed.append($0) })
+        }
+        v.controller.offerConflictCopies(found)
+        v.controller.mergeConflictCopies()
+        #expect(trashed.isEmpty && v.controller.conflictCopies == found)
+        #expect(v.controller.toast?.text == "This session is view only: the conflicting copies stay as they are")
+        try v.closeFile()
+        #expect(try NexusPackage.read(from: copyURL).canvases["c1"]?.nodes[pricing]?.text == "Pricing (Dropbox)")
+        #expect(try v.fileText(pricing) == "Pricing")
+    }
+
+    /// N2. An editor's open window and the file both changed the same topic: both are kept
+    /// (the window's in place, the file's as a copy canvas everyone gets), and it's said.
+    @Test func aClashWithTheFileWhileOpenKeepsBoth() async throws {
+        let (a, b) = try await session()
+        let pricing = try topic(a, "Pricing")
+        let base = try a.readFile()
+        a.rename(pricing, "Pricing (Ana)")
+        try agentEdits(a, pricing, "Pricing (agent)")
+        #expect(SessionFile.changedOnDisk(a.store, try a.readFile(), base: base, focus: "c1") == nil)
+        #expect(a.text(pricing) == "Pricing (Ana)")
+        let copy = try #require(a.store.model.canvases.values.first { $0.title == "Launch plan (changed on disk)" })
+        #expect(copy.nodes.values.contains { $0.text == "Pricing (agent)" })
+        let what = "“Pricing (Ana)”"
+        #expect(
+            a.controller.toast?.text
+                == "The file changed on disk and clashed with this copy · kept both versions of \(what)")
+        try await waitUntil("Ben has the copy") { b.store.model.canvasOrder.count == 2 }
+        try a.closeFile()
+        let file = try a.readFile()
+        #expect(file.canvasOrder.count == 2 && file.canvases["c1"]?.nodes[pricing]?.text == "Pricing (Ana)")
+        let again = try #require(try a.openFile())
+        #expect(again.reopened == nil && a.store.model.canvasOrder.count == 2)
+    }
+
+    /// N3. The session's file reached by another spelling (`/private/var` for `/var`, a
+    /// symlinked folder, other letter case) is still its file: same id, same session, and an
+    /// edit made there reaches the others.
+    @Test func theSessionsFileSpelledAnotherWayIsStillItsFile() async throws {
+        let (a, b) = try await session()
+        let pricing = try topic(a, "Pricing")
+        let id = try #require(a.currentID)
+        let original = try #require(a.fileURL)
+        try a.closeFile()
+        let path = original.path(percentEncoded: false)
+        let link = root.appending(path: "Link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder("Ana"))
+        var spellings = [
+            link.appending(path: "Launch plan.nexus"),
+            original.deletingLastPathComponent().appending(path: "LAUNCH PLAN.nexus"),
+        ]
+        if path.hasPrefix("/var/") { spellings.insert(URL(fileURLWithPath: "/private" + path), at: 0) }
+        for (i, spelling) in spellings.enumerated() {
+            a.fileURL = spelling
+            let s = try #require(try a.openFile(), "\(spelling.path(percentEncoded: false))")
+            #expect(a.currentID == id && a.store.collab === s)
+            a.rename(pricing, "Pricing \(i)")
+            try await waitUntil("Ben has it") { b.text(pricing) == "Pricing \(i)" }
+            try a.closeFile()
+            #expect(a.center.record(id) != nil && a.kept()[2] != nil)
+        }
+        a.fileURL = original
+        let s = try #require(try a.openFile())
+        #expect(a.currentID == id && s.reopened == nil && a.text(pricing) == "Pricing \(spellings.count - 1)")
+        try a.closeFile()
+        #expect(try a.fileText(pricing) == "Pricing \(spellings.count - 1)")
+    }
+
+    /// N4a. The same file in a second window (the iPad's scenes) while the session's is open:
+    /// not separated, not in the session, and said so.
+    @Test func theSameFileInASecondWindowIsntSeparated() async throws {
+        let (a, _) = try await session()
+        let id = try #require(a.currentID)
+        let second = CanvasHarness(model: try a.readFile())
+        #expect(SessionFile.opened(second.controller, documentID: id, fileURL: a.fileURL, center: a.center) == nil)
+        #expect(second.store.model.manifestExtra["documentID"] == .string(id) && second.store.collab == nil)
+        let said = "This document is open in another window, which is in the live session"
+        #expect(second.controller.toast?.text == said)
+        #expect(a.center.sessions[id]?.store === a.store)
+        try a.closeFile()
+        #expect(try a.readFile().manifestExtra["documentID"] == .string(id))
+        let s = try #require(try a.openFile())
+        #expect(a.store.collab === s)
+    }
+
+    /// N4b. The iPad reopens the document before its close has finished: the reopened window
+    /// takes the session (not separated), and the close finishing later leaves it alone.
+    @Test func reopeningWhileTheIPadIsStillClosingTakesTheSession() async throws {
+        let (a, b) = try await session()
+        let pricing = try topic(a, "Pricing")
+        let id = try #require(a.currentID)
+        let closing = SessionFile.closing(documentID: id, center: a.center)
+        try a.saveToDisk(confirm: false)  // the close's last save
+        let s = try #require(try a.openFile())
+        #expect(s !== closing && a.currentID == id && a.store.collab === s)
+        SessionFile.closed(documentID: id, confirmedWrite: true, session: closing, center: a.center)
+        #expect(a.center.sessions[id] === s)
+        b.rename(pricing, "Pricing (Ben)")
+        try await waitUntil("Ana has it") { a.text(pricing) == "Pricing (Ben)" }
+        try a.closeFile(platform: .iPad)
+        #expect(try a.fileText(pricing) == "Pricing (Ben)")
+        #expect(try a.readFile().manifestExtra["documentID"] == .string(id))
+    }
+
+    /// N5. A session recorded by 0.4 has no file path: the first file to open with its id is
+    /// taken as its file, and from then on a copy elsewhere isn't.
+    @Test func aRecordFrom04TakesTheFirstFileToOpen() async throws {
+        let (a, _) = try await session()
+        let id = try #require(a.currentID)
+        let original = try #require(a.fileURL)
+        try a.closeFile()
+        var r = try #require(a.center.record(id))
+        r.file = nil
+        try ShareStore.encoder.encode(r).write(to: a.center.file(id, "json"))
+        #expect(a.center.record(id)?.file == nil)
+        let s = try #require(try a.openFile())
+        #expect(a.store.collab === s && a.center.record(id)?.file == original.path(percentEncoded: false))
+        try a.closeFile()
+        let copy = original.deletingLastPathComponent().appending(path: "Launch plan copy.nexus")
+        try FileManager.default.copyItem(at: original, to: copy)
+        a.fileURL = copy
+        #expect(try a.openFile() == nil)
+        #expect(a.currentID != id)
+        #expect(
+            a.controller.toast?.text
+                == "This is a copy of a document in a live session, so it’s a document of its own now")
+        a.fileURL = original
+        #expect(try a.openFile() != nil && a.currentID == id)
+        try a.closeFile()
     }
 
     // MARK: Nothing new

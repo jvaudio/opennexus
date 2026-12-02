@@ -104,7 +104,8 @@ extension CanvasController {
             if let text = session?.reopenedText { self?.showToast(text) }
         }
         onCollabAttached?(session)
-        if let text = session.reopenedText { showToast(text) }
+        let said = [session.notice, session.reopenedText].compactMap { $0 }
+        if !said.isEmpty { showToast(said.joined(separator: " · ")) }
         presenceDidChange()
         peopleChanged()
     }

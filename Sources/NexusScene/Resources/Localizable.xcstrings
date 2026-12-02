@@ -277,6 +277,10 @@
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
     },
+    "changed on disk" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "edited while closed" : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
@@ -6813,6 +6817,10 @@
       "comment" : "Settings row",
       "extractionState" : "migrated"
     },
+    "iCloud version" : {
+      "comment" : "UI text (TouchDocument.swift)",
+      "extractionState" : "migrated"
+    },
     "Icon library" : {
       "comment" : "UI text (DiagramOverlays.swift)",
       "extractionState" : "migrated"
@@ -12681,6 +12689,10 @@
       "comment" : "UI text (CanvasController+Tasks.swift)",
       "extractionState" : "migrated"
     },
+    "The file changed on disk and clashed with this copy · kept both versions of %@" : {
+      "comment" : "Text with values filled in (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "The first topic is the start. Name what sets the process off." : {
       "comment" : "Guide tip (flowchart). Keep each {command.id} as it is: it shows the command's keys.",
       "extractionState" : "migrated"
@@ -12869,8 +12881,16 @@
       "comment" : "UI text (Starters.swift)",
       "extractionState" : "migrated"
     },
+    "This document is open in another window, which is in the live session" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "This document isn’t in a sync library" : {
       "comment" : "UI text (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
+    "This is a copy of a document in a live session, so it’s a document of its own now" : {
+      "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
     "This isn’t a share link, or part of it is missing." : {
@@ -12917,8 +12937,20 @@
       "comment" : "UI text (FormatPanelMap.swift)",
       "extractionState" : "migrated"
     },
+    "This may be a copy of the session’s document at %@ · edits here go to the session" : {
+      "comment" : "Text with values filled in (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "This session is view only: edits made to the file are in %@" : {
       "comment" : "Text with values filled in (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "This session is view only: the conflicting copies stay as they are" : {
+      "comment" : "UI text (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
+    "This session is view only: the conflicting versions stay as they are" : {
+      "comment" : "UI text (TouchDocument.swift)",
       "extractionState" : "migrated"
     },
     "This session is view only: your changes aren’t kept" : {

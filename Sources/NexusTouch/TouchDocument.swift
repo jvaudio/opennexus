@@ -299,20 +299,32 @@ public final class TouchDocument: UIDocument {
         guard let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: fileURL), !versions.isEmpty else {
             return
         }
+        // A view-only session copy can't take them (D377): they stay iCloud's (OPN-63).
+        if let s = store.collab as? CollabSession, !s.canEdit {
+            onError?(Loc.t("This session is view only: the conflicting versions stay as they are"))
+            return
+        }
         let base = diskBase ?? store.model
+        var conflicts: [String] = []
+        var all = true
         for v in versions {
             let contents: Any? =
                 isJSON ? try? Data(contentsOf: v.url) : try? FileWrapper(url: v.url, options: [.immediate])
-            if let contents,
+            guard let contents,
                 case .open(let m)? = try? Self.read(contents, name: fileURL.lastPathComponent, key: cryptoKey)
-            {
-                store.mergeExternal(m, base: base, focus: store.model.canvasOrder.first ?? "c1")
+            else {
+                // Unreadable: left for iCloud, not resolved away.
+                all = false
+                continue
             }
+            // Both sides of a clash are kept: this copy's in place, the version's beside it.
+            conflicts += store.mergeExternal(
+                m, base: base, focus: store.model.canvasOrder.first ?? "c1", keepBoth: Loc.t("iCloud version"))
             v.isResolved = true
         }
-        try? NSFileVersion.removeOtherVersionsOfItem(at: fileURL)
+        if all { try? NSFileVersion.removeOtherVersionsOfItem(at: fileURL) }
         updateChangeCount(.done)
-        onMerged?([])
+        onMerged?(conflicts)
     }
 
     /// Saving or reading failed (the screen shows it).

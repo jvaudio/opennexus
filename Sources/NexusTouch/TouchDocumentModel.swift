@@ -233,8 +233,10 @@ public final class TouchDocumentModel {
         var found: String?
         if case .string(let s)? = document.store.model.manifestExtra["documentID"] { found = s }
         let id = found
+        // Opening it again before the close is done takes the session over (`resume`).
+        let session = SessionFile.closing(documentID: id)
         document.close { ok in
-            Task { @MainActor in SessionFile.closed(documentID: id, confirmedWrite: ok) }
+            Task { @MainActor in SessionFile.closed(documentID: id, confirmedWrite: ok, session: session) }
         }
         onClose()
     }

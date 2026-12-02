@@ -84,6 +84,10 @@ extension CanvasController {
     /// since the merge.
     public func applyResolution() {
         guard let s = resolveState else { return }
+        if let session = collabSession, !session.canEdit {
+            // Nothing can be merged here, so nothing is resolved away either (OPN-63).
+            return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
+        }
         let resolved = DocumentMerge(
             base: s.base, current: s.mine, disk: s.theirs, choices: s.choices, copySuffix: s.copySuffix
         ).model
@@ -125,6 +129,11 @@ extension CanvasController {
     public func mergeConflictCopies() {
         let copies = conflictCopies
         guard !copies.isEmpty else { return }
+        // A view-only session copy can't take them (D377): nothing is merged, so nothing may
+        // be resolved or moved to the Trash either (OPN-63).
+        if let s = collabSession, !s.canEdit {
+            return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
+        }
         conflictCopies = []
         var queue: [ResolveState] = []
         var merged: [ConflictCopy] = []

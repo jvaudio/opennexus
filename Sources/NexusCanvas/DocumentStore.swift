@@ -118,10 +118,17 @@ public final class DocumentStore {
     /// undo step. `base` is what was last read or saved. Returns what kept this copy's
     /// version because both sides changed it.
     @discardableResult
+    /// `keepBoth`: where both changed the same thing, the other side is kept too, as a copy
+    /// canvas titled with this suffix (otherwise this copy's side wins and is reported).
     public func mergeExternal(
-        _ disk: DocumentModel, base: DocumentModel, focus: CanvasID, actionName: String = Loc.t("Change on Disk")
+        _ disk: DocumentModel, base: DocumentModel, focus: CanvasID, actionName: String = Loc.t("Change on Disk"),
+        keepBoth: String? = nil
     ) -> [String] {
-        let merge = DocumentMerge(base: base, current: model, disk: disk)
+        var merge = DocumentMerge(base: base, current: model, disk: disk)
+        if let keepBoth, !merge.clashes.isEmpty {
+            let choices = Dictionary(merge.clashes.map { ($0.id, MergeClash.Choice.both) }) { a, _ in a }
+            merge = DocumentMerge(base: base, current: model, disk: disk, choices: choices, copySuffix: keepBoth)
+        }
         let target = merge.model.canvases[focus] != nil ? focus : (merge.model.canvasOrder.first ?? focus)
         commitDocument(actionName, focus: target) { m in
             m.canvases = merge.model.canvases

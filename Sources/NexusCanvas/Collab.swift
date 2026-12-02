@@ -167,30 +167,53 @@ public final class CollabCenter {
     public func resume(store: DocumentStore, documentID: String, fileURL: URL? = nil) -> CollabSession? {
         if let s = sessions[documentID] {
             if s.store === store { return s }
-            guard s.store == nil else {
-                // Another window with the same document (Duplicate, a copy of the file) while
-                // the session's is open: it's a document of its own now.
-                Self.separate(store)
+            if s.closing {
+                // Its window is still closing (the iPad finishes a close later): it's done now.
+                suspend(documentID)
+            } else if s.store != nil {
+                // Another window with the same id while the session's is open.
+                switch Self.match(s.fileURL, fileURL) {
+                case .different:
+                    // A Duplicate, or a copy of the file elsewhere: a document of its own now.
+                    Self.separate(store)
+                    note = Loc.t("This is a copy of a document in a live session, so it’s a document of its own now")
+                case .same, .unknown:
+                    // The same file open twice: it isn't separated (that would strand the
+                    // session), and this window isn't in the session.
+                    note = Loc.t("This document is open in another window, which is in the live session")
+                }
                 return nil
+            } else {
+                // A joined session's copy opening: it catches up with what came since it was
+                // written (from the session's state a moment ago, so nothing in it was edited
+                // elsewhere).
+                s.fileURL = fileURL
+                s.adopt(store, base: store.model)
+                return s
             }
-            // A joined session's copy opening: it catches up with what came since it was written
-            // (from the session's state a moment ago, so nothing in it was edited elsewhere).
-            s.fileURL = fileURL
-            s.adopt(store, base: store.model)
-            return s
         }
         guard networkOn, let record = record(documentID),
             let data = share.secrets.secret(Self.account(documentID)),
             let secrets = try? JSONDecoder().decode(CollabSecrets.self, from: data),
             let invite = Invite(fragment: secrets.fragment)
         else { return nil }
-        // A copy of the session's file elsewhere, or a Duplicate, while the file itself is
-        // still there: not this session's (its edits would go out as if the file had them).
-        if let path = record.file, path != fileURL?.path(percentEncoded: false),
-            FileManager.default.fileExists(atPath: path)
-        {
-            Self.separate(store)
-            return nil
+        // A copy of the session's file elsewhere, or a Duplicate, carries the same id but isn't
+        // the session's file (its edits would go out as if the file had them). The file is told
+        // by identity, not by how its path is spelled; when that can't be settled the session
+        // is kept and the person told. A record from 0.4 has no path: the first file to open
+        // with the id is taken as the session's, and its path is kept from then on.
+        var notice: String?
+        if let path = record.file {
+            switch Self.match(URL(fileURLWithPath: path), fileURL) {
+            case .same: break
+            case .different:
+                Self.separate(store)
+                note = Loc.t("This is a copy of a document in a live session, so it’s a document of its own now")
+                return nil
+            case .unknown:
+                notice = Loc.f(
+                    "This may be a copy of the session’s document at %@ · edits here go to the session", path)
+            }
         }
         var saved = record.saved
         let replica: Replica
@@ -212,6 +235,7 @@ public final class CollabCenter {
             center: self, documentID: documentID, invite: invite, endSecret: secrets.end, isHost: record.host,
             replica: replica, saved: saved)
         session.fileURL = fileURL
+        session.notice = notice
         sessions[documentID] = session
         // What the session last knew was in the file: edits made to it while it was closed
         // are what differs from this (OPN-63).
@@ -227,8 +251,47 @@ public final class CollabCenter {
             session.adopt(store, base: base)
         }
         // Reopening may have had to leave the session to keep the file's edits (`reconcile`).
-        if sessions[documentID] === session { session.client.start() }
+        if sessions[documentID] === session {
+            // A record without the file's path (0.4) takes this one now.
+            if record.file == nil { session.saveNow() }
+            session.client.start()
+        }
         return session
+    }
+
+    /// Why the last `resume` didn't put a document in its session, for the window to say;
+    /// read once (`takeNote`).
+    @ObservationIgnored var note: String?
+
+    public func takeNote() -> String? {
+        defer { note = nil }
+        return note
+    }
+
+    enum FileMatch { case same, different, unknown }
+
+    /// Whether `url` is the session's file `recorded`: by identity, whatever the spelling
+    /// (`/private/var` or `/var`, a symlinked folder, letter case). A recorded file that's
+    /// gone (moved, renamed) makes `url` the session's; one that can't be compared (an
+    /// iCloud placeholder not downloaded, no identifier to read) is unknown.
+    nonisolated static func match(_ recorded: URL?, _ url: URL?) -> FileMatch {
+        guard let recorded else { return url == nil ? .different : .unknown }
+        guard let url else { return .different }
+        let a = recorded.resolvingSymlinksInPath().standardizedFileURL
+        let b = url.resolvingSymlinksInPath().standardizedFileURL
+        if a.path(percentEncoded: false) == b.path(percentEncoded: false) { return .same }
+        let fm = FileManager.default
+        func id(_ u: URL) -> (any NSCopying & NSSecureCoding & NSObjectProtocol)? {
+            try? u.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        }
+        if let ia = id(a), let ib = id(b) { return ia.isEqual(ib) ? .same : .different }
+        let placeholder = a.deletingLastPathComponent().appending(path: ".\(a.lastPathComponent).icloud")
+        if !fm.fileExists(atPath: a.path(percentEncoded: false)),
+            !fm.fileExists(atPath: placeholder.path(percentEncoded: false))
+        {
+            return .same
+        }
+        return .unknown
     }
 
     /// A document that carries a session's id but isn't its file: it gets an id of its own.
@@ -400,6 +463,10 @@ public final class CollabSession: CollabBinding {
     @ObservationIgnored var pending: Pending?
     /// This window left the session to keep the file's edits: nothing more is kept on disk.
     @ObservationIgnored var detached = false
+    /// The window is closing (the iPad's close finishes later): reopening may take over.
+    @ObservationIgnored var closing = false
+    /// Something to say when the window attaches (the file may be a copy of the session's).
+    @ObservationIgnored public internal(set) var notice: String?
     /// What the session last knew was in the document's file, kept beside the replica: on
     /// reopening, what differs from it was edited elsewhere (OPN-63). See `setBase`.
     @ObservationIgnored public private(set) var fileBase: DocumentModel? {
@@ -496,6 +563,8 @@ public final class CollabSession: CollabBinding {
         /// No copy could be written, so this window kept the file's version and left the
         /// session (until the document opens again).
         public var leftSession = false
+        /// The file changed on disk while the document was open (not while it was closed).
+        public var whileOpen = false
     }
 
     // MARK: The file and the session (OPN-63)
@@ -614,18 +683,67 @@ public final class CollabSession: CollabBinding {
     /// session dealt with it and said so itself (a view-only copy).
     public func fileChanged(_ disk: DocumentModel, base: DocumentModel, focus: CanvasID) -> [String]? {
         guard let store else { return nil }
-        if pending != nil {
-            // Waiting for the session's state: merged here, and with the session once it's here.
-            return store.mergeExternal(disk, base: base, focus: focus)
+        // A view-only window can't send it: the file's version is kept apart (`keepAside`).
+        if !client.canEdit, pending == nil {
+            keepAside(disk)
+            return nil
         }
-        if client.canEdit {
-            let conflicts = store.mergeExternal(disk, base: base, focus: focus)
+        // Merged with the window three ways, both sides of a clash kept (as on reopening): the
+        // window's in place, the file's as a copy canvas; a theme both changed keeps the
+        // window's, with the file's whole version written beside it first.
+        let r = Reopening(file: disk, base: base, replica: store.model, copySuffix: Loc.t("changed on disk"))
+        guard r.kind != .unchanged else {
+            if pending == nil {
+                setBase(disk)
+                saveNow()
+            }
+            return []
+        }
+        var done = Reopened(kind: r.kind, clashes: r.clashes.map(\.label), themeClash: r.themeClash)
+        done.whileOpen = true
+        if r.themeClash {
+            guard let url = keepCopyBeside(disk) else {
+                takeAndLeave(disk, done)
+                return nil
+            }
+            done.keptAt = url
+            center?.onKeptCopy?(url)
+        }
+        if pending != nil {
+            // Waiting for the session's state: the window takes it now (nothing is sent yet),
+            // and it joins the session with the rest of the file's version (`reconcilePending`).
+            let p = store.model.canvasSetPatch(to: r.model, focus: focus, actionName: "")
+            let missing = r.model.assets.filter { store.model.assets[$0.key] == nil }
+            if !missing.isEmpty { store.updateDocument { $0.assets.merge(missing) { a, _ in a } } }
+            if !p.isEmpty { store.applyRemote(p) }
+        } else {
+            store.commitDocument(Loc.t("Change on Disk"), focus: focus) { d in
+                d.canvases = r.model.canvases
+                d.canvasOrder = r.model.canvasOrder
+                d.theme = r.model.theme
+                for (k, v) in r.model.assets where d.assets[k] == nil { d.assets[k] = v }
+            }
             setBase(disk)
             saveNow()
-            return conflicts
         }
-        keepAside(disk)
+        guard !r.clashes.isEmpty || r.themeClash else { return [] }
+        reopened = done
+        onReopened?()
         return nil
+    }
+
+    /// No copy of the file's version could be written: the window takes it and leaves the
+    /// session, keeping nothing on disk, and says so.
+    func takeAndLeave(_ disk: DocumentModel, _ done: Reopened) {
+        guard let store else { return }
+        var done = done
+        let focus = store.model.canvasOrder.first ?? "c1"
+        let back = store.model.canvasSetPatch(to: disk, focus: focus, actionName: "")
+        if !back.isEmpty { store.applyRemote(back) }
+        done.leftSession = true
+        center?.detach(self)
+        reopened = done
+        onReopened?()
     }
 
     /// Revert To Saved or a version restored: an editor's goes to everyone; a view-only
@@ -646,7 +764,7 @@ public final class CollabSession: CollabBinding {
     /// version is kept as a document of its own, or, if it can't be, the window takes it and
     /// leaves the session.
     func keepAside(_ disk: DocumentModel) {
-        guard let store else { return }
+        guard store != nil else { return }
         let r = Reopening(
             file: disk, base: fileBase, replica: client.replica.doc, copySuffix: Loc.t("edited while closed"))
         guard r.kind != .unchanged else {
@@ -660,15 +778,11 @@ public final class CollabSession: CollabBinding {
             setBase(disk)
             saveNow()
             center?.onKeptCopy?(url)
+            reopened = done
+            onReopened?()
         } else {
-            let focus = store.model.canvasOrder.first ?? "c1"
-            let back = store.model.canvasSetPatch(to: disk, focus: focus, actionName: "")
-            if !back.isEmpty { store.applyRemote(back) }
-            done.leftSession = true
-            center?.detach(self)
+            takeAndLeave(disk, done)
         }
-        reopened = done
-        onReopened?()
     }
 
     /// Words for what reopening did, for a toast (nil when nothing was edited elsewhere).
@@ -682,8 +796,14 @@ public final class CollabSession: CollabBinding {
             return Loc.f("This session is view only: edits made to the file are in %@", place)
         }
         var parts: [String] = []
-        if r.kind == .merged { parts.append(Loc.t("Merged edits made while this was closed")) }
-        if !r.clashes.isEmpty {
+        if r.whileOpen, !r.clashes.isEmpty {
+            let what = r.clashes.prefix(3).joined(separator: ", ") + (r.clashes.count > 3 ? "…" : "")
+            parts.append(
+                Loc.f("The file changed on disk and clashed with this copy · kept both versions of %@", what))
+        } else if r.kind == .merged {
+            parts.append(Loc.t("Merged edits made while this was closed"))
+        }
+        if !r.whileOpen, !r.clashes.isEmpty {
             let what = r.clashes.prefix(3).joined(separator: ", ") + (r.clashes.count > 3 ? "…" : "")
             parts.append(Loc.f("Edits made while this was closed clashed · kept both versions of %@", what))
         }

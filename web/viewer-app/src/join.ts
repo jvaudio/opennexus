@@ -215,19 +215,22 @@ export async function startJoin(fragment = location.hash): Promise<void> {
   };
 
   let wait = POLL_MS;
+  /** 404s in a row since a view was shown (one may be a server restarting). */
+  let gone = 0;
   /** One ask; false when there's no point asking again. */
   const step = async (): Promise<boolean> => {
     const r = await pollView(invite, tag);
     if (mine !== generation) return false;
     wait = r === "unreachable" ? Math.min(wait * 2, POLL_MAX_MS) : POLL_MS;
+    gone = r === "none" ? gone + 1 : 0;
     if (r === "unchanged") return true;
     if (typeof r === "string") {
       // Before a view is shown, say why there isn't one; once one is, it stays. A view that
-      // has gone (404) means the session ended: the page says so and stops asking.
+      // has gone (404 twice in a row) means the session ended: the page says so and stops.
       if (handle === undefined) {
         status.textContent = notes[r];
         document.documentElement.dataset.onxState = r;
-      } else if (r === "none") {
+      } else if (r === "none" && gone >= 2) {
         const ended = el("p", "The session has ended. This was its last view.", "join-ended");
         ended.setAttribute("role", "status");
         header.querySelector(".join-text")?.append(ended);
