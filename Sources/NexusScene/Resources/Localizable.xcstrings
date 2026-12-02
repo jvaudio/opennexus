@@ -12949,10 +12949,6 @@
       "comment" : "UI text (CanvasController+Sync.swift)",
       "extractionState" : "migrated"
     },
-    "This is a copy of a document in a live session, so it’s a document of its own now" : {
-      "comment" : "UI text (Collab.swift)",
-      "extractionState" : "migrated"
-    },
     "This isn’t a share link, or part of it is missing." : {
       "comment" : "UI text (Sharing.swift)",
       "extractionState" : "migrated"
