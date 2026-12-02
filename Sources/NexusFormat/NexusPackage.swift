@@ -98,10 +98,9 @@ public enum NexusPackage {
         var doc = DocumentModel(canvases: canvases)
         doc.repairs = repairs
         doc.encrypted = encrypted
-        let ai = readAI(m.raw("ai"))
-        doc.aiLocalOnly = ai.localOnly
         doc.manifestExtra = m.leftovers
-        if let rest = ai.rest { doc.manifestExtra["ai"] = .object(rest) }
+        // The lock as read, written back in its one form (`DocumentModel.aiLocalOnly`).
+        doc.aiLocalOnly = readAI(doc.manifestExtra["ai"]).localOnly
         if let t = files["theme.json"] { doc.theme = try parse(t, "theme.json") }
         if let c = files["ai/chats.json"] {
             var r = try ObjectReader(try parse(c, "ai/chats.json"), path: "chats")
@@ -137,15 +136,9 @@ public enum NexusPackage {
     /// The manifest's unknown keys with the lock in its `ai` object: `"localOnly": true` when
     /// locked; when not, no `localOnly`, and no `ai` unless a later version's keys are in it.
     static func manifestExtra(_ doc: DocumentModel) -> [String: JSONValue] {
-        var extra = doc.manifestExtra
-        var ai = extra.removeValue(forKey: "ai")?.objectValue ?? [:]
-        if doc.aiLocalOnly {
-            ai["localOnly"] = .bool(true)
-        } else {
-            ai.removeValue(forKey: "localOnly")
-        }
-        if !ai.isEmpty { extra["ai"] = .object(ai) }
-        return extra
+        var d = doc
+        d.aiLocalOnly = doc.aiLocalOnly
+        return d.manifestExtra
     }
 
     private static func parse(_ data: Data, _ name: String) throws -> JSONValue {

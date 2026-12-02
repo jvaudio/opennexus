@@ -24,7 +24,7 @@ import Testing
         #expect(SchemaValidator.bundled.validate(package: files).isEmpty)
         let back = try NexusPackage.read(files: files)
         #expect(back.aiLocalOnly)
-        #expect(back.manifestExtra["ai"] == nil, "the lock isn't an unknown key")
+        #expect(back.manifestExtra["ai"] == ["localOnly": true], "kept where the model keeps it")
         #expect(NexusPackage.files(for: back) == files, "written back byte for byte")
         // Unlocking writes it away again.
         var open = back
@@ -53,7 +53,7 @@ import Testing
         let both = NexusPackage.files(for: later)
         #expect(try Self.manifest(both)["ai"] == ["localOnly": true, "provider": "apple"])
         let read = try NexusPackage.read(files: both)
-        #expect(read.aiLocalOnly && read.manifestExtra["ai"] == ["provider": "apple"])
+        #expect(read.aiLocalOnly && read.manifestExtra["ai"] == ["localOnly": true, "provider": "apple"])
         #expect(NexusPackage.files(for: read) == both)
     }
 
