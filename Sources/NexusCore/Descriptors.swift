@@ -121,16 +121,27 @@ public struct DiagramDescriptor: Sendable {
     /// `DiagramKit.withTypes` the packages it adds.
     public static var all: [DiagramDescriptor] { DiagramKit.added?.all ?? builtIn }
 
-    /// The built-in types: the kit's packages and the legacy table, by `order`.
-    static let builtIn: [DiagramDescriptor] = {
+    /// The built-in types: the kit's packages and the legacy table, by `order`; never the
+    /// types `withTypes` adds. Lists kept for the life of the process (the blank starters,
+    /// the agent's tool schemas) read this, so a scope can't leave its types in them.
+    public static let builtIn: [DiagramDescriptor] = {
         let admitted = DiagramKit.admit(DiagramKit.builtIns, beside: legacy.map { (type: $0.type, order: $0.order) })
         DiagramKit.report(admitted.errors)
         return (legacy + admitted.packages.map(DiagramDescriptor.init(package:))).sorted { $0.order < $1.order }
     }()
 
     /// Each built-in type's default colour mode, by id: the theme's `colorModes` start from it.
-    public static let colorModes: [String: String] = Dictionary(
-        builtIn.compactMap { d in d.colorMode.map { (d.type.rawValue, $0) } }, uniquingKeysWith: { first, _ in first })
+    public static let colorModes = defaultColorModes(of: builtIn)
+
+    /// The colour modes `descriptors` name. The data flow diagram's stays "type" when its
+    /// package didn't load, as the theme's table always had it.
+    static func defaultColorModes(of descriptors: [DiagramDescriptor]) -> [String: String] {
+        var modes = Dictionary(
+            descriptors.compactMap { d in d.colorMode.map { (d.type.rawValue, $0) } },
+            uniquingKeysWith: { first, _ in first })
+        if modes[DiagramType.dfd.rawValue] == nil { modes[DiagramType.dfd.rawValue] = "type" }
+        return modes
+    }
 
     /// The types not yet on the kit (OPN-136 moves them), with their places in `all`. The
     /// data flow diagram is a package (`Types/dfd`, OPN-135).

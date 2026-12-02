@@ -146,19 +146,59 @@ import Testing
     }
 
     /// Bad values for the new keys are refused by the loader and the schema.
+    /// The fixture's manifest changed by `change`: the loader's refusal ("" when it loads) and
+    /// whether the schema accepts it.
+    static func refusal(_ change: (inout [String: JSONValue]) -> Void) throws -> (loader: String, schema: Bool) {
+        let good = try CanonicalJSON.parse(Data(contentsOf: fixture.appending(path: "type.json")))
+        let v = SchemaValidator(schema: try schema())
+        var m = good.objectValue ?? [:]
+        change(&m)
+        let schemaOK = v.validate(.object(m)).isEmpty
+        do {
+            _ = try DiagramKit.decode(manifest: JSONEncoder().encode(JSONValue.object(m)), files: [:], source: "x")
+            return ("", schemaOK)
+        } catch let e as DiagramKitError {
+            return (e.description, schemaOK)
+        }
+    }
+
+    static func layout(_ m: inout [String: JSONValue], _ change: (inout [String: JSONValue]) -> Void) {
+        var l = m["layout"]?.objectValue ?? [:]
+        change(&l)
+        m["layout"] = .object(l)
+    }
+
+    /// The loader and the schema agree: spacing only for the type's own structures, gaps of 1
+    /// or more, structures as letters.letters, and one-line text where text is written out.
+    @Test func smallLoaderChecksAgreeWithTheSchema() throws {
+        func spacing(_ key: String, gap: Double = 10) -> [String: JSONValue] {
+            [key: ["direction": "right", "rankGap": .number(gap), "nodeGap": 10]]
+        }
+        let otherFamily = try Self.refusal { Self.layout(&$0) { $0["byStructure"] = .object(spacing("flow.down")) } }
+        #expect(otherFamily.loader.contains("layout byStructure “flow.down” isn’t a graph structure"))
+        let own = try Self.refusal { Self.layout(&$0) { $0["byStructure"] = .object(spacing("graph.right")) } }
+        #expect(own.loader.contains("layout byStructure “graph.right” is the type’s own structure"))
+        let digits = try Self.refusal { Self.layout(&$0) { $0["byStructure"] = .object(spacing("graph.down2")) } }
+        #expect(digits.loader.contains("“graph.down2” isn’t family.variant") && !digits.schema)
+        let smallGap = try Self.refusal {
+            Self.layout(&$0) { $0["byStructure"] = .object(spacing("graph.down", gap: 0.5)) }
+        }
+        #expect(smallGap.loader.contains("layout gaps must be 1 or more") && !smallGap.schema)
+        let smallTopGap = try Self.refusal { Self.layout(&$0) { $0["rankGap"] = 0.5 } }
+        #expect(smallTopGap.loader.contains("layout gaps must be 1 or more") && !smallTopGap.schema)
+        let plantuml = try Self.refusal { $0["export"] = ["mermaid": "flowchart", "plantuml": "entity\nnote"] }
+        #expect(plantuml.loader.contains("export.plantuml has a control character") && !plantuml.schema)
+        let pill = try Self.refusal { $0["relationships"] = ["pillLabel": "boxed\t"] }
+        #expect(pill.loader.contains("relationships.pillLabel has a control character") && !pill.schema)
+        let routed = try Self.refusal { $0["relationships"] = ["routedLine": "flow\r\nvh"] }
+        #expect(routed.loader.contains("relationships.routedLine has a control character") && !routed.schema)
+        let fine = try Self.refusal { Self.layout(&$0) { $0["byStructure"] = .object(spacing("graph.wide", gap: 1)) } }
+        #expect(fine.loader == "" && fine.schema, "\(fine.loader)")
+    }
+
     @Test func newKeysAreChecked() throws {
-        let good = try CanonicalJSON.parse(Data(contentsOf: Self.fixture.appending(path: "type.json")))
-        let v = SchemaValidator(schema: try Self.schema())
         func refusal(_ change: (inout [String: JSONValue]) -> Void) throws -> (loader: String, schema: Bool) {
-            var m = good.objectValue ?? [:]
-            change(&m)
-            let schemaOK = v.validate(.object(m)).isEmpty
-            do {
-                _ = try DiagramKit.decode(manifest: JSONEncoder().encode(JSONValue.object(m)), files: [:], source: "x")
-                return ("", schemaOK)
-            } catch let e as DiagramKitError {
-                return (e.description, schemaOK)
-            }
+            try Self.refusal(change)
         }
         let fine = try refusal { _ in }
         #expect(fine.loader == "" && fine.schema)
@@ -200,6 +240,59 @@ import Testing
             $0["layout"] = .object(l)
         }
         #expect(ok.loader == "" && ok.schema, "\(ok.loader)")
+    }
+
+    // MARK: When the data flow package didn't load
+
+    /// What the threat model and the theme are built from when `Types/dfd` fails to load (a
+    /// release build, where it is logged, not asserted): the threat palette without the DFD's
+    /// kinds, inference without its words, the built-ins without the DFD.
+    static let withoutDFD = (
+        palette: DiagramCatalog.threatPalette(dfd: []), inference: NodeTypeSuggester.threatModelTable(dfd: nil),
+        descriptors: DiagramDescriptor.builtIn.filter { $0.type != .dfd }
+    )
+
+    /// Before OPN-136 none of these needed the package: the threat model typed every topic
+    /// but the root a process, STRIDE per element came from a switch, and the theme's table
+    /// had the DFD's colour mode as a literal. They still give those answers without it.
+    @Test func withoutTheDataFlowPackageTheThreatModelAndThemeAnswerAsBefore() {
+        let broken = Self.withoutDFD
+        #expect(broken.palette.map(\.id) == [.threat, .mitigation, .asset])
+        #expect(broken.inference.root == nil)
+        for text in Self.texts { #expect(broken.inference.kind(for: text) == .process, "“\(text)”") }
+        let kinds: [NodeType] = [.process, .store, .entity, .threat, .mitigation, .asset, "db", "x"]
+        for k in kinds {
+            #expect(Stride.applicable(to: k, among: broken.palette) == Self.strideBefore(k), "\(k.rawValue)")
+            #expect(Stride.applicable(to: k) == Self.strideBefore(k), "built: \(k.rawValue)")
+        }
+        let modes = ["mindmap": "branch", "dfd": "type", "architecture": "type", "threatModel": "risk"]
+        #expect(DiagramDescriptor.defaultColorModes(of: broken.descriptors) == modes)
+        #expect(DiagramDescriptor.defaultColorModes(of: DiagramDescriptor.builtIn) == modes)
+    }
+
+    // MARK: Scopes
+
+    /// Lists kept for the process are the built-ins, read inside a scope or out; a nested
+    /// scope adds to the outer one's types and gives them back when it ends.
+    @Test func scopesLeaveNothingBehindAndNest() throws {
+        let p = try DiagramKit.load(folder: Self.fixture)
+        let data = try Data(contentsOf: Self.fixture.appending(path: "type.json"))
+        var m = try JSONDecoder().decode(JSONValue.self, from: data).objectValue ?? [:]
+        m["id"] = "testErdTwo"
+        m["order"] = 91
+        let q = try DiagramKit.decode(manifest: JSONEncoder().encode(JSONValue.object(m)), files: [:], source: "two")
+        let builtIns = DiagramDescriptor.builtIn.map(\.type)
+        try DiagramKit.withTypes([p]) {
+            #expect(StarterLibrary.blanks.map(\.type) == builtIns, "read inside a scope")
+            try DiagramKit.withTypes([q]) {
+                #expect(DiagramDescriptor.all.map(\.type) == builtIns + [p.type, q.type], "the inner adds")
+                #expect(DiagramDescriptor[p.type].kit === p && DiagramDescriptor[q.type].kit === q)
+            }
+            #expect(DiagramDescriptor.all.map(\.type) == builtIns + [p.type], "the outer's again")
+            #expect(throws: DiagramKitError.self) { try DiagramKit.withTypes([p]) {} }
+        }
+        #expect(DiagramDescriptor.all.map(\.type) == builtIns)
+        #expect(StarterLibrary.blanks.map(\.type) == builtIns, "and outside")
     }
 
     // MARK: Every lookup answers as its switch did

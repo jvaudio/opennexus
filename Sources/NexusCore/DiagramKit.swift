@@ -67,10 +67,12 @@ public enum DiagramKit {
     /// other tasks and threads keep the built-ins, so nothing outside the call changes. For
     /// proving a type needs only its package, and for trying a pack before it's installed;
     /// the 0.9 registry merges installed packs at launch instead. Throws a `DiagramKitError`
-    /// for a package that takes a type's id or order, or doesn't fit (`problems`).
+    /// for a package that takes a type's id or order, or doesn't fit (`problems`). Nested,
+    /// it adds to the outer call's types. Lists built once for the process (`builtIn`) never
+    /// see them.
     public static func withTypes<T>(_ packages: [DiagramTypePackage], _ body: () throws -> T) throws -> T {
-        var descriptors = DiagramDescriptor.builtIn
-        var added: [DiagramDescriptor] = []
+        var descriptors = DiagramDescriptor.all
+        var added = Array((Self.added?.byType ?? [:]).values)
         for p in packages {
             var found = problems(p)
             if let other = descriptors.first(where: { $0.type == p.type }) {
@@ -285,15 +287,16 @@ public enum DiagramKit {
         need(!p.rootText.isEmpty, "a type needs the root topic’s text")
 
         // Layout.
-        let s = p.layout.structure.rawValue.split(separator: ".")
+        // Letters, a dot, letters: the schema's pattern, so the two agree.
+        let structurePattern = "^[A-Za-z]+\\.[A-Za-z]+$"
         need(
-            s.count == 2 && s.allSatisfy { !$0.isEmpty },
+            matches(p.layout.structure.rawValue, structurePattern),
             "layout structure “\(p.layout.structure.rawValue)” isn’t family.variant")
         let graph = [p.layout.direction == nil, p.layout.rankGap == nil, p.layout.nodeGap == nil]
         if graph.contains(false) {
             need(!graph.contains(true), "a graph layout gives its direction, rankGap and nodeGap together")
             need(["right", "down"].contains(p.layout.direction ?? "right"), "layout direction must be right or down")
-            need((p.layout.rankGap ?? 1) > 0 && (p.layout.nodeGap ?? 1) > 0, "layout gaps must be more than 0")
+            need((p.layout.rankGap ?? 1) >= 1 && (p.layout.nodeGap ?? 1) >= 1, "layout gaps must be 1 or more")
         }
 
         // Kinds.
@@ -381,17 +384,30 @@ public enum DiagramKit {
             need(!lanes.contains { $0.id.isEmpty || $0.title.isEmpty }, "a lane needs an id and a title")
         }
         for (structure, spacing) in p.layout.byStructure.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
-            let parts = structure.rawValue.split(separator: ".")
+            let name = structure.rawValue
+            need(matches(name, structurePattern), "layout byStructure “\(name)” isn’t family.variant")
+            // Another variant of the type's own family: the spacing a canvas of the type gets
+            // when laid out that way. Its own structure's spacing is the layout's top level.
             need(
-                parts.count == 2 && parts.allSatisfy { !$0.isEmpty },
-                "layout byStructure “\(structure.rawValue)” isn’t family.variant")
+                structure.family == p.layout.structure.family,
+                "layout byStructure “\(name)” isn’t a \(p.layout.structure.family) structure; the type never uses it")
+            need(structure != p.layout.structure, "layout byStructure “\(name)” is the type’s own structure")
             need(["right", "down"].contains(spacing.direction), "layout direction must be right or down")
-            need(spacing.rankGap > 0 && spacing.nodeGap > 0, "layout gaps must be more than 0")
+            need(spacing.rankGap >= 1 && spacing.nodeGap >= 1, "layout gaps must be 1 or more")
         }
         need(
             !p.relationships.pillLabel.isEmpty && p.relationships.routedLine != "",
             "relationships name a label style and a line")
         need(p.export.plantuml != "", "export.plantuml names an element")
+        // Written into drawn labels and PlantUML text as they are: one line, no control characters.
+        let written: [(String, String?)] = [
+            ("export.plantuml", p.export.plantuml), ("relationships.pillLabel", p.relationships.pillLabel),
+            ("relationships.routedLine", p.relationships.routedLine),
+        ]
+        for (field, value) in written {
+            guard let value else { continue }
+            need(!matches(value, "\\p{Cc}"), "\(field) has a control character or a line break")
+        }
         for k in p.nodeKinds {
             need(k.edgeProtocol != "", "node kind “\(k.id.rawValue)” names an empty protocol")
             need(Set(k.stride).count == k.stride.count, "node kind “\(k.id.rawValue)” repeats a STRIDE category")

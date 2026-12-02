@@ -225,8 +225,11 @@ public enum DiagramCatalog {
     /// from them.
     static let dfdTypes: [NodeTypeInfo] = DiagramKit.package("dfd")?.nodeTypes ?? []
 
-    static let threatTypes: [NodeTypeInfo] =
-        dfdTypes + [
+    static let threatTypes = threatPalette(dfd: dfdTypes)
+
+    /// The threat model's kinds: the data flow diagram's `dfd`, then its own.
+    static func threatPalette(dfd: [NodeTypeInfo]) -> [NodeTypeInfo] {
+        dfd + [
             NodeTypeInfo(
                 id: .threat, name: "Threat", caption: "THREAT", slug: "threat", shape: "rounded", look: .threat,
                 icon: "threat", category: "Threats"),
@@ -237,6 +240,7 @@ public enum DiagramCatalog {
                 id: .asset, name: "Asset", caption: "ASSET", slug: "asset", shape: "rounded", look: .asset,
                 icon: "asset", category: "Threats"),
         ]
+    }
 
     /// A sequence's participants, classes and the four icons it draws as participants.
     static let sequencePalette: [NodeTypeInfo] =
@@ -375,11 +379,13 @@ public enum NodeTypeSuggester {
     /// The threat model's inference until it has a package: the data flow diagram's, with the
     /// root left as the title; every other topic a process if that package didn't load, as
     /// `dfd(_:)` falls back.
-    static let threatModelInference: DiagramTypePackage.Inference = {
-        var i = dfdInference ?? DiagramTypePackage.Inference(root: nil, byText: [], otherwise: .process)
+    static let threatModelInference = threatModelTable(dfd: dfdInference)
+
+    static func threatModelTable(dfd: DiagramTypePackage.Inference?) -> DiagramTypePackage.Inference {
+        var i = dfd ?? DiagramTypePackage.Inference(root: nil, byText: [], otherwise: .process)
         i.root = nil
         return i
-    }()
+    }
 
     /// A suggestion for the Convert dialog's "Confirm node types" step: the type's words,
     /// else the data flow diagram's.

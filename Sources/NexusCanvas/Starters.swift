@@ -387,8 +387,9 @@ public enum StarterCollection: String, CaseIterable, Sendable {
 public enum StarterLibrary {
     /// The built-in templates, in shelf order.
     public static let templates: [Starter] = (try? load()) ?? []
-    /// One Blank starter per diagram type, in `DiagramDescriptor.all`'s order.
-    public static let blanks: [Starter] = DiagramDescriptor.all.map(Starter.blank)
+    /// One Blank starter per built-in diagram type, in order (`DiagramDescriptor.builtIn`,
+    /// so types a `withTypes` call adds never stay in it).
+    public static let blanks: [Starter] = DiagramDescriptor.builtIn.map(Starter.blank)
     public static var all: [Starter] { blanks + templates }
 
     /// A built-in, else one of the user's own.

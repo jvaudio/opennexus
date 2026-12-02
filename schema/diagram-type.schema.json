@@ -315,6 +315,7 @@
         "plantuml": {
           "description": "The PlantUML element a node declares as when its kind names none (rectangle by default).",
           "minLength": 1,
+          "pattern": "^\\P{Cc}+$",
           "type": "string"
         }
       },
@@ -453,7 +454,7 @@
       "properties": {
         "byStructure": {
           "additionalProperties": false,
-          "description": "Spacing for other structures of the type, by structure (a swimlane's columns run down).",
+          "description": "Spacing for other variants of the type's own structure family, by structure (a swimlane's columns run down); not its own structure, whose spacing is at the top of layout.",
           "patternProperties": {
             "^[A-Za-z]+\\.[A-Za-z]+$": {
               "$ref": "#/$defs/spacing"
@@ -510,11 +511,13 @@
         "pillLabel": {
           "description": "What a pill label draws as (plain by default).",
           "minLength": 1,
+          "pattern": "^\\P{Cc}+$",
           "type": "string"
         },
         "routedLine": {
           "description": "The line elbow and curved relationships take instead.",
           "minLength": 1,
+          "pattern": "^\\P{Cc}+$",
           "type": "string"
         }
       },
