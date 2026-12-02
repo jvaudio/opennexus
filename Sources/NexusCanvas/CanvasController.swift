@@ -153,6 +153,11 @@ public final class CanvasController {
     /// Copies merged that couldn't be moved to the Trash, remembered once a save of the
     /// document's own file comes while their merge is applied (OPN-325).
     @ObservationIgnored var unsavedMergedCopies: [URL: ConflictCopy] = [:]
+    /// For each save of the document's own file under way, oldest first: the copies whose
+    /// merge its contents held, remembered once that save has written them (review of #37).
+    @ObservationIgnored var mergedCopiesBeingSaved: [[ConflictCopy]] = []
+    /// Saves already under way when this started listening: their ends aren't ours to count.
+    @ObservationIgnored var savesNotStaged = 0
     public internal(set) var syncHistory: SyncHistoryState?
     public internal(set) var conflictCopies: [ConflictCopy] = []
     @ObservationIgnored public var syncCenter: SyncCenter = .shared

@@ -284,9 +284,10 @@ final class ArrivingVersions: ConflictVersions {
         #expect(
             first.toast?.text == "Couldn’t move the Dropbox copy from Jerry to the Trash · it won’t be merged again")
         #expect(FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)))
-        // Saved as the apps save (OPN-325: remembered once a save holds the merge).
+        // Saved as the apps save (OPN-325: remembered once a save has written the merge).
         SessionFile.willSave(first.store, inPlace: true)
         try CollabMac.write(first.store.model, to: url)
+        SessionFile.wrote(first.store, ok: true)
         // Opened again.
         let second = try window()
         #expect(second.conflictCopies.isEmpty, "a merged copy is offered again")

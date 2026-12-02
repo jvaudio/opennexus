@@ -36,8 +36,17 @@ public enum SessionFile {
     /// elsewhere, such as an autosave beside it while changes wait to be kept or discarded).
     public static func willSave(_ store: DocumentStore, inPlace: Bool) {
         guard inPlace else { return }
+        store.savesUnderWay += 1
         store.onWillSaveFile?()
         session(store)?.fileWillSave(store.model)
+    }
+
+    /// A save of the document's own file whose contents were made (`willSave`) has ended:
+    /// written, or failed. The Mac says so from `FileBase.finished`, the iPad from its
+    /// `UIDocument` save's completion.
+    public static func wrote(_ store: DocumentStore, ok: Bool) {
+        store.savesUnderWay = max(0, store.savesUnderWay - 1)
+        store.onWroteFile?(ok)
     }
 
     /// That save went through. `written`: what it wrote, when known.
@@ -123,6 +132,7 @@ public final class FileBase {
 
     /// The save finished. Only one that wrote the document's own file moves the base.
     public func finished(_ save: Save, ok: Bool, store: DocumentStore, url: URL?) {
+        if save.inPlace, save.written != nil { SessionFile.wrote(store, ok: ok) }
         guard ok, save.inPlace, let written = save.written else { return }
         model = written
         SessionFile.saved(store, to: url, inPlace: true, written: written)

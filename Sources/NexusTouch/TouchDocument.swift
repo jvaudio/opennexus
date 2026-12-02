@@ -75,6 +75,19 @@ public final class TouchDocument: UIDocument {
         return NexusPackage.directoryWrapper(from: files)
     }
 
+    /// A save has ended, written or failed: what its contents held counts as on disk only
+    /// when it was written (a merged conflict copy is remembered then; review of #37).
+    /// `UIDocument`'s autosave comes through here too.
+    public nonisolated override func save(
+        to url: URL, for saveOperation: UIDocument.SaveOperation, completionHandler: ((Bool) -> Void)? = nil
+    ) {
+        nonisolated(unsafe) let (me, done) = (self, completionHandler)
+        super.save(to: url, for: saveOperation) { ok in
+            DispatchQueue.main.async { MainActor.assumeIsolated { SessionFile.wrote(me.store, ok: ok) } }
+            done?(ok)
+        }
+    }
+
     /// A stable id for this document's per-device chats (kept in the manifest).
     var documentID: String {
         if case .string(let s)? = store.model.manifestExtra["documentID"] { return s }

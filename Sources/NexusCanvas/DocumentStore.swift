@@ -40,6 +40,10 @@ public final class DocumentStore {
     @ObservationIgnored public weak var collab: (any CollabBinding)?
     /// The document's contents are being made for its own file (`SessionFile.willSave`).
     @ObservationIgnored public var onWillSaveFile: (() -> Void)?
+    /// That save of its own file went through (true) or failed (`SessionFile.wrote`).
+    @ObservationIgnored public var onWroteFile: ((Bool) -> Void)?
+    /// Saves of its own file whose contents were made and that haven't ended yet.
+    @ObservationIgnored public internal(set) var savesUnderWay = 0
     /// True while observers hear about someone else's edit: views follow it without
     /// moving this person's canvas, selection or camera.
     @ObservationIgnored public private(set) var applyingRemote = false

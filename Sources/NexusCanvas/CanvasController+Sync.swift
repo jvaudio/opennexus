@@ -120,7 +120,7 @@ extension CanvasController {
     /// Copies other apps' sync left (the app looks when the document opens).
     /// A copy merged before that couldn't be moved to the Trash isn't offered again until its
     /// file changes (OPN-301, OPN-325). It's remembered only once a save holds its merge
-    /// (`rememberSavedMerges`), so an undone or unsaved merge leaves it offered.
+    /// (`stageSavedMerges`, `savedMerges`), so an undone, unsaved or unwritten merge leaves it offered.
     public func offerConflictCopies(_ copies: [ConflictCopy]) {
         let merged = ConflictCopies.merged(prefs)
         conflictCopies = copies.filter { !ConflictCopies.wasMerged($0, in: merged) }
@@ -204,25 +204,48 @@ extension CanvasController {
         for c in copies where !stayed.contains(c) { mergeSteps[c.url] = nil }
         guard !stayed.isEmpty else { return }
         for c in stayed { unsavedMergedCopies[c.url] = c }
-        store.onWillSaveFile = { [weak self] in self?.rememberSavedMerges() }
+        if store.onWroteFile == nil { savesNotStaged = store.savesUnderWay }
+        store.onWillSaveFile = { [weak self] in self?.stageSavedMerges() }
+        store.onWroteFile = { [weak self] ok in self?.savedMerges(ok: ok) }
         let names = stayed.map(\.label).joined(separator: ", ")
         showToast(Loc.f("Couldn’t move the %@ to the Trash · it won’t be merged again", names))
     }
 
-    /// The document is being saved to its own file: copies whose merge is still applied are
-    /// remembered as merged (OPN-325), whatever was edited or deleted since. One whose merge
-    /// was undone waits for a later save (it may be redone); one that can't come back (undone
-    /// and then edited over, or the document read again) is forgotten, so it's offered again.
-    func rememberSavedMerges() {
-        var saved: [ConflictCopy] = []
+    /// The document's contents are being made for its own file: the copies whose merge they
+    /// hold (still applied, whatever was edited or deleted since) go with that save, and are
+    /// remembered once it has written them (`savedMerges`); a save that fails remembers
+    /// nothing (OPN-325, review of #37). One whose merge was undone waits for a later save (it
+    /// may be redone); one that can't come back (undone and then edited over, or the document
+    /// read again) is forgotten, so it's offered again.
+    func stageSavedMerges() {
+        var held: [ConflictCopy] = []
         for (url, copy) in unsavedMergedCopies {
             let step = mergeSteps[url] ?? MergeStep(noStep: false, gone: true)
-            guard step.applied || step.gone else { continue }
-            if step.applied { saved.append(copy) }
-            unsavedMergedCopies[url] = nil
-            mergeSteps[url] = nil
+            if step.applied {
+                held.append(copy)
+            } else if step.gone {
+                unsavedMergedCopies[url] = nil
+                mergeSteps[url] = nil
+            }
         }
-        if !saved.isEmpty { ConflictCopies.remember(saved, in: prefs) }
+        mergedCopiesBeingSaved.append(held)
+    }
+
+    /// The oldest save under way has ended: if it wrote the file, the copies its contents held
+    /// are remembered as merged.
+    func savedMerges(ok: Bool) {
+        if savesNotStaged > 0 {
+            savesNotStaged -= 1
+            return
+        }
+        guard !mergedCopiesBeingSaved.isEmpty else { return }
+        let held = mergedCopiesBeingSaved.removeFirst()
+        guard ok, !held.isEmpty else { return }
+        for c in held {
+            unsavedMergedCopies[c.url] = nil
+            mergeSteps[c.url] = nil
+        }
+        ConflictCopies.remember(held, in: prefs)
     }
 
     func trackMergeSteps() {

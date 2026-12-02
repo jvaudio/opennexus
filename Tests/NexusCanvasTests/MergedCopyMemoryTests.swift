@@ -36,10 +36,12 @@ extension SavePathTests {
         return c
     }
 
-    /// Saved as the apps save: the contents are made for the document's own file, then written.
+    /// Saved as the apps save: the contents are made for the document's own file, written,
+    /// and the save says it went through.
     func save(_ c: CanvasController, to url: URL) throws {
         SessionFile.willSave(c.store, inPlace: true)
         try CollabMac.write(c.store.model, to: url)
+        SessionFile.wrote(c.store, ok: true)
     }
 
     /// The copy was merged and saved; the person then deletes the canvas and a topic it
