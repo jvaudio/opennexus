@@ -285,6 +285,22 @@
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
     },
+    "Another file holds this document’s live session, so this one is a document of its own now" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "changed on disk" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "edited while closed" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "Edits made to the file couldn’t be copied · this window left the session to keep them" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "Approximated" : {
       "comment" : "UI text (FileViews.swift)",
       "extractionState" : "migrated"
@@ -542,6 +558,10 @@
       "extractionState" : "migrated"
     },
     "%@ has no upload token saved. Edit it in Settings › Sharing." : {
+      "comment" : "Text with values filled in (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ in %@" : {
       "comment" : "Text with values filled in (Collab.swift)",
       "extractionState" : "migrated"
     },
@@ -4565,6 +4585,10 @@
       "comment" : "Text with values filled in (CanvasController+Sync.swift)",
       "extractionState" : "migrated"
     },
+    "Couldn’t read the %@ · it stays as it is" : {
+      "comment" : "Text with values filled in (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
     "Couldn’t read the link: %@" : {
       "comment" : "Text with values filled in (Sharing.swift)",
       "extractionState" : "migrated"
@@ -5407,6 +5431,14 @@
     },
     "Edit, keep text" : {
       "comment" : "Settings row detail",
+      "extractionState" : "migrated"
+    },
+    "Edits Made While Closed" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "Edits made while this was closed clashed · kept both versions of %@" : {
+      "comment" : "Text with values filled in (Collab.swift)",
       "extractionState" : "migrated"
     },
     "Edit…" : {
@@ -6843,6 +6875,10 @@
     },
     "iCloud Drive, Dropbox, Syncthing" : {
       "comment" : "Settings row",
+      "extractionState" : "migrated"
+    },
+    "iCloud version" : {
+      "comment" : "UI text (TouchDocument.swift)",
       "extractionState" : "migrated"
     },
     "Icon library" : {
@@ -8363,6 +8399,10 @@
     },
     "Merged copies go to the Trash." : {
       "comment" : "UI text (SyncViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "Merged edits made while this was closed" : {
+      "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
     "Mermaid" : {
@@ -10997,6 +11037,10 @@
       "comment" : "UI text (FormatPanelElements.swift)",
       "extractionState" : "migrated"
     },
+    "Revert" : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
     "Revert To Last Saved" : {
       "comment" : "UI text (AppDelegate.swift)",
       "extractionState" : "migrated"
@@ -12705,6 +12749,10 @@
       "comment" : "UI text (CanvasController+Tasks.swift)",
       "extractionState" : "migrated"
     },
+    "The file changed on disk and clashed with this copy · kept both versions of %@" : {
+      "comment" : "Text with values filled in (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "The first topic is the start. Name what sets the process off." : {
       "comment" : "Guide tip (flowchart). Keep each {command.id} as it is: it shows the command's keys.",
       "extractionState" : "migrated"
@@ -12767,6 +12815,10 @@
     },
     "The task has no dates yet" : {
       "comment" : "UI text (Schedule.swift)",
+      "extractionState" : "migrated"
+    },
+    "The theme changed here and in the session · the file’s version is in %@" : {
+      "comment" : "Text with values filled in (Collab.swift)",
       "extractionState" : "migrated"
     },
     "The timeline scale follows the Gantt view (⌘= and ⌘- while it shows)." : {
@@ -12889,8 +12941,16 @@
       "comment" : "UI text (Starters.swift)",
       "extractionState" : "migrated"
     },
+    "This document is open in another window, which is in the live session" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "This document isn’t in a sync library" : {
       "comment" : "UI text (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
+    "This is a copy of a document in a live session, so it’s a document of its own now" : {
+      "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
     "This isn’t a share link, or part of it is missing." : {
@@ -12935,6 +12995,22 @@
     },
     "This map’s colours" : {
       "comment" : "UI text (FormatPanelMap.swift)",
+      "extractionState" : "migrated"
+    },
+    "This may be a copy of the session’s document at %@ · edits here go to the session" : {
+      "comment" : "Text with values filled in (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "This session is view only: edits made to the file are in %@" : {
+      "comment" : "Text with values filled in (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "This session is view only: the conflicting copies stay as they are" : {
+      "comment" : "UI text (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
+    "This session is view only: the conflicting versions stay as they are" : {
+      "comment" : "UI text (TouchDocument.swift)",
       "extractionState" : "migrated"
     },
     "This session is view only: your changes aren’t kept" : {

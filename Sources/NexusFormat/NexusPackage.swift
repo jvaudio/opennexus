@@ -171,6 +171,9 @@ public enum NexusPackage {
     }
 
     public static func flatten(_ wrapper: FileWrapper, prefix: String = "") -> [String: Data] {
+        // A plain file where a package was expected (a damaged or half-synced copy): nothing
+        // to read, and reading it is an error, not an Objective-C exception.
+        guard wrapper.isDirectory else { return [:] }
         var out: [String: Data] = [:]
         for (name, child) in wrapper.fileWrappers ?? [:] {
             let path = prefix.isEmpty ? name : "\(prefix)/\(name)"
