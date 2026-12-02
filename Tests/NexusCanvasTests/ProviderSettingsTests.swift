@@ -103,9 +103,14 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
     private var unclaimed = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
+    private var urls: [String] = []
+    /// Every request that reached this transport, in order.
+    var sent: [String] { lock.withLock { urls } }
+
     func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
         AsyncThrowingStream { c in
             let waiter: CheckedContinuation<Void, Never>? = lock.withLock {
+                urls.append(request.url.absoluteString)
                 held.append(c)
                 if waiters.isEmpty {
                     unclaimed += 1
@@ -255,7 +260,9 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
         #expect(item[kSecClass as String] as? String == kSecClassGenericPassword as String)
         #expect(item[kSecAttrService as String] as? String == "org.opennexus.ai")
         #expect(item[kSecAttrAccount as String] as? String == "ai.openai")
-        #expect(item[kSecAttrAccessible as String] as? String == kSecAttrAccessibleWhenUnlocked as String)
+        // This device only: not in a backup restored to another device (review F1).
+        #expect(
+            item[kSecAttrAccessible as String] as? String == kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
         #expect(item[kSecAttrSynchronizable as String] == nil)
         #expect(item[kSecValueData as String] as? Data == Data("k".utf8))
         // Sharing's items keep their own service and label.
@@ -446,6 +453,47 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
         }
     }
 
+    /// Removing the key while OpenRouter's key check is out cancels the test: the model
+    /// list, which would carry the removed key, is never requested (review F3).
+    @Test(.timeLimit(.minutes(2))) func removingTheKeyCancelsARunningTest() async {
+        let (s, transport) = Self.makeHeld(.isolated())
+        s.timeout = .seconds(2)
+        s.saveKey(Self.key, for: "openrouter")
+        s.setEnabled(true, for: "openrouter")
+        let running = Task { await s.test("openrouter") }
+        await transport.pending()
+        s.removeKey(for: "openrouter")
+        transport.release(#"{"data":{"label":"x"}}"#)
+        _ = await running.value
+        #expect(transport.sent == ["https://openrouter.ai/api/v1/key"])
+        #expect(s.outcomes["openrouter"] == nil && !s.testing.contains("openrouter"))
+    }
+
+    /// A key the Keychain won't take isn't shown as saved, and the key saved before stays
+    /// (review F4).
+    @Test func aFailedKeychainWriteIsNotShownAsSaved() {
+        let secrets = MemorySecrets()
+        let (s, _) = Self.make(secrets: secrets)
+        secrets.failWrites = true
+        #expect(!s.saveKey(Self.key, for: "openai"))
+        #expect(!s.hasKey("openai") && secrets.accounts.isEmpty)
+        secrets.failWrites = false
+        #expect(s.saveKey("sk-proj-first-key-1111", for: "anthropic"))
+        secrets.failWrites = true
+        #expect(!s.saveKey("sk-proj-second-key-2222", for: "anthropic"))
+        #expect(s.hasKey("anthropic") && secrets.secret("ai.anthropic") == Data("sk-proj-first-key-1111".utf8))
+    }
+
+    /// Opening Settings asks the Keychain whether each key exists, without reading any key's
+    /// bytes (review F4).
+    @Test func openingSettingsReadsNoKey() {
+        let secrets = MemorySecrets()
+        secrets.setSecret(Data(Self.key.utf8), "ai.openai")
+        let (s, _) = Self.make(secrets: secrets)
+        #expect(s.hasKey("openai") && !s.hasKey("anthropic"))
+        #expect(secrets.dataReads == 0)
+    }
+
     /// A key pasted with a line break, a tab or a space inside it is saved without them:
     /// no listed provider's keys hold whitespace (review on PR #30).
     @Test func aPastedKeyLosesEveryInnerSpaceAndLineBreak() {
@@ -456,12 +504,13 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
         #expect(!s.saveKey(" \n\t ", for: "openai"))
     }
 
-    /// Privacy & Data's summary, in every combination of the master switch and the four
-    /// feature switches, on the Mac and the iPad: each sentence agrees with what the
-    /// features' own gates allow (review on PR #30).
-    @Test func theNetworkSummaryAgreesWithTheGates() {
+    /// Privacy & Data's summary, in every combination of the master switch, the four feature
+    /// switches and a local server (Ollama) on or off, on the Mac and the iPad: each sentence
+    /// agrees with what the gates allow. Whether the local server is reached is what Test
+    /// Connection really sends, not a copy of the rule (review on PR #30, F2).
+    @Test func theNetworkSummaryAgreesWithTheGates() async {
         let switches = ["network.enabled", "network.sharing", "network.sync", "network.collab", "network.ai"]
-        for bits in 0..<(1 << switches.count) {
+        for bits in 0..<(1 << (switches.count + 1)) {
             let prefs = Preferences.isolated()
             for (i, k) in switches.enumerated() { prefs.set(k, bits & (1 << i) != 0) }
             let share = ShareCenter(
@@ -472,21 +521,33 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
                 networkLog: NetworkLog(file: nil))
             let collab = CollabCenter(directory: nil, share: share, prefs: prefs)
             let ai = PlatformNetwork.aiNetworkOn(prefs.defaults)()
+            // The local server: turned on or not, then asked whether a test reaches it.
+            let recorded = RecordedTransport([])
+            let on = PlatformNetwork.aiNetworkOn(prefs.defaults)
+            let providers = ProviderSettings(
+                prefs: prefs, keys: ProviderKeys(store: MemorySecrets()), device: .mac,
+                network: { ProviderNetwork(recorded, remoteAllowed: on) })
+            providers.setEnabled(bits & (1 << switches.count) != 0, for: "ollama")
+            await providers.test("ollama")
+            let local = !recorded.requests.isEmpty
             let open = [share.networkOn, sync.networkOn, collab.networkOn, ai]
             let any = open.contains(true)
             let master = prefs.bool("network.enabled")
             let mac = NetworkActivity.summary(prefs, log: [], on: .mac)
-            let label = "\(switches.enumerated().filter { bits & (1 << $0.offset) != 0 }.map(\.element)): \(mac)"
-            #expect(mac.contains("connects to nothing") == !any, "\(label)")
+            let label = "\(bits): \(mac)"
+            #expect(mac.contains("connects to nothing") == (!any && !local), "\(label)")
             #expect(mac.contains("The network is off") == !master, "\(label)")
             #expect(mac.contains("Share links are on") == share.networkOn, "\(label)")
             // Named as on when its gate is open; named as off only when nothing is on.
             #expect(mac.contains("library sync") == (sync.networkOn || (master && !any)), "\(label)")
             #expect(mac.contains("live co-editing") == (collab.networkOn || (master && !any)), "\(label)")
             #expect(mac.contains("AI providers are on") == ai, "\(label)")
+            #expect(mac.contains("Local AI servers are on") == local, "\(label)")
+            // The iPad lists no local servers, so it never reaches one.
             let pad = NetworkActivity.summary(prefs, log: [], on: .iPad)
             #expect(pad.contains("connects to nothing") == !any, "\(pad)")
             #expect(pad.contains("The network is off") == !master, "\(pad)")
+            #expect(!pad.contains("Local AI servers"), "\(pad)")
             let onFor = pad.components(separatedBy: "The network is on for ").dropFirst().first ?? ""
             for (name, isOpen) in zip(["share links", "library sync", "live co-editing", "AI providers"], open) {
                 #expect(onFor.contains(name) == isOpen, "\(name): \(pad)")
