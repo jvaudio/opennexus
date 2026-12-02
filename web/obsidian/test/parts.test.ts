@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { App, MarkdownView, notices, TFile, TFolder } from "./obsidian";
 import { parseBundle } from "../../viewer-core/src/bundle";
-import { bundleMarkdown, convertNote, mapPathFor, openedMarkdown, vaultMaps } from "../src/convert";
+import { bundleMarkdown, convertNote, mapPathFor, openedMarkdown, VAULT_WAIT_MS, vaultMaps } from "../src/convert";
 import { parseEmbed, resolveMap } from "../src/embed";
 import { hostLinks, linkTarget, topicLink, topicTarget } from "../src/links";
 import { mapAt, openMap } from "../src/maps";
@@ -304,6 +304,43 @@ describe("Convert note (OPN-333)", () => {
       await converting;
       expect(openFile).toHaveBeenCalledTimes(1);
       expect(openFile.mock.calls[0]?.[0]).toMatchObject({ path: "Notes/Trip.nexusjson" });
+      expect(openFile.mock.calls[0]?.[1]).toEqual({ active: true });
+      expect(app.vault.listeners()).toBe(0);
+    } finally {
+      run.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("says where the map is when the vault never reports it, and opens it if the vault has it after all", async () => {
+    vi.useFakeTimers();
+    const app = new App({ "Trip.md": "# Trip\n" });
+    const host = { app, settings: DEFAULTS, nexus: () => Promise.resolve("/bin/nexus"), openTopic: () => Promise.resolve() };
+    const run = vi.spyOn(nexus, "run").mockResolvedValue({ code: 0, stdout: "", stderr: "" });
+    const leaf = app.workspace.getLeaf();
+    const openFile = vi.spyOn(leaf, "openFile").mockResolvedValue();
+    vi.spyOn(app.workspace, "getLeaf").mockReturnValue(leaf);
+    const view = new MarkdownView(leaf);
+    view.file = new TFile("Trip.md");
+    try {
+      // No event, and the vault doesn't have it when the wait runs out: a notice, nothing opened.
+      let converting = convertNote(host as never, view as never);
+      await vi.advanceTimersByTimeAsync(VAULT_WAIT_MS + 1);
+      await converting;
+      expect(notices.at(-1)).toBe("Made “Trip.nexusjson”, but the vault doesn’t show it yet. Open it from the file list once it does.");
+      expect(openFile).not.toHaveBeenCalled();
+      expect(app.vault.listeners()).toBe(0);
+      // No event, but the vault has it by then: it opens in front.
+      app.vault.files.delete("Trip.nexusjson");
+      run.mockImplementation(() => {
+        app.vault.files.set("Trip.nexusjson", "{}");
+        return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+      });
+      converting = convertNote(host as never, view as never);
+      await vi.advanceTimersByTimeAsync(VAULT_WAIT_MS + 1);
+      await converting;
+      expect(openFile).toHaveBeenCalledTimes(1);
+      expect(openFile.mock.calls[0]?.[0]).toMatchObject({ path: "Trip.nexusjson" });
       expect(openFile.mock.calls[0]?.[1]).toEqual({ active: true });
       expect(app.vault.listeners()).toBe(0);
     } finally {
