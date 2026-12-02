@@ -6,7 +6,8 @@ import NexusKeys
 import NexusScene
 
 /// The built-in guides (M41): JSON files in `Guides/`, checked against
-/// `schema/guide.schema.json`, one per diagram type that has one.
+/// `schema/guide.schema.json`, one per diagram type that has one. A kit type's guide is in
+/// its package (`DiagramTypePackage.guide`, OPN-135).
 public enum GuideLibrary {
     /// Mind map, flowchart, data flow, architecture and threat model, so far.
     public static let all: [Guide] = (try? load()) ?? []
@@ -18,13 +19,15 @@ public enum GuideLibrary {
     /// Every guide file, by id. Throws on the first that doesn't read, so a broken built-in
     /// fails the tests instead of vanishing.
     static func load() throws -> [Guide] {
-        guard let folder else { return [] }
-        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" }
-        return try files.map { url in
-            try Guide(json: CanonicalJSON.parse(Data(contentsOf: url)), path: url.lastPathComponent)
+        var guides = DiagramKit.builtIns.compactMap(\.guide)
+        if let folder {
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "json" }
+            guides += try files.map { url in
+                try Guide(json: CanonicalJSON.parse(Data(contentsOf: url)), path: url.lastPathComponent)
+            }
         }
-        .sorted { $0.id < $1.id }
+        return guides.sorted { $0.id < $1.id }
     }
 }
 

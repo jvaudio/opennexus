@@ -543,7 +543,10 @@ public struct SceneBuilder {
             }
         }
         scene.nodeTypes = nodeTypes
-        let isDFD = diagramType == .dfd || diagramType == .threatModel
+        // The data flow rules' code runs where a type's package (or the one it borrows) names it.
+        let isDFD = DiagramDescriptor[diagramType].ruleSource?.rules?.provider == DFDRules.id
+        // A kit type draws its flows as its package's edge kind says.
+        let flowKind = DiagramDescriptor[diagramType].kit?.edgeKinds.first
         let dfdNumbers = isDFD ? DFDRules.numbers(canvas) : [:]
         let threatList = diagramType == .threatModel ? Stride.threats(canvas) : []
         let threats = Dictionary(threatList.map { ($0.node, $0) }, uniquingKeysWith: { a, _ in a })
@@ -1053,7 +1056,8 @@ public struct SceneBuilder {
                         diagramType != .sequence
                     {
                         scene.relationships.append(
-                            virtualFlow(parent: parent, child: id, canvas: canvas, types: nodeTypes, env: env))
+                            virtualFlow(
+                                parent: parent, child: id, canvas: canvas, types: nodeTypes, env: env, kind: flowKind))
                     }
                 } else if let parent = allParents[id], frames[parent] != nil, let pp = pending[parent] {
                     let chain = inheritedLines[parent] ?? []

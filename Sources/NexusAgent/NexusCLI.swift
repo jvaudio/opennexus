@@ -87,6 +87,12 @@ public enum NexusCLI {
         """
 
     public static func run(_ args: [String], io: IO, env: Environment) -> Int32 {
+        // For scripts/check-resource-bundles.sh: where this process finds its resource bundles.
+        if env.variables["NEXUS_DEBUG_BUNDLES"] == "1" {
+            io.err("bundles: main \(Bundle.main.bundleURL.path)\n")
+            io.err("bundles: NexusCore \(DiagramKit.builtInFolder?.path ?? "none")\n")
+            io.err("bundles: NexusFormat \(SchemaValidator.bundledSchemaURL?.path ?? "none")\n")
+        }
         guard let command = args.first else {
             io.err(usage)
             return 64

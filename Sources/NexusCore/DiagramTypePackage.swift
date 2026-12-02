@@ -1,0 +1,422 @@
+import Foundation
+
+/// A diagram type as one package (OPN-134): what the type is called, the node and edge kinds
+/// it draws and their styles, how it lays out, which connections it allows, the rules it
+/// checks, its guide, starters, key hints and export mapping. Read from a folder: `type.json`
+/// (this manifest, described by `schema/diagram-type.schema.json`) and the files it names.
+/// What can't be data stays code behind a protocol the manifest names by id
+/// (`DiagramRuleProvider`). The built-ins are in NexusCore's `Types/`; a data-only pack (0.9)
+/// uses the same format and loader. See `docs/plans/0.6-type-kit.md`.
+public final class DiagramTypePackage: Sendable {
+    /// The manifest format this build reads. A package written for a newer one is refused
+    /// with a message saying so, before anything else in it is read.
+    public static let formatVersion = 1
+
+    /// The diagram type's id, as `.nexus` files write it (`DiagramType.rawValue`).
+    public let id: String
+    /// The manifest format the package was written for.
+    public let format: Int
+    /// The package's own version (`major.minor.patch`), for updating packs.
+    public let version: String
+    /// Where the type sorts in lists of every type (`DiagramDescriptor.all`).
+    public let order: Int
+    /// English; the UI looks it up in the string catalog.
+    public let name: String
+    public let summary: String
+    public let category: StarterCategory
+    /// Search terms for the picker, in English (not localised).
+    public let aliases: [String]
+    public let tint: String
+    public let rootText: String
+    public let rootIsTitle: Bool
+    public let mainTopicText: String?
+    public let subtopicText: String?
+    public let technical: Bool
+    public let asksForNodeTypes: Bool
+    public let layout: Layout
+    public let nodeKinds: [NodeKind]
+    public let edgeKinds: [EdgeKind]
+    public let inference: Inference?
+    /// Which flows between node kinds are allowed: the first entry that covers a pair decides,
+    /// and a pair no entry covers is allowed.
+    public let connections: [Connection]
+    public let rules: Rules?
+    /// What Tab, Return and other keys mean on this type, for the hint bar.
+    public let hints: [Hint]
+    public let export: Export
+    public let guide: Guide?
+    public let starters: [StarterFile]
+    /// The node kinds as the catalogue's entries: pickers, the slash menu and the scene read these.
+    public let nodeTypes: [NodeTypeInfo]
+
+    public var type: DiagramType { DiagramType(rawValue: id) }
+
+    // MARK: Parts
+
+    public struct Layout: Sendable, Equatable {
+        public var structure: LayoutStructure
+        /// Graph layouts: which way the flow runs (`right` or `down`) and its spacing.
+        public var direction: String?
+        public var rankGap: Double?
+        public var nodeGap: Double?
+    }
+
+    public struct NodeKind: Sendable, Equatable {
+        public var id: NodeType
+        public var name: String
+        public var caption: String
+        public var slug: String
+        public var shape: String
+        public var look: NodeTypeInfo.Look
+        public var icon: String?
+        public var category: String
+        /// The style layer the kind adds under a topic's own style.
+        public var style: TopicStyle
+    }
+
+    /// How a flow is drawn: a tree edge on a technical canvas (`SceneBuilder.virtualFlow`).
+    public struct EdgeKind: Sendable, Equatable {
+        public var id: String
+        public var line: String
+        public var dash: String?
+        public var width: Double?
+        public var ends: [String]?
+        public var labelStyle: String?
+
+        public func apply(to r: inout Relationship) {
+            r.line = line
+            if let dash { r.dash = dash }
+            if let width { r.width = width }
+            if let ends { r.ends = ends }
+            if let labelStyle { r.labelStyle = labelStyle }
+        }
+    }
+
+    /// How an untyped topic gets a kind: the first entry whose words its text has, else
+    /// `otherwise`. The root takes `root`, or stays untyped.
+    public struct Inference: Sendable, Equatable {
+        public struct ByText: Sendable, Equatable {
+            public var kind: NodeType
+            /// Whole words, or phrases (with a space) found anywhere, case ignored.
+            public var words: [String]
+        }
+
+        public var root: NodeType?
+        public var byText: [ByText]
+        public var otherwise: NodeType?
+
+        public func kind(for text: String) -> NodeType? {
+            for rule in byText where NodeTypeSuggester.matches(text, rule.words) { return rule.kind }
+            return otherwise
+        }
+    }
+
+    public struct Connection: Sendable, Equatable {
+        /// Nil covers every kind.
+        public var from: NodeType?
+        public var to: NodeType?
+        public var allowed: Bool
+        /// Why a refused flow is refused (English, looked up in the string catalog).
+        public var why: String?
+
+        public func covers(from a: NodeType, to b: NodeType) -> Bool {
+            (from == nil || from == a) && (to == nil || to == b)
+        }
+    }
+
+    /// The checks a canvas runs: code from the provider the manifest names, switched on and
+    /// given a severity here.
+    public struct Rules: Sendable, Equatable {
+        public enum Severity: String, Sendable, CaseIterable { case error, warning }
+
+        public struct Check: Sendable, Equatable {
+            public var id: String
+            public var severity: Severity
+        }
+
+        /// A `DiagramRuleProvider`'s id.
+        public var provider: String
+        public var checks: [Check]
+
+        /// Nil when the package doesn't switch the check on.
+        public func severity(of check: String) -> Severity? { checks.first { $0.id == check }?.severity }
+    }
+
+    public struct Hint: Sendable, Equatable {
+        /// A command id, drawn as the active profile's keys.
+        public var command: String
+        /// English; the UI looks it up in the string catalog.
+        public var label: String
+    }
+
+    public struct Export: Sendable, Equatable {
+        /// The Mermaid flavour that suits the type (`mindmap`, `flowchart`, `sequence`, `class`).
+        public var mermaid: String?
+    }
+
+    /// A starter file the package carries, read by the starter library (NexusCanvas).
+    public struct StarterFile: Sendable, Equatable {
+        public var id: String
+        public var path: String
+        public var data: Data
+    }
+
+    /// Why a flow from `a` to `b` isn't allowed, or nil when it is.
+    public func refusal(from a: NodeType, to b: NodeType) -> String? {
+        guard let c = connections.first(where: { $0.covers(from: a, to: b) }), !c.allowed else { return nil }
+        return c.why ?? ""
+    }
+
+    // MARK: Reading
+
+    /// Reads a manifest. `files` holds the package's other files by path relative to its
+    /// folder (`guide.json`, `starters/dfd.json`). Throws `ModelDecodingError`, with the path
+    /// of what's wrong, on a manifest whose shape is wrong: a missing or mistyped field, an
+    /// unknown key (a typo), or a file it names that isn't there. Whether the parts fit
+    /// together is `DiagramKit.problems(_:)`'s job.
+    public init(manifest: JSONValue, files: [String: Data] = [:]) throws {
+        var r = try ObjectReader(manifest, path: "type.json")
+        // The format first: a newer package fails on that, not on a key this build doesn't know.
+        guard let format = try r.optionalInt("format", in: 0...1_000_000) else {
+            throw DiagramTypePackage.missing(r, "format")
+        }
+        guard format <= DiagramTypePackage.formatVersion else {
+            throw ModelDecodingError(
+                path: "type.json.format",
+                "format \(format) needs a newer OpenNexus; this one reads format \(DiagramTypePackage.formatVersion)")
+        }
+        let id = try r.required("id")
+        let version = try r.required("version")
+        guard let order = try r.optionalInt("order", in: 1...100_000) else {
+            throw DiagramTypePackage.missing(r, "order")
+        }
+        let name = try r.required("name")
+        let summary = try r.required("summary")
+        let categoryName = try r.required("category")
+        guard let category = StarterCategory(rawValue: categoryName) else {
+            let known = StarterCategory.allCases.map(\.rawValue).joined(separator: ", ")
+            throw ModelDecodingError(path: "type.json.category", "“\(categoryName)” isn’t a category (\(known))")
+        }
+        let aliases = try r.strings("aliases")
+        let tint = try r.required("tint")
+
+        var root = try r.part("root")
+        let rootText = try root.required("text")
+        let rootIsTitle = try root.bool("isTitle", default: false)
+        try root.finish()
+
+        var mainTopicText: String?
+        var subtopicText: String?
+        if var t = try r.optionalPart("topicText") {
+            mainTopicText = try t.optionalString("main")
+            subtopicText = try t.optionalString("sub")
+            try t.finish()
+        }
+        let technical = try r.bool("technical", default: false)
+        let asksForNodeTypes = try r.bool("asksForNodeTypes", default: false)
+
+        var l = try r.part("layout")
+        let layout = Layout(
+            structure: LayoutStructure(rawValue: try l.required("structure")),
+            direction: try l.optionalString("direction"), rankGap: try l.optionalDouble("rankGap"),
+            nodeGap: try l.optionalDouble("nodeGap"))
+        try l.finish()
+
+        let nodeKinds: [NodeKind] = try r.array("nodeKinds").enumerated().map { i, v in
+            var k = try ObjectReader(v, path: "type.json.nodeKinds[\(i)]")
+            let lookName = try k.required("look")
+            guard let look = NodeTypeInfo.Look(rawValue: lookName) else {
+                throw ModelDecodingError(path: "\(k.path).look", "“\(lookName)” isn’t a look")
+            }
+            guard let styleJSON = k.raw("style"), styleJSON != .null else {
+                throw DiagramTypePackage.missing(k, "style")
+            }
+            let style = try TopicStyle(json: styleJSON, path: "\(k.path).style")
+            if let unknown = style.extra.keys.sorted().first {
+                throw ModelDecodingError(path: "\(k.path).style.\(unknown)", "isn’t a style key")
+            }
+            let kindID = try k.required("id")
+            let kindName = try k.required("name")
+            let caption = try k.required("caption")
+            let slug = try k.required("slug")
+            let shape = try k.required("shape")
+            let icon = try k.optionalString("icon")
+            let kindCategory = try k.required("category")
+            try k.finish()
+            return NodeKind(
+                id: NodeType(rawValue: kindID), name: kindName, caption: caption, slug: slug, shape: shape, look: look,
+                icon: icon, category: kindCategory, style: style)
+        }
+
+        let edgeKinds: [EdgeKind] = try r.array("edgeKinds").enumerated().map { i, v in
+            var e = try ObjectReader(v, path: "type.json.edgeKinds[\(i)]")
+            let edgeID = try e.required("id")
+            let line = try e.required("line")
+            let dash = try e.optionalString("dash")
+            let width = try e.optionalDouble("width")
+            let ends: [String]? = try e.has("ends") ? e.strings("ends") : nil
+            let labelStyle = try e.optionalString("labelStyle")
+            try e.finish()
+            return EdgeKind(id: edgeID, line: line, dash: dash, width: width, ends: ends, labelStyle: labelStyle)
+        }
+
+        var inference: Inference?
+        if var inf = try r.optionalPart("inference") {
+            let base = inf.path
+            let byText: [Inference.ByText] = try inf.array("byText").enumerated().map { i, v in
+                var b = try ObjectReader(v, path: "\(base).byText[\(i)]")
+                let kind = NodeType(rawValue: try b.required("kind"))
+                let words = try b.strings("words")
+                try b.finish()
+                return Inference.ByText(kind: kind, words: words)
+            }
+            inference = Inference(
+                root: try inf.optionalString("root").map(NodeType.init(rawValue:)), byText: byText,
+                otherwise: try inf.optionalString("otherwise").map(NodeType.init(rawValue:)))
+            try inf.finish()
+        }
+
+        let connections: [Connection] = try r.array("connections").enumerated().map { i, v in
+            var c = try ObjectReader(v, path: "type.json.connections[\(i)]")
+            let from = try c.optionalString("from").map(NodeType.init(rawValue:))
+            let to = try c.optionalString("to").map(NodeType.init(rawValue:))
+            guard let allowed = try c.optionalBool("allowed") else { throw DiagramTypePackage.missing(c, "allowed") }
+            let why = try c.optionalString("why")
+            try c.finish()
+            return Connection(from: from, to: to, allowed: allowed, why: why)
+        }
+
+        var rules: Rules?
+        if var ru = try r.optionalPart("rules") {
+            let provider = try ru.required("provider")
+            let base = ru.path
+            let checks: [Rules.Check] = try ru.array("checks").enumerated().map { i, v in
+                var c = try ObjectReader(v, path: "\(base).checks[\(i)]")
+                let checkID = try c.required("id")
+                let severityName = try c.required("severity")
+                guard let severity = Rules.Severity(rawValue: severityName) else {
+                    throw ModelDecodingError(
+                        path: "\(c.path).severity", "“\(severityName)” isn’t error or warning")
+                }
+                try c.finish()
+                return Rules.Check(id: checkID, severity: severity)
+            }
+            try ru.finish()
+            rules = Rules(provider: provider, checks: checks)
+        }
+
+        let hints: [Hint] = try r.array("hints").enumerated().map { i, v in
+            var h = try ObjectReader(v, path: "type.json.hints[\(i)]")
+            let hint = Hint(command: try h.required("command"), label: try h.required("label"))
+            try h.finish()
+            return hint
+        }
+
+        var export = Export()
+        if var x = try r.optionalPart("export") {
+            export.mermaid = try x.optionalString("mermaid")
+            try x.finish()
+        }
+
+        var guide: Guide?
+        if let path = try r.optionalString("guide") {
+            let json = try DiagramTypePackage.file(path, in: files, named: "type.json.guide")
+            guide = try Guide(json: json, path: path)
+        }
+
+        let starters: [StarterFile] = try r.strings("starters").enumerated().map { i, path in
+            let at = "type.json.starters[\(i)]"
+            let json = try DiagramTypePackage.file(path, in: files, named: at)
+            guard let starterID = json["id"]?.stringValue, let starterType = json["type"]?.stringValue else {
+                throw ModelDecodingError(path: path, "a starter needs an id and a type")
+            }
+            guard starterType == id else {
+                throw ModelDecodingError(path: path, "is a “\(starterType)” starter, not a “\(id)” one")
+            }
+            return StarterFile(id: starterID, path: path, data: files[path] ?? Data())
+        }
+        try r.finish()
+
+        self.id = id
+        self.format = format
+        self.version = version
+        self.order = order
+        self.name = name
+        self.summary = summary
+        self.category = category
+        self.aliases = aliases
+        self.tint = tint
+        self.rootText = rootText
+        self.rootIsTitle = rootIsTitle
+        self.mainTopicText = mainTopicText
+        self.subtopicText = subtopicText
+        self.technical = technical
+        self.asksForNodeTypes = asksForNodeTypes
+        self.layout = layout
+        self.nodeKinds = nodeKinds
+        self.edgeKinds = edgeKinds
+        self.inference = inference
+        self.connections = connections
+        self.rules = rules
+        self.hints = hints
+        self.export = export
+        self.guide = guide
+        self.starters = starters
+        self.nodeTypes = nodeKinds.map {
+            NodeTypeInfo(
+                id: $0.id, name: $0.name, caption: $0.caption, slug: $0.slug, shape: $0.shape, look: $0.look,
+                icon: $0.icon, category: $0.category, style: $0.style)
+        }
+    }
+
+    static func missing(_ r: ObjectReader, _ key: String) -> ModelDecodingError {
+        ModelDecodingError(path: "\(r.path).\(key)", "is missing")
+    }
+
+    /// A JSON file the manifest names.
+    static func file(_ path: String, in files: [String: Data], named field: String) throws -> JSONValue {
+        guard let data = files[path] else {
+            throw ModelDecodingError(path: field, "names “\(path)”, which isn’t in the package")
+        }
+        return try json(data, path: path)
+    }
+
+    static func json(_ data: Data, path: String) throws -> JSONValue {
+        do {
+            return try JSONDecoder().decode(JSONValue.self, from: data)
+        } catch {
+            throw ModelDecodingError(path: path, "isn’t JSON")
+        }
+    }
+}
+
+extension ObjectReader {
+    /// A string that must be there.
+    fileprivate mutating func required(_ key: String) throws -> String {
+        guard has(key) else { throw DiagramTypePackage.missing(self, key) }
+        return try string(key)
+    }
+
+    fileprivate mutating func has(_ key: String) -> Bool {
+        if let v = raw(key), v != .null { return true }
+        return false
+    }
+
+    /// An object that must be there, read in turn.
+    fileprivate mutating func part(_ key: String) throws -> ObjectReader {
+        guard let s = try optionalPart(key) else { throw DiagramTypePackage.missing(self, key) }
+        return s
+    }
+
+    fileprivate mutating func optionalPart(_ key: String) throws -> ObjectReader? {
+        guard let o = try object(key) else { return nil }
+        return try ObjectReader(.object(o), path: "\(path).\(key)")
+    }
+
+    /// Refuses a key the format doesn't have: in a hand-written package it's a typo.
+    fileprivate func finish() throws {
+        if let key = leftovers.keys.sorted().first {
+            throw ModelDecodingError(path: "\(path).\(key)", "isn’t a key this format has")
+        }
+    }
+}

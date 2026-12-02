@@ -139,6 +139,10 @@ public struct CanvasStatusBar: View {
     /// What Tab and Return mean on this kind of canvas, worded as each artboard words it
     /// (19, 20, 22, 23); mind maps and the other structures keep child and sibling.
     private var selectHints: [Hint] {
+        // A kit type's package words its keys (OPN-135).
+        if let hints = DiagramDescriptor[controller.canvas.type].kit?.hints, !hints.isEmpty {
+            return hints.map { Hint(key: key(CommandID(rawValue: $0.command)), label: Loc.t($0.label)) }
+        }
         let child = key(.addChild)
         let sibling = key(.addSiblingAfter)
         switch controller.canvas.type {
@@ -146,12 +150,6 @@ public struct CanvasStatusBar: View {
             return [
                 Hint(key: child, label: Loc.t("next step")), Hint(key: sibling, label: Loc.t("parallel step")),
                 Hint(key: key(.slashMenu), label: Loc.t("shape")), Hint(key: key(.connect), label: "connect"),
-            ]
-        case .dfd:
-            return [
-                Hint(key: child, label: Loc.t("downstream + flow")),
-                Hint(key: sibling, label: Loc.t("sibling fed by same source")),
-                Hint(key: key(.focusBranch), label: Loc.t("drill into process")),
             ]
         case .architecture:
             return [
