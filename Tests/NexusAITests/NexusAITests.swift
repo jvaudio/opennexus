@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import FoundationModels
 import Testing
 
 @testable import NexusAI
@@ -133,7 +132,9 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
 
     @Suite struct AppleEngineTests {
         /// Acceptance: the first ghost arrives in under 1.5 s on Apple silicon (warm session).
-        /// Runs only where Apple Intelligence is ready.
+        /// Runs only where Apple Intelligence is ready, and alone, in ci.yml's `TIMED` list.
+        /// `prewarm()` returns at once with no signal when the model is loaded, so the test waits
+        /// 2 s; OPN-311 measured no difference between waiting 0, 0.5, 2 or 5 s.
         @Test(.enabled(if: AppleEngine().availability == .ready)) func firstGhostUnderOneAndAHalfSeconds() async throws
         {
             let engine = AppleEngine()
@@ -172,113 +173,5 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
         let p = ImageStructurer.prompt(title: "Shopping", lines: ["Groceries", "Milk"])
         #expect(p.contains("Title: Shopping\n") && p.contains("0. Groceries\n1. Milk\n"))
         #expect(ImageStructurer.instructions.contains("no headings"))
-    }
-}
-
-// MARK: OPN-311 probe (temporary measurement; removed before the pull request)
-
-/// Where the first ghost's time goes: the same session, instructions and prompt as
-/// `AppleEngine.ideas`, timed at the first partial, the first ghost (the second idea starts,
-/// D81) and the end.
-@Suite(.serialized) struct GhostLatencyProbe {
-    static let born = ContinuousClock.now
-
-    static func request() -> AIRequest {
-        let c = canvas([("Pricing", ["Free tier", "Pro"]), ("Risks", ["Competitor response"])])
-        let risks = c.nodes.first { $0.value.text == "Risks" }!.key
-        return AIRequest(
-            action: .ideas, outline: MapContext.outline(c), anchorPath: MapContext.path(c, to: risks),
-            anchorText: "Risks", existingChildren: ["Competitor response"])
-    }
-
-    static func ms(_ d: Duration) -> String { String(format: "%.0f", d / .milliseconds(1)) }
-
-    /// Printed at once, so a request that never returns still shows where it stopped.
-    static func log(_ line: String) {
-        FileHandle.standardOutput.write(Data((line + "\n").utf8))
-    }
-
-    static func measure(_ label: String, prewarm: Bool, wait: Duration) async throws {
-        log("probe begin \(label) at=\(ms(ContinuousClock.now - born))")
-        let r = request()
-        let session = LanguageModelSession(model: .default, instructions: AppleEngine.base)
-        let t0 = ContinuousClock.now
-        if prewarm { session.prewarm() }
-        let prewarmCall = ContinuousClock.now - t0
-        if wait > .zero { try await Task.sleep(for: wait) }
-        let prompt = "\(AppleEngine.context(r))\n\nSuggest new child topics for “\(r.anchorText)”. \(r.prompt)"
-        let start = ContinuousClock.now
-        var partial: Duration?
-        var ghost: Duration?
-        var count = 0
-        var partials = 0
-        for try await p in session.streamResponse(to: prompt, generating: IdeaList.self) {
-            let now = ContinuousClock.now - start
-            partials += 1
-            if partial == nil { partial = now }
-            let titles = (p.content.ideas ?? []).compactMap { $0 }
-            if ghost == nil && titles.count >= 2 { ghost = now }
-            count = titles.count
-        }
-        let total = ContinuousClock.now - start
-        let head = "probe \(label) at=\(ms(start - born)) prewarmCall=\(ms(prewarmCall)) wait=\(ms(wait))"
-        let tail = "ghost=\(ms(ghost ?? total)) total=\(ms(total)) ideas=\(count) n=\(partials)"
-        log("\(head) partial=\(ms(partial ?? total)) \(tail)")
-    }
-
-    /// The Mac's state: thermal pressure, power source, and what else is busy.
-    static func machine(_ label: String) {
-        let info = ProcessInfo.processInfo
-        log("probe machine \(label) thermal=\(info.thermalState.rawValue) lowPower=\(info.isLowPowerModeEnabled)")
-        for command in ["pmset -g therm", "pmset -g batt", "ps -A -r -o %cpu=,comm= | head -12"] {
-            log("probe machine $ \(command)")
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/sh")
-            p.arguments = ["-c", command]
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            try? p.run()
-            p.waitUntilExit()
-            let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            for line in out.split(separator: "\n") { log("probe machine | \(line)") }
-        }
-    }
-
-    /// A tiny request, as a baseline for how fast the system model answers at all.
-    static func baseline() async throws {
-        log("probe begin baseline at=\(ms(ContinuousClock.now - born))")
-        let session = LanguageModelSession(model: .default)
-        let start = ContinuousClock.now
-        _ = try await session.respond(to: "Reply with the single word OK.")
-        let thermal = ProcessInfo.processInfo.thermalState.rawValue
-        log("probe baseline at=\(ms(start - born)) total=\(ms(ContinuousClock.now - start)) thermal=\(thermal)")
-    }
-
-    @Test(.enabled(if: AppleEngine().availability == .ready)) func whereTheTimeGoes() async throws {
-        Self.log("probe start cpus=\(ProcessInfo.processInfo.activeProcessorCount) born=\(Self.born)")
-        Self.machine("before")
-        let priorities: [(String, TaskPriority)] = [
-            ("medium", .medium), ("userInitiated", .userInitiated), ("utility", .utility),
-        ]
-        for round in 0..<6 {
-            try await Self.baseline()
-            for (name, priority) in priorities {
-                try await Task(priority: priority) {
-                    try await Self.measure("\(name)#\(round)", prewarm: true, wait: .zero)
-                }.value
-            }
-        }
-        // The product path, as `firstGhostUnderOneAndAHalfSeconds` takes it.
-        let engine = AppleEngine()
-        for round in 0..<10 {
-            engine.prewarm()
-            try await Task.sleep(for: .seconds(2))
-            Self.log("probe begin engine#\(round)")
-            let start = ContinuousClock.now
-            var first: Duration?
-            for try await _ in engine.ideas(Self.request()) where first == nil { first = ContinuousClock.now - start }
-            Self.log("probe engine#\(round) at=\(Self.ms(start - Self.born)) ghost=\(Self.ms(first ?? .zero))")
-        }
-        Self.machine("after")
     }
 }
