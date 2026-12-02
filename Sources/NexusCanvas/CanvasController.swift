@@ -148,11 +148,11 @@ public final class CanvasController {
     /// conflict copies other apps' sync left beside the document.
     public internal(set) var resolveState: ResolveState?
     @ObservationIgnored var resolveQueue: [ResolveState] = []
-    /// What each copy merged here held, by its file, until the merge is finished (OPN-325).
-    @ObservationIgnored var mergedCopyContents: [URL: DocumentModel] = [:]
+    /// Each copy merged here, by its file: whether its merge is still applied (OPN-325).
+    @ObservationIgnored var mergeSteps: [URL: MergeStep] = [:]
     /// Copies merged that couldn't be moved to the Trash, remembered once a save of the
-    /// document's own file holds what they brought (OPN-325).
-    @ObservationIgnored var unsavedMergedCopies: [URL: (copy: ConflictCopy, theirs: DocumentModel)] = [:]
+    /// document's own file comes while their merge is applied (OPN-325).
+    @ObservationIgnored var unsavedMergedCopies: [URL: ConflictCopy] = [:]
     public internal(set) var syncHistory: SyncHistoryState?
     public internal(set) var conflictCopies: [ConflictCopy] = []
     @ObservationIgnored public var syncCenter: SyncCenter = .shared

@@ -945,7 +945,8 @@ public final class CollabSession: CollabBinding {
     func apply(_ step: Replica.Step?, kind: DocumentStore.ChangeKind) -> Bool {
         guard let step, let store else { return false }
         if !step.changes.assets.isEmpty { store.updateDocument { $0.assets.merge(step.changes.assets) { a, _ in a } } }
-        for p in step.changes.patches { store.applyFromUndo(p, kind: kind) }
+        for p in step.changes.patches { store.applyFromUndo(p, kind: kind, endsStep: false) }
+        store.undoStepDone(kind)
         scheduleView()
         return true
     }

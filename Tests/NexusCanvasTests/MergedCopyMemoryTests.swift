@@ -21,8 +21,11 @@ extension SavePathTests {
     }
 
     /// A window on the document whose merges can't move the copy to the Trash.
-    func untrashableWindow(_ url: URL, prefs: Preferences) throws -> CanvasController {
+    func untrashableWindow(
+        _ url: URL, prefs: Preferences, undo: StackUndoRegistrar? = nil
+    ) throws -> CanvasController {
         let c = CanvasController(store: DocumentStore(model: try NexusPackage.read(from: url)))
+        c.store.undoRegistrar = undo
         c.prefs = prefs
         c.onConflictCopiesMerged = { [weak c] copies in
             c?.finishConflictCopies(copies, of: url, versions: NoVersions()) { _ in
@@ -97,6 +100,87 @@ extension SavePathTests {
 
     @Test func aSharedTopicDeletedBeforeTheFirstSaveDoesntComeBack() throws {
         try deletedBeforeTheFirstSave(sharedTopic: true)
+    }
+
+    /// Review of #37, the cases around "the merge is still applied when the file is saved".
+    /// Undo then Redo before saving, and Undo of a later edit only: still applied, remembered.
+    @Test func aMergeUndoneAndRedoneOrBelowALaterUndoIsRemembered() throws {
+        let (url, _) = try dropboxCopy("Undo and redo")
+        let prefs = Preferences.isolated()
+        let undo = StackUndoRegistrar()
+        let first = try untrashableWindow(url, prefs: prefs, undo: undo)
+        first.mergeConflictCopies()
+        #expect(undo.undo(first.store) && first.store.model.canvases["c8"] == nil)
+        #expect(undo.redo(first.store) && first.store.model.canvases["c8"] != nil)
+        _ = first.store.commitDocument("Rename Canvas", focus: "c1") { d in d.canvases["c1"]?.title = "Renamed" }
+        #expect(undo.undo(first.store) && first.store.model.canvases["c1"]?.title != "Renamed")
+        try save(first, to: url)
+        #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.isEmpty)
+    }
+
+    /// Undone and then edited over (Redo can't bring it back), or the document read again
+    /// (Revert To Saved): the merge isn't applied, the copy is offered again.
+    @Test func aMergeUndoneThenEditedOverOrRevertedIsOfferedAgain() throws {
+        for reverted in [false, true] {
+            let (url, _) = try dropboxCopy(reverted ? "Reverted" : "Edited over")
+            let prefs = Preferences.isolated()
+            let undo = StackUndoRegistrar()
+            let first = try untrashableWindow(url, prefs: prefs, undo: undo)
+            first.mergeConflictCopies()
+            if reverted {
+                SessionFile.read(first.store, try NexusPackage.read(from: url))
+            } else {
+                #expect(undo.undo(first.store))
+                _ = first.store.commitDocument("Rename Canvas", focus: "c1") { d in d.canvases["c1"]?.title = "New" }
+            }
+            #expect(first.store.model.canvases["c8"] == nil)
+            try save(first, to: url)
+            #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.count == 1, "reverted: \(reverted)")
+        }
+    }
+
+    /// Two copies merged in one go, the second undone: only the first is remembered.
+    @Test func ofTwoCopiesMergedTogetherOnlyTheOneStillAppliedIsRemembered() throws {
+        let (url, _) = try dropboxCopy("Two copies")
+        var other = launchPlanDocument()
+        other.canvases["c9"] = NexusCore.Canvas(id: "c9", title: "From Syncthing", rootText: "From Syncthing")
+        other.canvasOrder.append("c9")
+        let syncthing = root.appending(path: "Two copies.sync-conflict-20261201-101112-ABCDEFG.nexus")
+        try CollabMac.write(other, to: syncthing)
+        let prefs = Preferences.isolated()
+        let undo = StackUndoRegistrar()
+        let first = try untrashableWindow(url, prefs: prefs, undo: undo)
+        #expect(first.conflictCopies.count == 2)
+        first.mergeConflictCopies()
+        #expect(first.store.model.canvases.values.contains { $0.title == "From Syncthing" })
+        #expect(undo.undo(first.store))
+        #expect(!first.store.model.canvases.values.contains { $0.title == "From Syncthing" })
+        #expect(first.store.model.canvases["c8"] != nil)
+        try save(first, to: url)
+        let second = try untrashableWindow(url, prefs: prefs)
+        #expect(second.conflictCopies.map(\.source) == ["Syncthing"])
+    }
+
+    /// A save while the resolve sheet is still open remembers nothing (the copy isn't finished
+    /// yet); once the clashes are applied, the next save remembers it.
+    @Test func aSaveWhileTheResolveSheetIsOpenRemembersNothingYet() throws {
+        let url = root.appending(path: "Sheet open.nexus")
+        try CollabMac.write(launchPlanDocument(), to: url)
+        var theirs = try NexusPackage.read(from: url)
+        let pricing = try #require(theirs.canvases["c1"]?.nodes.first { $0.value.text == "Pricing" }?.key)
+        theirs.canvases["c1"]?.nodes[pricing]?.text = "Pricing (Dropbox)"
+        theirs.canvases["c8"] = NexusCore.Canvas(id: "c8", title: "From Dropbox", rootText: "From Dropbox")
+        theirs.canvasOrder.append("c8")
+        try CollabMac.write(theirs, to: root.appending(path: "Sheet open (Jerry's conflicted copy 2026-12-01).nexus"))
+        let prefs = Preferences.isolated()
+        let first = try untrashableWindow(url, prefs: prefs)
+        first.mergeConflictCopies()
+        #expect(first.resolveState != nil)
+        try save(first, to: url)
+        #expect(ConflictCopies.merged(prefs).isEmpty)
+        first.applyResolution()
+        try save(first, to: url)
+        #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.isEmpty)
     }
 
     /// Hidden by what the copy holds, not by its name and date: a new conflict written at the

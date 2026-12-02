@@ -150,15 +150,17 @@ extension CanvasController {
             }
             var copy = copy
             copy.digest = copy.isVersion ? nil : ConflictCopies.digest(copy.url)
-            mergedCopyContents[copy.url] = theirs
             let mine = store.model
             let m = DocumentMerge(base: nil, current: mine, disk: theirs, copySuffix: copy.label)
-            store.commitDocument(Loc.t("Merge Conflicting Copy"), focus: canvasID) { d in
+            let patch = store.commitDocument(Loc.t("Merge Conflicting Copy"), focus: canvasID) { d in
                 d.canvases = m.model.canvases
                 d.canvasOrder = m.model.canvasOrder
                 d.theme = m.model.theme
                 for (k, v) in m.model.assets where d.assets[k] == nil { d.assets[k] = v }
             }
+            // From here on, whether this merge is still applied (undone, redone, or read over).
+            trackMergeSteps()
+            mergeSteps[copy.url] = MergeStep(noStep: patch.isEmpty)
             merged.append(copy)
             if !m.clashes.isEmpty {
                 queue.append(
@@ -199,32 +201,35 @@ extension CanvasController {
         trash: (URL) throws -> Void = ConflictCopies.moveToTrash
     ) {
         let stayed = ConflictCopies.finish(copies, of: url, versions: versions, trash: trash)
-        defer { for c in copies { mergedCopyContents[c.url] = nil } }
+        for c in copies where !stayed.contains(c) { mergeSteps[c.url] = nil }
         guard !stayed.isEmpty else { return }
-        for c in stayed {
-            guard let theirs = mergedCopyContents[c.url] else { continue }
-            unsavedMergedCopies[c.url] = (c, theirs)
-        }
+        for c in stayed { unsavedMergedCopies[c.url] = c }
         store.onWillSaveFile = { [weak self] in self?.rememberSavedMerges() }
         let names = stayed.map(\.label).joined(separator: ", ")
         showToast(Loc.f("Couldn’t move the %@ to the Trash · it won’t be merged again", names))
     }
 
-    /// The document is being saved to its own file: copies whose merge it still holds are
-    /// remembered as merged (OPN-325). One whose merge was undone, or whose content was changed
-    /// since, waits for a later save, and is offered again if none holds it.
+    /// The document is being saved to its own file: copies whose merge is still applied are
+    /// remembered as merged (OPN-325), whatever was edited or deleted since. One whose merge
+    /// was undone waits for a later save (it may be redone); one that can't come back (undone
+    /// and then edited over, or the document read again) is forgotten, so it's offered again.
     func rememberSavedMerges() {
-        let doc = store.model
         var saved: [ConflictCopy] = []
-        for (url, pending) in unsavedMergedCopies {
-            let m = DocumentMerge(base: nil, current: doc, disk: pending.theirs).model
-            guard m.canvases == doc.canvases, m.canvasOrder == doc.canvasOrder,
-                pending.theirs.assets.keys.allSatisfy({ doc.assets[$0] != nil })
-            else { continue }
-            saved.append(pending.copy)
+        for (url, copy) in unsavedMergedCopies {
+            let step = mergeSteps[url] ?? MergeStep(noStep: false, gone: true)
+            guard step.applied || step.gone else { continue }
+            if step.applied { saved.append(copy) }
             unsavedMergedCopies[url] = nil
+            mergeSteps[url] = nil
         }
         if !saved.isEmpty { ConflictCopies.remember(saved, in: prefs) }
+    }
+
+    func trackMergeSteps() {
+        store.observeSteps(self) { [weak self] kind in
+            guard let self else { return }
+            for url in self.mergeSteps.keys { self.mergeSteps[url]?.heard(kind) }
+        }
     }
 
     // MARK: Sync History

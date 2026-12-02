@@ -49,6 +49,7 @@ public enum SessionFile {
     /// The document read its file while open (Revert To Saved, a version restored, a reload).
     public static func read(_ store: DocumentStore, _ doc: DocumentModel) {
         if let s = session(store) { s.fileReverted(doc) } else { store.replace(with: doc) }
+        store.didRead()
     }
 
     /// The file changed on disk while open. Returns the clashes that kept this copy's version

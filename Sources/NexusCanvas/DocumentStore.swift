@@ -33,6 +33,7 @@ public final class DocumentStore {
     @ObservationIgnored public let sessionID = UUID().uuidString
     @ObservationIgnored public weak var undoRegistrar: (any UndoRegistrar)?
     @ObservationIgnored private var observers: [ObjectIdentifier: (Patch) -> Void] = [:]
+    @ObservationIgnored private var stepObservers: [ObjectIdentifier: (ChangeKind?) -> Void] = [:]
     /// Called after every change so the document can update its change count.
     @ObservationIgnored public var onChange: ((Patch, ChangeKind) -> Void)?
     /// The live session this document is in, if any (M46).
@@ -61,6 +62,7 @@ public final class DocumentStore {
         collab?.committed(patch, store: self)
         undoRegistrar?.register(patch, store: self)
         notify(patch, .done)
+        step(.done)
     }
 
     /// Someone else's edit in a live session (M46): applied and drawn, never undone here.
@@ -74,17 +76,39 @@ public final class DocumentStore {
     }
 
     /// Applies a patch coming from the undo machinery (already inverted for undo).
-    public func applyFromUndo(_ patch: Patch, kind: ChangeKind) {
+    /// `endsStep`: false while more patches of the same undo step follow (a live session's
+    /// step can be several); the caller then ends it with `undoStepDone`.
+    public func applyFromUndo(_ patch: Patch, kind: ChangeKind, endsStep: Bool = true) {
         model.apply(patch)
         revision += 1
         notify(patch, kind)
+        if endsStep { step(kind) }
     }
+
+    /// An undo step applied as several patches is done.
+    public func undoStepDone(_ kind: ChangeKind) { step(kind) }
 
     /// Replaces the whole model (revert, reload from disk).
     public func replace(with model: DocumentModel) {
         self.model = model
         revision += 1
         for o in observers.values { o(Patch(canvasID: model.canvasOrder.first ?? "c1")) }
+        step(nil)
+    }
+
+    /// The document read its file in place of what it had (Revert To Saved, a version
+    /// restored), also when a live session takes that as an edit.
+    public func didRead() { step(nil) }
+
+    /// Hears each of this person's undoable steps once (done, undone, redone, however many
+    /// patches it takes), and nil when the document is read or replaced whole. Someone else's
+    /// edits in a live session aren't heard.
+    public func observeSteps(_ owner: AnyObject, _ handler: @escaping (ChangeKind?) -> Void) {
+        stepObservers[ObjectIdentifier(owner)] = handler
+    }
+
+    private func step(_ kind: ChangeKind?) {
+        for o in stepObservers.values { o(kind) }
     }
 
     /// Reads `model` in place of this one: opening, Revert To Saved, a version restored. In

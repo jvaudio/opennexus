@@ -242,6 +242,31 @@ public enum ConflictCopies {
     }
 }
 
+/// Whether one copy's merge is still applied (OPN-325), told by this person's undo steps
+/// since it was committed: each new step goes on top of it, Undo takes one off, Redo puts one
+/// back. Below zero the merge itself is undone; a new edit then (which ends Redo) or reading
+/// the document again means it can't come back.
+struct MergeStep: Equatable {
+    /// The merge changed nothing undoable (it only added assets, or nothing): it stays applied
+    /// unless the document is read again.
+    var noStep: Bool
+    var level = 0
+    var gone = false
+
+    var applied: Bool { !gone && (noStep || level >= 0) }
+
+    mutating func heard(_ kind: DocumentStore.ChangeKind?) {
+        switch kind {
+        case nil: gone = true
+        case .done?:
+            if !noStep, level < 0 { gone = true } else { level += 1 }
+        case .undone?: level -= 1
+        case .redone?: level += 1
+        case .remote?: break
+        }
+    }
+}
+
 /// An iCloud Drive document that isn't on this Mac yet (M45): opening it from Home starts
 /// the download, and its card says so until it's here.
 public enum CloudDownload {
