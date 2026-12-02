@@ -36,13 +36,13 @@ between them and can't read any of them.
 | --- | --- | --- |
 | `POST /v1/rooms` | the upload token | Makes a room from the SHA-256 of its read, write and end secrets; answers `{"id"}` |
 | `GET /v1/rooms/{id}` (WebSocket) | the read or write capability | Joins the room |
-| `GET /v1/rooms/{id}/view` | the read capability (`Authorization: Bearer`) | Returns the host's last sealed view, for the join page |
+| `GET /v1/rooms/{id}/view` | the read capability (`Authorization: Bearer`) | Returns the session's last sealed view, for the join page; with its `ETag` in `If-None-Match`, a 304 while it's unchanged |
 | `DELETE /v1/rooms/{id}` | the end secret | Ends the session and deletes everything kept for it |
 
 - **Capabilities.** An invite carries the read capability, and the write one when it lets
   people edit. The server keeps only their SHA-256, and refuses edits from a reader.
 - **What it keeps.** Each room's numbered op batches since the last snapshot, the latest
-  snapshot and the host's view: sealed bytes, on disk under `OPENNEXUS_ROOMS_DIR`. When the
+  snapshot and the latest view (sent by whoever edited last): sealed bytes, on disk under `OPENNEXUS_ROOMS_DIR`. When the
   batches since the last snapshot pass 200, it asks a member for a new snapshot.
 - **Rooms go away.** When the host ends the session, or when nobody has joined for
   `OPENNEXUS_ROOM_IDLE_DAYS`.

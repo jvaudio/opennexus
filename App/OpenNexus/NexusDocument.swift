@@ -23,7 +23,14 @@ final class NexusDocument: NSDocument {
     private var lastSnapshotRevision = -1
     /// What's on disk as far as this document knows (last read or written): the base for
     /// merging changes made elsewhere (M9).
-    private(set) var diskBase: DocumentModel?
+    private(set) var diskBase: DocumentModel? {
+        get { fileBase.model }
+        set { if let newValue { fileBase.read(newValue) } }
+    }
+    /// What the file holds, moved only by reads and by saves that write the file (OPN-63).
+    let fileBase = FileBase()
+    /// The save making its contents now (each save has its own).
+    private var currentSave: FileBase.Save?
 
     override init() {
         super.init()
@@ -91,13 +98,15 @@ final class NexusDocument: NSDocument {
     override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
         // A document that was never unlocked is written back exactly as it was read.
         if let lockedFiles { return NexusPackage.directoryWrapper(from: lockedFiles) }
+        // What this save writes, taken here; the base moves to it once it's done, and only
+        // if it writes the document's own file (`save(to:)`).
+        fileBase.writing(currentSave, store: store)
         if typeName == Self.jsonType {
             let json = ViewerCopy.json(
                 modelForSaving(), pretty: prefs.string("files.jsonLayout") != "compact", prefs: prefs)
             return FileWrapper(regularFileWithContents: Data(json.utf8))
         }
         var files = packageFiles()
-        diskBase = store.model
         if let key = cryptoKey {
             return NexusPackage.directoryWrapper(from: try PackageCrypto.encrypt(files, with: key))
         }
@@ -111,8 +120,18 @@ final class NexusDocument: NSDocument {
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
         completionHandler: @escaping ((any Error)?) -> Void
     ) {
+        // A live session learns what the document's own file holds (OPN-63): only saves that
+        // write it count, not a copy saved or autosaved elsewhere.
+        let inPlace =
+            saveOperation == .saveOperation || saveOperation == .saveAsOperation
+            || saveOperation == .autosaveInPlaceOperation
+        let save = fileBase.begin(inPlace: inPlace)
+        currentSave = save
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
-            if error == nil, let self {
+            guard let self else { return completionHandler(error) }
+            if self.currentSave === save { self.currentSave = nil }
+            self.fileBase.finished(save, ok: error == nil, store: self.store, url: url)
+            if error == nil {
                 Integrations.shared.documentSaved(self)
                 SyncCenter.shared.documentSaved(url)
                 (self.windowControllers.first as? DocumentWindowController)?.documentSaved(to: url, saveOperation)
@@ -188,11 +207,13 @@ final class NexusDocument: NSDocument {
         else { return }
         let wasClean = !isDocumentEdited
         let controller = (windowControllers.first as? DocumentWindowController)?.controller
-        let conflicts = store.mergeExternal(disk, base: base, focus: controller?.canvasID ?? "c1")
+        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: controller?.canvasID ?? "c1")
         diskBase = disk
         if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
             fileModificationDate = date
         }
+        // A view-only session copy can't take the change: the session kept it and said so.
+        guard let conflicts = merged else { return }
         if wasClean && conflicts.isEmpty { updateChangeCount(.changeCleared) }
         // The topics whose unsaved edits here clashed with the file, and kept.
         let kept = conflicts.prefix(3).joined(separator: ", ") + (conflicts.count > 3 ? "…" : "")
@@ -225,7 +246,8 @@ final class NexusDocument: NSDocument {
             let doc = try DocumentJSON.parse(data, name: fileWrapper.filename ?? "document")
             MainActor.assumeIsolated {
                 isFreshBlank = false
-                store.replace(with: doc)
+                // Revert To Saved or a version restored in a live session goes to the others.
+                SessionFile.read(store, doc)
                 diskBase = doc
                 loadChatsFromMac()
             }
@@ -243,7 +265,7 @@ final class NexusDocument: NSDocument {
                 MainActor.assumeIsolated {
                     cryptoKey = PackageCrypto.derive(password: pw, info: info)
                     isFreshBlank = false
-                    store.replace(with: doc)
+                    SessionFile.read(store, doc)
                     diskBase = doc
                 }
                 return
@@ -258,7 +280,7 @@ final class NexusDocument: NSDocument {
         // AppKit reads on the main thread unless concurrent reading is enabled (it is not).
         MainActor.assumeIsolated {
             isFreshBlank = false
-            store.replace(with: doc)
+            SessionFile.read(store, doc)
             diskBase = doc
             loadChatsFromMac()
             Integrations.shared.documentOpened(self)

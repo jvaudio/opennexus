@@ -85,6 +85,7 @@ extension NexusDocument {
     /// other people's edits mark the document edited so autosave keeps them.
     func attachSession(_ s: CollabSession) {
         undoManager?.removeAllActions()
+        SessionFile.attached(s, fileURL: fileURL)
         s.onRemoteChange = { [weak self] in self?.updateChangeCount(.changeDone) }
         s.onEnded = { [weak self] why in
             (self?.windowControllers.first as? DocumentWindowController)?.controller.collabEnded(why)
@@ -94,16 +95,23 @@ extension NexusDocument {
     /// Reopening a document that's in a session (or a joined session's copy) reconnects it;
     /// what changed offline goes out then.
     func resumeSession() {
+        // View only: edits made to the file while it was closed can't join the session; the
+        // session keeps them as a document of their own (now, or once its state arrives),
+        // beside the file or with the sessions' copies, and it opens.
+        let center = CollabCenter.shared
+        center.copiesFolder = CollabJoin.folder
+        center.onKeptCopy = { url in
+            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }
+        }
         guard case .string(let id)? = store.model.manifestExtra["documentID"],
-            let s = CollabCenter.shared.resume(store: store, documentID: id),
             let wc = windowControllers.first as? DocumentWindowController
         else { return }
-        wc.controller.attach(s)
+        SessionFile.opened(wc.controller, documentID: id, fileURL: fileURL, center: center)
     }
 
     /// Closing keeps the session (on disk) for the next open.
     func suspendSession() {
         guard case .string(let id)? = store.model.manifestExtra["documentID"] else { return }
-        CollabCenter.shared.suspend(id)
+        SessionFile.closed(documentID: id)
     }
 }

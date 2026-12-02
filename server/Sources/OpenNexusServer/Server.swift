@@ -52,6 +52,15 @@ public struct ShareAPI: Sendable {
     static let expiresHeader = HTTPField.Name("X-OpenNexus-Expires")!
     static let forwardedFor = HTTPField.Name("X-Forwarded-For")!
     static let referrerPolicy = HTTPField.Name("Referrer-Policy")!
+    static let eTag = HTTPField.Name("ETag")!
+    static let ifNoneMatch = HTTPField.Name("If-None-Match")!
+    static let exposeHeaders = HTTPField.Name("Access-Control-Expose-Headers")!
+
+    /// A live session's view's entity tag (OPN-62): the first 16 bytes of the SHA-256 of
+    /// its sealed bytes, quoted.
+    static func viewTag(_ data: Data) -> String {
+        "\"" + SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined() + "\""
+    }
 
     public func router() -> Router<ShareContext> {
         let router = Router(context: ShareContext.self)

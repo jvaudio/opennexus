@@ -84,6 +84,10 @@ extension CanvasController {
     /// since the merge.
     public func applyResolution() {
         guard let s = resolveState else { return }
+        if let session = collabSession, !session.canEdit {
+            // Nothing can be merged here, so nothing is resolved away either (OPN-63).
+            return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
+        }
         let resolved = DocumentMerge(
             base: s.base, current: s.mine, disk: s.theirs, choices: s.choices, copySuffix: s.copySuffix
         ).model
@@ -125,12 +129,19 @@ extension CanvasController {
     public func mergeConflictCopies() {
         let copies = conflictCopies
         guard !copies.isEmpty else { return }
+        // A view-only session copy can't take them (D377): nothing is merged, so nothing may
+        // be resolved or moved to the Trash either (OPN-63).
+        if let s = collabSession, !s.canEdit {
+            return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
+        }
         conflictCopies = []
         var queue: [ResolveState] = []
         var merged: [ConflictCopy] = []
+        var unread: [ConflictCopy] = []
         for copy in copies {
             guard let theirs = try? readCopy(copy) else {
-                showToast(Loc.f("Couldn’t read the %@", copy.label))
+                // Encrypted, still downloading, damaged: left where it is, still offered.
+                unread.append(copy)
                 continue
             }
             let mine = store.model
@@ -146,12 +157,21 @@ extension CanvasController {
                 queue.append(
                     ResolveState(
                         title: copy.label, base: nil, mine: mine, theirs: theirs, merged: store.model,
-                        clashes: m.clashes, copySuffix: copy.label, origin: .copies(copies)))
+                        clashes: m.clashes, copySuffix: copy.label, origin: .copies([])))
             }
+        }
+        // Finishing resolves or trashes only the copies read and merged (OPN-63).
+        for i in queue.indices { queue[i].origin = .copies(merged) }
+        conflictCopies = unread
+        if !unread.isEmpty {
+            let names = unread.map(\.label).joined(separator: ", ")
+            showToast(Loc.f("Couldn’t read the %@ · it stays as it is", names))
         }
         if queue.isEmpty {
             copiesDone(merged)
-            showToast(Loc.n("Merged %lld copy · ⌘Z undoes", "Merged %lld copies · ⌘Z undoes", merged.count))
+            if unread.isEmpty {
+                showToast(Loc.n("Merged %lld copy · ⌘Z undoes", "Merged %lld copies · ⌘Z undoes", merged.count))
+            }
         } else {
             resolveState = queue.removeFirst()
             resolveQueue = queue
