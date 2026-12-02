@@ -103,6 +103,20 @@ final class ArrivingVersions: ConflictVersions {
         #expect(sharedCanonical(base) == sharedCanonical(disk))
     }
 
+    /// The document is never written off the main thread (`write` keeps the base there), for
+    /// every save the app makes.
+    @Test func savesAreWrittenOnTheMainThread() throws {
+        let url = root.appending(path: "Main.nexus")
+        try CollabMac.write(launchPlanDocument(), to: url)
+        let doc = try opened(url)
+        let ops: [NSDocument.SaveOperationType] = [
+            .saveOperation, .saveAsOperation, .autosaveInPlaceOperation, .saveToOperation,
+        ]
+        for op in ops {
+            #expect(!doc.canAsynchronouslyWrite(to: url, ofType: Self.type, for: op), "\(op.rawValue)")
+        }
+    }
+
     /// OPN-301. A Dropbox copy is merged but can't be moved to the Trash: it's said, and
     /// opening the document again neither offers nor merges it a second time. Changed since,
     /// it has something new, and it's offered again.
