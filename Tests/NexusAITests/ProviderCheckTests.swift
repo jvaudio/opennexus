@@ -171,7 +171,7 @@ import Testing
             }
         }
         let t = RecordedTransport([
-            .init(status: 400, text: #"{"error":{"message":"Key \#(sent) can't list models"}}"#),
+            .init(status: 400, text: #"{"error":{"message":"Key \#(sent) can't list models"}}"#)
         ])
         let o = await ProviderCheck.run(
             Self.config(.openAI), allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: key)
