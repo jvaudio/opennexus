@@ -79,7 +79,8 @@ extension SavePathTests {
                 d.canvasOrder.removeAll { $0 == "c8" }
             }
         }
-        let gone = sharedTopic
+        let gone =
+            sharedTopic
             ? first.store.model.canvases["c1"]?.nodes[pricing] == nil : first.store.model.canvases["c8"] == nil
         #expect(gone)
         try save(first, to: url)
