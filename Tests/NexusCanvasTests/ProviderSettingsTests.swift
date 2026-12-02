@@ -126,7 +126,11 @@ final class ServiceProviderTransport: ProviderTransport, @unchecked Sendable {
         let (mac, _) = Self.make(prefs)
         #expect(mac.configs.map(\.preset) == [.openAI, .anthropic, .deepSeek, .kimi, .openRouter, .ollama, .lmStudio])
         #expect(mac.configs.allSatisfy { !$0.enabled })
-        #expect(mac.configs.map(\.id.rawValue) == mac.configs.map(\.preset.rawValue))
+        #expect(
+            mac.configs.map(\.id.rawValue) == [
+                "openai", "anthropic", "deepseek", "kimi", "openrouter", "ollama", "lmstudio",
+            ])
+        #expect(mac.configs.map(\.keyAccount).first == "ai.openai")
         for device in [HostDevice.iPad, .iPhone] {
             let (pad, _) = Self.make(.isolated(), device: device)
             #expect(pad.configs.map(\.preset) == [.openAI, .anthropic, .deepSeek, .kimi, .openRouter])

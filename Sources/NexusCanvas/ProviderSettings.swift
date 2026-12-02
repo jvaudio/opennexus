@@ -69,6 +69,10 @@ public final class ProviderSettings {
         return device == .mac ? cloud + [.ollama, .lmStudio] : cloud
     }
 
+    /// A listed preset's id, in lower case like `ProviderID.apple` ("openai", "lmstudio"): its
+    /// key is the Keychain account `ai.<id>`.
+    public static func id(_ preset: ProviderPreset) -> ProviderID { ProviderID(rawValue: preset.rawValue.lowercased()) }
+
     @ObservationIgnored public let prefs: Preferences
     @ObservationIgnored public let keys: ProviderKeys
     /// The gated way out (`PlatformNetwork.providerNetwork`), made when a test runs.
@@ -102,9 +106,9 @@ public final class ProviderSettings {
     static func load(_ prefs: Preferences, device: HostDevice) -> [ProviderConfig] {
         let saved = prefs.data(configsKey).flatMap { try? JSONDecoder().decode([ProviderConfig].self, from: $0) } ?? []
         return presets(for: device).map { preset in
-            let id = ProviderID(rawValue: preset.rawValue)
-            let s = saved.first { $0.id == id && $0.preset == preset }
-            return ProviderConfig(id: id, preset: preset, model: s?.model, enabled: s?.enabled ?? false)
+            let pid = Self.id(preset)
+            let s = saved.first { $0.id == pid && $0.preset == preset }
+            return ProviderConfig(id: pid, preset: preset, model: s?.model, enabled: s?.enabled ?? false)
         }
     }
 
