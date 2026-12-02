@@ -93,6 +93,37 @@ final class ServiceProviderTransport: ProviderTransport, @unchecked Sendable {
     }
 }
 
+/// A provider that answers only when told to, so a test can act while a request is out.
+final class HeldTransport: ProviderTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: [AsyncThrowingStream<TransportPart, any Error>.Continuation] = []
+
+    var count: Int { lock.withLock { held.count } }
+
+    func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
+        AsyncThrowingStream { c in lock.withLock { held.append(c) } }
+    }
+
+    /// Answers every request waiting with 200 and `body`.
+    func release(_ body: String) {
+        let waiting = lock.withLock {
+            defer { held = [] }
+            return held
+        }
+        for c in waiting {
+            c.yield(.head(status: 200, headers: [:]))
+            c.yield(.bytes(Data(body.utf8)))
+            c.finish()
+        }
+    }
+
+    /// Waits, up to 5 s, until a request is out.
+    func pending() async throws {
+        for _ in 0..<500 where count == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(count > 0, "no request went out")
+    }
+}
+
 /// Settings › AI › Providers (OPN-124: OPN-167, OPN-168, OPN-169).
 @MainActor
 @Suite(.serialized) struct ProviderSettingsTests {
@@ -247,6 +278,58 @@ final class ServiceProviderTransport: ProviderTransport, @unchecked Sendable {
         #expect(await s.test("openai") == .noKey)
         #expect(s.message("openai") == "Save an API key for OpenAI first. Nothing was sent.")
         #expect(FakeProviders.requests.isEmpty && transport.entries.isEmpty)
+    }
+
+    /// Settings with keys in memory and a provider that answers when the test says.
+    static func makeHeld(_ prefs: Preferences) -> (ProviderSettings, HeldTransport) {
+        let transport = HeldTransport()
+        let settings = ProviderSettings(
+            prefs: prefs, keys: ProviderKeys(store: MemorySecrets()), device: .mac,
+            network: { ProviderNetwork(transport) { true } })
+        return (settings, transport)
+    }
+
+    /// The key removed while a test is out: its answer, got with the old key, is dropped,
+    /// and the row is back to not tested, with no model list (review on PR #30).
+    @Test func removingTheKeyDuringATestDropsItsResult() async throws {
+        let (s, transport) = Self.makeHeld(.isolated())
+        s.saveKey(Self.key, for: "openai")
+        s.setEnabled(true, for: "openai")
+        let running = Task { await s.test("openai") }
+        try await transport.pending()
+        s.removeKey(for: "openai")
+        transport.release(Self.models)
+        _ = await running.value
+        #expect(s.outcomes["openai"] == nil && s.message("openai") == nil)
+        #expect(s.models["openai"] == nil)
+        #expect(!s.testing.contains("openai"))
+    }
+
+    /// Turned off while a test is out: nothing is recorded, and the models an earlier test
+    /// listed are gone too.
+    @Test func turningAProviderOffDuringATestDropsItsResult() async throws {
+        let (s, transport) = Self.makeHeld(.isolated())
+        s.saveKey(Self.key, for: "openai")
+        s.setEnabled(true, for: "openai")
+        let first = Task { await s.test("openai") }
+        try await transport.pending()
+        transport.release(Self.models)
+        #expect(await first.value == .works(models: ["gpt-a", "gpt-b"]))
+        #expect(s.models["openai"] == ["gpt-a", "gpt-b"])
+        let second = Task { await s.test("openai") }
+        try await transport.pending()
+        s.setEnabled(false, for: "openai")
+        transport.release(Self.models)
+        _ = await second.value
+        #expect(s.outcomes["openai"] == nil && s.models["openai"] == nil)
+        // A new key saved mid-test drops the result as well.
+        s.setEnabled(true, for: "openai")
+        let third = Task { await s.test("openai") }
+        try await transport.pending()
+        s.saveKey("sk-proj-another-key-0000", for: "openai")
+        transport.release(Self.models)
+        _ = await third.value
+        #expect(s.outcomes["openai"] == nil && s.models["openai"] == nil)
     }
 
     /// Through the service: the key goes to the provider's own host, the log has the host,

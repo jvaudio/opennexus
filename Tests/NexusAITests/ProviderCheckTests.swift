@@ -157,6 +157,30 @@ import Testing
         #expect(o == .unreachable("refused [key]"))
     }
 
+    /// The key is read once: the request and the redaction use the same one, so a key
+    /// changed in the Keychain while the check runs can't leave the sent key in the outcome
+    /// (review on PR #30).
+    @Test func theKeySentIsTheKeyRedacted() async {
+        let sent = "sk-first-0123456789abcdefSENT"
+        let calls = Counter()
+        let key: @Sendable () -> String? = {
+            switch calls.next() {
+            case 1: sent
+            case 2: "sk-second-9876543210zyxwvuOTHER"
+            default: nil
+            }
+        }
+        let t = RecordedTransport([
+            .init(status: 400, text: #"{"error":{"message":"Key \#(sent) can't list models"}}"#),
+        ])
+        let o = await ProviderCheck.run(
+            Self.config(.openAI), allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: key)
+        #expect(t.requests.first?.headers["Authorization"] == "Bearer \(sent)")
+        #expect(o == .failed(.badRequest("Key [key] can't list models")))
+        #expect(!"\(o)".contains(sent) && !"\(o)".contains("SENT"), "\(o)")
+        #expect(calls.value == 1, "read once")
+    }
+
     @Test func redactionTakesOutTheKeyAndItsEnds() {
         #expect(ProviderCheck.redact("a sk-1 b", "sk-1") == "a [key] b")
         #expect(ProviderCheck.redact("nothing", nil) == "nothing" && ProviderCheck.redact("x", "") == "x")
@@ -175,5 +199,18 @@ final class SilentTransport: ProviderTransport, @unchecked Sendable {
 
     func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
         AsyncThrowingStream { c in lock.withLock { held.append(c) } }
+    }
+}
+
+/// Counts calls from any thread.
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    var value: Int { lock.withLock { n } }
+    func next() -> Int {
+        lock.withLock {
+            n += 1
+            return n
+        }
     }
 }
