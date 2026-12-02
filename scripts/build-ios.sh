@@ -22,7 +22,13 @@ targets=(
 
 for m in $targets; do
     print "build-ios: $m"
-    swift build --target "$m" --triple "$arch-apple-ios27.0-simulator" --sdk "$sdk" \
-        --scratch-path .build/ios -q
+    if ! swift build --target "$m" --triple "$arch-apple-ios27.0-simulator" --sdk "$sdk" \
+        --scratch-path .build/ios -q; then
+        # Quiet builds hide the compiler's diagnostics: say them before failing.
+        print "build-ios: $m failed; building it again with full output"
+        swift build --target "$m" --triple "$arch-apple-ios27.0-simulator" --sdk "$sdk" \
+            --scratch-path .build/ios 2>&1 | grep -E "error|warning: unre|\.swift:[0-9]+" | head -80
+        exit 1
+    fi
 done
 print "build-ios: all ${#targets} modules build for the iOS Simulator"
