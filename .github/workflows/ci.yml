@@ -70,6 +70,7 @@ jobs:
           npm run check
 
       - name: Build app
+        id: app
         # Still runs when only the web step failed: a web test failure must not hide
         # whether the app builds. The job fails either way.
         if: ${{ !cancelled() && (success() || steps.web.conclusion == 'failure') }}
@@ -82,7 +83,8 @@ jobs:
         # NexusFormat's schemas) carries its bundle where Bundle.module looks, or it traps at
         # launch; then the embedded nexus runs from a copy of the app with the build folder
         # hidden, directly and through a symlink (OPN-134). Both run so one failure doesn't
-        # hide the other.
+        # hide the other. Runs whenever the app built, the web step failing or not.
+        if: ${{ !cancelled() && steps.app.conclusion == 'success' }}
         run: |
           status=0
           scripts/check-resource-bundles.sh .build/xcode/Build/Products/Debug || status=1
