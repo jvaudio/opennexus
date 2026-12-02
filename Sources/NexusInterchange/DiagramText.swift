@@ -241,7 +241,7 @@ public enum MermaidFormat {
             case "diamond", "hexagon": t.nodeType = .decision
             case "parallelogram": t.nodeType = .io
             case "cylinder": t.nodeType = .store
-            default: t.nodeType = DiagramDescriptor[type].defaultKind
+            default: t.nodeType = DiagramDescriptor[type].importKind
             }
             t.edgeLabel = parent[ref].flatMap { $0.1.isEmpty ? nil : $0.1 }
             t.children = g.order.filter { parent[$0]?.0 == ref }.map(topic)

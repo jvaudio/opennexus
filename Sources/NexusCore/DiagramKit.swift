@@ -324,6 +324,7 @@ public enum DiagramKit {
         if let i = p.inference {
             known(i.root, "inference.root")
             known(i.otherwise, "inference.otherwise")
+            known(i.imported, "inference.imported")
             for b in i.byText {
                 known(b.kind, "inference.byText")
                 need(!b.words.isEmpty, "inference for “\(b.kind.rawValue)” needs words")

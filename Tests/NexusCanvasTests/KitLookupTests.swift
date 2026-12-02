@@ -243,19 +243,20 @@ import Testing
         }
         let lanes = [Lane(id: "l1", title: "Lane 1"), Lane(id: "l2", title: "Lane 2")]
         #expect(DiagramDescriptor[.swimlane].lanes == lanes)
-        for c in Self.samples {
-            let parents = c.parentMap()
-            for id in c.nodes.keys {
-                #expect(
-                    DiagramCatalog.effectiveType(id, in: c) == Self.effectiveBefore(id, c, parents),
-                    "\(c.type.rawValue) \(c.nodes[id]?.text ?? "")")
-            }
-            var untyped = c
-            for id in c.nodes.keys { untyped.nodes[id]?.nodeType = nil }
-            for id in c.nodes.keys {
-                #expect(
-                    DiagramCatalog.effectiveType(id, in: untyped) == Self.effectiveBefore(id, untyped, parents),
-                    "untyped \(c.type.rawValue) \(c.nodes[id]?.text ?? "")")
+        // Every sample's topics, typed and untyped, read as every type.
+        for sample in Self.samples {
+            let parents = sample.parentMap()
+            var untyped = sample
+            for id in sample.nodes.keys { untyped.nodes[id]?.nodeType = nil }
+            for var c in [sample, untyped] {
+                for t in Self.types {
+                    c.type = t
+                    for id in c.nodes.keys {
+                        #expect(
+                            DiagramCatalog.effectiveType(id, in: c) == Self.effectiveBefore(id, c, parents),
+                            "\(sample.type.rawValue) as \(t.rawValue): \(c.nodes[id]?.text ?? "")")
+                    }
+                }
             }
         }
         let kinds = Set(Self.types.flatMap { DiagramCatalog.nodeTypes(for: $0) }.map(\.id)).union(["x"])
@@ -264,6 +265,48 @@ import Testing
             #expect(DiagramCatalog.defaultProtocol(for: k) == Self.protocolBefore(k), "\(k.rawValue)")
         }
         #expect(Stride.applicable(to: nil) == [] && DiagramCatalog.defaultProtocol(for: nil) == nil)
+    }
+
+    /// Import (Mermaid and draw.io build their canvases the same way): a shape the importer
+    /// maps types its node on every type; a node whose shape names none is a process on a
+    /// flowchart and untyped on every other type, so the type's inference still decides it
+    /// (a data flow diagram's imported "Customer" stays untyped and reads as an entity).
+    /// Expected values written out from the importer before OPN-136.
+    @Test func importTypesNodesAsTheOldImporterDid() throws {
+        var report = ImportReport(source: "x.mmd", format: "Mermaid")
+        let text = """
+            flowchart TD
+              A([Start]) --> B[Customer]
+              B --> C{Ok?}
+              C -->|yes| D[(Orders DB)]
+              C --> E[/Upload/]
+              E --> F(Refund)
+            """
+        let ic = try MermaidFormat.parse(text, title: "t", report: &report)
+        #expect(ic.type == .flowchart)
+        let parsed = ["A": "start", "B": "process", "C": "decision", "D": "store", "E": "io", "F": "process"]
+        #expect(Self.kinds(ic.root) == parsed)
+        for t in Self.types {
+            var g = MermaidFormat.Graph()
+            g.node("A", "Start", "stadium")
+            g.node("B", "Customer")
+            g.node("C", "Ok?", "diamond")
+            g.node("D", "Orders DB", "cylinder")
+            g.node("E", "Upload", "parallelogram")
+            g.edges = [("A", "B", "", false), ("B", "C", "", false), ("C", "D", "yes", false), ("C", "E", "", false)]
+            let imported = MermaidFormat.graphCanvas(g, title: "t", type: t)
+            let customer = t == .flowchart ? "process" : "-"
+            let before = ["A": "start", "B": customer, "C": "decision", "D": "store", "E": "io"]
+            #expect(Self.kinds(imported.root) == before, "\(t.rawValue)")
+        }
+        #expect(DiagramDescriptor[.dfd].importKind == nil && NodeTypeSuggester.dfd("Customer") == .entity)
+    }
+
+    /// Each topic's kind by its import ref ("-": untyped).
+    static func kinds(_ t: ITopic) -> [String: String] {
+        var out = [t.ref ?? t.text: t.nodeType?.rawValue ?? "-"]
+        for c in t.children { out.merge(kinds(c)) { a, _ in a } }
+        return out
     }
 
     /// NexusInterchange and NexusTheme: Mermaid flavour, PlantUML element, the imported
@@ -280,7 +323,7 @@ import Testing
             #expect(MermaidFormat.flavour(for: c) == flavour, "\(t.rawValue)")
             let element = DiagramDescriptor[t].export.plantuml ?? "rectangle"
             #expect(element == (t == .architecture ? "component" : "rectangle"), "\(t.rawValue)")
-            #expect(DiagramDescriptor[t].defaultKind == (t == .flowchart ? .process : t == .dfd ? .process : nil))
+            #expect(DiagramDescriptor[t].importKind == (t == .flowchart ? .process : nil), "\(t.rawValue)")
             for meaning in ["trust", "zone", "region", "group"] {
                 var b = Boundary(id: "b1", nodes: [])
                 b.meaning = meaning

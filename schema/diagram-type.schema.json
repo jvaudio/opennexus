@@ -388,6 +388,11 @@
           },
           "type": "array"
         },
+        "imported": {
+          "description": "The kind an importer writes onto a node whose shape names none. Not otherwise, which only inference falls back to; absent leaves such nodes untyped, and inferred.",
+          "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
+          "type": "string"
+        },
         "otherwise": {
           "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
           "type": "string"

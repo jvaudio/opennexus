@@ -373,12 +373,13 @@ public enum NodeTypeSuggester {
     }()
 
     /// The threat model's inference until it has a package: the data flow diagram's, with the
-    /// root left as the title.
-    static let threatModelInference: DiagramTypePackage.Inference? = dfdInference.map {
-        var i = $0
+    /// root left as the title; every other topic a process if that package didn't load, as
+    /// `dfd(_:)` falls back.
+    static let threatModelInference: DiagramTypePackage.Inference = {
+        var i = dfdInference ?? DiagramTypePackage.Inference(root: nil, byText: [], otherwise: .process)
         i.root = nil
         return i
-    }
+    }()
 
     /// A suggestion for the Convert dialog's "Confirm node types" step: the type's words,
     /// else the data flow diagram's.

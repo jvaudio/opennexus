@@ -71,9 +71,10 @@ public struct DiagramDescriptor: Sendable {
     public var inferenceTable: DiagramTypePackage.Inference?
     /// Inference that is code (`inference.provider`); when set it types every topic.
     public var inferenceProvider: DiagramInferenceProvider?
-    /// The kind a node takes when nothing says otherwise, such as an imported Mermaid shape
-    /// the importer doesn't map (`inference.otherwise`).
-    public var defaultKind: NodeType?
+    /// The kind an importer writes onto a node whose shape names none, such as an imported
+    /// Mermaid `A[x]` (`inference.imported`). Not inference's `otherwise`: a node left untyped
+    /// is still inferred, and a stored kind would stop that.
+    public var importKind: NodeType?
     /// Graph layouts: direction and spacing (`layout.direction`, `rankGap`, `nodeGap`), and
     /// per structure where another structure of the type runs differently (`layout.byStructure`).
     public var spacing = DiagramTypePackage.Spacing.standard
@@ -175,7 +176,7 @@ public struct DiagramDescriptor: Sendable {
             category: .process, aliases: ["flowchart", "flow", "process", "workflow"], structure: .flowDown,
             rootText: "Start", mainTopicText: "Step", subtopicText: "Step", tint: violet, technical: true,
             palette: .flow, inference: .flow, order: 10, nodeTypes: DiagramCatalog.flowTypes,
-            inferenceProvider: .flow, defaultKind: .process,
+            inferenceProvider: .flow, importKind: .process,
             spacing: .init(direction: "down", rankGap: 64, nodeGap: 64), drawing: "flowchart",
             relationships: .init(routedLine: "flow-vh"), export: .init(mermaid: "flowchart")),
         DiagramDescriptor(
@@ -258,7 +259,7 @@ extension DiagramDescriptor {
         nodeTypes = p.nodeTypes
         inferenceTable = p.inference
         inferenceProvider = p.inference?.provider.flatMap(DiagramKit.inferenceProvider)
-        defaultKind = p.inference?.otherwise
+        importKind = p.inference?.imported
         let l = p.layout
         if let direction = l.direction, let rankGap = l.rankGap, let nodeGap = l.nodeGap {
             spacing = .init(direction: direction, rankGap: rankGap, nodeGap: nodeGap)

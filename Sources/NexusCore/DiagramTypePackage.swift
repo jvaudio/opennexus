@@ -146,6 +146,10 @@ public final class DiagramTypePackage: Sendable {
         /// Inference that is code: an id from `DiagramKit.inferenceProviders`, which then
         /// types every topic; `byText` still gives Convert's suggestions.
         public var provider: String?
+        /// The kind an importer writes onto a node whose shape names none (a Mermaid `A[x]`
+        /// imported as a flowchart: process). Not `otherwise`: that is only inference's
+        /// fallback, and an untyped node keeps being inferred. Nil leaves such nodes untyped.
+        public var imported: NodeType?
 
         public func kind(for text: String) -> NodeType? {
             for rule in byText where NodeTypeSuggester.matches(text, rule.words) { return rule.kind }
@@ -335,7 +339,8 @@ public final class DiagramTypePackage: Sendable {
             inference = Inference(
                 root: try inf.optionalString("root").map(NodeType.init(rawValue:)), byText: byText,
                 otherwise: try inf.optionalString("otherwise").map(NodeType.init(rawValue:)),
-                provider: try inf.optionalString("provider"))
+                provider: try inf.optionalString("provider"),
+                imported: try inf.optionalString("imported").map(NodeType.init(rawValue:)))
             try inf.finish()
         }
 
