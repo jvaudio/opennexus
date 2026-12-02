@@ -200,14 +200,14 @@ public final class DiagramTypePackage: Sendable {
         let aliases = try r.strings("aliases")
         let tint = try r.required("tint")
 
-        var root = try r.section("root")
+        var root = try r.part("root")
         let rootText = try root.required("text")
         let rootIsTitle = try root.bool("isTitle", default: false)
         try root.finish()
 
         var mainTopicText: String?
         var subtopicText: String?
-        if var t = try r.optionalSection("topicText") {
+        if var t = try r.optionalPart("topicText") {
             mainTopicText = try t.optionalString("main")
             subtopicText = try t.optionalString("sub")
             try t.finish()
@@ -215,7 +215,7 @@ public final class DiagramTypePackage: Sendable {
         let technical = try r.bool("technical", default: false)
         let asksForNodeTypes = try r.bool("asksForNodeTypes", default: false)
 
-        var l = try r.section("layout")
+        var l = try r.part("layout")
         let layout = Layout(
             structure: LayoutStructure(rawValue: try l.required("structure")),
             direction: try l.optionalString("direction"), rankGap: try l.optionalDouble("rankGap"),
@@ -261,7 +261,7 @@ public final class DiagramTypePackage: Sendable {
         }
 
         var inference: Inference?
-        if var inf = try r.optionalSection("inference") {
+        if var inf = try r.optionalPart("inference") {
             let base = inf.path
             let byText: [Inference.ByText] = try inf.array("byText").enumerated().map { i, v in
                 var b = try ObjectReader(v, path: "\(base).byText[\(i)]")
@@ -287,7 +287,7 @@ public final class DiagramTypePackage: Sendable {
         }
 
         var rules: Rules?
-        if var ru = try r.optionalSection("rules") {
+        if var ru = try r.optionalPart("rules") {
             let provider = try ru.required("provider")
             let base = ru.path
             let checks: [Rules.Check] = try ru.array("checks").enumerated().map { i, v in
@@ -313,7 +313,7 @@ public final class DiagramTypePackage: Sendable {
         }
 
         var export = Export()
-        if var x = try r.optionalSection("export") {
+        if var x = try r.optionalPart("export") {
             export.mermaid = try x.optionalString("mermaid")
             try x.finish()
         }
@@ -403,12 +403,12 @@ extension ObjectReader {
     }
 
     /// An object that must be there, read in turn.
-    fileprivate mutating func section(_ key: String) throws -> ObjectReader {
-        guard let s = try optionalSection(key) else { throw DiagramTypePackage.missing(self, key) }
+    fileprivate mutating func part(_ key: String) throws -> ObjectReader {
+        guard let s = try optionalPart(key) else { throw DiagramTypePackage.missing(self, key) }
         return s
     }
 
-    fileprivate mutating func optionalSection(_ key: String) throws -> ObjectReader? {
+    fileprivate mutating func optionalPart(_ key: String) throws -> ObjectReader? {
         guard let o = try object(key) else { return nil }
         return try ObjectReader(.object(o), path: "\(path).\(key)")
     }
