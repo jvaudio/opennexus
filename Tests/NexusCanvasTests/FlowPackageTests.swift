@@ -7,15 +7,16 @@ import Testing
 @testable import NexusFormat
 @testable import NexusScene
 
-/// OPN-136 stage C, batch 2: the flowchart runs from its package (`Types/flowchart`). Its
-/// kinds carry the style layers their looks drew with, its flows are still its drawing's code
-/// (decision branches leave sideways, labelled at their start), and its inference is still the
-/// `flow` provider, now checked to return only the package's kinds.
+/// OPN-136 stage C, batch 2: the flowchart and the swimlane run from their packages
+/// (`Types/flowchart`, `Types/swimlane`). Their kinds carry the style layers their looks drew
+/// with, their flows are still their drawings' code (a flowchart's decision branches leave
+/// sideways, labelled at their start; a swimlane's flow between lanes is a hand-off), and
+/// their inference is still the `flow` provider, now checked to return only a package's kinds.
 @MainActor
 @Suite struct FlowPackageTests {
     static let types = KitLookupTests.repo.appending(path: "Sources/NexusCore/Types")
 
-    /// The flowchart's kinds as `DiagramCatalog.flowTypes` listed them before the package.
+    /// The kinds as `DiagramCatalog.flowTypes` listed them for both types before the packages.
     static let kindsBefore: [NodeTypeInfo] = [
         NodeTypeInfo(
             id: .start, name: "Start", caption: "START", slug: "start", shape: "stadium", look: .terminal, icon: nil,
@@ -39,17 +40,19 @@ import Testing
 
     /// Each kind is the old row, and adds the layer its look added: the old look switch
     /// (`KitLookupTests.layerBefore`, written out field by field) over the same base.
-    @Test func flowchartKindsAreTheRowsAndDrawAsBefore() throws {
-        let kinds = DiagramCatalog.nodeTypes(for: .flowchart)
-        #expect(kinds.count == Self.kindsBefore.count)
-        for (info, row) in zip(kinds, Self.kindsBefore) {
-            var named = info
-            named.style = nil
-            #expect(named == row, "\(row.id.rawValue)")
-            #expect(info.style != nil, "\(row.id.rawValue) carries its style")
-            #expect(
-                SceneBuilder.typeLayer(info, diagram: .flowchart) == KitLookupTests.layerBefore(info, .flowchart),
-                "\(row.id.rawValue)")
+    @Test func flowKindsAreTheRowsAndDrawAsBefore() throws {
+        for t in [DiagramType.flowchart, .swimlane] {
+            let kinds = DiagramCatalog.nodeTypes(for: t)
+            #expect(kinds.count == Self.kindsBefore.count, "\(t.rawValue)")
+            for (info, row) in zip(kinds, Self.kindsBefore) {
+                var named = info
+                named.style = nil
+                #expect(named == row, "\(t.rawValue) \(row.id.rawValue)")
+                #expect(info.style != nil, "\(t.rawValue) \(row.id.rawValue) carries its style")
+                #expect(
+                    SceneBuilder.typeLayer(info, diagram: t) == KitLookupTests.layerBefore(info, t),
+                    "\(t.rawValue) \(row.id.rawValue)")
+            }
         }
         // A flow kind on a canvas whose type doesn't offer it still draws as the flowchart's.
         let start = try #require(DiagramCatalog.info(.start, in: .dfd))
@@ -93,6 +96,27 @@ import Testing
         #expect(step.line == "flow-vh" && step.labelPosition != "start")
         #expect(step.dash == "solid" && step.width == 1.5 && step.ends == ["none", "filled-arrow"])
         #expect(DiagramDescriptor[.flowchart].relationships.routedLine == "flow-vh")
+    }
+
+    /// The swimlane's flows are its drawing's: elbows, and a flow into another lane with no
+    /// label of its own says HAND-OFF; no edge kind overrides them.
+    @Test func swimlaneFlowsAreItsDrawings() throws {
+        #expect(DiagramDescriptor[.swimlane].kit?.edgeKinds.isEmpty == true)
+        var c = TechSamples.swimlane()
+        let ids = Dictionary(c.nodes.map { ($0.value.text, $0.key) }, uniquingKeysWith: { first, _ in first })
+        let id = { (text: String) in ids[text]! }
+        // Refunded moves into Approve's lane: that flow stays in one lane.
+        c.nodes[id("Refunded")]?.lane = "finance"
+        let env = StyleEnvironment(theme: .classic, canvasStyle: c.style)
+        let scene = SceneBuilder(measurer: NodeMeasurer()).build(c, env: env)
+        let flow = { (text: String) in
+            scene.relationships.first { $0.isVirtual && $0.relationship.id == FlowGraph.treeFlowID(id(text)) }
+        }
+        for (child, label) in [("Review", "HAND-OFF"), ("Approve", "HAND-OFF"), ("Refunded", "")] {
+            let r = try #require(flow(child), "\(child)").relationship
+            #expect(r.line == "elbow" && r.label == label, "\(child)")
+            #expect(r.dash == "solid" && r.width == 1.5 && r.ends == ["none", "filled-arrow"], "\(child)")
+        }
     }
 
     /// An inference provider's kinds must be the package's: the flowchart without its End kind
