@@ -231,32 +231,27 @@ async function launch(flags = true): Promise<Session> {
   if (test.info().repeatEachIndex === 0) {
     const src = await page.evaluate(async () => {
       const out: string[] = [];
-      for (const sc of Array.from(document.scripts)) {
-        if (sc.src === "") continue;
-        const text = await (await fetch(sc.src)).text();
-        for (const key of ["notice-container", "is-focused"]) {
-          let i = text.indexOf(key);
-          for (let n = 0; i >= 0 && n < 4; n++) {
-            out.push(`${sc.src} @${String(i)} ${key}: ${text.slice(Math.max(0, i - 900), i + 600)}`);
-            i = text.indexOf(key, i + 1);
-          }
+      const text = await (await fetch("app://obsidian.md/app.js")).text();
+      for (const key of ["activeWindow=", "activeDocument=", "\"is-focused\""]) {
+        let i = text.indexOf(key);
+        for (let n = 0; i >= 0 && n < 3; n++) {
+          out.push(`@${String(i)} ${key}: ${text.slice(Math.max(0, i - 500), i + 400)}`);
+          i = text.indexOf(key, i + 1);
         }
       }
       return out.join("\n=====\n");
     });
     console.log(`---- OPN-291 obsidian source\n${src}\n---- end source`);
   }
-  if (test.info().repeatEachIndex % 2 === 0) {
-    const how = await page.evaluate(() => {
-      const req = (window as unknown as { require?: (m: string) => unknown }).require;
-      const remote = req?.("@electron/remote") as { getCurrentWindow(): { focus(): void; isFocused(): boolean }; app: { focus(o?: unknown): void } } | undefined;
-      if (remote === undefined) return "no remote";
-      remote.app.focus({ steal: true });
-      remote.getCurrentWindow().focus();
-      return `isFocused=${String(remote.getCurrentWindow().isFocused())}`;
+  const where = (): Promise<string> =>
+    page.evaluate(() => {
+      const w = window as unknown as { activeWindow?: Window; activeDocument?: Document };
+      return `activeWindow=${w.activeWindow === window ? "main" : String(w.activeWindow)} activeDocument=${w.activeDocument === document ? "main" : String(w.activeDocument)} windows=${String((window as unknown as { app: { workspace: { floatingSplit?: { children: unknown[] } } } }).app.workspace.floatingSplit?.children.length ?? "?")}`;
     });
-    await expect.poll(() => page.evaluate(() => document.body.classList.contains("is-focused")), { timeout: 5000 }).toBe(true).catch(() => undefined);
-    steps.push(`focused by electron [${how}] ${await focus()}`);
+  steps.push(await where());
+  if (test.info().repeatEachIndex % 2 === 0 && !(await page.evaluate(() => document.body.classList.contains("is-focused")))) {
+    await page.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+    steps.push(`synthetic focus: ${await focus()} ${await where()}`);
   }
   console.log(`---- OPN-291 focus: ${steps.join(" | ")}`);
   return s;
@@ -555,7 +550,8 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
     await page.locator(`${MAP} .onx-details`).getByRole("button", { name: "the budget" }).click();
     await page.evaluate(() => {
       const mark = (window as unknown as { __mark?: (m: string) => void }).__mark;
-      mark?.(`MARK budget clicked hasFocus=${String(document.hasFocus())} is-focused=${String(document.body.classList.contains("is-focused"))} visibility=${document.visibilityState}`);
+      const w = window as unknown as { activeWindow?: Window };
+      mark?.(`MARK budget clicked activeWindow=${w.activeWindow === window ? "main" : String(w.activeWindow)} hasFocus=${String(document.hasFocus())} is-focused=${String(document.body.classList.contains("is-focused"))} visibility=${document.visibilityState}`);
       requestAnimationFrame(() => mark?.("MARK a frame came"));
     });
     await expect(page.locator(".notice", { hasText: "There’s no note “Budget” in this vault." })).toBeVisible();
