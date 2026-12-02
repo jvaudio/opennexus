@@ -96,7 +96,7 @@ final class ServiceProviderTransport: ProviderTransport, @unchecked Sendable {
 /// Settings › AI › Providers (OPN-124: OPN-167, OPN-168, OPN-169).
 @MainActor
 @Suite(.serialized) struct ProviderSettingsTests {
-    static let key = "sk-proj-TEST0123456789abcdefKEY"
+    nonisolated static let key = "sk-proj-TEST0123456789abcdefKEY"
 
     /// Settings with keys in memory and the network through the in-process service.
     static func make(
@@ -115,7 +115,7 @@ final class ServiceProviderTransport: ProviderTransport, @unchecked Sendable {
         prefs.set("network.ai", true)
     }
 
-    static let models = #"{"object":"list","data":[{"id":"gpt-b"},{"id":"gpt-a"}]}"#
+    nonisolated static let models = #"{"object":"list","data":[{"id":"gpt-b"},{"id":"gpt-a"}]}"#
 
     // MARK: OPN-168 · the pane
 
@@ -316,7 +316,7 @@ final class ServiceProviderTransport: ProviderTransport, @unchecked Sendable {
             shown.append(ProviderSettings.message(o, name: "OpenAI"))
         }
         #expect(
-            ProviderSettings.message(.hostNotAllowed("evil.example.com"), name: "OpenAI")
+            ProviderSettings.message(ProviderCheck.Outcome.hostNotAllowed("evil.example.com"), name: "OpenAI")
                 == "OpenAI may not reach evil.example.com. Nothing was sent.")
         for m in shown {
             #expect(!m.isEmpty && !m.contains(Self.key) && !m.contains("TEST0123"), "\(m)")
