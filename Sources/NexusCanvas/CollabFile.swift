@@ -160,6 +160,11 @@ open class FileBaseDocument: NSDocument {
         }
     }
 
+    /// Never written off the main thread: the base's bookkeeping in `write` needs the main actor.
+    nonisolated open override func canAsynchronouslyWrite(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType
+    ) -> Bool { false }
+
     /// What this save writes, taken as its contents are made; the base moves to it once it's
     /// done, and only if it writes the document's own file (`save(to:)`).
     nonisolated open override func write(to url: URL, ofType typeName: String) throws {
