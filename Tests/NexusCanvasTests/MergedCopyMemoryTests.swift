@@ -1,0 +1,99 @@
+import Foundation
+import NexusFormat
+import Testing
+
+@testable import NexusCanvas
+@testable import NexusCore
+
+/// OPN-325: a merged conflict copy that couldn't be moved to the Trash stays hidden until the
+/// copy file itself changes, and the memory of such copies is bounded.
+extension SavePathTests {
+    /// A Dropbox-style copy beside `name`, holding the document plus a canvas "From Dropbox".
+    func dropboxCopy(_ name: String) throws -> (url: URL, copy: URL) {
+        let url = root.appending(path: "\(name).nexus")
+        try CollabMac.write(launchPlanDocument(), to: url)
+        var theirs = launchPlanDocument()
+        theirs.canvases["c8"] = NexusCore.Canvas(id: "c8", title: "From Dropbox", rootText: "From Dropbox")
+        theirs.canvasOrder.append("c8")
+        let copy = root.appending(path: "\(name) (Jerry's conflicted copy 2026-12-01).nexus")
+        try CollabMac.write(theirs, to: copy)
+        return (url, copy)
+    }
+
+    /// A window on the document whose merges can't move the copy to the Trash.
+    func untrashableWindow(_ url: URL, prefs: Preferences) throws -> CanvasController {
+        let c = CanvasController(store: DocumentStore(model: try NexusPackage.read(from: url)))
+        c.prefs = prefs
+        c.onConflictCopiesMerged = { [weak c] copies in
+            c?.finishConflictCopies(copies, of: url, versions: NoVersions()) { _ in
+                throw CocoaError(.fileWriteNoPermission)
+            }
+        }
+        c.offerConflictCopies(ConflictCopies.find(for: url, versions: NoVersions()))
+        return c
+    }
+
+    /// Saved as the apps save: the contents are made for the document's own file, then written.
+    func save(_ c: CanvasController, to url: URL) throws {
+        SessionFile.willSave(c.store, inPlace: true)
+        try CollabMac.write(c.store.model, to: url)
+    }
+
+    /// The copy was merged and saved; the person then deletes the canvas and a topic it
+    /// brought. Reopened, the copy isn't offered, so nothing deleted comes back.
+    @Test func aRememberedCopyStaysHiddenAfterWhatItBroughtIsDeleted() throws {
+        let (url, _) = try dropboxCopy("Deleted since")
+        let prefs = Preferences.isolated()
+        let first = try untrashableWindow(url, prefs: prefs)
+        #expect(first.conflictCopies.count == 1)
+        first.mergeConflictCopies()
+        #expect(first.store.model.canvases["c8"] != nil)
+        try save(first, to: url)
+        _ = first.store.commitDocument("Delete Canvas", focus: "c1") { d in
+            d.canvases["c8"] = nil
+            d.canvasOrder.removeAll { $0 == "c8" }
+        }
+        try save(first, to: url)
+        let second = try untrashableWindow(url, prefs: prefs)
+        #expect(second.conflictCopies.isEmpty, "a copy whose content was deleted since is offered again")
+        second.mergeConflictCopies()
+        #expect(second.store.model.canvases["c8"] == nil)
+    }
+
+    /// Hidden by what the copy holds, not by its name and date: a new conflict written at the
+    /// same path with the same modification date but other content is offered.
+    @Test func aNewCopyAtTheSamePathAndDateIsOffered() throws {
+        let (url, copy) = try dropboxCopy("Same path")
+        let prefs = Preferences.isolated()
+        let first = try untrashableWindow(url, prefs: prefs)
+        first.mergeConflictCopies()
+        try save(first, to: url)
+        #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.isEmpty)
+        let date = try #require(
+            try copy.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        var newer = try NexusPackage.read(from: copy)
+        newer.canvases["c9"] = NexusCore.Canvas(id: "c9", title: "Later conflict", rootText: "Later conflict")
+        newer.canvasOrder.append("c9")
+        try CollabMac.write(newer, to: copy)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: copy.path(percentEncoded: false))
+        let third = try untrashableWindow(url, prefs: prefs)
+        #expect(third.conflictCopies.count == 1)
+        third.mergeConflictCopies()
+        #expect(third.store.model.canvases.values.contains { $0.title == "Later conflict" })
+    }
+
+    /// The memory keeps a bounded number of copies, however many couldn't be trashed.
+    @Test func theMemoryOfMergedCopiesIsBounded() throws {
+        let prefs = Preferences.isolated()
+        let folder = root.appending(path: "Many")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var copies: [ConflictCopy] = []
+        for i in 0..<250 {
+            let u = folder.appending(path: "Plan (Jerry's conflicted copy \(i)).nexus")
+            try Data("copy \(i)".utf8).write(to: u)
+            copies.append(ConflictCopy(url: u, source: "Dropbox", modified: Date()))
+        }
+        ConflictCopies.remember(copies, in: prefs)
+        #expect(ConflictCopies.merged(prefs).count <= 200)
+    }
+}
