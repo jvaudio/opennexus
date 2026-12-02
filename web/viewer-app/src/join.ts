@@ -202,10 +202,12 @@ export async function startJoin(fragment = location.hash): Promise<void> {
     } else {
       const host = handle.element.parentElement ?? document.getElementById("opennexus-viewer");
       const view = handle.view();
+      // Before mounting: the new viewer shows its first canvas and reports it as selected.
+      const was = canvas;
       handle.destroy();
       if (host === null) return;
       handle = mount(host, bundle, { onSelect: (c) => (canvas = c) });
-      const at = canvas === undefined ? -1 : bundle.canvases.findIndex((c) => c.id === canvas);
+      const at = was === undefined ? -1 : bundle.canvases.findIndex((c) => c.id === was);
       if (at > 0) handle.show(at);
       if (at >= 0) handle.setView(view);
     }
