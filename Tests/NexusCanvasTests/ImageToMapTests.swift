@@ -110,6 +110,55 @@ import Vision
         for _ in 0..<200 where !ready() { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// A three-page PDF, one title and one point a page: Kickoff, Timeline, Budget.
+    static func deck() throws -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 500, height: 300)
+        let pdf = try #require(CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil))
+        for title in ["Kickoff", "Timeline", "Budget"] {
+            pdf.beginPDFPage(nil)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: false)
+            NSAttributedString(string: title, attributes: [.font: NSFont.boldSystemFont(ofSize: 40)])
+                .draw(at: CGPoint(x: 30, y: 200))
+            NSAttributedString(string: "First point", attributes: [.font: NSFont.systemFont(ofSize: 22)])
+                .draw(at: CGPoint(x: 70, y: 130))
+            NSGraphicsContext.restoreGraphicsState()
+            pdf.endPDFPage()
+        }
+        pdf.closePDF()
+        return data as Data
+    }
+
+    /// Steps of an import as they come, with the time since the first, from any thread.
+    nonisolated final class Steps: @unchecked Sendable {
+        let lock = NSLock()
+        let start = ContinuousClock.now
+        private var steps: [String] = []
+        func note(_ step: String) {
+            let ms = Int(start.duration(to: .now) / .milliseconds(1))
+            lock.withLock { steps.append("\(step) at \(ms) ms") }
+        }
+        var log: [String] { lock.withLock { steps } }
+    }
+
+    /// A canvas's topics on one line, children in brackets.
+    nonisolated static func outline(_ c: Canvas, _ id: NodeID) -> String {
+        let children = (c.nodes[id]?.children ?? []).map { outline(c, $0) }
+        return (c.nodes[id]?.text ?? "?") + (children.isEmpty ? "" : " [" + children.joined(separator: "; ") + "]")
+    }
+
+    /// What Vision reads on each page of `pdf` when asked again, or the error it gives.
+    static func pagesRead(_ pdf: Data) -> String {
+        do {
+            return try ImageText.recognize(pdf, name: "deck.pdf").map { page in
+                "page \(page.page): " + page.boxes.map(\.text).joined(separator: " / ")
+            }.joined(separator: "; ")
+        } catch {
+            return "\(error)"
+        }
+    }
+
     /// M29: File › Import… of a long PDF shows the page being read, and Cancel stops the
     /// reading with nothing opened.
     @Test func fileImportShowsPagesAndCancels() async throws {
@@ -208,32 +257,40 @@ import Vision
     /// M29: the real path, Vision on a three-page PDF: the page count arrives before the
     /// first page, the window is asked for, and every page becomes a canvas.
     @Test func fileImportReadsEveryPageWithProgress() async throws {
-        let data = NSMutableData()
-        var box = CGRect(x: 0, y: 0, width: 500, height: 300)
-        let pdf = try #require(CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil))
-        for title in ["Kickoff", "Timeline", "Budget"] {
-            pdf.beginPDFPage(nil)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: false)
-            NSAttributedString(string: title, attributes: [.font: NSFont.boldSystemFont(ofSize: 40)])
-                .draw(at: CGPoint(x: 30, y: 200))
-            NSAttributedString(string: "First point", attributes: [.font: NSFont.systemFont(ofSize: 22)])
-                .draw(at: CGPoint(x: 70, y: 130))
-            NSGraphicsContext.restoreGraphicsState()
-            pdf.endPDFPage()
+        let data = try Self.deck()
+        // The app's reader (`ImageImportProgress.init`), noting when each page comes, so a
+        // failure says how far the reading got and how long each page took.
+        let steps = Steps()
+        let progress = ImageImportProgress(name: "deck.pdf") { data, name, refine, report in
+            try await ImageToMap.importImage(
+                data, name: name, refine: refine,
+                progress: { done, total in
+                    steps.note("page \(done) of \(total)")
+                    report(.pages(done, total))
+                }, grouping: { report(.grouping) })
         }
-        pdf.closePDF()
-        let progress = ImageImportProgress(name: "deck.pdf")
         var totals: [Int] = []
         progress.onShow = { totals.append(progress.total) }
         var titles: [String] = []
-        await progress.start(data as Data, refine: false) { outcome in
-            if case .imported(let im) = outcome { titles = im.canvases.map(\.title) }
+        var got = "no outcome"
+        await progress.start(data, refine: false) { outcome in
+            switch outcome {
+            case .imported(let im):
+                titles = im.canvases.map(\.title)
+                got = "imported " + im.canvases.map { Self.outline($0, $0.root) }.joined(separator: " | ")
+            case .failed(let error): got = "failed: \(error)"
+            case .cancelled: got = "cancelled"
+            }
+            steps.note("finished with \(progress.done) of \(progress.total) shown")
         }.value
         await settle { progress.done == 3 }
+        let story = "\(got); \(steps.log.joined(separator: ", "))"
         #expect(totals == [3], "the window is asked for before the first page is read")
-        #expect(progress.done == 3 && progress.total == 3 && progress.fraction == 1)
-        #expect(titles == ["Kickoff", "Timeline", "Budget"])
+        #expect(progress.done == 3 && progress.total == 3 && progress.fraction == 1, "\(story)")
+        #expect(titles == ["Kickoff", "Timeline", "Budget"], "\(story)")
+        if titles != ["Kickoff", "Timeline", "Budget"] {
+            print("fileImportReadsEveryPageWithProgress, read again: " + Self.pagesRead(data))
+        }
 
         // Cancelled as soon as its window would show, Vision stops between pages.
         final class Pages: @unchecked Sendable {
@@ -253,7 +310,7 @@ import Vision
         }
         stopped.onShow = { stopped.cancel() }
         var cancelled = false
-        await stopped.start(data as Data, refine: false) { outcome in
+        await stopped.start(data, refine: false) { outcome in
             if case .cancelled = outcome { cancelled = true }
         }.value
         #expect(cancelled)
