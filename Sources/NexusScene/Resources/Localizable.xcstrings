@@ -497,11 +497,19 @@
       "comment" : "Text with values filled in (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
+    "The network is on for %@: the network service connects only to the buckets and servers you set up." : {
+      "comment" : "Text with values filled in (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
     "The network is on, but share links, library sync and live co-editing are off, so OpenNexus connects to nothing." : {
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
     "The network is on, but share links, library sync, live co-editing and AI providers are off, so OpenNexus connects to nothing." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "The network is on, but share links, library sync, live co-editing and AI providers are off, so the network service connects to nothing." : {
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },

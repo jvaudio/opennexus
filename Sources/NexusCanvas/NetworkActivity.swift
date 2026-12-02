@@ -18,6 +18,9 @@ public enum NetworkActivity {
     /// The master switch (Privacy & Data › Network) and share links under it.
     public static func networkOn(_ prefs: Preferences) -> Bool { prefs.bool("network.enabled") }
     public static func sharingOn(_ prefs: Preferences) -> Bool { networkOn(prefs) && prefs.bool("network.sharing") }
+    /// Library sync and live co-editing under it (`SyncCenter.networkOn`, `CollabCenter.networkOn`).
+    public static func syncOn(_ prefs: Preferences) -> Bool { networkOn(prefs) && prefs.bool("network.sync") }
+    public static func collabOn(_ prefs: Preferences) -> Bool { networkOn(prefs) && prefs.bool("network.collab") }
     /// The AI switch under it (D545, D550), which the providers' requests need.
     public static func aiOn(_ prefs: Preferences) -> Bool { networkOn(prefs) && prefs.bool("network.ai") }
 
@@ -55,6 +58,19 @@ public enum NetworkActivity {
         var s = Loc.t(
             "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus itself has no network permission, so macOS blocks any connection it might try."
         )
+        // Each sentence follows the switch the feature's own gate reads, so none can say the
+        // service connects to nothing while one of them may connect (review on PR #30).
+        if !networkOn(prefs) {
+            s +=
+                " "
+                + Loc.t("The network is off (Privacy & Data › Network), so the network service connects to nothing.")
+        } else if !(sharingOn(prefs) || syncOn(prefs) || collabOn(prefs) || aiOn(prefs)) {
+            s +=
+                " "
+                + Loc.t(
+                    "The network is on, but share links, library sync, live co-editing and AI providers are off, so the network service connects to nothing."
+                )
+        }
         if sharingOn(prefs) {
             let hosts = Set(log.map(\.host)).sorted()
             s +=
@@ -66,10 +82,17 @@ public enum NetworkActivity {
                     : Loc.f(
                         "Share links are on: the separate network service uploads maps, sealed on this Mac, only to the destinations in Settings › Sharing. In the last 7 days it made %@ to %@.",
                         Loc.n("%lld request", "%lld requests", log.count), hosts.joined(separator: ", ")))
-        } else if !aiOn(prefs) {
+        }
+        let others = [
+            syncOn(prefs) ? Loc.t("library sync") : nil, collabOn(prefs) ? Loc.t("live co-editing") : nil,
+        ]
+        .compactMap { $0 }
+        if !others.isEmpty {
             s +=
                 " "
-                + Loc.t("The network is off (Privacy & Data › Network), so the network service connects to nothing.")
+                + Loc.f(
+                    "The network is on for %@: the network service connects only to the buckets and servers you set up.",
+                    ListFormatter.localizedString(byJoining: others))
         }
         if aiOn(prefs) {
             s +=

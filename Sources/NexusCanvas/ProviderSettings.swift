@@ -26,11 +26,12 @@ public struct ProviderKeys: Sendable {
 
     public func hasKey(for config: ProviderConfig) -> Bool { key(for: config) != nil }
 
-    /// Saves `key`, without the spaces and line breaks a paste brings, in place of any
-    /// saved one. An empty key saves nothing.
+    /// Saves `key` in place of any saved one, without any space, tab or line break a paste
+    /// brings, anywhere in it: no provider listed here (OpenAI, Anthropic, DeepSeek, Kimi,
+    /// OpenRouter) issues keys with whitespace. An empty key saves nothing.
     @discardableResult
     public func save(_ key: String, for config: ProviderConfig) -> Bool {
-        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let k = String(key.filter { !$0.isWhitespace && !$0.isNewline })
         guard !k.isEmpty else { return false }
         store.setSecret(Data(k.utf8), config.keyAccount)
         return true
@@ -88,6 +89,9 @@ public final class ProviderSettings {
     public private(set) var testing: Set<ProviderID> = []
     /// Providers with a key saved (the Keychain itself isn't observable).
     public private(set) var keyed: Set<ProviderID> = []
+    /// Bumped by what changes what a test would send or whether it may (the switch, the
+    /// key): a test whose provider changed while it ran records nothing.
+    @ObservationIgnored var generations: [ProviderID: Int] = [:]
 
     public init(
         prefs: Preferences, keys: ProviderKeys, device: HostDevice = .current,
@@ -124,10 +128,17 @@ public final class ProviderSettings {
         save()
     }
 
-    /// Turns a provider on or off. Off, nothing is sent to it.
+    /// Forgets the last test, and drops the answer of one still running.
+    func invalidate(_ id: ProviderID, models clear: Bool) {
+        generations[id, default: 0] += 1
+        outcomes[id] = nil
+        if clear { models[id] = nil }
+    }
+
+    /// Turns a provider on or off. Off, nothing is sent to it, and the models it listed go.
     public func setEnabled(_ on: Bool, for id: ProviderID) {
         update(id) { $0.enabled = on }
-        outcomes[id] = nil
+        invalidate(id, models: !on)
     }
 
     public func setModel(_ model: String, for id: ProviderID) {
@@ -141,7 +152,7 @@ public final class ProviderSettings {
     public func saveKey(_ key: String, for id: ProviderID) -> Bool {
         guard let c = config(id), c.preset.needsKey, keys.save(key, for: c) else { return false }
         keyed.insert(id)
-        outcomes[id] = nil
+        invalidate(id, models: true)
         return true
     }
 
@@ -149,7 +160,7 @@ public final class ProviderSettings {
         guard let c = config(id) else { return }
         keys.remove(for: c)
         keyed.remove(id)
-        outcomes[id] = nil
+        invalidate(id, models: true)
     }
 
     /// Test connection: the smallest request the provider answers (`ProviderCheck`), through
@@ -159,9 +170,13 @@ public final class ProviderSettings {
         guard let c = config(id), !testing.contains(id) else { return nil }
         testing.insert(id)
         outcomes[id] = nil
+        let generation = generations[id, default: 0]
         let o = await ProviderCheck.run(
             c, allowList: HostAllowList(), network: network(), key: keys.reader(for: c), timeout: timeout)
         testing.remove(id)
+        // Turned off, or its key removed or replaced, while it ran: the answer is about
+        // settings that are gone, so the row stays "not tested".
+        guard generations[id, default: 0] == generation else { return o }
         outcomes[id] = o
         if case .works(let m) = o { models[id] = m }
         return o

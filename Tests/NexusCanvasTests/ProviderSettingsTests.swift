@@ -424,6 +424,54 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
         }
     }
 
+    /// A key pasted with a line break, a tab or a space inside it is saved without them:
+    /// no listed provider's keys hold whitespace (review on PR #30).
+    @Test func aPastedKeyLosesEveryInnerSpaceAndLineBreak() {
+        let secrets = MemorySecrets()
+        let (s, _) = Self.make(secrets: secrets)
+        #expect(s.saveKey(" sk-proj-AB\nCD\tEF GH\r\n", for: "openai"))
+        #expect(secrets.secret("ai.openai") == Data("sk-proj-ABCDEFGH".utf8))
+        #expect(!s.saveKey(" \n\t ", for: "openai"))
+    }
+
+    /// Privacy & Data's summary, in every combination of the master switch and the four
+    /// feature switches, on the Mac and the iPad: each sentence agrees with what the
+    /// features' own gates allow (review on PR #30).
+    @Test func theNetworkSummaryAgreesWithTheGates() {
+        let switches = ["network.enabled", "network.sharing", "network.sync", "network.collab", "network.ai"]
+        for bits in 0..<(1 << switches.count) {
+            let prefs = Preferences.isolated()
+            for (i, k) in switches.enumerated() { prefs.set(k, bits & (1 << i) != 0) }
+            let share = ShareCenter(
+                store: ShareStore(file: nil), log: NetworkLog(file: nil), secrets: MemorySecrets(),
+                transport: NoNetwork(), prefs: prefs)
+            let sync = SyncCenter(
+                directory: nil, secrets: MemorySecrets(), transport: NoNetwork(), prefs: prefs,
+                networkLog: NetworkLog(file: nil))
+            let collab = CollabCenter(directory: nil, share: share, prefs: prefs)
+            let ai = PlatformNetwork.aiNetworkOn(prefs.defaults)()
+            let open = [share.networkOn, sync.networkOn, collab.networkOn, ai]
+            let any = open.contains(true)
+            let master = prefs.bool("network.enabled")
+            let mac = NetworkActivity.summary(prefs, log: [], on: .mac)
+            let label = "\(switches.enumerated().filter { bits & (1 << $0.offset) != 0 }.map(\.element)): \(mac)"
+            #expect(mac.contains("connects to nothing") == !any, "\(label)")
+            #expect(mac.contains("The network is off") == !master, "\(label)")
+            #expect(mac.contains("Share links are on") == share.networkOn, "\(label)")
+            // Named as on when its gate is open; named as off only when nothing is on.
+            #expect(mac.contains("library sync") == (sync.networkOn || (master && !any)), "\(label)")
+            #expect(mac.contains("live co-editing") == (collab.networkOn || (master && !any)), "\(label)")
+            #expect(mac.contains("AI providers are on") == ai, "\(label)")
+            let pad = NetworkActivity.summary(prefs, log: [], on: .iPad)
+            #expect(pad.contains("connects to nothing") == !any, "\(pad)")
+            #expect(pad.contains("The network is off") == !master, "\(pad)")
+            let onFor = pad.components(separatedBy: "The network is on for ").dropFirst().first ?? ""
+            for (name, isOpen) in zip(["share links", "library sync", "live co-editing", "AI providers"], open) {
+                #expect(onFor.contains(name) == isOpen, "\(name): \(pad)")
+            }
+        }
+    }
+
     /// The AI pane says what it is now, and the privacy summary says when AI requests can go.
     @Test func thePaneAndThePrivacyCardSayWhatCanLeave() {
         let ai = SettingsSchema.panes(for: .mac).first { $0.id == "ai" }

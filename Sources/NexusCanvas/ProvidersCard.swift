@@ -13,12 +13,14 @@ struct ProvidersCard: View {
     var body: some View {
         let _ = prefs.revision
         VStack(alignment: .leading, spacing: 0) {
-            Text("Each provider is off until you turn it on. Keys are kept in the Keychain.")
+            Text(Loc.t("Each provider is off until you turn it on. Keys are kept in the Keychain."))
                 .font(.chrome(13)).foregroundStyle(.chromeSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 12)
             if !(prefs.bool("network.enabled") && prefs.bool("network.ai")) {
-                Text("Cloud providers also need Network and AI providers turned on in Settings › Privacy & Data.")
+                Text(
+                    Loc.t("Cloud providers also need Network and AI providers turned on in Settings › Privacy & Data.")
+                )
                     .font(.chrome(12.5)).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
@@ -32,7 +34,7 @@ struct ProvidersCard: View {
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.controlBackground))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.separator.opacity(0.6)))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Providers")
+        .accessibilityLabel(Loc.t("Providers"))
     }
 }
 

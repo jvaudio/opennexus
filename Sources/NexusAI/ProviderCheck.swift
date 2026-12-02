@@ -35,8 +35,8 @@ public enum ProviderCheck {
         }
     }
 
-    /// Checks `config` through the gated `network`. `key` reads the Keychain at request time,
-    /// as the provider's requests do.
+    /// Checks `config` through the gated `network`. `key` is read once, when the check
+    /// starts.
     public static func run(
         _ config: ProviderConfig, allowList: HostAllowList, network: ProviderNetwork,
         key: @escaping @Sendable () -> String?, timeout: Duration = .seconds(20)
@@ -44,10 +44,13 @@ public enum ProviderCheck {
         guard config.enabled else { return .off }
         // The gate would refuse it anyway; asking first says why, and sends nothing.
         if config.locality.leavesDevice, !network.remoteAllowed() { return .networkOff }
+        // The key is read once: what is sent (by `verifyKey` and `listModels` alike) is what
+        // is taken out of the outcome, even if the Keychain changes while the check runs.
+        let secret = key()
         // The lock reads as set: a check carries no document, and nothing here streams.
         guard
             let provider = ProviderFactory.make(
-                config, allowList: allowList, network: network, key: key, localOnly: { nil })
+                config, allowList: allowList, network: network, key: { secret }, localOnly: { nil })
         else { return .off }
         return await withTaskGroup(of: Outcome?.self) { group in
             group.addTask {
@@ -55,7 +58,7 @@ public enum ProviderCheck {
                     try await provider.verifyKey()
                     return .works(models: try await provider.listModels())
                 } catch {
-                    return ProviderCheck.outcome(error, secret: key())
+                    return ProviderCheck.outcome(error, secret: secret)
                 }
             }
             group.addTask {
