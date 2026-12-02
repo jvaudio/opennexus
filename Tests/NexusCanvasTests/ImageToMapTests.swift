@@ -1,4 +1,5 @@
 import AppKit
+import CoreML
 import Foundation
 import ImageIO
 import Testing
@@ -110,6 +111,125 @@ import Vision
         for _ in 0..<200 where !ready() { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// A three-page PDF, one title and one point a page: Kickoff, Timeline, Budget.
+    static func deck() throws -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 500, height: 300)
+        let pdf = try #require(CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil))
+        for title in ["Kickoff", "Timeline", "Budget"] {
+            pdf.beginPDFPage(nil)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: false)
+            NSAttributedString(string: title, attributes: [.font: NSFont.boldSystemFont(ofSize: 40)])
+                .draw(at: CGPoint(x: 30, y: 200))
+            NSAttributedString(string: "First point", attributes: [.font: NSFont.systemFont(ofSize: 22)])
+                .draw(at: CGPoint(x: 70, y: 130))
+            NSGraphicsContext.restoreGraphicsState()
+            pdf.endPDFPage()
+        }
+        pdf.closePDF()
+        return data as Data
+    }
+
+    /// Steps of an import as they come, with the time since the first, from any thread.
+    nonisolated final class Steps: @unchecked Sendable {
+        let lock = NSLock()
+        let start = ContinuousClock.now
+        private var steps: [String] = []
+        func note(_ step: String) {
+            let ms = Int(start.duration(to: .now) / .milliseconds(1))
+            lock.withLock { steps.append("\(step) at \(ms) ms") }
+        }
+        var log: [String] { lock.withLock { steps } }
+    }
+
+    /// A canvas's topics on one line, children in brackets.
+    nonisolated static func outline(_ c: Canvas, _ id: NodeID) -> String {
+        let children = (c.nodes[id]?.children ?? []).map { outline(c, $0) }
+        return (c.nodes[id]?.text ?? "?") + (children.isEmpty ? "" : " [" + children.joined(separator: "; ") + "]")
+    }
+
+    /// The deck's page `i` as Vision reads it, without Vision: its title and its point.
+    nonisolated static func deckPage(_ image: CGImage, _ i: Int) -> RecognisedImage {
+        RecognisedImage(
+            width: 600, height: 800,
+            boxes: [
+                TextBox(["Kickoff", "Timeline", "Budget"][i], x: 40, y: 60, width: 200, height: 40),
+                TextBox("• First point", x: 60, y: 140, width: 140, height: 16),
+            ])
+    }
+
+    /// An import run to its end: the outcome said plainly (the error, or each canvas's
+    /// topics), the totals the window was asked for at, what it showed when the import
+    /// ended, and the canvases' titles.
+    struct Run {
+        var outcome = "no outcome"
+        var totals: [Int] = []
+        var shown: (done: Int, total: Int, fraction: Double) = (0, 0, 0)
+        var titles: [String] = []
+    }
+
+    static func run(_ progress: ImageImportProgress, _ data: Data) async -> Run {
+        var run = Run()
+        progress.onShow = { run.totals.append(progress.total) }
+        await progress.start(data, refine: false) { outcome in
+            switch outcome {
+            case .imported(let im):
+                run.titles = im.canvases.map(\.title)
+                run.outcome = "imported " + im.canvases.map { outline($0, $0.root) }.joined(separator: " | ")
+            case .failed(let error): run.outcome = "failed: \(error)"
+            case .cancelled: run.outcome = "cancelled"
+            }
+            // Each page's report reaches the main actor before the outcome does, so this is
+            // what the window shows as the import ends; nothing to wait for.
+            run.shown = (progress.done, progress.total, progress.fraction)
+        }.value
+        return run
+    }
+
+    /// What Vision makes of `pdf` now: the import's reading again, then the first page with
+    /// the fast recogniser and with the accurate one on the CPU, each with its error in full.
+    static func visionNow(_ pdf: Data) -> String {
+        var lines: [String] = []
+        do {
+            let pages = try ImageText.recognize(pdf, name: "deck.pdf")
+            let text = pages.map { $0.boxes.map(\.text).joined(separator: " / ") }
+            lines.append("read again: " + text.joined(separator: "; "))
+        } catch {
+            lines.append("read again: \(error)")
+        }
+        guard let doc = CGPDFDocument(CGDataProvider(data: pdf as CFData)!), let page = doc.page(at: 1),
+            let ctx = CGContext(
+                data: nil, width: 1000, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return lines.joined(separator: "\n") }
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 1000, height: 600))
+        ctx.scaleBy(x: 2, y: 2)
+        ctx.drawPDFPage(page)
+        guard let image = ctx.makeImage() else { return lines.joined(separator: "\n") }
+        func read(_ label: String, _ configure: (VNRecognizeTextRequest) -> Void) {
+            let request = ImageText.textRequest()
+            configure(request)
+            do {
+                try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                lines.append("\(label): \(text)")
+            } catch {
+                let e = error as NSError
+                lines.append("\(label): \(e.domain) \(e.code) \(e.userInfo)")
+            }
+        }
+        read("page 1, fast") { $0.recognitionLevel = .fast }
+        read("page 1, accurate on the CPU") { r in
+            let devices = (try? r.supportedComputeStageDevices)?[.main] ?? []
+            if let cpu = devices.first(where: { if case .cpu = $0 { true } else { false } }) {
+                r.setComputeDevice(cpu, for: .main)
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// M29: File › Import… of a long PDF shows the page being read, and Cancel stops the
     /// reading with nothing opened.
     @Test func fileImportShowsPagesAndCancels() async throws {
@@ -205,60 +325,72 @@ import Vision
         #expect(quickWindows == 0)
     }
 
-    /// M29: the real path, Vision on a three-page PDF: the page count arrives before the
-    /// first page, the window is asked for, and every page becomes a canvas.
+    /// M29: File › Import… of a three-page PDF, by the app's reading path with each page's
+    /// text given in place of Vision's (OPN-296): the page count arrives before the first
+    /// page, the window is asked for, it shows every page read when the import ends, and
+    /// every page becomes a canvas. Cancelled as soon as the window would show, the reading
+    /// stops between pages. `fileImportReadsAPDFWithVision` is the same with Vision.
     @Test func fileImportReadsEveryPageWithProgress() async throws {
-        let data = NSMutableData()
-        var box = CGRect(x: 0, y: 0, width: 500, height: 300)
-        let pdf = try #require(CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil))
-        for title in ["Kickoff", "Timeline", "Budget"] {
-            pdf.beginPDFPage(nil)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: false)
-            NSAttributedString(string: title, attributes: [.font: NSFont.boldSystemFont(ofSize: 40)])
-                .draw(at: CGPoint(x: 30, y: 200))
-            NSAttributedString(string: "First point", attributes: [.font: NSFont.systemFont(ofSize: 22)])
-                .draw(at: CGPoint(x: 70, y: 130))
-            NSGraphicsContext.restoreGraphicsState()
-            pdf.endPDFPage()
+        let data = try Self.deck()
+        let steps = Steps()
+        let progress = ImageImportProgress(name: "deck.pdf") { data, name, refine, report in
+            try await ImageToMap.importImage(
+                data, name: name, refine: refine,
+                progress: { done, total in
+                    steps.note("page \(done) of \(total)")
+                    report(.pages(done, total))
+                }, grouping: { report(.grouping) }, page: Self.deckPage)
         }
-        pdf.closePDF()
-        let progress = ImageImportProgress(name: "deck.pdf")
-        var totals: [Int] = []
-        progress.onShow = { totals.append(progress.total) }
-        var titles: [String] = []
-        await progress.start(data as Data, refine: false) { outcome in
-            if case .imported(let im) = outcome { titles = im.canvases.map(\.title) }
-        }.value
-        await settle { progress.done == 3 }
-        #expect(totals == [3], "the window is asked for before the first page is read")
-        #expect(progress.done == 3 && progress.total == 3 && progress.fraction == 1)
-        #expect(titles == ["Kickoff", "Timeline", "Budget"])
+        let got = await Self.run(progress, data)
+        let story = "\(got.outcome); \(steps.log.joined(separator: ", "))"
+        #expect(got.totals == [3], "the window is asked for before the first page is read")
+        #expect(got.shown.done == 3 && got.shown.total == 3 && got.shown.fraction == 1, "\(story)")
+        #expect(got.titles == ["Kickoff", "Timeline", "Budget"], "\(story)")
 
-        // Cancelled as soon as its window would show, Vision stops between pages.
         final class Pages: @unchecked Sendable {
             let lock = NSLock()
             var read: [Int] = []
         }
         let pages = Pages()
         let stopped = ImageImportProgress(name: "deck.pdf") { data, name, refine, report in
-            // Announce the pages, then wait for the cancel to arrive before reading any, so
-            // the check doesn't depend on how fast this Mac reads a page.
+            // Announce the pages, then wait for the cancel before reading any. The sleep ends
+            // when the cancel comes, however long the main actor takes to send it (under the
+            // parallel run that was once more than the five seconds this used to poll for);
+            // two minutes only stops a hang if it never does.
             report(.pages(0, 3))
-            for _ in 0..<500 where !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
-            return try await ImageToMap.importImage(data, name: name, refine: refine) { done, total in
-                pages.lock.withLock { pages.read.append(done) }
-                report(.pages(done, total))
-            }
+            try? await Task.sleep(for: .seconds(120))
+            return try await ImageToMap.importImage(
+                data, name: name, refine: refine,
+                progress: { done, total in
+                    pages.lock.withLock { pages.read.append(done) }
+                    report(.pages(done, total))
+                }, page: Self.deckPage)
         }
         stopped.onShow = { stopped.cancel() }
         var cancelled = false
-        await stopped.start(data as Data, refine: false) { outcome in
+        await stopped.start(data, refine: false) { outcome in
             if case .cancelled = outcome { cancelled = true }
         }.value
         #expect(cancelled)
         #expect(stopped.cancelled)
         #expect(pages.lock.withLock { pages.read.last ?? 0 } < 3, "the reader stops between pages: \(pages.read)")
+    }
+
+    /// M29: the real path, the app's reader with Vision on the three-page PDF: every page is
+    /// read, in order, with its progress. When Vision fails it says how, and what Vision
+    /// says now. In ci.yml's serial step (OPN-296): late in the parallel run on the CI Mac,
+    /// Vision's text recognition stopped working for the rest of the test process
+    /// (TextRecognition.CRImageReaderError 1 on every request), and this test, the last to
+    /// use it, was the one that met it; alone it passed 201 times out of 201.
+    @Test func fileImportReadsAPDFWithVision() async throws {
+        let data = try Self.deck()
+        let got = await Self.run(ImageImportProgress(name: "deck.pdf"), data)
+        #expect(got.totals == [3], "the window is asked for before the first page is read")
+        #expect(got.shown.done == 3 && got.shown.total == 3 && got.shown.fraction == 1, "\(got.outcome)")
+        #expect(got.titles == ["Kickoff", "Timeline", "Budget"], "\(got.outcome)")
+        if got.titles != ["Kickoff", "Timeline", "Budget"] {
+            print("fileImportReadsAPDFWithVision: \(got.outcome)\n" + Self.visionNow(data))
+        }
     }
 
     @Test func readsPicturesFromThePasteboard() throws {
