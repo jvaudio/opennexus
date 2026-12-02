@@ -22,7 +22,14 @@ targets=(
 
 for m in $targets; do
     print "build-ios: $m"
-    swift build --target "$m" --triple "$arch-apple-ios27.0-simulator" --sdk "$sdk" \
-        --scratch-path .build/ios -q
+    if ! swift build --target "$m" --triple "$arch-apple-ios27.0-simulator" --sdk "$sdk" \
+        --scratch-path .build/ios -q; then
+        # A quiet build that fails says only "error: Build failed". Build the module once
+        # more with output, so the compiler's errors are in the log.
+        print "build-ios: $m failed; building it again with output"
+        swift build --target "$m" --triple "$arch-apple-ios27.0-simulator" --sdk "$sdk" \
+            --scratch-path .build/ios 2>&1 | grep -E "error|\.swift:[0-9]+" | head -80 || true
+        exit 1
+    fi
 done
 print "build-ios: all ${#targets} modules build for the iOS Simulator"

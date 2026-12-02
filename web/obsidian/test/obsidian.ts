@@ -181,7 +181,7 @@ export class WorkspaceLeaf {
     this.view.load();
     await this.view.setState(state.state ?? {}, { history: false });
   }
-  async openFile(f: TFile): Promise<void> {
+  async openFile(f: TFile, _state?: { active?: boolean }): Promise<void> {
     const type = this.app.extensions.get(f.extension) ?? "markdown";
     await this.setViewState({ type, state: { file: f.path } });
   }
