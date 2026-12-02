@@ -255,7 +255,7 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
     }
 
     @Test(.enabled(if: AppleEngine().availability == .ready)) func whereTheTimeGoes() async throws {
-        log("probe start cpus=\(ProcessInfo.processInfo.activeProcessorCount) born=\(Self.born)")
+        Self.log("probe start cpus=\(ProcessInfo.processInfo.activeProcessorCount) born=\(Self.born)")
         Self.machine("before")
         let priorities: [(String, TaskPriority)] = [
             ("medium", .medium), ("userInitiated", .userInitiated), ("utility", .utility),
@@ -267,6 +267,17 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
                     try await Self.measure("\(name)#\(round)", prewarm: true, wait: .zero)
                 }.value
             }
+        }
+        // The product path, as `firstGhostUnderOneAndAHalfSeconds` takes it.
+        let engine = AppleEngine()
+        for round in 0..<10 {
+            engine.prewarm()
+            try await Task.sleep(for: .seconds(2))
+            Self.log("probe begin engine#\(round)")
+            let start = ContinuousClock.now
+            var first: Duration?
+            for try await _ in engine.ideas(Self.request()) where first == nil { first = ContinuousClock.now - start }
+            Self.log("probe engine#\(round) at=\(Self.ms(start - Self.born)) ghost=\(Self.ms(first ?? .zero))")
         }
         Self.machine("after")
     }
