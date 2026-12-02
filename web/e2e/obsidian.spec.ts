@@ -140,7 +140,73 @@ async function launch(): Promise<Session> {
   // It then shows the plugin settings.
   await page.keyboard.press("Escape");
   await expect(page.locator(".modal")).toHaveCount(0);
+  await page.evaluate(() => {
+    type On = { on(n: string, f: (x: unknown) => void): unknown };
+    const w = window as unknown as Record<string, unknown> & { app: { vault: On; workspace: On & { openLinkText(...a: unknown[]): unknown } } };
+    const log: string[] = [];
+    w.__diag = log;
+    const t0 = Date.now();
+    const add = (s: string): void => {
+      log.push(`${String(Date.now() - t0).padStart(6)} ${s}`);
+      if (log.length > 400) log.shift();
+    };
+    w.__mark = add;
+    const desc = (e: unknown): string => {
+      if (!(e instanceof Element)) return String(e);
+      const leaf = e.closest(".workspace-leaf-content") as HTMLElement | null;
+      return `${e.tagName.toLowerCase()}.${String(e.className).replace(/\s+/g, ".")}[${(e.textContent ?? "").slice(0, 24)}]${e.isConnected ? "" : "(detached)"}@${leaf?.dataset.type ?? "-"}${e.closest(".mod-active") ? "*" : ""}`;
+    };
+    for (const n of ["modify", "create", "delete", "rename"]) w.app.vault.on(n, (f) => { add(`vault ${n} ${(f as { path: string }).path}`); });
+    for (const n of ["active-leaf-change", "file-open", "layout-change"]) {
+      w.app.workspace.on(n, (x: unknown) => {
+        const v = (x as { view?: { getViewType(): string }; path?: string } | null);
+        add(`ws ${n} ${v?.view?.getViewType() ?? v?.path ?? ""}`);
+      });
+    }
+    const olt = w.app.workspace.openLinkText.bind(w.app.workspace);
+    w.app.workspace.openLinkText = (...a: unknown[]) => {
+      add(`openLinkText ${JSON.stringify(a.slice(0, 3))}`);
+      return olt(...a);
+    };
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "focusin"]) {
+      document.addEventListener(type, (e) => { add(`${type} ${desc(e.target)} trusted=${String(e.isTrusted)}`); }, true);
+    }
+    new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === "attributes") {
+          const e = r.target as HTMLElement;
+          if (r.attributeName === "data-opennexus-draws") add(`draws=${e.dataset.opennexusDraws ?? ""} ${desc(e)}`);
+          else if (r.attributeName === "hidden" && e.classList.contains("onx-details")) add(`details hidden=${String(e.hidden)} ${desc(e)}`);
+          continue;
+        }
+        for (const [what, nodes] of [["+", r.addedNodes], ["-", r.removedNodes]] as const) {
+          for (const node of Array.from(nodes)) {
+            if (!(node instanceof Element)) continue;
+            if (node.classList.contains("notice") || node.querySelector(".notice") !== null) add(`notice${what} ${(node.textContent ?? "").slice(0, 60)}`);
+            if (node.classList.contains("onx")) add(`onx${what} ${desc(r.target)}`);
+            if (node.classList.contains("workspace-leaf-content")) add(`view${what} ${(node as HTMLElement).dataset.type ?? ""}`);
+          }
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-opennexus-draws", "hidden"] });
+  });
   return s;
+}
+
+/** Prints the page's record when a test fails (diagnostics for OPN-291). */
+async function dump(s: Session, title: string): Promise<void> {
+  const out = await s.page
+    .evaluate(() => {
+      const w = window as unknown as { __diag?: string[] };
+      const left = Array.from(document.querySelectorAll(".onx, .opennexus-view, .opennexus-embed")).map((e) => {
+        const leaf = e.closest(".workspace-leaf-content") as HTMLElement | null;
+        const visible = (e as HTMLElement).offsetParent !== null;
+        return `${String(e.className)} leaf=${leaf?.dataset.type ?? "-"} active=${String(e.closest(".mod-active") !== null)} visible=${String(visible)} section=${String(e.closest(".markdown-preview-section, .cm-content") !== null)}`;
+      });
+      return { log: w.__diag ?? [], left, version: (window as unknown as { electron?: unknown; process?: { versions?: Record<string, string> } }).process?.versions?.electron ?? "" };
+    })
+    .catch((e: unknown) => ({ log: [`(no record: ${String(e)})`], left: [], version: "" }));
+  console.log(`---- OPN-291 record for “${title}” (electron ${out.version})\n${out.log.join("\n")}\n---- elements now:\n${out.left.join("\n")}\n----`);
 }
 
 async function quit(s: Session): Promise<void> {
@@ -265,6 +331,12 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
   });
   test.afterAll(async () => {
     await quit(s);
+  });
+  test.beforeEach(async () => {
+    await s.page.evaluate((t) => (window as unknown as { __mark?: (m: string) => void }).__mark?.(`TEST ${t}`), test.info().title).catch(() => undefined);
+  });
+  test.afterEach(async () => {
+    if (test.info().status !== test.info().expectedStatus) await dump(s, test.info().title);
   });
 
   test("A5 · the release assets install by hand and load", async () => {
@@ -602,6 +674,13 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
     });
     await expect(page.locator(".workspace-leaf.mod-active .opennexus-embed .onx").first()).toBeVisible();
     await page.evaluate(() => window.app.plugins.disablePlugin("opennexus"));
+    const at = await page.evaluate(() =>
+      Array.from(document.querySelectorAll(".onx, .opennexus-view, .opennexus-embed")).map((e) => {
+        const leaf = e.closest(".workspace-leaf-content") as HTMLElement | null;
+        return `${String(e.className)} leaf=${leaf?.dataset.type ?? "-"} active=${String(e.closest(".mod-active") !== null)} visible=${String((e as HTMLElement).offsetParent !== null)}`;
+      }),
+    );
+    if (at.length > 0) console.log(`---- OPN-291 left right after disablePlugin:\n${at.join("\n")}`);
     // Obsidian keeps the plugin's tabs as placeholders, to bring back if it's turned on again.
     const left = await page.evaluate(() => ({
       viewers: document.querySelectorAll(".onx, .opennexus-view, .opennexus-embed").length,
