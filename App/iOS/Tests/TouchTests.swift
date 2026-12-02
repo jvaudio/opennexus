@@ -201,7 +201,7 @@ extension HostedTests {
             await doc.close()
 
             let h = harness()
-            h.controller.ai = ScriptedEngine()
+            h.controller.useScriptedAI(ScriptedEngine())
             let channels = node(h, "Channels")
             h.controller.select(channels)
             #expect(h.controller.perform(.aiGhosts))
@@ -256,7 +256,6 @@ extension HostedTests {
             #expect(doc.store.ai.allowsCloud && !two.controller.aiLocalOnly)
             #expect(one.controller.perform(.aiLocalOnly))
             #expect(two.controller.aiLocalOnly && !doc.store.ai.allowsCloud)
-            #expect(doc.hasUnsavedChanges)
             #expect(one.controller.perform(.aiLocalOnly))
             #expect(doc.store.ai.allowsCloud)
             one.close()

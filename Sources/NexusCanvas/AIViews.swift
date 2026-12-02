@@ -290,19 +290,22 @@ struct AIPanelView: View {
         }
     }
 
-    /// The document's AI lock (OPN-126), as File › Keep Document On-Device: it says what the
-    /// lock does today and no more (no AI feature sends anything to a cloud provider yet).
+    /// The document's AI lock (OPN-126), as File › Use Only On-Device AI for This Document. It
+    /// is about AI only (a share link, a synced library or a live session still take the
+    /// document), and it shows the lock as it stands: on, and not to be changed, while the
+    /// content is sealed or in a live session, with a line saying why.
     var localOnlySwitch: some View {
         let on = Binding(get: { controller.aiLocalOnly }, set: { _ in _ = controller.perform(.aiLocalOnly) })
         return Toggle(isOn: on) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(HostDevice.current.says(Loc.t("This document stays on this Mac"))).font(.chrome(13))
-                Text(Loc.t("AI requests for this document use only on-device models"))
+                Text(Loc.t("Use only on-device AI")).font(.chrome(13))
+                Text(controller.aiLocalOnlyNote)
                     .font(.chrome(12))
                     .foregroundStyle(.chromeSecondary)
             }
         }
         .toggleStyle(.switch)
+        .disabled(!controller.aiLocalOnlyCanChange)
     }
 
     /// The `@` being typed, if any.

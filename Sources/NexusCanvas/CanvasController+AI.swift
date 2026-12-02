@@ -320,13 +320,37 @@ extension CanvasController {
 
     // MARK: The document's AI lock (OPN-126)
 
-    /// This document stays on this device: AI requests for it use only on-device models. The
-    /// AI panel's switch and File › Keep Document On-Device show it.
-    public var aiLocalOnly: Bool { store.model.aiLocalOnly }
+    /// Whether AI requests for this document use only on-device models, for any reason: its
+    /// flag, a live session, content sealed by a password. What the AI panel's switch and
+    /// File › Use Only On-Device AI for This Document show.
+    public var aiLocalOnly: Bool { store.ai.locksCloud }
 
-    /// Keep Document On-Device (`CommandID.aiLocalOnly`): locks the document to on-device
-    /// models, or unlocks it. Outside undo; marks the document edited.
-    public func toggleAILocalOnly() { store.setAILocalOnly(!store.model.aiLocalOnly) }
+    /// Whether the document's own flag governs now, so the control can change it: not while
+    /// the content is sealed, in a live session (editing or view only), or once closed.
+    public var aiLocalOnlyCanChange: Bool { store.ai.flagGoverns }
+
+    /// What the lock control says under its title, true in each state.
+    public var aiLocalOnlyNote: String {
+        if store.ai.sealed { return Loc.t("Enter the document’s password to change this") }
+        if store.ai.inSession {
+            return Loc.t("During a live session, AI requests for this document use only on-device models")
+        }
+        return Loc.t("AI requests for this document use only on-device models")
+    }
+
+    /// Use Only On-Device AI for This Document (`CommandID.aiLocalOnly`): locks the document
+    /// to on-device models, or unlocks it, where its flag governs (`aiLocalOnlyCanChange`);
+    /// otherwise nothing. Outside undo; marks the document edited.
+    @discardableResult
+    public func toggleAILocalOnly() -> Bool {
+        guard aiLocalOnlyCanChange else { return false }
+        store.setAILocalOnly(!store.model.aiLocalOnly)
+        return true
+    }
+
+    /// Stands a script in for the model on this controller (tests, and the tour when Apple
+    /// Intelligence is off): it answers from tables and sends nothing anywhere.
+    public func useScriptedAI(_ engine: ScriptedEngine) { ai = engine }
 
     public func setChatDepth(_ d: MapContext.Depth) {
         guard let c = currentChat else { return }

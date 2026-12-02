@@ -81,8 +81,10 @@ public final class CanvasController {
     // MARK: On-device AI (M6)
     /// The model behind every AI feature: the document's one provider router (OPN-120,
     /// OPN-315), shared by every controller of the document (`DocumentStore.ai`), which uses
-    /// Apple's on-device model until a provider is chosen. Tests and the tour set their own.
-    @ObservationIgnored public var ai: any AIEngine {
+    /// Apple's on-device model until a provider is chosen. Only the package sets another (the
+    /// tour, tests): app code can't put an engine that never saw the document's lock behind a
+    /// controller (review of PR 41, F4); `useScriptedAI` is its one way to a stand-in.
+    @ObservationIgnored public package(set) var ai: any AIEngine {
         didSet { aiAvailability = ai.availability }
     }
     public internal(set) var aiAvailability: AIAvailability = .ready

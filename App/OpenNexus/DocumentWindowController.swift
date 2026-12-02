@@ -337,7 +337,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
             let id = CommandID(rawValue: raw)
             if id == .aiLocalOnly {
                 item.state = controller.aiLocalOnly ? .on : .off
-                return true
+                return controller.canPerform(id)
             }
             if id == .inspector {
                 item.state = panel.isHidden ? .off : .on

@@ -53,9 +53,18 @@ public final class DocumentStore {
     /// `remote`: someone else's edit in a live session, applied outside undo.
     public enum ChangeKind: Sendable { case done, undone, redone, remote }
 
+    /// A store for content in hand: its AI lock is `model`'s flag.
     public init(model: DocumentModel) {
         self.model = model
-        ai = DocumentAI(localOnly: model.aiLocalOnly)
+        ai = DocumentAI(read: model.aiLocalOnly)
+    }
+
+    /// A store for a document whose file isn't read yet (the app's documents, as they're made):
+    /// `placeholder` shows meanwhile, and the AI lock reads as locked until real content is
+    /// read (`replace(with:)`) or the document is known to be new (`contentIsNew()`).
+    public init(unread placeholder: DocumentModel) {
+        self.model = placeholder
+        ai = DocumentAI(unread: ())
     }
 
     public func canvas(_ id: CanvasID) -> Canvas? { model.canvases[id] }
@@ -88,12 +97,35 @@ public final class DocumentStore {
         notify(patch, kind)
     }
 
-    /// Replaces the whole model (revert, reload from disk). Its AI lock is the new model's.
+    /// Replaces the whole model with the document's content as read (opening, revert, reload
+    /// from disk, a version restored, an unlock). Its AI lock is the model's on the first read;
+    /// after that a read may lock it but never unlock it (`DocumentAI`): a lock the model
+    /// lacks is kept, and the document is marked edited so the next save writes it.
     public func replace(with model: DocumentModel) {
+        var model = model
+        let kept = ai.read(fileFlag: model.aiLocalOnly)
+        let lockKept = kept != model.aiLocalOnly
+        model.aiLocalOnly = kept
         self.model = model
-        ai.read(localOnly: model.aiLocalOnly)
         revision += 1
         for o in observers.values { o(Patch(canvasID: model.canvasOrder.first ?? "c1")) }
+        if lockKept { onEditedOutsideUndo?() }
+    }
+
+    /// Shows `placeholder` in place of content that is sealed again (an encrypted document
+    /// locked after its idle time): the AI lock reads as locked before the placeholder is in,
+    /// and its flag is never used.
+    public func seal(showing placeholder: DocumentModel) {
+        ai.contentSealed()
+        self.model = placeholder
+        revision += 1
+        for o in observers.values { o(Patch(canvasID: placeholder.canvasOrder.first ?? "c1")) }
+    }
+
+    /// The document is new, with no file: what the store holds is its content. Nothing once
+    /// content has been read.
+    public func contentIsNew() {
+        ai.adoptNew(model.aiLocalOnly)
     }
 
     /// Reads `model` in place of this one: opening, Revert To Saved, a version restored. In
@@ -110,10 +142,12 @@ public final class DocumentStore {
             d.theme = model.theme
             for (k, v) in model.assets where d.assets[k] == nil { d.assets[k] = v }
         }
+        let kept = ai.read(fileFlag: model.aiLocalOnly)
         updateDocument {
             $0.chats = model.chats
-            $0.aiLocalOnly = model.aiLocalOnly
+            $0.aiLocalOnly = kept
         }
+        if kept != model.aiLocalOnly { onEditedOutsideUndo?() }
     }
 
     /// A document-level edit (canvases added, removed or replaced, tab order) as one undo
@@ -164,11 +198,12 @@ public final class DocumentStore {
         revision += 1
     }
 
-    /// Keeps this document's content on this device for AI, or lets it go (OPN-126): AI
-    /// requests for a locked document use only on-device models. A document change like
+    /// Sets whether AI requests for this document use only on-device models (OPN-126): the
+    /// lock control, the one way to unlock a document on this device. A document change like
     /// chats: outside undo, it marks the document edited and is saved in the manifest.
+    /// Nothing while the content is sealed: the placeholder's flag isn't the document's.
     public func setAILocalOnly(_ on: Bool) {
-        guard model.aiLocalOnly != on else { return }
+        guard !ai.sealed, model.aiLocalOnly != on else { return }
         updateDocument { $0.aiLocalOnly = on }
         onEditedOutsideUndo?()
     }

@@ -7,10 +7,14 @@ import NexusCore
 /// from a JSON reply otherwise. Masking and the document's lock are the provider's
 /// (`GuardedProvider`); here, a title that names a placeholder the request didn't make
 /// (`MaskSession.unresolved`) never reaches the map.
+///
+/// Made only inside the package (review of PR 41, F4): the app reaches one through its
+/// document's `AIRouter`, around a provider behind that document's lock, never around a
+/// provider of its own.
 public struct ProviderEngine: AIEngine {
-    public var provider: any ModelProvider
+    public package(set) var provider: any ModelProvider
 
-    public init(_ provider: any ModelProvider) {
+    package init(_ provider: any ModelProvider) {
         self.provider = provider
     }
 

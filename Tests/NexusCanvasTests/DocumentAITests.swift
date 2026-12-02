@@ -175,7 +175,7 @@ import Testing
 
     // MARK: The lock as a document change (OPN-173)
 
-    /// File › Keep Document On-Device and the AI panel's switch: one registered command, in
+    /// File › Use Only On-Device AI for This Document and the AI panel's switch: one command, in
     /// the File menu, that works in any mode, marks the document edited, and stays out of
     /// undo: undo neither lifts the lock nor loses the edit before it.
     @Test func theLockControlIsACommandOutsideUndo() throws {
@@ -183,7 +183,7 @@ import Testing
         var edited = 0
         h.store.onEditedOutsideUndo = { edited += 1 }
         let d = try #require(CommandRegistry.standard[.aiLocalOnly])
-        #expect(d.title == "Keep Document On-Device" && d.menu == .file && d.scope == .global)
+        #expect(d.title == "Use Only On-Device AI for This Document" && d.menu == .file && d.scope == .global)
         #expect(d.note == "AI requests for this document use only on-device models")
 
         h.store.commitDocument("Rename", focus: "c1") { $0.canvases["c1"]?.title = "Renamed" }
@@ -215,7 +215,7 @@ import Testing
     /// The menu bar's item shows the lock with a checkmark.
     @Test func theMenuItemShowsTheLock() {
         let h = CanvasHarness(model: Self.locked())
-        let item = NSMenuItem(title: "Keep Document On-Device", action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: "Use Only On-Device AI for This Document", action: nil, keyEquivalent: "")
         item.representedObject = CommandID.aiLocalOnly.rawValue
         ContextMenus.showState(item, controller: h.controller)
         #expect(item.state == .on)
@@ -236,8 +236,11 @@ import Testing
         #expect(opened.model.aiLocalOnly && opened.ai.lock.read() == true)
         let json = DocumentJSON.export(h.store.model)
         #expect(try DocumentJSON.parse(Data(json.utf8), name: "Plan.nexusjson").aiLocalOnly)
-        // Revert To Saved: the file's lock, both ways.
+        // Revert To Saved to a file without the lock keeps it (review of PR 41, F3); the
+        // control unlocks, and a revert to a locked file locks again.
         h.store.replace(with: Self.locked(false))
+        #expect(h.store.ai.lock.read() == true && h.controller.aiLocalOnly)
+        #expect(h.controller.toggleAILocalOnly())
         #expect(h.store.ai.lock.read() == false && !h.controller.aiLocalOnly)
         h.store.revert(to: Self.locked())
         #expect(h.store.ai.lock.read() == true)

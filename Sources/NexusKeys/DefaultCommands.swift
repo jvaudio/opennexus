@@ -602,7 +602,7 @@ public enum DefaultCommands {
             note: "As canvases or into this canvas"),
         C(.setPassword, "Set Password…", .file, scope: .global, menu: .file),
         C(
-            .aiLocalOnly, "Keep Document On-Device", .file, scope: .global, menu: .file,
+            .aiLocalOnly, "Use Only On-Device AI for This Document", .file, scope: .global, menu: .file,
             note: "AI requests for this document use only on-device models"),
         C(.recoverySnapshots, "Browse Recovery Snapshots…", .file, scope: .global, menu: .file),
         C(.exportBranchPNG, "Export Branch as PNG…", .file, menu: .file),

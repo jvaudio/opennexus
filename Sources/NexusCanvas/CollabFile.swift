@@ -131,7 +131,8 @@ public final class FileBase {
 /// The Mac's document as far as its file is concerned: its store, and the `FileBase` its saves
 /// move. `NexusDocument` is one; the tests save one through AppKit, as the app does (OPN-303).
 open class FileBaseDocument: NSDocument {
-    public let store = DocumentStore(model: .blank())
+    /// Unread until the file is read (or the document is new): its AI lock reads as locked.
+    public let store = DocumentStore(unread: .blank())
     /// What the file holds, moved only by reads and by saves that write the file (OPN-63).
     public let fileBase = FileBase()
     /// The save making its contents now (each save has its own), and its operation.

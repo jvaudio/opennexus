@@ -15,10 +15,13 @@ import UniformTypeIdentifiers
 public final class TouchDocument: UIDocument {
     /// Made on first use, on the main actor (`UIDocument`'s initialiser isn't isolated).
     public private(set) lazy var store: DocumentStore = {
-        let s = DocumentStore(model: .blank())
+        // Unread until the file is read or the document is made: its AI lock reads as locked.
+        let s = DocumentStore(unread: .blank())
         s.undoRegistrar = undoBridge
         // The AI lock is outside undo (OPN-126): changing it marks the document edited.
-        s.onEditedOutsideUndo = { [weak self] in self?.updateChangeCount(.done) }
+        s.onEditedOutsideUndo = { [weak self] in
+            Task { @MainActor in self?.updateChangeCount(.done) }
+        }
         return s
     }()
     private lazy var undoBridge = UndoManagerRegistrar { [weak self] in self?.undoManager }

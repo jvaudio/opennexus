@@ -365,8 +365,12 @@
       "comment" : "Settings pane subtitle",
       "extractionState" : "migrated"
     },
-    "Keep Document On-Device" : {
-      "comment" : "Command title (menus, palette, cheat sheet, Settings › Shortcuts)",
+    "During a live session, AI requests for this document use only on-device models" : {
+      "comment" : "UI text (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "Enter the document’s password to change this" : {
+      "comment" : "UI text (CanvasController+AI.swift)",
       "extractionState" : "migrated"
     },
     "That looks like an API key, so it wasn’t kept as the model. Paste keys in the key field." : {
@@ -557,16 +561,20 @@
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
-    "This document stays on this Mac" : {
-      "comment" : "UI text (AIViews.swift)",
-      "extractionState" : "migrated"
-    },
     "Turn on %@ first. Nothing was sent." : {
       "comment" : "Text with values filled in (ProviderSettings.swift)",
       "extractionState" : "migrated"
     },
     "Turn on Network and AI providers in Settings › Privacy & Data first. Nothing was sent." : {
       "comment" : "UI text (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "Use only on-device AI" : {
+      "comment" : "UI text (AIViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "Use Only On-Device AI for This Document" : {
+      "comment" : "Command title (menus, palette, cheat sheet, Settings › Shortcuts)",
       "extractionState" : "migrated"
     },
     "Use the Xmind key profile" : {

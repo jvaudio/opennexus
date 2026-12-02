@@ -25,20 +25,50 @@ import Testing
     // MARK: Unread and sealed content never reads unlocked
 
     /// A document's store before its file is read (`FileBaseDocument`, as `NexusDocument`
-    /// opens one): nothing is known, so it reads as locked.
-    @Test func anUnreadDocumentNeverReadsUnlocked() {
+    /// opens one, and the iPad's `TouchDocument`): nothing is known, so it reads as locked.
+    /// Opening an encrypted document before its password, as the Mac does it: the new
+    /// document's model shown meanwhile (`NexusDocument.init`), the package found sealed
+    /// (`contentSealed`). Every value the lock takes until the content is read is watched:
+    /// none is unlocked. The password then reads the content, with its own flag.
+    @Test(arguments: [false, true]) func anUnreadDocumentNeverReadsUnlocked(locked: Bool) {
         let document = FileBaseDocument()
-        #expect(document.store.ai.lock.read() != false, "an unread document read as unlocked")
+        let store = document.store
+        var seen: [Bool?] = []
+        store.ai.onPublish = { seen.append($0) }
+        #expect(store.ai.lock.read() == nil, "an unread document read as unlocked")
+        store.seal(showing: Self.model(locked: false))
+        store.ai.contentSealed()
+        store.updateDocument { $0.manifestExtra["documentID"] = "x" }
+        #expect(!seen.contains(false) && store.ai.lock.read() == nil, "\(seen)")
+        // The control can't act on the placeholder meanwhile.
+        store.setAILocalOnly(true)
+        #expect(store.ai.lock.read() == nil && !store.model.aiLocalOnly)
+        store.replace(with: Self.model(locked: locked))
+        #expect(seen.last == .some(locked) && store.ai.lock.read() == locked)
+        #expect(seen.dropLast().allSatisfy { $0 == nil }, "\(seen)")
+        // A new document (no file read): its own content, once the window opens on it.
+        let new = FileBaseDocument()
+        new.store.seal(showing: Self.model(locked: locked))
+        #expect(new.store.ai.lock.read() == nil)
+        new.store.contentIsNew()
+        #expect(new.store.ai.lock.read() == locked)
+        new.store.contentIsNew()
+        #expect(new.store.ai.lock.read() == locked)
     }
 
     /// Locking an encrypted document again (`NexusDocument.lockNow`): its content is swapped
-    /// for a placeholder. At no step may the lock read unlocked, whatever the real flag.
+    /// for a placeholder in one step that seals first. Every value the lock takes is watched:
+    /// none is unlocked, whatever the real flag; the password reads the content back, with a
+    /// lock it had kept.
     @Test(arguments: [false, true]) func lockingAgainNeverReadsUnlocked(locked: Bool) {
         let store = DocumentStore(model: Self.model(locked: locked))
-        store.replace(with: Self.placeholder)
-        #expect(store.ai.lock.read() != false, "the placeholder's flag was published")
-        store.ai.contentSealed()
-        #expect(store.ai.lock.read() == nil)
+        var seen: [Bool?] = []
+        store.ai.onPublish = { seen.append($0) }
+        store.seal(showing: Self.placeholder)
+        #expect(seen == [nil] && store.ai.lock.read() == nil, "\(seen)")
+        #expect(store.model.canvases["c1"]?.title == "Locked" && store.ai.sealed)
+        store.replace(with: Self.model(locked: locked))
+        #expect(seen == [nil, .some(locked)] && store.ai.lock.read() == locked, "\(seen)")
     }
 
     // MARK: The control where the flag doesn't govern
@@ -140,7 +170,7 @@ import Testing
         let controller = try source("Sources/NexusCanvas/CanvasController.swift")
         #expect(controller.contains("public package(set) var ai: any AIEngine"))
         let engine = try source("Sources/NexusAI/ProviderEngine.swift")
-        #expect(engine.contains("package init(_ provider: GuardedProvider)"))
+        #expect(engine.contains("package init(_ provider: any ModelProvider)"))
         #expect(!engine.contains("public init(_ provider"))
         // And no app code assigns one.
         for dir in ["App/OpenNexus", "App/iOS", "App/Services"] {

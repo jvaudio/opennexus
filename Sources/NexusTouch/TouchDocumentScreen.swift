@@ -429,8 +429,10 @@ struct ShareMenuItems: View {
         Button(model.document.isEncrypted ? Loc.t("Change Password…") : Loc.t("Set Password…")) {
             model.runWindowCommand(.setPassword)
         }
-        // The document's AI lock (OPN-126): the Mac's File › Keep Document On-Device.
-        Toggle(Loc.t("Keep Document On-Device"), isOn: localOnly)
+        // The document's AI lock (OPN-126): the Mac's File › Use Only On-Device AI for This
+        // Document, shown as the lock stands and refused where the flag doesn't govern.
+        Toggle(Loc.t("Use Only On-Device AI for This Document"), isOn: localOnly)
+            .disabled(!model.controller.aiLocalOnlyCanChange)
         Divider()
         Button(Loc.t("Resolve Conflicts…")) { model.runWindowCommand(.resolveConflicts) }
         Button(Loc.t("Sync History…")) { model.runWindowCommand(.syncHistory) }

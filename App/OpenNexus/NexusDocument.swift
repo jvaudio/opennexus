@@ -32,9 +32,15 @@ final class NexusDocument: FileBaseDocument {
         super.init()
         store.undoRegistrar = undoBridge
         // The AI lock is outside undo (OPN-126): changing it marks the document edited.
-        store.onEditedOutsideUndo = { [weak self] in self?.updateChangeCount(.changeDone) }
+        // Later, not now: a revert that kept the lock is followed by NSDocument clearing the
+        // change count, and the lock must reach the next save.
+        store.onEditedOutsideUndo = { [weak self] in
+            Task { @MainActor in self?.updateChangeCount(.changeDone) }
+        }
         // A new document takes Settings › Editing › New documents and Appearance › Default look.
-        store.replace(with: CanvasController.newDocumentModel(prefs: .shared))
+        // NSDocument makes every document this way, opened ones too: until a file is read
+        // (`read(from:)`) or the window opens on a new document, its AI lock reads as locked.
+        store.seal(showing: CanvasController.newDocumentModel(prefs: .shared))
         isFreshBlank = Preferences.shared.bool("editing.startInEdit")
         if Preferences.shared.string("files.saveAs") == "json" { fileType = Self.jsonType }
     }
@@ -47,6 +53,8 @@ final class NexusDocument: FileBaseDocument {
     nonisolated override class var preservesVersions: Bool { true }
 
     override func makeWindowControllers() {
+        // A document no file was read into is new: its own content is read now (AI lock).
+        if lockedFiles == nil { store.contentIsNew() }
         let wc = DocumentWindowController(document: self)
         addWindowController(wc)
         startSnapshots()
@@ -426,8 +434,8 @@ final class NexusDocument: FileBaseDocument {
         autosave(withImplicitCancellability: false) { _ in }
         lockedFiles = sealed
         cryptoKey = nil
-        store.replace(with: DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")]))
-        store.ai.contentSealed()
+        // The AI lock reads as locked before the placeholder is in (bot finding 4771936543).
+        store.seal(showing: DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")]))
         for wc in windowControllers { (wc as? DocumentWindowController)?.promptUnlock() }
     }
 
