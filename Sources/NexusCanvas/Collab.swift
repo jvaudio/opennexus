@@ -787,29 +787,46 @@ public final class CollabSession: CollabBinding {
         myCanvas == canvas || people.contains { $0.presence?.canvas == canvas.rawValue }
     }
 
-    /// Whether dropping the copy canvas `old` loses nothing from the file's side: each topic,
-    /// and the canvas's settings, where `old` differs from this window's canvas is the same in
-    /// `new`, or the file has changed it since `base` (its own later value is what `new`
-    /// holds). What `old` holds is then in the window's canvas, in `new`, or replaced by the
-    /// file itself.
+    /// Whether dropping the copy canvas `old` loses nothing from the file's side (round 3 of
+    /// the review of #37), field by field: each stored field of each topic (its text, note,
+    /// links, style, markers and so on, its subtopics and its position each on their own) and
+    /// each canvas setting, as the document format writes them. For every field where `old`
+    /// holds a value v that the window's canvas doesn't, either `new` holds v too, or the
+    /// clash's `base` held exactly v in that field and the file now holds something else
+    /// there: the file itself replaced v, as a merge without any copy would also have taken.
+    /// Anything else keeps both copies.
     nonisolated static func supersedes(
         _ new: Canvas, _ old: Canvas, window: Canvas?, file: Canvas?, base: Canvas?
     ) -> Bool {
+        func kept(
+            _ old: [String: JSONValue], window: [String: JSONValue]?, new: [String: JSONValue]?,
+            file: [String: JSONValue]?, base: [String: JSONValue]?
+        ) -> Bool {
+            for (field, v) in old where window?[field] != v {
+                if new?[field] == v { continue }
+                if base?[field] == v, file?[field] != v { continue }
+                return false
+            }
+            return true
+        }
+        func fields(_ node: Node?) -> [String: JSONValue]? { node?.json.objectValue }
         for (id, node) in old.nodes where window?.nodes[id] != node {
-            guard new.nodes[id] != node, file?.nodes[id] == base?.nodes[id] else { continue }
-            return false
+            guard
+                kept(
+                    fields(node) ?? [:], window: fields(window?.nodes[id]), new: fields(new.nodes[id]),
+                    file: fields(file?.nodes[id]), base: fields(base?.nodes[id]))
+            else { return false }
         }
-        func settings(_ c: Canvas?) -> Canvas? {
-            guard var c else { return nil }
-            c.nodes = [:]
-            c.id = old.id
-            c.title = ""
-            c.idSuffix = old.idSuffix
-            return c
+        // The canvas's settings: everything the format writes for it but its topics, id and
+        // title (a copy's own).
+        func settings(_ c: Canvas?) -> [String: JSONValue]? {
+            guard var o = c?.json.objectValue else { return nil }
+            for k in ["nodes", "id", "title"] { o[k] = nil }
+            return o
         }
-        let o = settings(old)
-        if o != settings(window), o != settings(new), settings(file) == settings(base) { return false }
-        return true
+        return kept(
+            settings(old) ?? [:], window: settings(window), new: settings(new), file: settings(file),
+            base: settings(base))
     }
 
     /// No copy of the file's version could be written: the window takes it and leaves the
