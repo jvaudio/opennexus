@@ -349,6 +349,10 @@
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
+    "AI requests for this document use only on-device models" : {
+      "comment" : "Command note (palette subtitle)",
+      "extractionState" : "migrated"
+    },
     "Another file holds this document’s live session, so this one is a document of its own now" : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
@@ -359,6 +363,10 @@
     },
     "Apple’s on-device model on this Mac is the default. Other providers stay off until you turn one on." : {
       "comment" : "Settings pane subtitle",
+      "extractionState" : "migrated"
+    },
+    "Keep Document On-Device" : {
+      "comment" : "Command title (menus, palette, cheat sheet, Settings › Shortcuts)",
       "extractionState" : "migrated"
     },
     "That looks like an API key, so it wasn’t kept as the model. Paste keys in the key field." : {
@@ -547,6 +555,10 @@
     },
     "The network is on, but share links, library sync, live co-editing and AI providers are off, so the network service connects to nothing." : {
       "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document stays on this Mac" : {
+      "comment" : "UI text (AIViews.swift)",
       "extractionState" : "migrated"
     },
     "Turn on %@ first. Nothing was sent." : {

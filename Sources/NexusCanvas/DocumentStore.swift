@@ -1,4 +1,5 @@
 import Foundation
+import NexusAI
 import NexusCore
 import NexusScene
 import Observation
@@ -35,8 +36,16 @@ public final class DocumentStore {
     @ObservationIgnored private var observers: [ObjectIdentifier: (Patch) -> Void] = [:]
     /// Called after every change so the document can update its change count.
     @ObservationIgnored public var onChange: ((Patch, ChangeKind) -> Void)?
-    /// The live session this document is in, if any (M46).
-    @ObservationIgnored public weak var collab: (any CollabBinding)?
+    /// Called after a document change outside undo that the file must keep (the AI lock):
+    /// the app's document marks itself edited, so autosave writes it.
+    @ObservationIgnored public var onEditedOutsideUndo: (() -> Void)?
+    /// The live session this document is in, if any (M46). The document's AI counts it as
+    /// locked meanwhile (`DocumentAI`).
+    @ObservationIgnored public weak var collab: (any CollabBinding)? {
+        didSet { ai.session(collab != nil) }
+    }
+    /// The document's AI: its lock and the one router its controllers share (OPN-315).
+    @ObservationIgnored public let ai: DocumentAI
     /// True while observers hear about someone else's edit: views follow it without
     /// moving this person's canvas, selection or camera.
     @ObservationIgnored public private(set) var applyingRemote = false
@@ -46,6 +55,7 @@ public final class DocumentStore {
 
     public init(model: DocumentModel) {
         self.model = model
+        ai = DocumentAI(localOnly: model.aiLocalOnly)
     }
 
     public func canvas(_ id: CanvasID) -> Canvas? { model.canvases[id] }
@@ -78,9 +88,10 @@ public final class DocumentStore {
         notify(patch, kind)
     }
 
-    /// Replaces the whole model (revert, reload from disk).
+    /// Replaces the whole model (revert, reload from disk). Its AI lock is the new model's.
     public func replace(with model: DocumentModel) {
         self.model = model
+        ai.read(localOnly: model.aiLocalOnly)
         revision += 1
         for o in observers.values { o(Patch(canvasID: model.canvasOrder.first ?? "c1")) }
     }
@@ -89,7 +100,8 @@ public final class DocumentStore {
     /// a live session the shared part (canvases, tab order, theme) changes as one edit, so
     /// it goes to the others and new ids keep the session's suffix (OPN-63); a view-only
     /// participant's is turned away, as every edit of theirs is. Outside a session it's
-    /// `replace(with:)`.
+    /// `replace(with:)`. The AI lock and chats are this copy's: they follow `model` outside
+    /// the session's edit.
     public func revert(to model: DocumentModel) {
         guard collab != nil else { return replace(with: model) }
         commitDocument(Loc.t("Revert"), focus: model.canvasOrder.first ?? self.model.canvasOrder.first ?? "c1") { d in
@@ -98,7 +110,10 @@ public final class DocumentStore {
             d.theme = model.theme
             for (k, v) in model.assets where d.assets[k] == nil { d.assets[k] = v }
         }
-        updateDocument { $0.chats = model.chats }
+        updateDocument {
+            $0.chats = model.chats
+            $0.aiLocalOnly = model.aiLocalOnly
+        }
     }
 
     /// A document-level edit (canvases added, removed or replaced, tab order) as one undo
@@ -136,13 +151,26 @@ public final class DocumentStore {
             m.theme = merge.model.theme
             m.assets = merge.model.assets
         }
+        // A lock set in the file elsewhere is taken; one lifted elsewhere isn't: this copy
+        // stays locked until it's unlocked here (the lock fails closed).
+        if disk.aiLocalOnly, !base.aiLocalOnly { setAILocalOnly(true) }
         return merge.conflicts
     }
 
-    /// Document-level changes outside undo (chats, assets).
+    /// Document-level changes outside undo (chats, assets, the AI lock).
     public func updateDocument(_ body: (inout DocumentModel) -> Void) {
         body(&model)
+        ai.flag(model.aiLocalOnly)
         revision += 1
+    }
+
+    /// Keeps this document's content on this device for AI, or lets it go (OPN-126): AI
+    /// requests for a locked document use only on-device models. A document change like
+    /// chats: outside undo, it marks the document edited and is saved in the manifest.
+    public func setAILocalOnly(_ on: Bool) {
+        guard model.aiLocalOnly != on else { return }
+        updateDocument { $0.aiLocalOnly = on }
+        onEditedOutsideUndo?()
     }
 
     public func addObserver(_ owner: AnyObject, _ handler: @escaping (Patch) -> Void) {

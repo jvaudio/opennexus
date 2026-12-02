@@ -202,6 +202,8 @@ extension CanvasController {
 
     public func canPerform(_ id: CommandID) -> Bool {
         if let v = viewCommandValidator, v(id) { return true }
+        // The document's AI lock is the document's, not the selection's: any mode.
+        if id == .aiLocalOnly { return true }
         switch mode {
         case .select:
             guard handlers[id] != nil else { return false }
@@ -242,6 +244,10 @@ extension CanvasController {
             return true
         }
         if let v = viewCommandHandler, v(id) { return true }
+        if id == .aiLocalOnly {
+            toggleAILocalOnly()
+            return true
+        }
         switch mode {
         case .select:
             guard let h = handlers[id], canvas.nodes[selection.primary] != nil else { return false }

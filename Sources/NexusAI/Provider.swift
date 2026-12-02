@@ -218,6 +218,9 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
     case hostNotAllowed(String)
     /// This document stays on this Mac, so cloud providers are refused for it.
     case localOnly
+    /// A provider made for one document was offered to another document's router
+    /// (OPN-315): refused, never used.
+    case wrongDocument
     /// The model can't do what the request needs (tools on Apple's model, say).
     case unsupported(String)
     /// No answer at all: offline, the server isn't running, TLS failed.
@@ -242,6 +245,7 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
         case .answerTooLarge: "The answer was too large to read."
         case .hostNotAllowed(let h): "\(h) isn’t allowed yet. Allow it in Settings › AI."
         case .localOnly: "This document stays on this Mac, so cloud AI is off for it."
+        case .wrongDocument: "This provider was set up for another document."
         case .unsupported(let what): "This model can’t \(what)."
         case .unreachable(let why): "Couldn’t reach the provider: \(why)"
         case .timedOut: "The provider stopped answering. Try again."

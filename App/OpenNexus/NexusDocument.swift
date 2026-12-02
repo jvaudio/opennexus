@@ -31,6 +31,8 @@ final class NexusDocument: FileBaseDocument {
     override init() {
         super.init()
         store.undoRegistrar = undoBridge
+        // The AI lock is outside undo (OPN-126): changing it marks the document edited.
+        store.onEditedOutsideUndo = { [weak self] in self?.updateChangeCount(.changeDone) }
         // A new document takes Settings › Editing › New documents and Appearance › Default look.
         store.replace(with: CanvasController.newDocumentModel(prefs: .shared))
         isFreshBlank = Preferences.shared.bool("editing.startInEdit")
@@ -261,6 +263,8 @@ final class NexusDocument: FileBaseDocument {
             MainActor.assumeIsolated {
                 lockedFiles = files
                 isFreshBlank = false
+                // Its AI lock is sealed too: it counts as locked until the password opens it.
+                store.ai.contentSealed()
             }
             return
         }
@@ -423,6 +427,7 @@ final class NexusDocument: FileBaseDocument {
         lockedFiles = sealed
         cryptoKey = nil
         store.replace(with: DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")]))
+        store.ai.contentSealed()
         for wc in windowControllers { (wc as? DocumentWindowController)?.promptUnlock() }
     }
 
@@ -459,6 +464,8 @@ final class NexusDocument: FileBaseDocument {
         writeSnapshot()
         snapshotTimer?.invalidate()
         snapshotTimer = nil
+        // A closed document's AI lock reads as locked from now on (OPN-315).
+        store.ai.close()
         super.close()
     }
 }

@@ -1247,6 +1247,8 @@ extension CanvasController {
     /// Save canvas as document…: a one-canvas document (the app shows the save panel).
     public func saveCanvasAsDocument() {
         var doc = DocumentModel(canvases: [canvas], theme: store.model.theme)
+        // A canvas of a document kept on this device stays on it in its own document.
+        doc.aiLocalOnly = store.model.aiLocalOnly
         let used = Set(
             canvas.nodes.values.flatMap { n in
                 [n.image?.asset, n.sticker?.asset, n.audio?.asset].compactMap { $0 } + n.attachments.map(\.asset)

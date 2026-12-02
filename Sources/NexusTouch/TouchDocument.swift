@@ -17,6 +17,8 @@ public final class TouchDocument: UIDocument {
     public private(set) lazy var store: DocumentStore = {
         let s = DocumentStore(model: .blank())
         s.undoRegistrar = undoBridge
+        // The AI lock is outside undo (OPN-126): changing it marks the document edited.
+        s.onEditedOutsideUndo = { [weak self] in self?.updateChangeCount(.done) }
         return s
     }()
     private lazy var undoBridge = UndoManagerRegistrar { [weak self] in self?.undoManager }
@@ -118,6 +120,8 @@ public final class TouchDocument: UIDocument {
         switch doc {
         case .locked(let files):
             lockedFiles = files
+            // Its AI lock is sealed too: it counts as locked until the password opens it.
+            store.ai.contentSealed()
         case .open(let model):
             lockedFiles = nil
             // A revert in a live session goes to the others (OPN-63).

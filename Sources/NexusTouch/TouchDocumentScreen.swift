@@ -410,6 +410,11 @@ struct CompactMoreMenu: View {
 struct ShareMenuItems: View {
     let model: TouchDocumentModel
 
+    /// The document's AI lock, set through its registered command.
+    var localOnly: Binding<Bool> {
+        Binding(get: { model.controller.aiLocalOnly }, set: { _ in _ = model.controller.perform(.aiLocalOnly) })
+    }
+
     var body: some View {
         Button(Loc.t("Export…")) { model.runWindowCommand(.export) }
         Button(Loc.t("Share Link…")) { model.runWindowCommand(.shareLink) }
@@ -424,6 +429,8 @@ struct ShareMenuItems: View {
         Button(model.document.isEncrypted ? Loc.t("Change Password…") : Loc.t("Set Password…")) {
             model.runWindowCommand(.setPassword)
         }
+        // The document's AI lock (OPN-126): the Mac's File › Keep Document On-Device.
+        Toggle(Loc.t("Keep Document On-Device"), isOn: localOnly)
         Divider()
         Button(Loc.t("Resolve Conflicts…")) { model.runWindowCommand(.resolveConflicts) }
         Button(Loc.t("Sync History…")) { model.runWindowCommand(.syncHistory) }

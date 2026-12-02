@@ -1,5 +1,6 @@
 import NexusAI
 import NexusCore
+import NexusKeys
 import NexusScene
 import NexusTheme
 import SwiftUI
@@ -188,10 +189,13 @@ struct AIPanelView: View {
         if controller.aiPanelVisible, !controller.zen, controller.present == nil {
             let chat = controller.currentChat
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("Ask about this document").font(.chrome(15, weight: .semibold))
-                    Spacer()
-                    Keycap(text: "⇧⌘J")
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Ask about this document").font(.chrome(15, weight: .semibold))
+                        Spacer()
+                        Keycap(text: "⇧⌘J")
+                    }
+                    localOnlySwitch
                 }
                 .padding(16)
                 Divider()
@@ -284,6 +288,21 @@ struct AIPanelView: View {
             .background(.background)
             .overlay(alignment: .leading) { Rectangle().fill(.separator).frame(width: 1) }
         }
+    }
+
+    /// The document's AI lock (OPN-126), as File › Keep Document On-Device: it says what the
+    /// lock does today and no more (no AI feature sends anything to a cloud provider yet).
+    var localOnlySwitch: some View {
+        let on = Binding(get: { controller.aiLocalOnly }, set: { _ in _ = controller.perform(.aiLocalOnly) })
+        return Toggle(isOn: on) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(HostDevice.current.says(Loc.t("This document stays on this Mac"))).font(.chrome(13))
+                Text(Loc.t("AI requests for this document use only on-device models"))
+                    .font(.chrome(12))
+                    .foregroundStyle(.chromeSecondary)
+            }
+        }
+        .toggleStyle(.switch)
     }
 
     /// The `@` being typed, if any.

@@ -318,6 +318,16 @@ extension CanvasController {
 
     public func selectChat(_ id: String) { activeChat = id }
 
+    // MARK: The document's AI lock (OPN-126)
+
+    /// This document stays on this device: AI requests for it use only on-device models. The
+    /// AI panel's switch and File › Keep Document On-Device show it.
+    public var aiLocalOnly: Bool { store.model.aiLocalOnly }
+
+    /// Keep Document On-Device (`CommandID.aiLocalOnly`): locks the document to on-device
+    /// models, or unlocks it. Outside undo; marks the document edited.
+    public func toggleAILocalOnly() { store.setAILocalOnly(!store.model.aiLocalOnly) }
+
     public func setChatDepth(_ d: MapContext.Depth) {
         guard let c = currentChat else { return }
         updateChat(c.id) { $0.depth = d }

@@ -8,7 +8,7 @@ import Testing
 
 /// Review F5, at the places an AI error is shown or saved: the toast after ghost ideas, the
 /// AI panel's answer, and that answer saved in the document's `ai/chats.json`. Nothing routes
-/// a feature to a provider yet (R2 to R4), so these set the router's provider by hand; every
+/// a feature to a provider yet (R3, R4), so these choose the router's provider by hand; every
 /// key here is fake. Each test waits on the request's own task, never on the clock.
 @MainActor
 @Suite(.serialized) struct AIErrorSinkTests {
@@ -52,12 +52,10 @@ import Testing
         let echo = #"{"error":{"message":"Incorrect API key provided: \#(Self.key)"}}"#
         let t = RecordedTransport(Array(repeating: .init(status: 400, text: echo), count: 3))
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "gpt-test", enabled: true)
-        let made = ProviderFactory.make(
-            config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { Self.key },
-            localOnly: { false })
-        let provider = try #require(made)
-        let router = AIRouter(onDevice: ScriptedEngine())
-        router.provider = provider
+        let router = AIRouter(lock: DocumentLock(false), onDevice: ScriptedEngine())
+        let made = router.choose(
+            config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { Self.key })
+        _ = try #require(made)
         let (h, _) = Self.harness(router)
         let (toast, answers, file) = await Self.failEverywhere(h)
         #expect(t.requests.count == 3, "each feature asked the provider")
