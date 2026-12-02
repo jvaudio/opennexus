@@ -284,4 +284,36 @@ extension SavePathTests {
             #expect(offered == (undoneDuringTheWrite ? 0 : 1), "undone during the write: \(undoneDuringTheWrite)")
         }
     }
+
+    /// Round 3, i1: a save's end that matches no start (the iPad's save of a locked document
+    /// makes no contents) isn't taken for the end of the save under way, which then fails.
+    @Test func aSaveEndThatMatchesNoStartIsIgnored() throws {
+        let (url, _) = try dropboxCopy("Unmatched end")
+        let prefs = Preferences.isolated()
+        let c = try untrashableWindow(url, prefs: prefs)
+        c.mergeConflictCopies()
+        SessionFile.willSave(c.store, inPlace: true)
+        SessionFile.wrote(c.store, ok: true)
+        SessionFile.wrote(c.store, ok: false)
+        #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.count == 1, "hidden by another save's end")
+    }
+
+    /// Round 3, i2: the window goes away before the close's save makes its contents and ends
+    /// (the iPad lets go of its window as soon as closing starts). The save wrote the merge,
+    /// so the copy is remembered all the same.
+    @Test func aSaveEndingAfterTheWindowWentAwayStillRemembersTheCopy() throws {
+        let (url, _) = try dropboxCopy("Closed quickly")
+        let prefs = Preferences.isolated()
+        var window: CanvasController? = try untrashableWindow(url, prefs: prefs)
+        let store = try #require(window?.store)
+        window?.mergeConflictCopies()
+        weak var gone = window
+        window = nil
+        #expect(gone == nil, "the window is still held, so this doesn't show the close")
+        SessionFile.willSave(store, inPlace: true)
+        try CollabMac.write(store.model, to: url)
+        SessionFile.wrote(store, ok: true)
+        let offered = try untrashableWindow(url, prefs: prefs).conflictCopies
+        #expect(offered.isEmpty, "offered again after its merge was saved")
+    }
 }

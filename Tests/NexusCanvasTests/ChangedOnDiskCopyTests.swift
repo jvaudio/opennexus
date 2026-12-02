@@ -78,6 +78,53 @@ extension CollabFileTests {
         #expect(a.text(pricing) == "Pricing (Ana)" && a.text(channels) == "Channels (Ana)")
     }
 
+    /// Review of #37, round 3, D2': as above, but the agent also adds a subtopic under Pricing.
+    /// Pricing changed in the file since the base (its subtopics), yet its text, the file's
+    /// first value "Pricing (f1)", was never replaced by the file: copy 1 has to stay.
+    @Test func reuseComparesTopicsFieldByField() async throws {
+        let (a, _) = try await session()
+        let pricing = try topic(a, "Pricing")
+        let channels = try topic(a, "Channels")
+        a.rename(pricing, "Pricing (Ana)")
+        try agentEdits(a, pricing, "Pricing (f1)")
+        #expect(try a.diskChanged() == nil)
+        try a.saveToDisk()
+        a.rename(channels, "Channels (Ana)")
+        var file = try a.readFile()
+        var undo = UndoStack()
+        _ = try file.canvases["c1"]?.edit("Add", undo: &undo) { e in try e.addChild(of: pricing, text: "Pricing idea") }
+        file.canvases["c1"]?.nodes[channels]?.text = "Channels (f2)"
+        try CollabMac.write(file, to: try #require(a.fileURL))
+        #expect(try a.diskChanged() == nil)
+        let canvases = a.store.model.canvases.values
+        #expect(canvases.contains { $0.nodes[pricing]?.text == "Pricing (f1)" }, "the file's first Pricing was dropped")
+        #expect(changedOnDiskCopies(a).contains { $0.nodes[channels]?.text == "Channels (f2)" })
+    }
+
+    /// Round 3, D2', through canvas settings: both changed the canvas's theme (a settings
+    /// clash, the agent's in copy 1); Ana saves; the agent then changes the layout, another
+    /// setting, and Channels. The agent's theme was never replaced by the file: copy 1 stays.
+    @Test func reuseComparesCanvasSettingsOneByOne() async throws {
+        let (a, _) = try await session()
+        let channels = try topic(a, "Channels")
+        let url = try #require(a.fileURL)
+        _ = a.store.commitDocument("Theme", focus: "c1") { d in d.canvases["c1"]?.style.theme = "ana" }
+        var file = try a.readFile()
+        file.canvases["c1"]?.style.theme = "agent"
+        try CollabMac.write(file, to: url)
+        #expect(try a.diskChanged() == nil)
+        #expect(changedOnDiskCopies(a).first?.style.theme == "agent")
+        try a.saveToDisk()
+        a.rename(channels, "Channels (Ana)")
+        file = try a.readFile()
+        file.canvases["c1"]?.layout.structure = .orgDown
+        file.canvases["c1"]?.nodes[channels]?.text = "Channels (f2)"
+        try CollabMac.write(file, to: url)
+        #expect(try a.diskChanged() == nil)
+        #expect(a.store.model.canvases.values.contains { $0.style.theme == "agent" }, "the agent's theme was dropped")
+        #expect(changedOnDiskCopies(a).contains { $0.nodes[channels]?.text == "Channels (f2)" })
+    }
+
     /// Review of #37, D3: Ben has the last clash's copy open. The next clash doesn't remove it
     /// from under him; the new copy goes beside it.
     @Test(.timeLimit(.minutes(1))) func aChangedOnDiskCanvasSomeoneHasOpenIsntReplaced() async throws {
