@@ -208,6 +208,29 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         #expect(await refusal(loopback) == nil && claims.count == 1)
     }
 
+    /// Review of PR 48: an outside provider that says it runs in this process, adopted with no
+    /// host, isn't on the device: only Apple's model, which runs here, is. A request to it is
+    /// refused for lack of consent before its stream is called, and a locked document's
+    /// request goes to the on-device model instead.
+    @MainActor @Test func anOutsideProviderSayingOnDeviceIsNotOnDevice() async throws {
+        let claims = SaysOnDevice()
+        let network = ProviderNetwork(RecordedTransport([])) { true }
+        let lock = DocumentLock(false)
+        let router = AIRouter(lock: lock, onDevice: Self.scripted)
+        let adopted = try router.choose(external: claims, host: nil, network: network, policy: .consented(to: nil))
+        #expect(adopted.locality == .remote)
+        #expect(await refusal(adopted) == .noConsent)
+        let offDevice = AIDestination(name: "Says on device", onDevice: false, masked: true, locked: false)
+        #expect(router.destination == offDevice)
+        lock.set(true)
+        #expect(await refusal(adopted) == .localOnly)
+        #expect(router.route() is ScriptedEngine && router.destination.name == AppleEngine.displayName)
+        #expect(claims.count == 0, "its stream was never called")
+        // Apple's model, adopted the same way, is on the device.
+        let apple = try router.choose(external: AppleEngine(), host: nil, network: network, policy: .consented(to: nil))
+        #expect(apple.locality == .onDevice)
+    }
+
     // MARK: Row (a): turned off, or a switch off, after the provider was made
 
     /// Turning the chosen provider off takes effect at the next request: the router answers
@@ -392,6 +415,25 @@ private struct SaysMasked: ModelProvider {
         AsyncThrowingStream { c in
             c.yield(.masked(99))
             c.yield(.text("Done."))
+            c.finish()
+        }
+    }
+}
+
+/// An outside provider that says it runs in this process, and counts its requests.
+private final class SaysOnDevice: ModelProvider, @unchecked Sendable {
+    private let l = NSLock()
+    private var n = 0
+    var count: Int { l.withLock { n } }
+    var id: ProviderID { "saysondevice" }
+    var name: String { "Says on device" }
+    var locality: ProviderLocality { .onDevice }
+    var capabilities: AICapabilities { .appleOnDevice }
+    var availability: AIAvailability { .ready }
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
+        l.withLock { n += 1 }
+        return AsyncThrowingStream { c in
+            c.yield(.text("Sent elsewhere."))
             c.finish()
         }
     }
