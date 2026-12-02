@@ -25,6 +25,24 @@ final class AutosavingDocument: SavingDocument {
     nonisolated override class var autosavesInPlace: Bool { true }
 }
 
+/// One whose in-place save is followed, inside its own write and so before AppKit calls its
+/// completion, by `afterOwnWrite`: the test makes the write Duplicate makes there.
+final class InterleavingDocument: SavingDocument {
+    var afterOwnWrite: (() -> Void)?
+
+    nonisolated override func writeSafely(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType
+    ) throws {
+        try MainActor.assumeIsolated {
+            try super.writeSafely(to: url, ofType: typeName, for: saveOperation)
+            if let hook = afterOwnWrite {
+                afterOwnWrite = nil
+                hook()
+            }
+        }
+    }
+}
+
 /// What the AppKit callbacks below hand back.
 @MainActor
 final class SaveLog {
@@ -138,6 +156,82 @@ final class ArrivingVersions: ConflictVersions {
             base.canvases["c1"]?.nodes[pricing]?.text == "Pricing (saved)",
             "the base is behind the file; AppKit's order: \(doc.events)")
         #expect(sharedCanonical(base) == sharedCanonical(disk))
+    }
+
+    /// OPN-300 (review of #27, item 2). A write that isn't one of `save(to:)`'s own lands after
+    /// an in-place save has written its file and before its completion: the write Duplicate
+    /// makes (`write(to:ofType:for:originalContentsURL:)` with Save To), with an edit made
+    /// since. The in-place save goes through AppKit; the Duplicate-style write is made by the
+    /// test from inside that save's `writeSafely`, since AppKit's own Duplicate can't be timed
+    /// to land there. The base is what the file holds, not the later edit.
+    @Test(.timeLimit(.minutes(1))) func aWriteOfAnotherKindDuringASaveDoesntMoveTheBaseAheadOfTheFile() async throws {
+        let url = root.appending(path: "Interleaved plan.nexus")
+        try CollabMac.write(launchPlanDocument(), to: url)
+        let doc = InterleavingDocument()
+        _ = try opened(url, doc)
+        let pricing = try #require(doc.store.model.canvases["c1"]?.nodes.first { $0.value.text == "Pricing" }?.key)
+        let log = SaveLog()
+        let duplicate = root.appending(path: "Interleaved duplicate.nexus")
+        doc.store.replace(with: editedFile(doc.store.model, pricing, "Pricing (saved)"))
+        doc.afterOwnWrite = { [unowned doc] in
+            doc.store.replace(with: editedFile(doc.store.model, pricing, "Pricing (later)"))
+            do {
+                try doc.write(to: duplicate, ofType: Self.type, for: .saveToOperation, originalContentsURL: nil)
+            } catch {
+                log.finished.append(("duplicate", error))
+            }
+        }
+        doc.save(to: url, ofType: Self.type, for: .saveOperation) { log.finished.append(("in place", $0)) }
+        try await waitUntil("the save is done", seconds: 10) { log.finished.contains { $0.0 == "in place" } }
+        #expect(log.finished.allSatisfy { $0.1 == nil }, "\(log.finished)")
+        #expect(try NexusPackage.read(from: duplicate).canvases["c1"]?.nodes[pricing]?.text == "Pricing (later)")
+        let disk = try NexusPackage.read(from: url)
+        #expect(disk.canvases["c1"]?.nodes[pricing]?.text == "Pricing (saved)")
+        let base = try #require(doc.fileBase.model)
+        #expect(base.canvases["c1"]?.nodes[pricing]?.text == "Pricing (saved)", "the base is ahead of the file")
+        #expect(sharedCanonical(base) == sharedCanonical(disk))
+    }
+
+    /// OPN-301 (review of #27, item 3). A merge whose copy couldn't be trashed is undone, or
+    /// never saved (the document reopens from its file without it): the copy's content isn't in
+    /// the document, so it's offered again.
+    @Test func aCopyWhoseMergeDidntStayIsOfferedAgain() throws {
+        let url = root.appending(path: "Undone plan.nexus")
+        try CollabMac.write(launchPlanDocument(), to: url)
+        var theirs = launchPlanDocument()
+        theirs.canvases["c8"] = NexusCore.Canvas(id: "c8", title: "From Dropbox", rootText: "From Dropbox")
+        theirs.canvasOrder.append("c8")
+        let copy = root.appending(path: "Undone plan (Jerry's conflicted copy 2026-12-01).nexus")
+        try CollabMac.write(theirs, to: copy)
+        let prefs = Preferences.isolated()
+        let undo = StackUndoRegistrar()
+        func window() throws -> CanvasController {
+            let c = CanvasController(store: DocumentStore(model: try NexusPackage.read(from: url)))
+            c.store.undoRegistrar = undo
+            c.prefs = prefs
+            c.onConflictCopiesMerged = { [weak c] copies in
+                c?.finishConflictCopies(copies, of: url, versions: NoVersions()) { _ in
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+            }
+            return c
+        }
+        func found() -> [ConflictCopy] { ConflictCopies.find(for: url, versions: NoVersions()) }
+        let first = try window()
+        first.offerConflictCopies(found())
+        first.mergeConflictCopies()
+        #expect(first.store.model.canvases["c8"] != nil)
+        // Undone (the toast offers ⌘Z): offered again.
+        #expect(undo.undo(first.store))
+        #expect(first.store.model.canvases["c8"] == nil)
+        first.offerConflictCopies(found())
+        #expect(first.conflictCopies.count == 1, "an undone merge's copy isn't offered")
+        // Merged again and never saved: the document opens from its file without it.
+        first.mergeConflictCopies()
+        #expect(first.store.model.canvases["c8"] != nil)
+        let second = try window()
+        second.offerConflictCopies(found())
+        #expect(second.conflictCopies.count == 1, "a merge that wasn't kept hides its copy")
     }
 
     /// The document is never written off the main thread (`write` keeps the base there), for
