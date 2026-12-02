@@ -1,0 +1,185 @@
+{
+  "aliases": [
+    "sequence",
+    "uml",
+    "lifeline",
+    "messages"
+  ],
+  "category": "software",
+  "chrome": "sequence",
+  "convert": {
+    "order": 8,
+    "tile": "featured",
+    "wordOrder": 4,
+    "words": [
+      "sequence"
+    ]
+  },
+  "drawing": "sequence",
+  "export": {
+    "mermaid": "sequence"
+  },
+  "format": 1,
+  "home": {
+    "order": 6
+  },
+  "id": "sequence",
+  "inference": {
+    "provider": "participants"
+  },
+  "layout": {
+    "structure": "sequence.lifelines"
+  },
+  "name": "Sequence",
+  "nodeKinds": [
+    {
+      "caption": "PARTICIPANT",
+      "category": "Sequence",
+      "id": "participant",
+      "look": "participant",
+      "name": "Participant",
+      "shape": "rounded",
+      "slug": "participant",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 2,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "CLASS",
+      "category": "Sequence",
+      "id": "class",
+      "look": "participant",
+      "name": "Class",
+      "shape": "rectangle",
+      "slug": "class",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 2,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "CLIENT",
+      "category": "Clients",
+      "icon": "client",
+      "id": "client",
+      "look": "icon",
+      "name": "Client",
+      "protocol": "HTTPS",
+      "shape": "rounded",
+      "slug": "client",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 2,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "USER",
+      "category": "Clients",
+      "icon": "actor",
+      "id": "actor",
+      "look": "icon",
+      "name": "User",
+      "protocol": "HTTPS",
+      "shape": "rounded",
+      "slug": "actor",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 2,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "SERVICE",
+      "category": "Compute",
+      "icon": "service",
+      "id": "service",
+      "look": "icon",
+      "name": "Service",
+      "protocol": "gRPC",
+      "shape": "rounded",
+      "slug": "service",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 2,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "DATABASE",
+      "category": "Data",
+      "icon": "db",
+      "id": "db",
+      "look": "icon",
+      "name": "Database",
+      "protocol": "SQL · 5432",
+      "shape": "rounded",
+      "slug": "db",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 2,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink"
+      }
+    }
+  ],
+  "order": 15,
+  "root": {
+    "isTitle": true,
+    "text": "Sequence"
+  },
+  "starters": [
+    "starters/oauth.json",
+    "starters/apiDesign.json",
+    "starters/loginSequence.json"
+  ],
+  "summary": "Messages between participants, in order",
+  "technical": true,
+  "thumbnail": "sequence",
+  "tint": "#0F9F9A",
+  "version": "1.0.0"
+}

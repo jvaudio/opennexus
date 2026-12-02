@@ -364,8 +364,11 @@ public enum DiagramKit {
         let kinds = Set(p.nodeKinds.map(\.id))
         if p.technical {
             need(!p.nodeKinds.isEmpty, "a technical type needs node kinds")
+            // Not when its drawing draws its flows, or when it is laid out as lifelines: a
+            // lifeline layout draws no tree edges, its messages are relationships.
             need(
-                !p.edgeKinds.isEmpty || p.drawing.map(flowDrawingIDs.contains) == true,
+                !p.edgeKinds.isEmpty || p.drawing.map(flowDrawingIDs.contains) == true
+                    || p.layout.structure.family == DiagramDescriptor.lifelineFamily,
                 "a technical type needs an edge kind for its flows")
         }
         need(kinds.count == p.nodeKinds.count, "node kind ids repeat")

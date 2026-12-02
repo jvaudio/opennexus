@@ -160,45 +160,11 @@ public struct NodeTypeInfo: Sendable, Equatable {
 }
 
 public enum DiagramCatalog {
-    /// The 32 technical icons (artboard 13), with slugs and categories.
-    public static let icons: [NodeTypeInfo] = {
-        let rows: [(String, String, String, String)] = [
-            ("client", "Client", "client", "Clients"), ("mobile", "Mobile", "mobile", "Clients"),
-            ("actor", "User", "actor", "Clients"), ("service", "Service", "service", "Compute"),
-            ("gateway", "API Gateway", "gateway", "Compute"), ("lb", "Load Balancer", "lb", "Network"),
-            ("fn", "Function", "fn", "Compute"), ("container", "Container", "container", "Compute"),
-            ("cluster", "Cluster", "cluster", "Compute"), ("host", "Server", "host", "Compute"),
-            ("db", "Database", "db", "Data"), ("cache", "Cache", "cache", "Data"), ("queue", "Queue", "queue", "Data"),
-            ("stream", "Event Stream", "stream", "Data"), ("storage", "Object Storage", "storage", "Data"),
-            ("doc", "Document", "doc", "Data"), ("cloud", "Cloud", "cloud", "Network"),
-            ("region", "Region", "region", "Network"), ("saas", "External SaaS", "saas", "Network"),
-            ("router", "Router", "router", "Network"), ("switch", "Switch", "switch", "Network"),
-            ("firewall", "Firewall", "firewall", "Network"), ("auth", "Lock · Auth", "auth", "Security"),
-            ("secret", "Secret", "secret", "Security"), ("threat", "Threat", "threat", "Security"),
-            ("mitigation", "Mitigation", "mitigation", "Security"), ("asset", "Asset", "asset", "Security"),
-            ("monitor", "Monitoring", "monitor", "Compute"), ("process", "Process", "process", "Diagram"),
-            ("entity", "External Entity", "entity", "Diagram"), ("store", "Data Store", "store", "Diagram"),
-            ("decision", "Decision", "decision", "Diagram"),
-        ]
-        let captions: [String: String] = [
-            "gateway": "API GATEWAY", "saas": "EXT. SAAS", "db": "DATABASE", "fn": "FUNCTION", "lb": "LOAD BALANCER",
-            "host": "SERVER", "actor": "USER", "doc": "DOCUMENT", "stream": "STREAM", "storage": "STORAGE",
-            "monitor": "MONITORING", "auth": "AUTH", "entity": "EXTERNAL ENTITY", "store": "DATA STORE",
-        ]
-        // The protocol an edge into each icon is labelled with (artboard 22).
-        var protocols: [String: String] = ["db": "SQL · 5432", "cache": "RESP", "queue": "AMQP", "stream": "AMQP"]
-        for id in ["saas", "client", "actor", "mobile", "gateway", "lb", "storage", "cloud"] {
-            protocols[id] = "HTTPS"
-        }
-        for id in ["service", "fn", "container", "cluster", "host", "auth", "monitor", "secret"] {
-            protocols[id] = "gRPC"
-        }
-        return rows.map { id, name, icon, cat in
-            NodeTypeInfo(
-                id: NodeType(rawValue: id), name: name, caption: captions[id] ?? name.uppercased(), slug: id,
-                shape: "rounded", look: .icon, icon: icon, category: cat, edgeProtocol: protocols[id])
-        }
-    }()
+    /// The 32 technical icons (artboard 13): the architecture diagram's kinds, from its package
+    /// (OPN-136 stage C), with their slugs, categories, styles and protocols. The icon library and
+    /// the slash menu offer them on every type, and an icon kind on a canvas of a type that
+    /// doesn't offer it draws as architecture's. The sequence's four icons are its own kinds.
+    public static let icons: [NodeTypeInfo] = DiagramKit.package("architecture")?.nodeTypes ?? []
 
     /// The flowchart's kinds, from its package (OPN-136 stage C): a flow kind on a canvas of a
     /// type that doesn't offer it draws as the flowchart's.
@@ -224,19 +190,6 @@ public enum DiagramCatalog {
                 icon: "asset", category: "Threats"),
         ]
     }
-
-    /// A sequence's participants, classes and the four icons it draws as participants.
-    static let sequencePalette: [NodeTypeInfo] =
-        sequenceTypes + icons.filter { ["actor", "client", "service", "db"].contains($0.slug) }
-
-    static let sequenceTypes: [NodeTypeInfo] = [
-        NodeTypeInfo(
-            id: .participant, name: "Participant", caption: "PARTICIPANT", slug: "participant", shape: "rounded",
-            look: .participant, icon: nil, category: "Sequence"),
-        NodeTypeInfo(
-            id: .umlClass, name: "Class", caption: "CLASS", slug: "class", shape: "rectangle", look: .participant,
-            icon: nil, category: "Sequence"),
-    ]
 
     /// Node types a diagram offers in pickers and the slash menu: its descriptor's.
     public static func nodeTypes(for type: DiagramType) -> [NodeTypeInfo] { DiagramDescriptor[type].nodeTypes }
@@ -327,42 +280,13 @@ public enum NodeTypeSuggester {
 
     static let dfdInference = DiagramKit.package("dfd")?.inference
 
-    /// One of the 32 architecture icons: the architecture type's inference.
+    /// One of the 32 architecture icons: the architecture package's inference (OPN-136 stage C),
+    /// the first icon whose words the text has, else a service.
     public static func architecture(_ text: String) -> NodeType {
-        architectureInference.kind(for: text) ?? "service"
+        architectureInference?.kind(for: text) ?? "service"
     }
 
-    /// The architecture type's inference, as data: the first icon whose words the text has,
-    /// else a service; the root stays the title.
-    static let architectureInference: DiagramTypePackage.Inference = {
-        let rules: [(String, [String])] = [
-            (
-                "db",
-                ["db", "database", "postgres", "postgresql", "mysql", "sql", "mongo", "mongodb", "dynamo", "sqlite"]
-            ),
-            ("cache", ["cache", "redis", "memcached", "sessions"]),
-            ("stream", ["kafka", "kinesis", "stream", "streams"]),
-            ("queue", ["queue", "rabbitmq", "sqs", "amqp", "events", "order-events"]),
-            ("storage", ["s3", "bucket", "blob", "storage", "files"]),
-            ("gateway", ["gateway", "gw", "edge-gw", "ingress", "api gateway"]),
-            ("lb", ["lb", "alb", "nlb", "balancer", "load balancer"]),
-            ("fn", ["lambda", "function", "fn", "functions"]),
-            ("container", ["worker", "container", "pod", "docker", "job", "fulfil-worker"]),
-            ("cluster", ["cluster", "k8s", "kubernetes"]),
-            ("mobile", ["ios", "android", "mobile"]),
-            ("client", ["web", "client", "browser", "frontend", "spa", "web app"]),
-            ("actor", ["user", "users", "customer", "customers", "admin", "person", "people"]),
-            ("saas", ["stripe", "twilio", "saas", "payments", "provider", "third-party", "paypal"]),
-            ("monitor", ["monitor", "monitoring", "metrics", "grafana", "datadog", "logging"]),
-            ("auth", ["auth", "login", "identity", "sso", "oauth"]),
-            ("secret", ["secret", "secrets", "vault", "kms"]),
-            ("firewall", ["firewall", "waf"]), ("router", ["router"]), ("switch", ["switch"]),
-            ("region", ["region"]), ("cloud", ["cloud"]), ("doc", ["doc", "document", "pdf", "report"]),
-            ("host", ["server", "host", "vm", "ec2"]),
-        ]
-        return DiagramTypePackage.Inference(
-            root: nil, byText: rules.map { .init(kind: NodeType(rawValue: $0.0), words: $0.1) }, otherwise: "service")
-    }()
+    static let architectureInference = DiagramKit.package("architecture")?.inference
 
     /// The threat model's inference until it has a package: the data flow diagram's, with the
     /// root left as the title; every other topic a process if that package didn't load, as

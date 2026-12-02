@@ -49,15 +49,15 @@ import Testing
         #expect(DiagramKit.builtInErrors.isEmpty, "\(DiagramKit.builtInErrors)")
         #expect(
             DiagramKit.builtIns.map(\.id) == [
-                "brace", "dfd", "fishbone", "flowchart", "logic", "matrix", "mindmap", "org", "swimlane", "timeline",
-                "tree", "treeTable", "whiteboard",
+                "architecture", "brace", "dfd", "fishbone", "flowchart", "logic", "matrix", "mindmap", "org",
+                "sequence", "swimlane", "timeline", "tree", "treeTable", "whiteboard",
             ])
         #expect(try Self.refusal() == "", "the data flow package as shipped")
         let kitTypes = DiagramDescriptor.all.filter { $0.kit != nil }
         #expect(
             kitTypes.map(\.type) == [
                 .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .flowchart,
-                .swimlane, .dfd, .whiteboard,
+                .swimlane, .dfd, .architecture, .sequence, .whiteboard,
             ])
         for d in kitTypes {
             let p = try #require(d.kit)

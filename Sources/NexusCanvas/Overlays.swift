@@ -154,6 +154,10 @@ public struct CanvasStatusBar: View {
                 Hint(key: child, label: Loc.t("next step")), Hint(key: sibling, label: Loc.t("parallel step")),
                 Hint(key: key(.slashMenu), label: Loc.t("shape")), Hint(key: key(.connect), label: "connect"),
             ]
+        // Still here for the architecture diagram and the sequence, though their packages have
+        // moved: a ticket of its own moves every type's hints, and the sequence's "return
+        // message" key (⌥↩) names no command, which a package's hint must
+        // (docs/plans/0.6-kit-types-c3.md).
         case .architecture:
             return [
                 Hint(key: child, label: Loc.t("dependency")), Hint(key: sibling, label: Loc.t("peer service")),
