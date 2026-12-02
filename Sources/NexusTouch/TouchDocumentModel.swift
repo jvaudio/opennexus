@@ -179,6 +179,7 @@ public final class TouchDocumentModel {
             guard let self else { return }
             self.document.restore(s, controller: self.controller)
         }
+        document.onNotice = { [weak self] text in self?.controller.showToast(text) }
         document.onMerged = { [weak self] conflicts in
             guard let self else { return }
             self.controller.showToast(

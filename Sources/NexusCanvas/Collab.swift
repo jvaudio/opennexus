@@ -176,7 +176,7 @@ public final class CollabCenter {
                 case .different:
                     // A Duplicate, or a copy of the file elsewhere: a document of its own now.
                     Self.separate(store)
-                    note = Loc.t("This is a copy of a document in a live session, so it’s a document of its own now")
+                    note = Self.separatedNote
                 case .same, .unknown:
                     // The same file open twice: it isn't separated (that would strand the
                     // session), and this window isn't in the session.
@@ -208,7 +208,7 @@ public final class CollabCenter {
             case .same: break
             case .different:
                 Self.separate(store)
-                note = Loc.t("This is a copy of a document in a live session, so it’s a document of its own now")
+                note = Self.separatedNote
                 return nil
             case .unknown:
                 notice = Loc.f(
@@ -292,6 +292,12 @@ public final class CollabCenter {
             return .same
         }
         return .unknown
+    }
+
+    /// What's said when that happens: true whether this is a copy, or the original whose
+    /// session another file took over.
+    static var separatedNote: String {
+        Loc.t("Another file holds this document’s live session, so this one is a document of its own now")
     }
 
     /// A document that carries a session's id but isn't its file: it gets an id of its own.
@@ -671,10 +677,16 @@ public final class CollabSession: CollabBinding {
     }
 
     /// That save went through (`url`: where the file is now).
-    public func fileSaved(to url: URL?) {
-        guard let next = nextBase, pending == nil, !detached else { return }
+    /// `written`: what that save wrote, when the caller knows (a later save may have started
+    /// since, so `nextBase` may be its version, not this one's).
+    public func fileSaved(to url: URL?, written: DocumentModel? = nil) {
+        guard pending == nil, !detached, let model = written ?? nextBase else { return }
         if let url { fileURL = url }
-        setBase(next)
+        // A later save still under way keeps its pending version.
+        var later: DocumentModel?
+        if let n = nextBase, let written, !Reopening.sameShared(n, written) { later = n }
+        setBase(model)
+        nextBase = later
         saveNow()
     }
 

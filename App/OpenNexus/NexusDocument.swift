@@ -23,9 +23,14 @@ final class NexusDocument: NSDocument {
     private var lastSnapshotRevision = -1
     /// What's on disk as far as this document knows (last read or written): the base for
     /// merging changes made elsewhere (M9).
-    private(set) var diskBase: DocumentModel?
-    /// While a save runs: whether it writes the document's own file (OPN-63).
-    private var savingInPlace: Bool?
+    private(set) var diskBase: DocumentModel? {
+        get { fileBase.model }
+        set { if let newValue { fileBase.read(newValue) } }
+    }
+    /// What the file holds, moved only by reads and by saves that write the file (OPN-63).
+    let fileBase = FileBase()
+    /// The save making its contents now (each save has its own).
+    private var currentSave: FileBase.Save?
 
     override init() {
         super.init()
@@ -93,16 +98,15 @@ final class NexusDocument: NSDocument {
     override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
         // A document that was never unlocked is written back exactly as it was read.
         if let lockedFiles { return NexusPackage.directoryWrapper(from: lockedFiles) }
-        // A live session learns what the file is about to hold: what's written, taken here.
-        if let inPlace = savingInPlace { SessionFile.willSave(store, inPlace: inPlace) }
+        // What this save writes, taken here; the base moves to it once it's done, and only
+        // if it writes the document's own file (`save(to:)`).
+        fileBase.writing(currentSave, store: store)
         if typeName == Self.jsonType {
-            diskBase = store.model
             let json = ViewerCopy.json(
                 modelForSaving(), pretty: prefs.string("files.jsonLayout") != "compact", prefs: prefs)
             return FileWrapper(regularFileWithContents: Data(json.utf8))
         }
         var files = packageFiles()
-        diskBase = store.model
         if let key = cryptoKey {
             return NexusPackage.directoryWrapper(from: try PackageCrypto.encrypt(files, with: key))
         }
@@ -121,11 +125,13 @@ final class NexusDocument: NSDocument {
         let inPlace =
             saveOperation == .saveOperation || saveOperation == .saveAsOperation
             || saveOperation == .autosaveInPlaceOperation
-        savingInPlace = inPlace
+        let save = fileBase.begin(inPlace: inPlace)
+        currentSave = save
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
-            self?.savingInPlace = nil
-            if error == nil, let self {
-                SessionFile.saved(self.store, to: url, inPlace: inPlace)
+            guard let self else { return completionHandler(error) }
+            if self.currentSave === save { self.currentSave = nil }
+            self.fileBase.finished(save, ok: error == nil, store: self.store, url: url)
+            if error == nil {
                 Integrations.shared.documentSaved(self)
                 SyncCenter.shared.documentSaved(url)
                 (self.windowControllers.first as? DocumentWindowController)?.documentSaved(to: url, saveOperation)

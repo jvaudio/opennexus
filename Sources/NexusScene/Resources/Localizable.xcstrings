@@ -285,6 +285,10 @@
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
     },
+    "Another file holds this document’s live session, so this one is a document of its own now" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "changed on disk" : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
@@ -4578,6 +4582,10 @@
       "extractionState" : "migrated"
     },
     "Couldn’t read the %@" : {
+      "comment" : "Text with values filled in (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
+    "Couldn’t read the %@ · it stays as it is" : {
       "comment" : "Text with values filled in (CanvasController+Sync.swift)",
       "extractionState" : "migrated"
     },

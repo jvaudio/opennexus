@@ -301,7 +301,7 @@ public final class TouchDocument: UIDocument {
         }
         // A view-only session copy can't take them (D377): they stay iCloud's (OPN-63).
         if let s = store.collab as? CollabSession, !s.canEdit {
-            onError?(Loc.t("This session is view only: the conflicting versions stay as they are"))
+            onNotice?(Loc.t("This session is view only: the conflicting versions stay as they are"))
             return
         }
         let base = diskBase ?? store.model
@@ -329,6 +329,8 @@ public final class TouchDocument: UIDocument {
 
     /// Saving or reading failed (the screen shows it).
     public var onError: ((String) -> Void)?
+    /// Something to tell the person that isn't an error (a toast).
+    public var onNotice: ((String) -> Void)?
 
     public nonisolated override func handleError(_ error: any Error, userInteractionPermitted: Bool) {
         super.handleError(error, userInteractionPermitted: userInteractionPermitted)

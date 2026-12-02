@@ -29,6 +29,7 @@ extension CollabMac {
     func openFile() throws -> CollabSession? {
         let m = try readFile()
         open(m)
+        fileBase.read(m)
         var id: String?
         if case .string(let s)? = m.manifestExtra["documentID"] { id = s }
         return SessionFile.opened(controller, documentID: id, fileURL: fileURL, center: center)
@@ -39,10 +40,22 @@ extension CollabMac {
     /// which hears only when it closes).
     func saveToDisk(inPlace: Bool = true, confirm: Bool = true) throws {
         let url = try #require(fileURL)
-        SessionFile.willSave(store, inPlace: inPlace)
+        // As NexusDocument.save(to:) and fileWrapper do.
+        let save = fileBase.begin(inPlace: inPlace)
+        fileBase.writing(save, store: store)
         try Self.write(
             store.model, to: inPlace ? url : url.deletingLastPathComponent().appending(path: "Autosaved.nexus"))
-        if confirm { SessionFile.saved(store, to: url, inPlace: inPlace) }
+        if confirm { fileBase.finished(save, ok: true, store: store, url: url) }
+    }
+
+    /// The file changed on disk while open, as NexusDocument.mergeFromDisk takes it: merged
+    /// against what the window knows the file held, which then becomes the file's version.
+    func diskChanged() throws -> [String]? {
+        let disk = try readFile()
+        let base = try #require(fileBase.model)
+        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: "c1")
+        fileBase.read(disk)
+        return merged
     }
 
     /// The Mac autosaves, then closes; the iPad's close saves, then says it went through.
@@ -79,9 +92,17 @@ extension CollabMac {
 }
 
 /// No iCloud versions (only files beside the document).
+final class RecordingVersions: ConflictVersions {
+    var copies: [ConflictCopy] = []
+    var resolved: [URL] = []
+    init(_ copies: [ConflictCopy]) { self.copies = copies }
+    func unresolved(_ url: URL) -> [ConflictCopy] { copies }
+    func resolve(_ url: URL, versions: [URL]) { resolved += versions }
+}
+
 struct NoVersions: ConflictVersions {
     func unresolved(_ url: URL) -> [ConflictCopy] { [] }
-    func resolve(_ url: URL) {}
+    func resolve(_ url: URL, versions: [URL]) {}
 }
 
 @MainActor
@@ -550,10 +571,101 @@ struct NoVersions: ConflictVersions {
         #expect(a.currentID != id)
         #expect(
             a.controller.toast?.text
-                == "This is a copy of a document in a live session, so it’s a document of its own now")
+                == "Another file holds this document’s live session, so this one is a document of its own now")
         a.fileURL = original
         #expect(try a.openFile() != nil && a.currentID == id)
         try a.closeFile()
+    }
+
+    // MARK: Follow-ups (F1 to F3)
+
+    /// F1. Autosaves that don't write the file (kept elsewhere while changes wait) don't move
+    /// what the window knows the file holds; so when an agent edits the file, Ana's and Ben's
+    /// edits since aren't taken for things the file "changed" back, and all three survive.
+    @Test func autosavesElsewhereDontMoveTheMergeBase() async throws {
+        let (a, b) = try await session()
+        let pricing = try topic(a, "Pricing")
+        let channels = try topic(a, "Channels")
+        let timeline = try topic(a, "Timeline")
+        a.rename(channels, "Channels (Ana)")
+        try a.saveToDisk(inPlace: false)
+        b.rename(timeline, "Timeline (Ben)")
+        try await waitUntil("Ana has Ben's") { a.text(timeline) == "Timeline (Ben)" }
+        try a.saveToDisk(inPlace: false)
+        try agentEdits(a, pricing, "Pricing (agent)")
+        #expect(try a.diskChanged() == [])
+        #expect(a.text(pricing) == "Pricing (agent)" && a.text(channels) == "Channels (Ana)")
+        #expect(a.text(timeline) == "Timeline (Ben)")
+        try await waitUntil("Ben has the agent's") { b.text(pricing) == "Pricing (agent)" }
+        #expect(b.text(channels) == "Channels (Ana)" && b.text(timeline) == "Timeline (Ben)")
+        try a.closeFile()
+        let file = try a.readFile().canvases["c1"]
+        #expect(file?.nodes[pricing]?.text == "Pricing (agent)" && file?.nodes[channels]?.text == "Channels (Ana)")
+        #expect(file?.nodes[timeline]?.text == "Timeline (Ben)")
+    }
+
+    /// F2. Only copies read and merged are resolved or moved to the Trash: an unreadable copy
+    /// from another sync app and an unreadable iCloud version stay, still offered, and it's said.
+    @Test func onlyCopiesReadAndMergedAreResolvedOrTrashed() async throws {
+        let (a, b) = try await session()
+        let url = try #require(a.fileURL)
+        let dir = url.deletingLastPathComponent()
+        func with(_ id: CanvasID, _ title: String) throws -> DocumentModel {
+            var d = try a.readFile()
+            let c = Canvas(id: id, title: title, rootText: title)
+            d.canvases[id] = c
+            d.canvasOrder.append(id)
+            return d
+        }
+        let readable = dir.appending(path: "Launch plan (Jerry's conflicted copy 2026-12-01).nexus")
+        try CollabMac.write(try with("c8", "From Dropbox"), to: readable)
+        let unreadable = dir.appending(path: "Launch plan.sync-conflict-20261201-101112-ABCDEFG.nexus")
+        try Data("not a map".utf8).write(to: unreadable)
+        let goodVersion = folder("Versions").appending(path: "v1.nexus")
+        try CollabMac.write(try with("c9", "From iCloud"), to: goodVersion)
+        let badVersion = folder("Versions").appending(path: "v2.nexus")
+        try Data("still downloading".utf8).write(to: badVersion)
+        let versions = RecordingVersions([
+            ConflictCopy(url: goodVersion, source: "iCloud Drive", isVersion: true),
+            ConflictCopy(url: badVersion, source: "iCloud Drive", isVersion: true),
+        ])
+        let found = ConflictCopies.find(for: url, versions: versions)
+        #expect(found.count == 4)
+        var trashed: [URL] = []
+        a.controller.onConflictCopiesMerged = { copies in
+            ConflictCopies.finish(copies, of: url, versions: versions, trash: { trashed.append($0) })
+        }
+        a.controller.offerConflictCopies(found)
+        a.controller.mergeConflictCopies()
+        #expect(trashed == [readable] && versions.resolved == [goodVersion])
+        #expect(Set(a.controller.conflictCopies.map(\.url)) == [unreadable, badVersion])
+        #expect(a.controller.toast?.text.hasPrefix("Couldn’t read the ") == true)
+        #expect(FileManager.default.fileExists(atPath: unreadable.path(percentEncoded: false)))
+        try await waitUntil("Ben has both") { b.store.model.canvasOrder.count == 3 }
+        try a.closeFile()
+        #expect(Set(try a.readFile().canvases.values.map(\.title)).isSuperset(of: ["From Dropbox", "From iCloud"]))
+    }
+
+    /// F3. Two saves under way at once: each moves the base to what it wrote, and the later
+    /// one's pending version stays pending until it's done.
+    @Test func twoSavesAtOnceEachRecordWhatTheyWrote() async throws {
+        let (a, _) = try await session()
+        let pricing = try topic(a, "Pricing")
+        let live = try #require(a.session)
+        let first = a.fileBase.begin(inPlace: true)
+        a.fileBase.writing(first, store: a.store)
+        a.rename(pricing, "Pricing (later)")
+        let second = a.fileBase.begin(inPlace: true)
+        a.fileBase.writing(second, store: a.store)
+        a.fileBase.finished(first, ok: true, store: a.store, url: a.fileURL)
+        #expect(a.fileBase.model?.canvases["c1"]?.nodes[pricing]?.text == "Pricing")
+        #expect(live.fileBase?.canvases["c1"]?.nodes[pricing]?.text == "Pricing")
+        #expect(live.nextBase?.canvases["c1"]?.nodes[pricing]?.text == "Pricing (later)")
+        a.fileBase.finished(second, ok: true, store: a.store, url: a.fileURL)
+        #expect(live.fileBase?.canvases["c1"]?.nodes[pricing]?.text == "Pricing (later)")
+        #expect(live.nextBase == nil)
+        try a.closeFile()
+        #expect(try a.fileText(pricing) == "Pricing (later)")
     }
 
     // MARK: Nothing new

@@ -137,9 +137,11 @@ extension CanvasController {
         conflictCopies = []
         var queue: [ResolveState] = []
         var merged: [ConflictCopy] = []
+        var unread: [ConflictCopy] = []
         for copy in copies {
             guard let theirs = try? readCopy(copy) else {
-                showToast(Loc.f("Couldn’t read the %@", copy.label))
+                // Encrypted, still downloading, damaged: left where it is, still offered.
+                unread.append(copy)
                 continue
             }
             let mine = store.model
@@ -155,12 +157,21 @@ extension CanvasController {
                 queue.append(
                     ResolveState(
                         title: copy.label, base: nil, mine: mine, theirs: theirs, merged: store.model,
-                        clashes: m.clashes, copySuffix: copy.label, origin: .copies(copies)))
+                        clashes: m.clashes, copySuffix: copy.label, origin: .copies([])))
             }
+        }
+        // Finishing resolves or trashes only the copies read and merged (OPN-63).
+        queue = queue.map { var q = $0; q.origin = .copies(merged); return q }
+        conflictCopies = unread
+        if !unread.isEmpty {
+            let names = unread.map(\.label).joined(separator: ", ")
+            showToast(Loc.f("Couldn’t read the %@ · it stays as it is", names))
         }
         if queue.isEmpty {
             copiesDone(merged)
-            showToast(Loc.n("Merged %lld copy · ⌘Z undoes", "Merged %lld copies · ⌘Z undoes", merged.count))
+            if unread.isEmpty {
+                showToast(Loc.n("Merged %lld copy · ⌘Z undoes", "Merged %lld copies · ⌘Z undoes", merged.count))
+            }
         } else {
             resolveState = queue.removeFirst()
             resolveQueue = queue

@@ -35,10 +35,10 @@ public enum SessionFile {
         session(store)?.fileWillSave(store.model)
     }
 
-    /// That save went through.
-    public static func saved(_ store: DocumentStore, to url: URL?, inPlace: Bool) {
+    /// That save went through. `written`: what it wrote, when known.
+    public static func saved(_ store: DocumentStore, to url: URL?, inPlace: Bool, written: DocumentModel? = nil) {
         guard inPlace else { return }
-        session(store)?.fileSaved(to: url)
+        session(store)?.fileSaved(to: url, written: written)
     }
 
     /// The document read its file while open (Revert To Saved, a version restored, a reload).
@@ -80,4 +80,45 @@ public enum SessionFile {
     }
 
     static func session(_ store: DocumentStore) -> CollabSession? { store.collab as? CollabSession }
+}
+
+/// What a document knows its own file holds: the base for merging a change made to the file
+/// elsewhere (M9, and a live session's `fileChanged`). Moved by reads, and by a save only once
+/// it has written the document's own file, to what that save wrote (OPN-63): a copy saved
+/// elsewhere, or an autosave kept aside while changes wait to be kept or discarded, isn't the
+/// file. Each save carries its own handle, so two saves under way at once don't mix.
+@MainActor
+public final class FileBase {
+    public private(set) var model: DocumentModel?
+
+    public init(_ model: DocumentModel? = nil) { self.model = model }
+
+    /// The file was read (opened, reverted, merged from disk).
+    public func read(_ model: DocumentModel) { self.model = model }
+
+    /// One save, from start to finish.
+    public final class Save {
+        public let inPlace: Bool
+        /// What it writes, taken when the contents are made.
+        public internal(set) var written: DocumentModel?
+        init(inPlace: Bool) { self.inPlace = inPlace }
+    }
+
+    /// A save starting. `inPlace`: it writes the document's own file.
+    public func begin(inPlace: Bool) -> Save { Save(inPlace: inPlace) }
+
+    /// The save makes the contents to write (NSDocument's `fileWrapper`): what it writes is
+    /// the store's model now, and a live session hears of it.
+    public func writing(_ save: Save?, store: DocumentStore) {
+        guard let save else { return }
+        save.written = store.model
+        SessionFile.willSave(store, inPlace: save.inPlace)
+    }
+
+    /// The save finished. Only one that wrote the document's own file moves the base.
+    public func finished(_ save: Save, ok: Bool, store: DocumentStore, url: URL?) {
+        guard ok, save.inPlace, let written = save.written else { return }
+        model = written
+        SessionFile.saved(store, to: url, inPlace: true, written: written)
+    }
 }

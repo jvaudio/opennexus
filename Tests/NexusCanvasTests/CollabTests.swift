@@ -45,6 +45,8 @@ final class CollabMac {
     var harness: CanvasHarness?
     /// The document's file, for the tests that keep it on disk (`CollabFileTests`).
     var fileURL: URL?
+    /// What the window knows its file holds, as NexusDocument keeps it.
+    let fileBase = FileBase()
     var documentID = UUID().uuidString
     var announcements: [String] = []
 

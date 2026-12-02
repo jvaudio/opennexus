@@ -106,6 +106,11 @@ public struct Reopening: Sendable {
         return out
     }
 
+    /// Whether two documents hold the same canvases, tab order and theme.
+    public static func sameShared(_ a: DocumentModel, _ b: DocumentModel) -> Bool {
+        shared(normalized(a)) == shared(normalized(b))
+    }
+
     /// Which base to merge `file` against. `next` is what a save of the file was about to
     /// write when the session last heard of it (kept until the save is known to be done):
     /// a file that holds it was written by that save. A file that holds neither, after a save
