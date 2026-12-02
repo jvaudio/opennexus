@@ -174,6 +174,38 @@ import Testing
             ])
     }
 
+    /// A package can't take the id or the order of a type still in the legacy table; a type
+    /// moving onto the kit loses its legacy row in the same change, and then it fits.
+    @Test func packagesCantTakeALegacyTypesIdOrOrder() throws {
+        func package(_ change: (inout [String: JSONValue]) -> Void) throws -> DiagramTypePackage {
+            let files = try Self.dfdFiles()
+            var m = try Self.manifest(files)
+            m.removeValue(forKey: "guide")
+            m.removeValue(forKey: "starters")
+            change(&m)
+            return try DiagramKit.decode(manifest: JSONEncoder().encode(JSONValue.object(m)), files: files, source: "x")
+        }
+        let legacy = DiagramDescriptor.legacy.map { (type: $0.type, order: $0.order) }
+        let dfd = try #require(DiagramKit.package("dfd"))
+        #expect(DiagramKit.admit([dfd], beside: legacy).packages.map(\.id) == ["dfd"])
+        let taken = try package { $0["order"] = 10 }
+        let orderClash = DiagramKit.admit([taken], beside: legacy)
+        #expect(orderClash.packages.isEmpty)
+        #expect(orderClash.errors == [DiagramKitError(package: "dfd", problems: ["its order 10 is “flowchart”’s"])])
+        let flow = try package {
+            $0["id"] = "flowchart"
+            $0["order"] = 40
+        }
+        let idClash = DiagramKit.admit([flow], beside: legacy)
+        #expect(idClash.packages.isEmpty)
+        #expect(
+            idClash.errors == [
+                DiagramKitError(
+                    package: "flowchart", problems: ["its id “flowchart” is a type the legacy table still describes"])
+            ])
+        #expect(DiagramKit.admit([flow], beside: legacy.filter { $0.type != .flowchart }).errors.isEmpty)
+    }
+
     // MARK: The data flow diagram from its package
 
     /// The node kinds are the table they replaced, and the threat model still starts from them.

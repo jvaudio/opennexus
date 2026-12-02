@@ -79,8 +79,11 @@ public struct DiagramDescriptor: Sendable {
     static let gold = "#E0A300"
 
     /// Every type, in `DiagramType`'s order: the kit's packages and the legacy table, by `order`.
-    public static let all: [DiagramDescriptor] =
-        (legacy + DiagramKit.builtIns.map(DiagramDescriptor.init(package:))).sorted { $0.order < $1.order }
+    public static let all: [DiagramDescriptor] = {
+        let admitted = DiagramKit.admit(DiagramKit.builtIns, beside: legacy.map { (type: $0.type, order: $0.order) })
+        DiagramKit.report(admitted.errors)
+        return (legacy + admitted.packages.map(DiagramDescriptor.init(package:))).sorted { $0.order < $1.order }
+    }()
 
     /// The types not yet on the kit (OPN-136 moves them), with their places in `all`. The
     /// data flow diagram is a package (`Types/dfd`, OPN-135).

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Code a diagram type's package can name (OPN-134): the rule checks behind its `rules`.
 /// The manifest switches checks on and gives each a severity; the provider runs them.
@@ -41,12 +42,57 @@ public enum DiagramKit {
 
     static let loadedBuiltIns: (packages: [DiagramTypePackage], errors: [DiagramKitError]) = {
         guard let folder = builtInFolder else {
-            return ([], [DiagramKitError(package: "Types", problems: ["the built-in types folder is missing"])])
+            let missing = [DiagramKitError(package: "Types", problems: ["NexusCore’s bundle has no Types folder"])]
+            report(missing)
+            return ([], missing)
         }
-        return loadAll(in: folder)
+        let loaded = loadAll(in: folder)
+        report(loaded.errors)
+        return loaded
     }()
 
+    /// `Bundle.module` traps when NexusCore's resource bundle is missing altogether, so a
+    /// nil here only means a bundle that came without its `Types` folder.
     static var builtInFolder: URL? { Bundle.module.url(forResource: "Types", withExtension: nil) }
+
+    static let log = Logger(subsystem: "com.opennexus.core", category: "DiagramKit")
+
+    /// A built-in that doesn't load is a broken build, never a quiet one: every problem is
+    /// logged as an error, and a debug build stops on it.
+    static func report(_ errors: [DiagramKitError]) {
+        guard !errors.isEmpty else { return }
+        for e in errors {
+            for problem in e.problems {
+                log.error("Diagram type \(e.package, privacy: .public): \(problem, privacy: .public)")
+            }
+        }
+        assertionFailure(errors.map(\.description).joined(separator: "\n"))
+    }
+
+    /// The packages that may join the types still in the legacy table: one with a legacy
+    /// type's id or order is refused, naming the clash. A type moving onto the kit loses its
+    /// legacy row in the same change, so it never clashes with itself.
+    public static func admit(
+        _ packages: [DiagramTypePackage], beside legacy: [(type: DiagramType, order: Int)]
+    ) -> (packages: [DiagramTypePackage], errors: [DiagramKitError]) {
+        var kept: [DiagramTypePackage] = []
+        var errors: [DiagramKitError] = []
+        for p in packages {
+            var problems: [String] = []
+            if legacy.contains(where: { $0.type == p.type }) {
+                problems.append("its id “\(p.id)” is a type the legacy table still describes")
+            }
+            if let other = legacy.first(where: { $0.order == p.order }) {
+                problems.append("its order \(p.order) is “\(other.type.rawValue)”’s")
+            }
+            if problems.isEmpty {
+                kept.append(p)
+            } else {
+                errors.append(DiagramKitError(package: p.id, problems: problems))
+            }
+        }
+        return (kept, errors)
+    }
 
     static let byID: [String: DiagramTypePackage] = Dictionary(
         builtIns.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
