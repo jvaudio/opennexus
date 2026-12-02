@@ -1,9 +1,9 @@
 // The plugin's parts (M49): embed options, links, settings, readers, outlines and conversions.
 
 import { describe, expect, it, vi } from "vitest";
-import { App, notices, TFile, TFolder } from "./obsidian";
+import { App, MarkdownView, notices, TFile, TFolder } from "./obsidian";
 import { parseBundle } from "../../viewer-core/src/bundle";
-import { bundleMarkdown, mapPathFor, openedMarkdown, vaultMaps } from "../src/convert";
+import { bundleMarkdown, convertNote, mapPathFor, openedMarkdown, VAULT_WAIT_MS, vaultMaps } from "../src/convert";
 import { parseEmbed, resolveMap } from "../src/embed";
 import { hostLinks, linkTarget, topicLink, topicTarget } from "../src/links";
 import { mapAt, openMap } from "../src/maps";
@@ -277,5 +277,90 @@ describe("notes and outlines", () => {
     );
     expect(openedMarkdown({ kind: "refused", name: "x", reason: "no" })).toBeUndefined();
     expect(mapPathFor("Notes/Trip.md")).toBe("Notes/Trip.nexusjson");
+  });
+});
+
+describe("Convert note (OPN-333)", () => {
+  it("opens the map in front once the vault has it, however late the vault notices it", async () => {
+    vi.useFakeTimers();
+    const app = new App({ "Notes/Trip.md": "# Trip\n\n- Lisbon\n" });
+    const host = { app, settings: DEFAULTS, nexus: () => Promise.resolve("/bin/nexus"), openTopic: () => Promise.resolve() };
+    const run = vi.spyOn(nexus, "run").mockResolvedValue({ code: 0, stdout: "", stderr: "" });
+    const leaf = app.workspace.getLeaf();
+    const openFile = vi.spyOn(leaf, "openFile").mockResolvedValue();
+    vi.spyOn(app.workspace, "getLeaf").mockReturnValue(leaf);
+    const view = new MarkdownView(leaf);
+    view.file = new TFile("Notes/Trip.md");
+    try {
+      const converting = convertNote(host as never, view as never);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(run).toHaveBeenLastCalledWith("/bin/nexus", ["import", "/vault/Notes/Trip.md", "--out", "/vault/Notes/Trip.nexusjson", "--viewer-copy"]);
+      expect(notices.at(-1)).toBe("Made “Notes/Trip.nexusjson”.");
+      // The vault hasn't seen the file yet, 5 s on: nothing opens, and nothing gives up.
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(openFile).not.toHaveBeenCalled();
+      app.vault.files.set("Notes/Trip.nexusjson", "{}");
+      app.vault.trigger("create", new TFile("Notes/Trip.nexusjson"));
+      await converting;
+      expect(openFile).toHaveBeenCalledTimes(1);
+      expect(openFile.mock.calls[0]?.[0]).toMatchObject({ path: "Notes/Trip.nexusjson" });
+      expect(openFile.mock.calls[0]?.[1]).toEqual({ active: true });
+      expect(app.vault.listeners()).toBe(0);
+    } finally {
+      run.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("says where the map is when the vault never reports it, and opens it if the vault has it after all", async () => {
+    vi.useFakeTimers();
+    const app = new App({ "Trip.md": "# Trip\n" });
+    const host = { app, settings: DEFAULTS, nexus: () => Promise.resolve("/bin/nexus"), openTopic: () => Promise.resolve() };
+    const run = vi.spyOn(nexus, "run").mockResolvedValue({ code: 0, stdout: "", stderr: "" });
+    const leaf = app.workspace.getLeaf();
+    const openFile = vi.spyOn(leaf, "openFile").mockResolvedValue();
+    vi.spyOn(app.workspace, "getLeaf").mockReturnValue(leaf);
+    const view = new MarkdownView(leaf);
+    view.file = new TFile("Trip.md");
+    try {
+      // No event, and the vault doesn't have it when the wait runs out: a notice, nothing opened.
+      let converting = convertNote(host as never, view as never);
+      await vi.advanceTimersByTimeAsync(VAULT_WAIT_MS + 1);
+      await converting;
+      expect(notices.at(-1)).toBe("Made “Trip.nexusjson”, but the vault doesn’t show it yet. Open it from the file list once it does.");
+      expect(openFile).not.toHaveBeenCalled();
+      expect(app.vault.listeners()).toBe(0);
+      // No event, but the vault has it by then: it opens in front.
+      app.vault.files.delete("Trip.nexusjson");
+      run.mockImplementation(() => {
+        app.vault.files.set("Trip.nexusjson", "{}");
+        return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+      });
+      converting = convertNote(host as never, view as never);
+      await vi.advanceTimersByTimeAsync(VAULT_WAIT_MS + 1);
+      await converting;
+      expect(openFile).toHaveBeenCalledTimes(1);
+      expect(openFile.mock.calls[0]?.[0]).toMatchObject({ path: "Trip.nexusjson" });
+      expect(openFile.mock.calls[0]?.[1]).toEqual({ active: true });
+      expect(app.vault.listeners()).toBe(0);
+    } finally {
+      run.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets go of the vault when nexus fails", async () => {
+    const app = new App({ "Trip.md": "# Trip\n" });
+    const host = { app, settings: DEFAULTS, nexus: () => Promise.resolve("/bin/nexus"), openTopic: () => Promise.resolve() };
+    const run = vi.spyOn(nexus, "run").mockResolvedValue({ code: 1, stdout: "", stderr: "no\n" });
+    const view = new MarkdownView(app.workspace.getLeaf());
+    view.file = new TFile("Trip.md");
+    try {
+      await convertNote(host as never, view as never);
+      expect(notices.at(-1)).toBe("OpenNexus couldn’t convert the note: no");
+      expect(app.vault.listeners()).toBe(0);
+    } finally {
+      run.mockRestore();
+    }
   });
 });

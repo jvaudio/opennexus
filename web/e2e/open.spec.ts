@@ -7,7 +7,7 @@
 // fixtures/open/ is made by `npm run fixtures` (OpenFixtures.swift).
 
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type FileChooser, type Page } from "@playwright/test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Opened } from "../viewer-app/src/document";
@@ -166,6 +166,66 @@ interface Topic {
   children: Topic[];
 }
 
+/**
+ * The file chooser `act` opens. In Chromium on the CI Mac it now and then never came (runs
+ * 46906050692, 46929385929), cause unknown: if it hasn't come 10 s after `act`, this says what
+ * the page saw (the key and click events and where they went, whether the file input was
+ * clicked, user activation, focus and visibility, console messages) and whether the chooser
+ * came in the 5 s after that, then fails.
+ */
+async function choose(page: Page, act: () => Promise<void>): Promise<FileChooser> {
+  const consoled: string[] = [];
+  const onConsole = (m: { type(): string; text(): string }): void => {
+    consoled.push(`${m.type()}: ${m.text()}`);
+  };
+  page.on("console", onConsole);
+  await page.evaluate(() => {
+    const t0 = performance.now();
+    const log: string[] = [];
+    (window as unknown as { __chooser: string[] }).__chooser = log;
+    const state = (): string =>
+      `activation ${navigator.userActivation.isActive ? "active" : "inactive"}, focus ${String(document.hasFocus())}, ${document.visibilityState}`;
+    const at = (what: string): void => {
+      log.push(`${String(Math.round(performance.now() - t0))} ms: ${what} (${state()})`);
+    };
+    const name = (t: EventTarget | null): string => (t instanceof Element ? `${t.tagName.toLowerCase()}${t.id === "" ? "" : `#${t.id}`} “${t.textContent.trim().slice(0, 20)}”` : t === window ? "window" : "document");
+    for (const type of ["keydown", "keyup", "click"]) {
+      document.addEventListener(type, (e) => { at(`${type} on ${name(e.target)}${e instanceof KeyboardEvent ? ` ${e.key}` : ""}, trusted ${String(e.isTrusted)}`); }, true);
+    }
+    for (const type of ["focus", "blur", "visibilitychange"]) window.addEventListener(type, () => { at(type); });
+    at(`watching; active element ${name(document.activeElement)}`);
+  });
+  let firedAt = 0;
+  let resolveFired: (c: FileChooser) => void = () => undefined;
+  const fired = new Promise<FileChooser>((resolve) => {
+    resolveFired = resolve;
+  });
+  const onChooser = (c: FileChooser): void => {
+    firedAt = Date.now();
+    resolveFired(c);
+  };
+  page.on("filechooser", onChooser);
+  const within = (ms: number): Promise<undefined> => new Promise((r) => setTimeout(r, ms));
+  const acted = Date.now();
+  try {
+    await act();
+    const c = await Promise.race([fired, within(10_000)]);
+    if (c !== undefined) return c;
+    const seen = await page.evaluate(() => (window as unknown as { __chooser: string[] }).__chooser);
+    const late = await Promise.race([fired, within(5000)]);
+    throw new Error(
+      [
+        `No file chooser 10 s after the key; ${late === undefined ? "none in the 5 s after that either" : `it came ${String(firedAt - acted)} ms after the key`}.`,
+        ...seen,
+        `Console: ${consoled.join(" | ") || "nothing"}.`,
+      ].join("\n"),
+    );
+  } finally {
+    page.off("filechooser", onChooser);
+    page.off("console", onConsole);
+  }
+}
+
 async function axe(page: Page): Promise<void> {
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 }
@@ -219,9 +279,8 @@ test.describe("open", () => {
     // tabs to buttons with Option-Tab unless "Press Tab to highlight each item" is on.)
     await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
     await expect(page.getByRole("button", { name: "Open File…" })).toBeFocused();
-    const chooser = page.waitForEvent("filechooser");
-    await page.keyboard.press("Enter");
-    await (await chooser).setFiles(path.join(dir, "Plan.nexusjson"));
+    const chooser = await choose(page, () => page.keyboard.press("Enter"));
+    await chooser.setFiles(path.join(dir, "Plan.nexusjson"));
     expect(await state(page)).toBe("ready");
     expect(w.errors).toEqual([]);
   });
