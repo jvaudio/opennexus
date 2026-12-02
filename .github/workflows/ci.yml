@@ -60,6 +60,7 @@ jobs:
           node-version: 26
 
       - name: Web viewer
+        id: web
         # Typecheck, ESLint, Vitest, and Playwright in Chromium and WebKit (M43); Firefox
         # where it starts, not on macOS 27 (D326, playwright.config.ts).
         working-directory: web
@@ -69,6 +70,9 @@ jobs:
           npm run check
 
       - name: Build app
+        # Still runs when only the web step failed: a web test failure must not hide
+        # whether the app builds. The job fails either way.
+        if: ${{ !cancelled() && (success() || steps.web.conclusion == 'failure') }}
         run: |
           xcodebuild -project App/OpenNexus.xcodeproj -scheme OpenNexus -configuration Debug \
             -derivedDataPath .build/xcode CODE_SIGNING_ALLOWED=NO build
