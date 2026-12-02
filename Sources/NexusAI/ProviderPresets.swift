@@ -76,6 +76,12 @@ public enum ProviderPreset: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    /// Where a request checks the key when the model list doesn't need one: OpenRouter
+    /// lists its models to anyone, so Test connection asks `GET {base}/key` first (401 for a
+    /// key it doesn't take). Checked Dec 2, 2026:
+    /// https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key
+    public var keyCheckPath: String? { self == .openRouter ? "/key" : nil }
+
     public var forcing: Forcing {
         switch self {
         case .openAI, .kimi, .openRouter, .anthropic: .named
@@ -177,6 +183,13 @@ public enum ProviderFactory {
 /// An adapter that can list its server's models.
 protocol ModelLister: Sendable {
     func listModels() async throws -> [String]
+    /// Fails as the provider would for a key it doesn't take, where listing models doesn't
+    /// show that (`ProviderPreset.keyCheckPath`).
+    func verifyKey() async throws
+}
+
+extension ModelLister {
+    func verifyKey() async throws {}
 }
 
 // MARK: Shared HTTP plumbing
