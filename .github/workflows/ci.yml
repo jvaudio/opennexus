@@ -42,17 +42,22 @@ jobs:
         run: swift test --skip "$TIMED"
 
       - name: Timing tests
+        id: timing
         # The frame and load budgets (README §12, A4, D297), one test at a time once the
         # rest are done: under the parallel run the 5,000-topic zoom took 13.5 ms against 8.3
         # (D493).
         run: swift test --no-parallel --filter "$TIMED"
 
       - name: Test the server
+        # Still runs when only the timing step failed (OPN-311: the Mac's on-device model can be
+        # slow for an hour): its failure must not hide the steps after it. The job fails either way.
+        if: ${{ !cancelled() && (success() || steps.timing.conclusion == 'failure') }}
         # The OpenNexus Server (M44): its own package, with its own dependencies.
         working-directory: server
         run: swift test
 
       - uses: actions/setup-node@v7
+        if: ${{ !cancelled() && (success() || steps.timing.conclusion == 'failure') }}
         # One Node for the web tools whichever Mac runs the job: they need 22.22.2, 24.15
         # or 26 (web/package.json), and on an older Node npm quietly skips rolldown's
         # native binding, so Vitest can't start.
@@ -61,6 +66,7 @@ jobs:
 
       - name: Web viewer
         id: web
+        if: ${{ !cancelled() && (success() || steps.timing.conclusion == 'failure') }}
         # Typecheck, ESLint, Vitest, and Playwright in Chromium and WebKit (M43); Firefox
         # where it starts, not on macOS 27 (D326, playwright.config.ts).
         working-directory: web
@@ -72,7 +78,7 @@ jobs:
       - name: Build app
         # Still runs when only the web step failed: a web test failure must not hide
         # whether the app builds. The job fails either way.
-        if: ${{ !cancelled() && (success() || steps.web.conclusion == 'failure') }}
+        if: ${{ !cancelled() && (success() || steps.web.conclusion == 'failure' || steps.timing.conclusion == 'failure') }}
         run: |
           xcodebuild -project App/OpenNexus.xcodeproj -scheme OpenNexus -configuration Debug \
             -derivedDataPath .build/xcode CODE_SIGNING_ALLOWED=NO build
