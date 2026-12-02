@@ -94,14 +94,42 @@ final class ServiceProviderTransport: ProviderTransport, @unchecked Sendable {
 }
 
 /// A provider that answers only when told to, so a test can act while a request is out.
+/// `pending()` returns when a request has arrived: a signal from `send`, not a poll, so a
+/// busy main actor in the parallel run only delays it.
 final class HeldTransport: ProviderTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var held: [AsyncThrowingStream<TransportPart, any Error>.Continuation] = []
-
-    var count: Int { lock.withLock { held.count } }
+    /// Requests that arrived with nobody waiting for them yet.
+    private var unclaimed = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
 
     func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
-        AsyncThrowingStream { c in lock.withLock { held.append(c) } }
+        AsyncThrowingStream { c in
+            let waiter: CheckedContinuation<Void, Never>? = lock.withLock {
+                held.append(c)
+                if waiters.isEmpty {
+                    unclaimed += 1
+                    return nil
+                }
+                return waiters.removeFirst()
+            }
+            waiter?.resume()
+        }
+    }
+
+    /// Returns once the next request is out (each request is claimed by one call).
+    func pending() async {
+        await withCheckedContinuation { (w: CheckedContinuation<Void, Never>) in
+            let ready: Bool = lock.withLock {
+                if unclaimed > 0 {
+                    unclaimed -= 1
+                    return true
+                }
+                waiters.append(w)
+                return false
+            }
+            if ready { w.resume() }
+        }
     }
 
     /// Answers every request waiting with 200 and `body`.
@@ -115,12 +143,6 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
             c.yield(.bytes(Data(body.utf8)))
             c.finish()
         }
-    }
-
-    /// Waits, up to 5 s, until a request is out.
-    func pending() async throws {
-        for _ in 0..<500 where count == 0 { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(count > 0, "no request went out")
     }
 }
 
@@ -291,12 +313,12 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
 
     /// The key removed while a test is out: its answer, got with the old key, is dropped,
     /// and the row is back to not tested, with no model list (review on PR #30).
-    @Test func removingTheKeyDuringATestDropsItsResult() async throws {
+    @Test(.timeLimit(.minutes(2))) func removingTheKeyDuringATestDropsItsResult() async {
         let (s, transport) = Self.makeHeld(.isolated())
         s.saveKey(Self.key, for: "openai")
         s.setEnabled(true, for: "openai")
         let running = Task { await s.test("openai") }
-        try await transport.pending()
+        await transport.pending()
         s.removeKey(for: "openai")
         transport.release(Self.models)
         _ = await running.value
@@ -307,17 +329,17 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
 
     /// Turned off while a test is out: nothing is recorded, and the models an earlier test
     /// listed are gone too.
-    @Test func turningAProviderOffDuringATestDropsItsResult() async throws {
+    @Test(.timeLimit(.minutes(2))) func turningAProviderOffDuringATestDropsItsResult() async {
         let (s, transport) = Self.makeHeld(.isolated())
         s.saveKey(Self.key, for: "openai")
         s.setEnabled(true, for: "openai")
         let first = Task { await s.test("openai") }
-        try await transport.pending()
+        await transport.pending()
         transport.release(Self.models)
         #expect(await first.value == .works(models: ["gpt-a", "gpt-b"]))
         #expect(s.models["openai"] == ["gpt-a", "gpt-b"])
         let second = Task { await s.test("openai") }
-        try await transport.pending()
+        await transport.pending()
         s.setEnabled(false, for: "openai")
         transport.release(Self.models)
         _ = await second.value
@@ -325,7 +347,7 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
         // A new key saved mid-test drops the result as well.
         s.setEnabled(true, for: "openai")
         let third = Task { await s.test("openai") }
-        try await transport.pending()
+        await transport.pending()
         s.saveKey("sk-proj-another-key-0000", for: "openai")
         transport.release(Self.models)
         _ = await third.value
