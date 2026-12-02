@@ -274,6 +274,48 @@ describe("following the session (OPN-62)", () => {
     expect(seen.length).toBe(asked);
   });
 
+  describe("keeps the reader's canvas and camera across a new view", () => {
+    const [base] = minimal.canvases;
+    const canvas = (id: string, title: string): object => ({ ...base, id, title });
+    const two = { ...minimal, canvases: [canvas("c1", "First"), canvas("c2", "Second")] };
+    const shown = (): string | undefined => document.querySelector<HTMLElement>(".onx")?.dataset.canvas;
+    const camera = (): string | undefined => document.querySelector<HTMLElement>(".onx-stage")?.style.transform;
+
+    /** Opens `before`, moves to its second canvas and zooms in there, then a view of `after` arrives. */
+    async function redraw(before: object, after: object): Promise<{ first: string | undefined; zoomed: string | undefined }> {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      // Zooming flies the camera; with reduced motion it moves at once.
+      vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce") }));
+      const answers = [
+        new Response(await sealedView(key, before), { headers: { ETag: '"a"' } }),
+        new Response(await sealedView(key, after), { headers: { ETag: '"b"' } }),
+      ];
+      respond(() => answers.shift() ?? new Response(null, { status: 304 }));
+      await startJoin(`#${fragment}`);
+      const first = camera();
+      document.querySelectorAll<HTMLButtonElement>(".onx-tab")[1]?.click();
+      expect(shown()).toBe("c2");
+      document.querySelector<HTMLButtonElement>("button[aria-label='Zoom In']")?.click();
+      const zoomed = camera();
+      expect(zoomed).not.toBe(first);
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+      await until(() => window.OpenNexusJoin?.text.includes("v2") === true);
+      return { first, zoomed };
+    }
+
+    it("on a later canvas, the reader stays on it with the camera they had", async () => {
+      const { zoomed } = await redraw(two, { ...two, title: "Launch plan v2" });
+      expect(shown()).toBe("c2");
+      expect(camera()).toBe(zoomed);
+    });
+
+    it("when their canvas has gone, the reader lands on the first one, without its camera", async () => {
+      const { first } = await redraw(two, { ...two, title: "Launch plan v2", canvases: [canvas("c1", "First"), canvas("c3", "Third")] });
+      expect(shown()).toBe("c1");
+      expect(camera()).toBe(first);
+    });
+  });
+
   it("reads a 304 as unchanged", async () => {
     respond(() => new Response(null, { status: 304 }));
     expect(await pollView(invite(fragment), '"a"')).toBe("unchanged");
