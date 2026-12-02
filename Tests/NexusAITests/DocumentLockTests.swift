@@ -47,7 +47,7 @@ import Testing
         // A provider made for B, offered back to A: refused the same way.
         let forB = try #require(b.provider)
         #expect(throws: ProviderError.wrongDocument) { try a.choose(external: forB) }
-        #expect(a.provider?.id == "openai")
+        #expect(a.provider?.id == forA.id && a.provider?.lock === a.lock)
         #expect(ProviderError.wrongDocument.errorDescription == "This provider was set up for another document.")
     }
 
