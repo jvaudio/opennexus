@@ -211,6 +211,21 @@ private func sent(_ t: RecordedTransport, _ i: Int = 0) -> [String: Any] {
     }
 }
 
+extension ProviderRedactionTests {
+    /// The pattern layer (no key known) finds a key or a bearer token right after
+    /// punctuation, with no space: `key:sk-…`, `a.sk-…`, a quoted key, `Authorization:Bearer`
+    /// (review of PR 35, F1). Ordinary words holding "sk-" are left alone.
+    @Test func scrubFindsKeysAfterPunctuation() {
+        #expect(KeyRedaction.scrub("invalid key:\(key)") == "invalid key:[key]")
+        #expect(KeyRedaction.scrub("token a.\(key) sent") == "token a.[key] sent")
+        #expect(KeyRedaction.scrub("key \"\(key)\" refused") == "key \"[key]\" refused")
+        #expect(KeyRedaction.scrub("Authorization:Bearer x") == "Authorization:Bearer [key]")
+        #expect(KeyRedaction.scrub("x-api-key:\(key.uppercased())") == "x-api-key:[key]")
+        let prose = "Ask-a-friend tasks: desk-lamp fix, risk-assessment-template review, mask-and-task."
+        #expect(KeyRedaction.scrub(prose) == prose)
+    }
+}
+
 // MARK: The Model field (OPN-329)
 
 @Suite struct ModelNameTests {
