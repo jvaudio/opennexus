@@ -54,13 +54,23 @@ import Testing
             ])
         #expect(try Self.refusal() == "", "the data flow package as shipped")
         let kitTypes = DiagramDescriptor.all.filter { $0.kit != nil }
-        #expect(kitTypes.map(\.type) == [.dfd])
+        #expect(
+            kitTypes.map(\.type) == [
+                .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .dfd, .whiteboard,
+            ])
         for d in kitTypes {
             let p = try #require(d.kit)
             #expect(DiagramKit.problems(p).isEmpty, "\(p.id): \(DiagramKit.problems(p))")
             #expect(p.format == DiagramTypePackage.formatVersion && !p.version.isEmpty)
-            #expect(d.palette == .kit && d.inference == .kit && d.ruleSource === p)
+            // Each label says what the package declares, never a legacy value.
+            #expect(d.palette == (p.nodeKinds.isEmpty ? .none : .kit), "\(p.id)")
+            #expect(d.inference == (p.inference == nil ? .none : .kit), "\(p.id)")
+            #expect(p.rules == nil ? d.ruleSource == nil : d.ruleSource === p, "\(p.id)")
         }
+        // The data flow diagram declares all three.
+        let dfd = try #require(DiagramDescriptor[.dfd].kit)
+        let flow = DiagramDescriptor[.dfd]
+        #expect(flow.palette == .kit && flow.inference == .kit && flow.ruleSource === dfd)
     }
 
     /// A type registered without the parts it needs is refused, each missing part named.
