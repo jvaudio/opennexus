@@ -9,7 +9,8 @@
 # The first form looks at every .app in the folder and every .app, .appex and .xpc inside
 # them, plus the command-line tools in Contents/Helpers, and checks each one whose code links
 # a module with resources:
-#   NexusCore    OpenNexus_NexusCore.bundle    Types/dfd/type.json (the diagram type kit)
+#   NexusCore    OpenNexus_NexusCore.bundle    Types/dfd/type.json and Types/mindmap/type.json
+#                                              (the diagram type kit, technical and hierarchy)
 #   NexusFormat  OpenNexus_NexusFormat.bundle  nexus.schema.json
 # A product counts as linking a module when the module's name is in its executable (or its
 # Xcode debug dylib): Swift symbols and type metadata carry it even when stripped. The bundle
@@ -20,7 +21,8 @@
 # The second form copies the app somewhere else, hides the build products folder (so no path
 # baked in at build time can find the bundles), and runs Contents/Helpers/nexus, directly and through a
 # symlink as Install… sets it up (D118): `validate` reads NexusFormat's bundle, `starters`
-# reads NexusCore's kit and NexusCanvas's starters, `new --starter dfd` builds from the kit.
+# reads NexusCore's kit (the data flow and hierarchy packages, their starters) and
+# NexusCanvas's starters, `new --starter dfd` builds from the kit.
 set -euo pipefail
 
 fail() {
@@ -75,11 +77,16 @@ places() {
     fi
 }
 
+# `files`: one path, or several separated by commas, all of which the bundle must hold.
 has_bundle() {
-    local p=$1 bundle=$2 file=$3 place
+    local p=$1 bundle=$2 files=$3 place root file ok
     while IFS= read -r place; do
-        for f in "$place/$bundle/Contents/Resources/$file" "$place/$bundle/$file"; do
-            [[ -f $f ]] && return 0
+        for root in "$place/$bundle/Contents/Resources" "$place/$bundle"; do
+            ok=1
+            for file in ${files//,/ }; do
+                [[ -f $root/$file ]] || ok=0
+            done
+            [[ $ok -eq 1 ]] && return 0
         done
     done < <(places "$p")
     return 1
@@ -102,7 +109,7 @@ check_products() {
     done
     local core_seen=0
     for p in "${products[@]}"; do
-        for pair in "NexusCore OpenNexus_NexusCore.bundle Types/dfd/type.json" \
+        for pair in "NexusCore OpenNexus_NexusCore.bundle Types/dfd/type.json,Types/mindmap/type.json" \
             "NexusFormat OpenNexus_NexusFormat.bundle nexus.schema.json"; do
             set -- $pair
             links "$p" "$1" || continue
@@ -167,6 +174,8 @@ run_helper() {
         list=$("$nexus" starters) || fail "nexus starters failed (exit $?): a bundle isn't reachable from $nexus"
         grep -Eq '^blank\.dfd +dfd +Data Flow$' <<<"$list" || fail "nexus starters has no blank Data Flow starter"
         grep -Eq '^dfd +dfd ' <<<"$list" || fail "nexus starters has no dfd starter from the kit"
+        grep -Eq '^blank\.mindmap +mindmap +Mind Map$' <<<"$list" || fail "nexus starters has no blank Mind Map starter"
+        grep -Eq '^brainstorm +whiteboard ' <<<"$list" || fail "nexus starters has no hierarchy starter from the kit"
         rm -rf "$TMP/work/kit.nexus"
         "$nexus" new "Kit check" --starter dfd --out "$TMP/work/kit.nexus" >/dev/null ||
             fail "nexus new --starter dfd failed (exit $?)"

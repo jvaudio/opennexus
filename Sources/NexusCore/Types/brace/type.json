@@ -1,0 +1,35 @@
+{
+  "aliases": [
+    "brace map",
+    "brace",
+    "parts"
+  ],
+  "category": "thinking",
+  "convert": {
+    "order": 1,
+    "tile": "more"
+  },
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "id": "brace",
+  "layout": {
+    "structure": "brace.right"
+  },
+  "name": "Brace Map",
+  "order": 3,
+  "root": {
+    "text": "Central Topic"
+  },
+  "starters": [
+    "starters/pestle.json",
+    "starters/jobsToBeDone.json",
+    "starters/sipoc.json",
+    "starters/budgetPlan.json"
+  ],
+  "summary": "A whole and its parts, grouped by braces",
+  "thumbnail": "brace",
+  "tint": "#0F9F9A",
+  "version": "1.0.0"
+}

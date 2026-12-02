@@ -1,0 +1,39 @@
+{
+  "aliases": [
+    "fishbone",
+    "ishikawa",
+    "root cause",
+    "cause and effect"
+  ],
+  "category": "process",
+  "convert": {
+    "order": 3,
+    "tile": "more",
+    "wordOrder": 8,
+    "words": [
+      "fishbone"
+    ]
+  },
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "id": "fishbone",
+  "layout": {
+    "structure": "fishbone.left"
+  },
+  "name": "Fishbone",
+  "order": 8,
+  "root": {
+    "text": "Central Topic"
+  },
+  "starters": [
+    "starters/fishbone.json",
+    "starters/postmortem.json",
+    "starters/ishikawa.json"
+  ],
+  "summary": "The causes behind one effect",
+  "thumbnail": "fishbone",
+  "tint": "#0F9F9A",
+  "version": "1.0.0"
+}

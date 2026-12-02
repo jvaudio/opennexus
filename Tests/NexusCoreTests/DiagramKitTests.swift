@@ -47,7 +47,11 @@ import Testing
     /// types the descriptors take from the kit.
     @Test func builtInsLoadWithEveryRequiredPart() throws {
         #expect(DiagramKit.builtInErrors.isEmpty, "\(DiagramKit.builtInErrors)")
-        #expect(DiagramKit.builtIns.map(\.id) == ["dfd", "logic"])
+        #expect(
+            DiagramKit.builtIns.map(\.id) == [
+                "brace", "dfd", "fishbone", "logic", "matrix", "mindmap", "org", "timeline", "tree", "treeTable",
+                "whiteboard",
+            ])
         #expect(try Self.refusal() == "", "the data flow package as shipped")
         let kitTypes = DiagramDescriptor.all.filter { $0.kit != nil }
         #expect(kitTypes.map(\.type) == [.dfd])

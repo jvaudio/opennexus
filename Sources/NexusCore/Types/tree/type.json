@@ -1,0 +1,37 @@
+{
+  "aliases": [
+    "tree chart",
+    "tree",
+    "hierarchy"
+  ],
+  "category": "thinking",
+  "convert": {
+    "order": 2,
+    "tile": "more"
+  },
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "id": "tree",
+  "layout": {
+    "structure": "tree.indented"
+  },
+  "name": "Tree Chart",
+  "order": 5,
+  "root": {
+    "text": "Central Topic"
+  },
+  "starters": [
+    "starters/course.json",
+    "starters/databaseSchema.json",
+    "starters/codeReview.json",
+    "starters/launchChecklist.json",
+    "starters/lectureNotes.json",
+    "starters/movingChecklist.json"
+  ],
+  "summary": "An indented hierarchy, like folders in a file tree",
+  "thumbnail": "tree",
+  "tint": "#0F9F9A",
+  "version": "1.0.0"
+}
