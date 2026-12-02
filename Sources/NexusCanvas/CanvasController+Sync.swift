@@ -161,7 +161,7 @@ extension CanvasController {
             }
         }
         // Finishing resolves or trashes only the copies read and merged (OPN-63).
-        queue = queue.map { var q = $0; q.origin = .copies(merged); return q }
+        for i in queue.indices { queue[i].origin = .copies(merged) }
         conflictCopies = unread
         if !unread.isEmpty {
             let names = unread.map(\.label).joined(separator: ", ")
