@@ -201,6 +201,9 @@ extension CanvasController {
     }
 
     public func canPerform(_ id: CommandID) -> Bool {
+        // The document's AI lock is the document's, not the selection's: any mode, but only
+        // where its flag governs (not sealed, not in a live session).
+        if id == .aiLocalOnly { return aiLocalOnlyCanChange }
         if let v = viewCommandValidator, v(id) { return true }
         switch mode {
         case .select:
@@ -241,6 +244,7 @@ extension CanvasController {
             stepGanttScale(id == .zoomIn ? -1 : 1)
             return true
         }
+        if id == .aiLocalOnly { return toggleAILocalOnly() }
         if let v = viewCommandHandler, v(id) { return true }
         switch mode {
         case .select:

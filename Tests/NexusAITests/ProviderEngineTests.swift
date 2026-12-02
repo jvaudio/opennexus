@@ -6,28 +6,31 @@ import Testing
 
 /// The features on any provider (OPN-120, OPN-163) and the router's privacy rules, against
 /// recorded responses.
-/// The document's "local only" lock as the app would read it: on, off, or unreadable (nil).
-final class Lock: @unchecked Sendable {
-    private let l = NSLock()
-    private var value: Bool?
-    init(_ value: Bool?) { self.value = value }
-    var state: Bool? {
-        get { l.withLock { value } }
-        set { l.withLock { value = newValue } }
-    }
-}
-
+/// `preset`'s provider, made for a document whose lock is `lock` (on, off, or unreadable).
 private func configured(
-    _ preset: ProviderPreset, base: String? = nil, lock: Lock = Lock(false), _ responses: [RecordedTransport.Response]
+    _ preset: ProviderPreset, base: String? = nil, lock: DocumentLock = DocumentLock(false),
+    _ responses: [RecordedTransport.Response]
 ) -> (GuardedProvider, RecordedTransport) {
     let t = RecordedTransport(responses)
     let config = ProviderConfig(id: ProviderID(rawValue: preset.rawValue), preset: preset, baseURL: base, model: "m")
     var on = config
     on.enabled = true
     let network = ProviderNetwork(t) { true }
-    let p = ProviderFactory.make(
-        on, allowList: HostAllowList(), network: network, key: { "sk-test" }, localOnly: { lock.state })!
+    let p = ProviderFactory.make(on, allowList: HostAllowList(), network: network, key: { "sk-test" }, lock: lock)!
     return (p, t)
+}
+
+/// `router` with `preset`'s provider chosen, as Settings › AI will choose it (R4), answered
+/// by `responses`.
+@discardableResult
+private func choose(
+    _ preset: ProviderPreset, on router: AIRouter, _ responses: [RecordedTransport.Response]
+) -> RecordedTransport {
+    let t = RecordedTransport(responses)
+    var config = ProviderConfig(id: ProviderID(rawValue: preset.rawValue), preset: preset, model: "m")
+    config.enabled = true
+    router.choose(config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { "sk-test" })
+    return t
 }
 
 private func sentText(_ t: RecordedTransport) -> String {
@@ -352,43 +355,43 @@ final class Remote: ModelProvider, @unchecked Sendable {
     }
 
     /// The lock is read at each request, and a lock that can't be read refuses the cloud.
-    @Test func theLockIsReadAtEachRequestAndFailsClosed() async throws {
-        let lock = Lock(true)
+    @MainActor @Test func theLockIsReadAtEachRequestAndFailsClosed() async throws {
+        let lock = DocumentLock(true)
         let (p, t) = configured(
             .openAI, lock: lock, [.init(text: Fixtures.openAIText), .init(text: Fixtures.openAIText)])
         let hi = ModelRequest(system: "", messages: [.user("Hi")])
         await #expect(throws: ProviderError.localOnly) { _ = try await p.collect(hi) }
-        lock.state = nil
+        lock.set(nil)
         await #expect(throws: ProviderError.localOnly) { _ = try await p.collect(hi) }
         #expect(t.requests.isEmpty)
-        lock.state = false
+        lock.set(false)
         #expect(try await p.collect(hi).text == "Hello, wörld")
         #expect(t.requests.count == 1)
     }
 
-    /// A provider made outside NexusAI gets the same guard through `ProviderFactory.guarded`,
-    /// and a guarded provider is never wrapped twice (second review, item 2).
-    @Test func anOutsideProviderIsGuardedOnce() async throws {
+    /// A provider made outside NexusAI gets the same guard through the document's router
+    /// (`AIRouter.choose(external:)`), and a guarded provider is never wrapped twice (second
+    /// review, item 2).
+    @MainActor @Test func anOutsideProviderIsGuardedOnce() async throws {
         let outside = Remote()
-        let lock = Lock(true)
-        let guarded = ProviderFactory.guarded(outside, localOnly: { lock.state })
+        let lock = DocumentLock(true)
+        let router = AIRouter(lock: lock, onDevice: AIRouterTests.scripted)
+        let guarded = try router.choose(external: outside)
         let hi = ModelRequest(system: "", messages: [.user("Tim Cook approved the budget. Ask maria.lopez@acme.io")])
         await #expect(throws: ProviderError.localOnly) { _ = try await guarded.collect(hi) }
         #expect(outside.seen.isEmpty)
-        lock.state = false
+        lock.set(false)
         _ = try await guarded.collect(hi)
         let sent = outside.seen.joined().lowercased()
         #expect(!sent.contains("maria.lopez") && !sent.contains("tim cook") && sent.contains("[email_1]"))
-        let again = ProviderFactory.guarded(guarded, localOnly: { false })
+        let again = try router.choose(external: guarded)
         #expect(again.inner is Remote, "not wrapped twice")
-        let router = AIRouter(onDevice: AIRouterTests.scripted)
-        router.provider = again
         #expect(router.route() is ProviderEngine)
     }
 
     /// A server on this Mac: nothing leaves, so no lock and no masking.
     @Test func loopbackIsNeitherLockedNorMasked() async throws {
-        let (p, t) = configured(.ollama, lock: Lock(nil), [.init(text: Fixtures.openAIText)])
+        let (p, t) = configured(.ollama, lock: DocumentLock(nil), [.init(text: Fixtures.openAIText)])
         _ = try await p.collect(ModelRequest(system: "", messages: [.user("Ask maria.lopez@acme.io")]))
         #expect(sentText(t).contains("maria.lopez@acme.io"))
     }
@@ -399,48 +402,54 @@ final class Remote: ModelProvider, @unchecked Sendable {
 
     /// OPN-120's done: with no provider turned on, every feature goes to the on-device engine.
     @Test func withNoProviderEverythingStaysOnDevice() async throws {
-        let router = AIRouter(onDevice: Self.scripted)
+        let router = AIRouter(lock: DocumentLock(false), onDevice: Self.scripted)
         #expect(router.provider == nil)
         #expect(router.route() is ScriptedEngine)
         #expect(router.capabilities == .appleOnDevice && router.availability == .ready)
         let (ideas, _) = await collect(router.ideas(AIRequest(action: .ideas, anchorText: "x")))
         #expect(ideas.map(\.text) == ["On device"])
         // The app's default is Apple's model, through the router.
-        let app = AIRouter()
+        let app = AIRouter(lock: DocumentLock(nil))
         #expect(app.onDevice is AppleEngine)
         #expect(app.route() is AppleEngine)
         // Choosing Apple's model as the provider is the same thing.
-        app.provider = ProviderFactory.guarded(AppleEngine(), localOnly: { nil })
+        try app.choose(external: AppleEngine())
         #expect(app.route() is AppleEngine)
     }
 
     @Test func aChosenProviderIsUsed() async throws {
-        let (p, t) = configured(.openAI, [.init(text: Fixtures.openAIText)])
-        let router = AIRouter(onDevice: Self.scripted)
-        router.provider = p
+        let router = AIRouter(lock: DocumentLock(false), onDevice: Self.scripted)
+        let t = choose(.openAI, on: router, [.init(text: Fixtures.openAIText)])
         #expect(router.route() is ProviderEngine)
         #expect(router.capabilities.tools && router.capabilities.contextTokens == 128_000)
         let (parts, _) = await collect(router.text(AIRequest(action: .summarize, anchorText: "Plan")))
         #expect(parts.last == "Hello, wörld" && t.requests.count == 1)
     }
 
-    /// OPN-126's seam: a document that stays on this Mac refuses cloud providers for every
-    /// feature, before anything is sent; local servers still work.
+    /// OPN-126's seam: a document set to use only on-device AI refuses cloud providers for every
+    /// feature, before anything is sent. Since R2 (OPN-174) the router answers on the device
+    /// instead of failing, and the provider's own guard still refuses if it's called
+    /// directly; local servers still work.
     @Test func aLocalOnlyDocumentRefusesTheCloud() async throws {
-        let (cloud, ct) = configured(.anthropic, lock: Lock(true), [.init(text: Fixtures.anthropicToolUse)])
-        let router = AIRouter(onDevice: Self.scripted)
-        router.provider = cloud
+        let router = AIRouter(lock: DocumentLock(true), onDevice: Self.scripted)
+        let ct = choose(.anthropic, on: router, [.init(text: Fixtures.anthropicToolUse)])
         let req = AIRequest(action: .ideas, prompt: "x", anchorText: "x")
-        #expect(await collect(router.ideas(req)).error as? ProviderError == .localOnly)
-        #expect(await collect(router.text(req)).error as? ProviderError == .localOnly)
-        await #expect(throws: ProviderError.localOnly) { try await router.draft(req) }
+        #expect(router.route() is ScriptedEngine)
+        let (ideas, ideasError) = await collect(router.ideas(req))
+        #expect(ideasError == nil && ideas.map(\.text) == ["On device"])
+        #expect(await collect(router.text(req)).error == nil)
+        _ = try await router.draft(req)
+        #expect(ct.requests.isEmpty)
+        let cloud = try #require(router.provider)
+        let hi = ModelRequest(system: "", messages: [.user("x")])
+        await #expect(throws: ProviderError.localOnly) { _ = try await cloud.collect(hi) }
         #expect(ct.requests.isEmpty)
         let why = ProviderError.localOnly.errorDescription
-        #expect(why == "This document stays on this Mac, so cloud AI is off for it.")
+        #expect(why == "AI for this document uses only on-device models, so cloud providers are off for it.")
 
-        let (local, lt) = configured(.ollama, lock: Lock(true), [.init(text: Fixtures.openAIText)])
-        router.provider = local
-        let (parts, error) = await collect(router.text(AIRequest(action: .summarize, anchorText: "Plan")))
+        let local = AIRouter(lock: DocumentLock(true), onDevice: Self.scripted)
+        let lt = choose(.ollama, on: local, [.init(text: Fixtures.openAIText)])
+        let (parts, error) = await collect(local.text(AIRequest(action: .summarize, anchorText: "Plan")))
         #expect(error == nil && parts.last == "Hello, wörld" && lt.requests.count == 1)
     }
 }

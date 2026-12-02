@@ -201,7 +201,7 @@ extension HostedTests {
             await doc.close()
 
             let h = harness()
-            h.controller.ai = ScriptedEngine()
+            h.controller.useScriptedAI(ScriptedEngine())
             let channels = node(h, "Channels")
             h.controller.select(channels)
             #expect(h.controller.perform(.aiGhosts))
@@ -238,6 +238,39 @@ extension HostedTests {
             #expect(texts.isSuperset(of: expected), "\(texts)")
             let vegetables = try #require(scanned.nodes.first { $0.value.text == "Vegetables" }?.value)
             #expect(vegetables.children.compactMap { scanned.nodes[$0]?.text } == ["Tomatoes", "Beans"])
+        }
+
+        /// OPN-315 and OPN-126 on the iPad: two screens on one document (two scenes) use the
+        /// document's one AI router; the lock's command, as the document's menu runs it, locks
+        /// the document for both, marks it edited, and closing the screen locks it for good.
+        @Test func aDocumentsScreensShareOneRouterAndItsLock() async throws {
+            let url = FileManager.default.temporaryDirectory.appending(path: "r2-\(UUID().uuidString).nexus")
+            try await TouchDocument.create(at: url, model: nodeStyleSampleDocument(theme: "classic", style: "soft"))
+                .close()
+            let doc = TouchDocument(fileURL: url)
+            #expect(await doc.open())
+            let one = TouchDocumentModel(document: doc)
+            let two = TouchDocumentModel(document: doc)
+            #expect(one.controller.ai as AnyObject === doc.store.ai.router as AnyObject)
+            #expect(two.controller.ai as AnyObject === doc.store.ai.router as AnyObject)
+            #expect(doc.store.ai.allowsCloud && !two.controller.aiLocalOnly)
+            // The lock marks the document edited on the main actor's next turn (after a revert's
+            // own change count): wait for the document to say it has marked it.
+            await withCheckedContinuation { (marked: CheckedContinuation<Void, Never>) in
+                doc.onMarkedEdited = {
+                    doc.onMarkedEdited = nil
+                    marked.resume()
+                }
+                #expect(one.controller.perform(.aiLocalOnly))
+            }
+            #expect(doc.hasUnsavedChanges)
+            #expect(two.controller.aiLocalOnly && !doc.store.ai.allowsCloud)
+            #expect(one.controller.perform(.aiLocalOnly))
+            #expect(doc.store.ai.allowsCloud)
+            one.close()
+            #expect(!doc.store.ai.allowsCloud)
+            doc.store.replace(with: doc.store.model)
+            #expect(!doc.store.ai.allowsCloud, "reading the content again doesn't open a closed lock")
         }
     }
 }

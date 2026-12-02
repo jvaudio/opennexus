@@ -14,7 +14,7 @@ public struct DocumentModel: Equatable, Sendable {
     /// Asset files by name (content-hashed filenames under `assets/`).
     public var assets: [String: Data]
     public var encrypted: Bool
-    /// Unknown manifest keys, written back unchanged.
+    /// Unknown manifest keys, written back unchanged, and the AI lock's `ai` (`aiLocalOnly`).
     public var manifestExtra: [String: JSONValue]
     /// AI panel chats (`ai/chats.json`). Document-level and outside undo, so undoing a map
     /// edit never loses a conversation.
@@ -35,7 +35,50 @@ public struct DocumentModel: Equatable, Sendable {
         self.assets = assets
         self.encrypted = false
         self.manifestExtra = [:]
+        self.aiLocalOnly = Self.newDocumentsStayLocal
     }
+
+    /// AI requests for this document use only on-device models (OPN-126, OPN-173).
+    /// Document-level and outside undo, like chats. Saved in the manifest as
+    /// `"ai": {"localOnly": true}`, absent when false; other keys in `ai` are kept.
+    ///
+    /// It lives in the manifest's kept keys (`manifestExtra["ai"]`), not in a stored field of
+    /// its own: a stored `Bool` here made the NexusCoreTests process end with a bus error
+    /// (SIGBUS) in `ElementTests.boundaryAndSummaryRelationshipEnds`, a test that never makes a
+    /// `DocumentModel`, while `next/0.6` passes (review of PR 41; the cause isn't found yet).
+    public var aiLocalOnly: Bool {
+        // Fails closed: anything but an absent key, null or false reads as locked, whoever
+        // wrote it (the package reader writes it back as `true`).
+        get {
+            switch manifestExtra["ai"] {
+            case nil, .null?: return false
+            case .object(let ai)?:
+                switch ai["localOnly"] {
+                case nil, .null?, .bool(false)?: return false
+                default: return true
+                }
+            default: return true
+            }
+        }
+        set {
+            var ai = manifestExtra["ai"]?.objectValue ?? [:]
+            if newValue {
+                ai["localOnly"] = .bool(true)
+            } else {
+                ai.removeValue(forKey: "localOnly")
+            }
+            if ai.isEmpty {
+                manifestExtra.removeValue(forKey: "ai")
+            } else {
+                manifestExtra["ai"] = .object(ai)
+            }
+        }
+    }
+
+    /// Whether a new document starts locked to on-device AI (`aiLocalOnly`): the one place
+    /// that decides it. Off: whether encrypted documents should start locked is a decision
+    /// still open (docs/plans/0.6-ai-routing.md §6, item 6).
+    public static let newDocumentsStayLocal = false
 
     /// A new document with one canvas whose root waits to be named.
     public static func blank(type: DiagramType = .mindmap, title: String = "Map 1") -> DocumentModel {

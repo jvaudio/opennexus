@@ -585,7 +585,7 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "gpt-a", enabled: true)
         let made = ProviderFactory.make(
             config, allowList: HostAllowList(), network: ProviderNetwork(transport) { true }, key: { Self.key },
-            localOnly: { false })
+            lock: DocumentLock(false))
         let provider = try #require(made)
         var failure: (any Error)?
         do {

@@ -181,6 +181,9 @@ extension CommandID {
     public static let openXmind: CommandID = "file.openXmind"
     public static let mergeDocuments: CommandID = "file.merge"
     public static let setPassword: CommandID = "file.setPassword"
+    /// The document's AI lock (OPN-126): its AI requests use only on-device models. The AI
+    /// panel's switch runs it too.
+    public static let aiLocalOnly: CommandID = "file.aiLocalOnly"
     public static let recoverySnapshots: CommandID = "file.recoverySnapshots"
     public static let exportBranchPNG: CommandID = "file.exportBranchPNG"
     public static let exportBranchSVG: CommandID = "file.exportBranchSVG"
@@ -598,6 +601,9 @@ public enum DefaultCommands {
             .mergeDocuments, "Merge Documents…", .file, scope: .global, menu: .file,
             note: "As canvases or into this canvas"),
         C(.setPassword, "Set Password…", .file, scope: .global, menu: .file),
+        C(
+            .aiLocalOnly, "Use Only On-Device AI for This Document", .file, scope: .global, menu: .file,
+            note: "AI requests for this document use only on-device models"),
         C(.recoverySnapshots, "Browse Recovery Snapshots…", .file, scope: .global, menu: .file),
         C(.exportBranchPNG, "Export Branch as PNG…", .file, menu: .file),
         C(.exportBranchSVG, "Export Branch as SVG…", .file, menu: .file),

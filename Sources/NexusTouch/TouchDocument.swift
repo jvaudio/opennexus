@@ -15,8 +15,16 @@ import UniformTypeIdentifiers
 public final class TouchDocument: UIDocument {
     /// Made on first use, on the main actor (`UIDocument`'s initialiser isn't isolated).
     public private(set) lazy var store: DocumentStore = {
-        let s = DocumentStore(model: .blank())
+        // Unread until the file is read or the document is made: its AI lock reads as locked.
+        let s = DocumentStore(unread: .blank())
         s.undoRegistrar = undoBridge
+        // The AI lock is outside undo (OPN-126): changing it marks the document edited.
+        s.onEditedOutsideUndo = { [weak self] in
+            Task { @MainActor in
+                self?.updateChangeCount(.done)
+                self?.onMarkedEdited?()
+            }
+        }
         return s
     }()
     private lazy var undoBridge = UndoManagerRegistrar { [weak self] in self?.undoManager }
@@ -33,6 +41,9 @@ public final class TouchDocument: UIDocument {
     public var isFresh = false
     /// Changes made elsewhere that were merged ("Updated from iCloud · ⌘Z undoes").
     public var onMerged: ((_ conflicts: [String]) -> Void)?
+    /// Told, on the main actor, once a change outside undo (the AI lock's,
+    /// `onEditedOutsideUndo`) has marked the document edited: the signal a test waits on.
+    var onMarkedEdited: (@MainActor () -> Void)?
     var prefs: Preferences { .shared }
 
     public static let packageType = UTType(exportedAs: "com.opennexus.document", conformingTo: .package)
@@ -141,6 +152,8 @@ public final class TouchDocument: UIDocument {
         switch doc {
         case .locked(let files):
             lockedFiles = files
+            // Its AI lock is sealed too: it counts as locked until the password opens it.
+            store.ai.contentSealed()
         case .open(let model):
             lockedFiles = nil
             // A revert in a live session goes to the others (OPN-63).

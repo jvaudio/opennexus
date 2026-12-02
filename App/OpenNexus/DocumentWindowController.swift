@@ -322,12 +322,23 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     @objc func performRegistryCommand(_ sender: Any?) {
         guard let raw = (sender as? NSMenuItem)?.representedObject as? String else { return }
-        runWindowCommand(CommandID(rawValue: raw))
+        let id = CommandID(rawValue: raw)
+        // The document's AI lock, from the menu bar while focus is outside the canvas (the AI
+        // panel's text field): the document's, whatever has focus.
+        if id == .aiLocalOnly {
+            _ = controller.perform(id)
+            return
+        }
+        runWindowCommand(id)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(performRegistryCommand(_:)), let raw = item.representedObject as? String {
             let id = CommandID(rawValue: raw)
+            if id == .aiLocalOnly {
+                item.state = controller.aiLocalOnly ? .on : .off
+                return controller.canPerform(id)
+            }
             if id == .inspector {
                 item.state = panel.isHidden ? .off : .on
                 // ⌘I is Italic while editing text; the menu item steps aside.

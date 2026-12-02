@@ -47,10 +47,11 @@ public enum ProviderCheck {
         // The key is read once: what is sent (by `verifyKey` and `listModels` alike) is what
         // is taken out of the outcome, even if the Keychain changes while the check runs.
         let secret = key()
-        // The lock reads as set: a check carries no document, and nothing here streams.
+        // A check carries no document, and nothing here streams: its lock is one that reads
+        // as locked and can't be opened.
         guard
             let provider = ProviderFactory.make(
-                config, allowList: allowList, network: network, key: { secret }, localOnly: { nil })
+                config, allowList: allowList, network: network, key: { secret }, lock: .noDocument)
         else { return .off }
         return await withTaskGroup(of: Outcome?.self) { group in
             group.addTask {

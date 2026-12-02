@@ -79,9 +79,12 @@ public final class CanvasController {
     /// The DFD violation whose card is showing.
     public internal(set) var focusedViolation: String?
     // MARK: On-device AI (M6)
-    /// The model behind every AI feature: the provider router (OPN-120), which uses Apple's
-    /// on-device model until a provider is turned on.
-    @ObservationIgnored public var ai: any AIEngine = AIRouter() {
+    /// The model behind every AI feature: the document's one provider router (OPN-120,
+    /// OPN-315), shared by every controller of the document (`DocumentStore.ai`), which uses
+    /// Apple's on-device model until a provider is chosen. Only the package sets another (the
+    /// tour, tests): app code can't put an engine that never saw the document's lock behind a
+    /// controller (review of PR 41, F4); `useScriptedAI` is its one way to a stand-in.
+    @ObservationIgnored public package(set) var ai: any AIEngine {
         didSet { aiAvailability = ai.availability }
     }
     public internal(set) var aiAvailability: AIAvailability = .ready
@@ -374,6 +377,7 @@ public final class CanvasController {
         measurer: NodeMeasurer = NodeMeasurer()
     ) {
         self.store = store
+        self.ai = store.ai.router
         let id = canvasID ?? store.model.canvasOrder.first ?? "c1"
         self.canvasID = id
         self.registry = registry

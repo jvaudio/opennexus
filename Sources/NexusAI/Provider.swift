@@ -5,7 +5,7 @@ import NexusCore
 // Apple's on-device model is the default and conforms like the rest; other providers are
 // opt-in (D-0.6 providers). A provider streams events for a conversation; `ProviderEngine`
 // turns that into the features (`AIEngine`), and `AIRouter` picks the provider for each
-// request, refusing cloud providers for a document that stays on this Mac.
+// request, refusing cloud providers for a document set to use only on-device AI.
 
 /// A provider's identity, as settings store it ("apple", "openai", or a user's own id).
 public struct ProviderID: RawRepresentable, Hashable, Codable, Sendable, ExpressibleByStringLiteral {
@@ -23,7 +23,7 @@ public enum ProviderLocality: String, Codable, Sendable {
     /// A server on this Mac (`localhost`, `127.0.0.1`, `::1`): Ollama, LM Studio. Nothing
     /// leaves the machine.
     case loopback
-    /// Anywhere else. Masked first, and refused for a document that stays on this Mac.
+    /// Anywhere else. Masked first, and refused for a document set to use only on-device AI.
     case remote
 
     public var leavesDevice: Bool { self == .remote }
@@ -216,8 +216,11 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
     case answerTooLarge
     /// The provider's host isn't on the allow-list (a user-entered address not yet allowed).
     case hostNotAllowed(String)
-    /// This document stays on this Mac, so cloud providers are refused for it.
+    /// The document is set to use only on-device AI (OPN-126), so cloud providers are refused.
     case localOnly
+    /// A provider made for one document was offered to another document's router
+    /// (OPN-315): refused, never used.
+    case wrongDocument
     /// The model can't do what the request needs (tools on Apple's model, say).
     case unsupported(String)
     /// No answer at all: offline, the server isn't running, TLS failed.
@@ -243,7 +246,8 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
         case .unusableAnswer: "The model’s answer couldn’t be used. Try again."
         case .answerTooLarge: "The answer was too large to read."
         case .hostNotAllowed(let h): "\(h) isn’t allowed yet. Allow it in Settings › AI."
-        case .localOnly: "This document stays on this Mac, so cloud AI is off for it."
+        case .localOnly: "AI for this document uses only on-device models, so cloud providers are off for it."
+        case .wrongDocument: "This provider was set up for another document."
         case .unsupported(let what): "This model can’t \(what)."
         case .unreachable(let why): "Couldn’t reach the provider: \(why)"
         case .timedOut: "The provider stopped answering. Try again."

@@ -1160,6 +1160,7 @@ public final class CanvasView: NSView, RegistryCommandTarget, ContextMenuTarget,
         if item.action == #selector(paste(_:)) { return controller.mode == .select }
         if item.action == #selector(performMenuAction(_:)) { return controller.mode != .connect }
         if item.action == #selector(performRegistryCommand(_:)), let raw = item.representedObject as? String {
+            ContextMenus.showState(item, controller: controller)
             if controller.canPerform(CommandID(rawValue: raw)) { return true }
             return (nextHandler() as? any NSMenuItemValidation)?.validateMenuItem(item) ?? false
         }

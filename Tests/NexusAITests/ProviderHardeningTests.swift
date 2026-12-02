@@ -178,7 +178,7 @@ private func sent(_ t: RecordedTransport, _ i: Int = 0) -> [String: Any] {
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "test-model", enabled: true)
         let made = ProviderFactory.make(
             config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { key },
-            localOnly: { false })
+            lock: DocumentLock(false))
         let p = try #require(made)
         let engine = ProviderEngine(p)
         let r = AIRequest(action: .ideas, prompt: "", anchorText: "Risks")
@@ -311,6 +311,34 @@ extension ProviderRedactionTests {
             do { _ = try await p.listModels() } catch { expectNoKey(in: error) }
             #expect(t.requests.isEmpty, "\(preset)")
         }
+    }
+
+    /// Review of R1, D1: a model that merely holds the key the request would send, with no
+    /// word boundary before it (so not shaped like a key), in any letter case, is refused at
+    /// send time; nothing is sent, and the error repeats neither the model nor the key.
+    @Test func aModelHoldingTheKeyIsNeverSent() async {
+        for model in ["gpt-4\(key)", "GPT-4\(key.uppercased())", "x\(key.lowercased())y"] {
+            #expect(!KeyRedaction.hasKeyShape(model), "the shape alone misses \(model)")
+            for preset in [ProviderPreset.openAI, .anthropic, .ollama] {
+                let (p, t) = adapter(preset, [.init(text: "")], model: model)
+                let (_, error) = await run(p)
+                #expect(kind(error) == "badRequest", "\(preset)")
+                #expect(
+                    error as? ProviderError
+                        == .badRequest("the model’s name holds the API key. Choose a model in Settings › AI"))
+                expectNoKey(in: error)
+                do {
+                    _ = try await p.listModels()
+                    Issue.record("listed models for \(preset)")
+                } catch {
+                    expectNoKey(in: error)
+                }
+                #expect(t.requests.isEmpty, "\(preset)")
+            }
+        }
+        // A model that doesn't hold the key is still sent.
+        let (p, t) = adapter(.openAI, [.init(text: Fixtures.openAIText)], model: "gpt-4o")
+        #expect(await run(p).error == nil && t.requests.count == 1)
     }
 }
 

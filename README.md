@@ -223,8 +223,8 @@ it finds with placeholders, and puts the real text back in the answer. Names are
 Apple's language tagger, which is best effort: a name it doesn't recognise anywhere in the
 request is sent as written. The request goes only to that provider's own host, through
 OpenNexusNet like every other network request, and only while Settings › Privacy & Data ›
-Network and its AI providers switch allow it. A document set to stay on this Mac refuses cloud
-providers. Settings › AI › Providers keeps each provider's key (in the Keychain), its model and
+Network and its AI providers switch allow it. A document set to use only on-device AI refuses
+cloud providers. Settings › AI › Providers keeps each provider's key (in the Keychain), its model and
 its switch, and Test Connection checks the key with the smallest request the provider
 answers: its list of models, with no document text. (The AI features themselves still use
 Apple's model; using a provider you turned on arrives later in 0.6.)

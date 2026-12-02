@@ -114,10 +114,18 @@ enum ContextMenus {
         if item.action == commandSelector,
             let raw = item.representedObject as? String
         {
+            showState(item, controller: controller)
             if controller.canPerform(CommandID(rawValue: raw)) { return true }
             return (nextHandler(after: responder) as? any NSMenuItemValidation)?.validateMenuItem(item) ?? false
         }
         return controller.mode != .connect
+    }
+
+    /// A menu-bar item's checkmark, for the commands that are on or off for the document:
+    /// File › Use Only On-Device AI for This Document (OPN-126).
+    static func showState(_ item: NSMenuItem, controller: CanvasController) {
+        guard item.representedObject as? String == CommandID.aiLocalOnly.rawValue else { return }
+        item.state = controller.aiLocalOnly ? .on : .off
     }
 
     /// The next registry target up the responder chain (the document window).

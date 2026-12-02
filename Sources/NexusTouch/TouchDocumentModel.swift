@@ -229,6 +229,8 @@ public final class TouchDocumentModel {
         snapshotTimer = nil
         document.writeSnapshot()
         controller.rememberLook()
+        // A closed document's AI lock reads as locked from now on (OPN-315).
+        document.store.ai.close()
         // The session waits on disk for the next opening; it hears that the last save went
         // through once the document has closed (the iPad has no other word of it).
         var found: String?

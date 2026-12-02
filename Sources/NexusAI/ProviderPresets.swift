@@ -185,20 +185,22 @@ public enum ModelName {
     }
 }
 
-/// Makes the provider a configuration describes: always a `GuardedProvider`, so every
-/// request to it, from a feature or from the agent, is checked against the document's lock
-/// and masked. The adapters themselves aren't reachable outside NexusAI.
-public enum ProviderFactory {
+/// Makes the provider a configuration describes: always a `GuardedProvider`, made for one
+/// document (behind its lock) and masked, so every request to it, from a feature or from the
+/// agent, is checked against that document's lock. The adapters themselves aren't reachable
+/// outside NexusAI, and neither is this factory outside the package: features get their
+/// provider from the document's router (`AIRouter.choose`), which passes its own lock, and
+/// Test Connection (`ProviderCheck`) passes `DocumentLock.noDocument`.
+package enum ProviderFactory {
     /// Nil while the configuration is off: cloud and local providers are opt-in.
     /// `key` reads the Keychain at request time, so the key is never kept in memory longer.
-    /// `localOnly` reads the document's lock at request time; nil (unreadable) counts as
-    /// locked. `masking` is Settings › Privacy & Data › Data masking.
+    /// `lock` is the lock of the document the provider serves, read at each request; nil
+    /// (unreadable) counts as locked. `masking` is Settings › Privacy & Data › Data masking.
     /// `network` is the switches' transport (`PlatformNetwork.providerNetwork` in the app):
     /// nothing else can be passed.
-    public static func make(
+    package static func make(
         _ config: ProviderConfig, allowList: HostAllowList, network: ProviderNetwork,
-        key: @escaping @Sendable () -> String?, localOnly: @escaping @Sendable () -> Bool?,
-        masking: Masker.Options = Masker.Options()
+        key: @escaping @Sendable () -> String?, lock: DocumentLock, masking: Masker.Options = Masker.Options()
     ) -> GuardedProvider? {
         guard config.enabled else { return nil }
         let transport = network.transport
@@ -208,18 +210,7 @@ public enum ProviderFactory {
                 OpenAICompatibleProvider(config, allowList: allowList, transport: transport, key: key)
             case .messages: AnthropicProvider(config, allowList: allowList, transport: transport, key: key)
             }
-        return GuardedProvider(adapter, localOnly: localOnly, masking: masking)
-    }
-
-    /// Any other provider (one made outside NexusAI, such as a sign-in provider), behind the
-    /// same lock and masking: the only form `AIRouter` takes. A guarded provider comes back as
-    /// it is, never wrapped twice.
-    public static func guarded(
-        _ provider: any ModelProvider, localOnly: @escaping @Sendable () -> Bool?,
-        masking: Masker.Options = Masker.Options()
-    ) -> GuardedProvider {
-        if let g = provider as? GuardedProvider { return g }
-        return GuardedProvider(provider, localOnly: localOnly, masking: masking)
+        return GuardedProvider(adapter, lock: lock, masking: masking)
     }
 }
 
@@ -253,6 +244,13 @@ enum ProviderHTTP {
         // (OPN-329). The error doesn't repeat the value.
         if KeyRedaction.hasKeyShape(config.model) {
             throw ProviderError.badRequest("the model’s name looks like an API key. Choose a model in Settings › AI")
+        }
+        // Nor a model that holds the key this request is about to send, in any letter case,
+        // where no word boundary comes before it (`gpt-4sk-proj-…`), which the shape misses
+        // (review of R1, D1). The error doesn't repeat either value.
+        let secret = (key ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !secret.isEmpty, config.model.range(of: secret, options: .caseInsensitive) != nil {
+            throw ProviderError.badRequest("the model’s name holds the API key. Choose a model in Settings › AI")
         }
         if config.preset.needsKey, (key ?? "").isEmpty { throw ProviderError.noKey }
         return (url, host)
