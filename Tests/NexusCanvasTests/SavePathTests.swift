@@ -19,7 +19,6 @@ final class SavingDocument: FileBaseDocument {
 /// What the AppKit callbacks below hand back.
 @MainActor
 final class SaveLog {
-    var release: (() -> Void)?
     var finished: [(String, (any Error)?)] = []
     var trashed: [URL] = []
 }
@@ -45,24 +44,24 @@ final class SaveLog {
 
     /// OPN-300. An in-place save waits to write while a Save To starts: once both are done,
     /// what the document takes its file to hold is what the in-place save wrote there.
-    @Test func anInPlaceSaveOverlappedByASaveToMovesTheBaseToWhatItWrote() async throws {
+    @Test(.timeLimit(.minutes(1))) func anInPlaceSaveOverlappedByASaveToMovesTheBaseToWhatItWrote() async throws {
         let url = root.appending(path: "Launch plan.nexus")
         try CollabMac.write(launchPlanDocument(), to: url)
         let doc = try opened(url)
         let pricing = try #require(doc.store.model.canvases["c1"]?.nodes.first { $0.value.text == "Pricing" }?.key)
         let log = SaveLog()
-        // Another file access under way (as a save writing is): both saves wait their turn.
+        // Another file access under way (as a save writing is), let go a second later from
+        // another thread: both saves wait their turn. (Letting go from the main thread would
+        // deadlock: AppKit waits there for file access while a save starts.)
         doc.performAsynchronousFileAccess { done in
             nonisolated(unsafe) let done = done
-            MainActor.assumeIsolated { log.release = done }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { done() }
         }
-        try await waitUntil("the file is held") { log.release != nil }
         doc.store.replace(with: editedFile(doc.store.model, pricing, "Pricing (saved)"))
         doc.save(to: url, ofType: Self.type, for: .saveOperation) { log.finished.append(("in place", $0)) }
         doc.save(to: root.appending(path: "Copy.nexus"), ofType: Self.type, for: .saveToOperation) {
             log.finished.append(("to", $0))
         }
-        log.release?()
         try await waitUntil("both saves are done", seconds: 10) { log.finished.count == 2 }
         #expect(log.finished.allSatisfy { $0.1 == nil }, "\(log.finished)")
         let disk = try NexusPackage.read(from: url)
