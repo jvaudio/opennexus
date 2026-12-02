@@ -296,33 +296,21 @@ public final class TouchDocument: UIDocument {
     /// iCloud kept other devices' versions of this document: each is merged in, then the
     /// conflict is resolved (M45's three-way merge, against what was last read here).
     public func resolveConflicts() {
-        guard let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: fileURL), !versions.isEmpty else {
-            return
-        }
+        guard !(NSFileVersion.unresolvedConflictVersionsOfItem(at: fileURL) ?? []).isEmpty else { return }
         // A view-only session copy can't take them (D377): they stay iCloud's (OPN-63).
         if let s = store.collab as? CollabSession, !s.canEdit {
             onNotice?(Loc.t("This session is view only: the conflicting versions stay as they are"))
             return
         }
-        let base = diskBase ?? store.model
-        var conflicts: [String] = []
-        var all = true
-        for v in versions {
-            let contents: Any? =
-                isJSON ? try? Data(contentsOf: v.url) : try? FileWrapper(url: v.url, options: [.immediate])
+        // Shared with the tests: only versions read and merged are resolved, and they're
+        // removed only when a fresh list has nothing else (OPN-302).
+        let conflicts = ConflictCopies.mergeVersions(of: fileURL, into: store, base: diskBase ?? store.model) { u in
+            let contents: Any? = isJSON ? try? Data(contentsOf: u) : try? FileWrapper(url: u, options: [.immediate])
             guard let contents,
                 case .open(let m)? = try? Self.read(contents, name: fileURL.lastPathComponent, key: cryptoKey)
-            else {
-                // Unreadable: left for iCloud, not resolved away.
-                all = false
-                continue
-            }
-            // Both sides of a clash are kept: this copy's in place, the version's beside it.
-            conflicts += store.mergeExternal(
-                m, base: base, focus: store.model.canvasOrder.first ?? "c1", keepBoth: Loc.t("iCloud version"))
-            v.isResolved = true
+            else { return nil }
+            return m
         }
-        if all { try? NSFileVersion.removeOtherVersionsOfItem(at: fileURL) }
         updateChangeCount(.done)
         onMerged?(conflicts)
     }
