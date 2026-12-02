@@ -359,23 +359,67 @@ struct LocalTransport: ShareTransport {
             let s = try state { $0.destination = destination }
             _ = try await center.create(controller.shareBundle(s), record: record(s), password: nil)
         }
-        let doc = Self.document()
-        let words =
-            ["Payments threat model", "threat", "Launch plan", "Pricing", "Secret pricing note", "Hidden remark"]
-            + doc.canvases["c1"]!.nodes.values.map(\.text).filter { $0.count > 3 }
         for seen in FakeDestinations.requests {
-            // The gist's JSON carries the sealed bytes as base64; decode it to look inside too.
-            var texts = [seen.url.absoluteString, String(decoding: seen.body, as: UTF8.self)]
-            texts += seen.headers.map { "\($0.key): \($0.value)" }
-            if let b64 = (try? CanonicalJSON.parse(seen.body))?["files"]?["opennexus-share.b64"]?["content"]?
-                .stringValue,
-                let raw = Data(base64Encoded: b64)
-            {
-                texts.append(String(decoding: raw, as: UTF8.self))
-            }
-            for t in texts {
-                for w in words { #expect(!t.contains(w), "“\(w)” in \(seen.method) \(seen.url)") }
-            }
+            let found = Self.named(Self.words, in: seen)
+            #expect(found.isEmpty, "\(found)")
+        }
+    }
+
+    /// The document's words: none may leave the Mac readable.
+    static var words: [String] {
+        ["Payments threat model", "threat", "Launch plan", "Pricing", "Secret pricing note", "Hidden remark"]
+            + document().canvases["c1"]!.nodes.values.map(\.text).filter { $0.count > 3 }
+    }
+
+    /// Each of `words` that `seen` names, in its address, a header or its body. A gist's JSON carries the sealed
+    /// bytes as base64: they are decoded and searched, and the JSON is searched with the base64 left out, since
+    /// random base64 spells words by chance (OPN-312: CI run 46813232985 found “Risks” in it). Odds a run:
+    /// ~43,700 base64 characters × 64⁻⁵ × 2 five-letter words (“Teams”, “Risks”) ≈ 8 × 10⁻⁵, 1 in ~12,000;
+    /// “threat” adds 6 × 10⁻⁷, longer words less; words with a space, “·” or “@” can’t occur in base64.
+    static func named(_ words: [String], in seen: FakeDestinations.Seen) -> [String] {
+        var texts = [("address", seen.url.absoluteString)]
+        texts += seen.headers.map { ("header", "\($0.key): \($0.value)") }
+        let name = "opennexus-share.b64"
+        if case .object(var json)? = try? CanonicalJSON.parse(seen.body), case .object(var files)? = json["files"],
+            case .object(var file)? = files[name], let b64 = file["content"]?.stringValue,
+            let raw = Data(base64Encoded: b64)
+        {
+            file["content"] = .string("")
+            files[name] = .object(file)
+            json["files"] = .object(files)
+            texts.append(("body without the base64", CanonicalJSON.compact(.object(json))))
+            texts.append(("sealed bytes", String(decoding: raw, as: UTF8.self)))
+        } else {
+            texts.append(("body", String(decoding: seen.body, as: UTF8.self)))
+        }
+        return texts.flatMap { place, text in
+            words.filter { text.contains($0) }.map { "“\($0)” in the \(place) of \(seen.method) \(seen.url)" }
+        }
+    }
+
+    /// The search above still finds a word in each place it looks (OPN-312), and not in the base64 text itself.
+    @Test(arguments: ["none", "address", "header", "body", "body without the base64", "sealed bytes"])
+    func theSearchFindsAWordWhereverItIs(_ place: String) throws {
+        let word = "Risks"
+        #expect(Self.words.contains(word))
+        let url = try #require(URL(string: "https://api.github.com/gists" + (place == "address" ? "/\(word)" : "")))
+        var headers = ["Authorization": "Bearer \(FakeDestinations.gistToken)", "Content-Type": "application/json"]
+        if place == "header" { headers["X-Note"] = word }
+        // “RisksAAA” is base64 that decodes to bytes with no word in them: it must not count.
+        let sealed = place == "sealed bytes" ? Data("ONX1 \(word)".utf8).base64EncodedString() : "RisksAAA"
+        let json: JSONValue = .object([
+            "description": .string(place == "body without the base64" ? word : "OpenNexus share"),
+            "public": .bool(false),
+            "files": .object(["opennexus-share.b64": .object(["content": .string(sealed)])]),
+        ])
+        var body = Data(CanonicalJSON.compact(json).utf8)
+        if place == "body" { body = Data("\u{1}\u{2}sealed \(word) bytes".utf8) }  // a bucket's or server's body
+        let seen = FakeDestinations.Seen(method: "POST", url: url, headers: headers, body: body)
+        let found = Self.named(Self.words, in: seen)
+        if place == "none" {
+            #expect(found.isEmpty, "\(found)")
+        } else {
+            #expect(found.count == 1 && found[0].hasPrefix("“\(word)” in the \(place) of POST"), "\(found)")
         }
     }
 
