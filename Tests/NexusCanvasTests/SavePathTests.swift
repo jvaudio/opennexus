@@ -10,7 +10,7 @@ import Testing
 /// The Mac's document, saved through AppKit as the app saves it: `NexusDocument` is a
 /// `FileBaseDocument` too, and adds only its contents (`fileWrapper`) and what it tells others
 /// once a save is done.
-final class SavingDocument: FileBaseDocument {
+class SavingDocument: FileBaseDocument {
     /// When contents were made, among the test's own steps (to show how AppKit ordered them).
     var events: [String] = []
 
@@ -18,6 +18,11 @@ final class SavingDocument: FileBaseDocument {
         events.append("contents")
         return NexusPackage.directoryWrapper(from: NexusPackage.files(for: store.model))
     }
+}
+
+/// One that autosaves in place, as `NexusDocument` does.
+final class AutosavingDocument: SavingDocument {
+    nonisolated override class var autosavesInPlace: Bool { true }
 }
 
 /// What the AppKit callbacks below hand back.
@@ -58,8 +63,7 @@ final class ArrivingVersions: ConflictVersions {
     let root = FileManager.default.temporaryDirectory.appending(path: "save-path-\(UUID().uuidString)")
 
     /// A document open from its file, as NSDocument leaves one it has read.
-    func opened(_ url: URL) throws -> SavingDocument {
-        let doc = SavingDocument()
+    func opened(_ url: URL, _ doc: SavingDocument = SavingDocument()) throws -> SavingDocument {
         let model = try NexusPackage.read(from: url)
         doc.store.replace(with: model)
         doc.fileBase.read(model)
@@ -90,6 +94,39 @@ final class ArrivingVersions: ConflictVersions {
         doc.save(to: url, ofType: Self.type, for: .saveOperation) { log.finished.append(("in place", $0)) }
         doc.events.append("in place started")
         let copy = root.appending(path: "Copy.nexus")
+        doc.save(to: copy, ofType: Self.type, for: .saveToOperation) { log.finished.append(("to", $0)) }
+        doc.events.append("save to started")
+        try await waitUntil("both saves are done", seconds: 10) { log.finished.count == 2 }
+        #expect(log.finished.allSatisfy { $0.1 == nil }, "\(log.finished)")
+        let disk = try NexusPackage.read(from: url)
+        #expect(disk.canvases["c1"]?.nodes[pricing]?.text == "Pricing (saved)")
+        let base = try #require(doc.fileBase.model)
+        #expect(
+            base.canvases["c1"]?.nodes[pricing]?.text == "Pricing (saved)",
+            "the base is behind the file; AppKit's order: \(doc.events)")
+        #expect(sharedCanonical(base) == sharedCanonical(disk))
+    }
+
+    /// OPN-300 and OPN-303. The same with the in-place save an autosave: both calls return
+    /// before either's contents are made, but AppKit calls `save(to:)` for the autosave only
+    /// once its turn comes (quick run 46840172901). Timing-sensitive: under the parallel run
+    /// other tests can hold the main actor past the limit (run 46840801235, diagnosed in
+    /// docs/plans/0.5-save-path.md), so it's in ci.yml's `TIMED` and runs alone.
+    @Test(.timeLimit(.minutes(1))) func anAutosaveOverlappedByASaveToMovesTheBaseToWhatItWrote() async throws {
+        let url = root.appending(path: "Autosaved plan.nexus")
+        try CollabMac.write(launchPlanDocument(), to: url)
+        let doc = try opened(url, AutosavingDocument())
+        let pricing = try #require(doc.store.model.canvases["c1"]?.nodes.first { $0.value.text == "Pricing" }?.key)
+        let log = SaveLog()
+        doc.performAsynchronousFileAccess { done in
+            nonisolated(unsafe) let done = done
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { done() }
+        }
+        doc.store.replace(with: editedFile(doc.store.model, pricing, "Pricing (saved)"))
+        doc.updateChangeCount(.changeDone)
+        doc.autosave(withImplicitCancellability: false) { log.finished.append(("autosave", $0)) }
+        doc.events.append("autosave started")
+        let copy = root.appending(path: "Autosaved copy.nexus")
         doc.save(to: copy, ofType: Self.type, for: .saveToOperation) { log.finished.append(("to", $0)) }
         doc.events.append("save to started")
         try await waitUntil("both saves are done", seconds: 10) { log.finished.count == 2 }
