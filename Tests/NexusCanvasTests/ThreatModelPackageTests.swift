@@ -183,11 +183,14 @@ import Testing
         let scene = SceneBuilder(measurer: NodeMeasurer()).build(
             c, env: StyleEnvironment(theme: theme, canvasStyle: c.style))
         let flows = scene.relationships.filter(\.isVirtual)
-        let threats = Set(Stride.threats(c).map(\.node))
-        let toThreats = flows.filter { r in r.relationship.from.topic.map(threats.contains) == true }
-        #expect(toThreats.count == threats.count)
+        // Each threat's own link (into it from its element, drawn back at the element).
+        let links = Set(Stride.threats(c).map { FlowGraph.treeFlowID($0.node) })
+        let toThreats = flows.filter { links.contains($0.relationship.id) }
+        #expect(toThreats.count == links.count && links.count == 3)
         #expect(toThreats.allSatisfy { $0.relationship.dash == "dashed" && $0.relationship.line == "curved" })
         #expect(toThreats.allSatisfy { $0.color == theme.critical })
+        let threatNodes = Set(Stride.threats(c).map(\.node))
+        #expect(toThreats.allSatisfy { $0.relationship.from.topic.map(threatNodes.contains) == true }, "reversed")
         #expect(flows.contains { $0.relationship.line == "straight" && $0.relationship.dash == "dotted" }, "an asset")
     }
 
