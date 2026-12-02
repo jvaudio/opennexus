@@ -255,11 +255,10 @@ extension HostedTests {
             #expect(two.controller.ai as AnyObject === doc.store.ai.router as AnyObject)
             #expect(doc.store.ai.allowsCloud && !two.controller.aiLocalOnly)
             // The lock marks the document edited on the main actor's next turn (after a revert's
-            // own change count): wait for that update itself, the document's `.done`.
+            // own change count): wait for the document to say it has marked it.
             await withCheckedContinuation { (marked: CheckedContinuation<Void, Never>) in
-                doc.onChangeCount = { change in
-                    guard change == .done else { return }
-                    doc.onChangeCount = nil
+                doc.onMarkedEdited = {
+                    doc.onMarkedEdited = nil
                     marked.resume()
                 }
                 #expect(one.controller.perform(.aiLocalOnly))

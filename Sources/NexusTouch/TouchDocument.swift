@@ -20,7 +20,10 @@ public final class TouchDocument: UIDocument {
         s.undoRegistrar = undoBridge
         // The AI lock is outside undo (OPN-126): changing it marks the document edited.
         s.onEditedOutsideUndo = { [weak self] in
-            Task { @MainActor in self?.updateChangeCount(.done) }
+            Task { @MainActor in
+                self?.updateChangeCount(.done)
+                self?.onMarkedEdited?()
+            }
         }
         return s
     }()
@@ -38,9 +41,9 @@ public final class TouchDocument: UIDocument {
     public var isFresh = false
     /// Changes made elsewhere that were merged ("Updated from iCloud · ⌘Z undoes").
     public var onMerged: ((_ conflicts: [String]) -> Void)?
-    /// Told of every change-count update, after it's made: the signal a test waits on for a
-    /// change marked later (the AI lock's, `onEditedOutsideUndo`).
-    var onChangeCount: (@MainActor (UIDocument.ChangeKind) -> Void)?
+    /// Told, on the main actor, once a change outside undo (the AI lock's,
+    /// `onEditedOutsideUndo`) has marked the document edited: the signal a test waits on.
+    var onMarkedEdited: (@MainActor () -> Void)?
     var prefs: Preferences { .shared }
 
     public static let packageType = UTType(exportedAs: "com.opennexus.document", conformingTo: .package)
@@ -58,11 +61,6 @@ public final class TouchDocument: UIDocument {
         }
         guard saved else { throw CocoaError(.fileWriteUnknown) }
         return doc
-    }
-
-    public override func updateChangeCount(_ change: UIDocument.ChangeKind) {
-        super.updateChangeCount(change)
-        onChangeCount?(change)
     }
 
     // MARK: Reading and writing
