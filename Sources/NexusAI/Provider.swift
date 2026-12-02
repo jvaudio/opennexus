@@ -225,6 +225,8 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
     /// The provider stopped answering: nothing arrived for a minute, or the whole answer
     /// took longer than ten minutes (`ProviderTimeouts`).
     case timedOut
+    /// The ChatGPT plan route refused the request, for a documented reason (OPN-130).
+    case plan(PlanRefusal)
 
     public var errorDescription: String? {
         switch self {
@@ -245,6 +247,7 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
         case .unsupported(let what): "This model can’t \(what)."
         case .unreachable(let why): "Couldn’t reach the provider: \(why)"
         case .timedOut: "The provider stopped answering. Try again."
+        case .plan(let why): why.message
         }
     }
 }
