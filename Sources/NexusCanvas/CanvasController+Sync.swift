@@ -182,6 +182,15 @@ extension CanvasController {
         onConflictCopiesMerged?(copies)
     }
 
+    /// After merging, as the apps finish (`onConflictCopiesMerged`): the iCloud versions
+    /// merged are resolved and the copies merged go to the Trash.
+    public func finishConflictCopies(
+        _ copies: [ConflictCopy], of url: URL, versions: any ConflictVersions = ICloudVersions(),
+        trash: (URL) throws -> Void = ConflictCopies.moveToTrash
+    ) {
+        ConflictCopies.finish(copies, of: url, versions: versions, trash: trash)
+    }
+
     // MARK: Sync History
 
     public func openSyncHistory() {

@@ -119,11 +119,16 @@ public enum ConflictCopies {
         return try NexusPackage.read(from: copy.url)
     }
 
+    /// Where a merged copy goes.
+    public static func moveToTrash(_ url: URL) throws {
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
+
     /// After merging: the iCloud versions merged are resolved, and the copies merged go to
     /// the Trash. Pass only what was read and merged (OPN-63).
     public static func finish(
         _ copies: [ConflictCopy], of url: URL, versions: any ConflictVersions = ICloudVersions(),
-        trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+        trash: (URL) throws -> Void = ConflictCopies.moveToTrash
     ) {
         let merged = copies.filter(\.isVersion).map(\.url)
         if !merged.isEmpty { versions.resolve(url, versions: merged) }

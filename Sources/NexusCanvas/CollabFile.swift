@@ -1,6 +1,10 @@
 import Foundation
 import NexusCore
 
+#if os(macOS)
+import AppKit
+#endif
+
 /// What a document does for its live session, on the Mac (`NexusDocument`) and the iPad
 /// (`TouchDocument`, `TouchDocumentModel`) alike: they pass on events and nothing else, so
 /// the rule for what the session takes the file to hold (`CollabSession`, OPN-63) lives in
@@ -122,3 +126,47 @@ public final class FileBase {
         SessionFile.saved(store, to: url, inPlace: true, written: written)
     }
 }
+
+#if os(macOS)
+/// The Mac's document as far as its file is concerned: its store, and the `FileBase` its saves
+/// move. `NexusDocument` is one; the tests save one through AppKit, as the app does (OPN-303).
+open class FileBaseDocument: NSDocument {
+    public let store = DocumentStore(model: .blank())
+    /// What the file holds, moved only by reads and by saves that write the file (OPN-63).
+    public let fileBase = FileBase()
+    /// The save making its contents now (each save has its own).
+    private var currentSave: FileBase.Save?
+
+    /// Whether a save writes the store's model (not while an encrypted document is locked:
+    /// it's written back exactly as it was read).
+    open var savesStoreModel: Bool { true }
+
+    open override func save(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        // A live session learns what the document's own file holds (OPN-63): only saves that
+        // write it count, not a copy saved or autosaved elsewhere.
+        let inPlace =
+            saveOperation == .saveOperation || saveOperation == .saveAsOperation
+            || saveOperation == .autosaveInPlaceOperation
+        let save = fileBase.begin(inPlace: inPlace)
+        currentSave = save
+        super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
+            guard let self else { return completionHandler(error) }
+            if self.currentSave === save { self.currentSave = nil }
+            self.fileBase.finished(save, ok: error == nil, store: self.store, url: url)
+            completionHandler(error)
+        }
+    }
+
+    /// What this save writes, taken as its contents are made; the base moves to it once it's
+    /// done, and only if it writes the document's own file (`save(to:)`).
+    nonisolated open override func write(to url: URL, ofType typeName: String) throws {
+        try MainActor.assumeIsolated {
+            if savesStoreModel { fileBase.writing(currentSave, store: store) }
+            try super.write(to: url, ofType: typeName)
+        }
+    }
+}
+#endif
