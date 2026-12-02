@@ -30,8 +30,9 @@ let package = Package(
         .executable(name: "nexus", targets: ["nexus"]),
     ],
     targets: [
-        // Graph model, reversible edits, undo. No AppKit.
-        .target(name: "NexusCore", swiftSettings: strict),
+        // Graph model, reversible edits, undo. No AppKit. Types/ holds the diagram types that
+        // run on the kit, one folder per package (OPN-134): copied as folders.
+        .target(name: "NexusCore", resources: [.copy("Types")], swiftSettings: strict),
         // One pure layout engine per structure.
         .target(name: "NexusLayout", dependencies: ["NexusCore"], swiftSettings: strict),
         // .nexus package read/write, canonical JSON, schema validation.

@@ -50,7 +50,9 @@ public struct FlowGraph: Sendable {
     public func isProcess(_ id: NodeID) -> Bool { types[id] == .process }
 }
 
-/// DFD rule checks (artboard 20). Decided rule set: see D52.
+/// DFD rule checks (artboard 20). Decided rule set: see D52. The checks are code; which
+/// run, their severities and the connections a flow may make come from the data flow
+/// package (`Types/dfd/type.json`, OPN-135), which the threat model borrows.
 public enum DFDRules {
     public enum Rule: String, Sendable, CaseIterable {
         case touchesProcess, storeWritten, processIO, labelled, levelsBalanced
@@ -84,11 +86,25 @@ public enum DFDRules {
     public static func check(
         _ canvas: Canvas, level: (CanvasID) -> Canvas? = { _ in nil }, graph: FlowGraph? = nil
     ) -> [Violation] {
-        guard canvas.type == .dfd || canvas.type == .threatModel else { return [] }
+        guard let kit = DiagramDescriptor[canvas.type].ruleSource, let rules = kit.rules, rules.provider == Self.id
+        else { return [] }
+        func severity(_ r: Rule) -> Severity? {
+            switch rules.severity(of: r.rawValue) {
+            case .error?: Severity.error
+            case .warning?: Severity.warning
+            case nil: nil
+            }
+        }
+        let touches = severity(.touchesProcess)
+        let written = severity(.storeWritten)
+        let io = severity(.processIO)
+        let labelled = severity(.labelled)
+        let balanced = severity(.levelsBalanced)
         let g = graph ?? FlowGraph(canvas)
         let names = numberedNames(canvas, graph: g)
         func name(_ id: NodeID) -> String { names[id] ?? canvas.nodes[id]?.text ?? id.rawValue }
-        let dataTypes: Set<NodeType> = [.entity, .process, .store]
+        // The package's node kinds carry data; threat, mitigation and asset links don't.
+        let dataTypes = Set(kit.nodeKinds.map(\.id))
         var out: [Violation] = []
         // Each element's flows in and out, so the checks below stay linear.
         var into: [NodeID: [FlowGraph.Flow]] = [:]
@@ -101,14 +117,8 @@ public enum DFDRules {
         for f in g.flows {
             guard let ta = g.types[f.from], let tb = g.types[f.to], dataTypes.contains(ta), dataTypes.contains(tb)
             else { continue }
-            if ta != .process && tb != .process {
-                let why: String =
-                    switch (ta, tb) {
-                    case (.entity, .store): CoreText.t("Entities can’t write to stores directly.")
-                    case (.store, .entity): CoreText.t("Entities can’t read stores directly.")
-                    case (.store, .store): CoreText.t("Stores can’t move data between themselves.")
-                    default: CoreText.t("Entities exchange data through a process.")
-                    }
+            if let touches, let refusal = kit.refusal(from: ta, to: tb) {
+                let why = CoreText.t(refusal)
                 let label = f.label.isEmpty ? CoreText.t("A flow") : CoreText.f("“%@”", f.label)
                 var fixes: [Fix] = [.insertProcess(flow: f.id)]
                 // A process the source already feeds (or the target already reads from).
@@ -119,15 +129,15 @@ public enum DFDRules {
                 fixes.append(.ignore)
                 out.append(
                     Violation(
-                        id: "touchesProcess:\(f.id)", rule: .touchesProcess, severity: .error, subject: .flow(f.id),
+                        id: "touchesProcess:\(f.id)", rule: .touchesProcess, severity: touches, subject: .flow(f.id),
                         title: CoreText.t("A data flow must touch a process"),
                         detail: CoreText.f("%@ goes from %@ straight to %@. %@", label, name(f.from), name(f.to), why),
                         fixes: fixes))
             }
-            if f.label.trimmingCharacters(in: .whitespaces).isEmpty {
+            if let labelled, f.label.trimmingCharacters(in: .whitespaces).isEmpty {
                 out.append(
                     Violation(
-                        id: "labelled:\(f.id)", rule: .labelled, severity: .warning, subject: .flow(f.id),
+                        id: "labelled:\(f.id)", rule: .labelled, severity: labelled, subject: .flow(f.id),
                         title: CoreText.t("Name every data flow"),
                         detail: CoreText.f("The flow from %@ to %@ has no label.", name(f.from), name(f.to)),
                         fixes: [.ignore]))
@@ -136,10 +146,10 @@ public enum DFDRules {
         for id in g.elements {
             switch g.types[id] {
             case .store?:
-                if into[id] == nil {
+                if let written, into[id] == nil {
                     out.append(
                         Violation(
-                            id: "storeWritten:\(id.rawValue)", rule: .storeWritten, severity: .error,
+                            id: "storeWritten:\(id.rawValue)", rule: .storeWritten, severity: written,
                             subject: .node(id), title: CoreText.t("A data store is never written"),
                             detail: CoreText.f("%@ has no incoming flow, so nothing ever writes to it.", name(id)),
                             fixes: [.ignore]))
@@ -149,17 +159,17 @@ public enum DFDRules {
                 func data(_ n: NodeID) -> Bool { g.types[n].map(dataTypes.contains) ?? false }
                 let ins = into[id]?.contains { data($0.from) } ?? false
                 let outs = outOf[id]?.contains { data($0.to) } ?? false
-                if !ins || !outs {
+                if let io, !ins || !outs {
                     out.append(
                         Violation(
-                            id: "processIO:\(id.rawValue)", rule: .processIO, severity: .error, subject: .node(id),
+                            id: "processIO:\(id.rawValue)", rule: .processIO, severity: io, subject: .node(id),
                             title: ins ? CoreText.t("A process with no output") : CoreText.t("A process with no input"),
                             detail: ins
                                 ? CoreText.f("%@ receives data but sends none on (a black hole).", name(id))
                                 : CoreText.f("%@ sends data it never receives (a miracle).", name(id)),
                             fixes: [.ignore]))
                 }
-                if let sub = canvas.nodes[id]?.subCanvas, let child = level(sub) {
+                if let balanced, let sub = canvas.nodes[id]?.subCanvas, let child = level(sub) {
                     let mine = Set(((into[id] ?? []) + (outOf[id] ?? [])).map(\.label).filter { !$0.isEmpty })
                     let cg = FlowGraph(child)
                     let theirs = Set(
@@ -174,7 +184,7 @@ public enum DFDRules {
                         if !extra.isEmpty { parts.append(CoreText.f("extra %@", extra.joined(separator: ", "))) }
                         out.append(
                             Violation(
-                                id: "levelsBalanced:\(id.rawValue)", rule: .levelsBalanced, severity: .error,
+                                id: "levelsBalanced:\(id.rawValue)", rule: .levelsBalanced, severity: balanced,
                                 subject: .node(id), title: CoreText.t("Levels aren’t balanced"),
                                 detail: CoreText.f("%@’s next level has %@.", name(id), parts.joined(separator: "; ")),
                                 fixes: [.ignore]))
@@ -268,6 +278,11 @@ public enum DFDRules {
         }
         return out
     }
+}
+
+extension DFDRules: DiagramRuleProvider {
+    public static let id = "dfd"
+    public static var checkIDs: [String] { Rule.allCases.map(\.rawValue) }
 }
 
 extension CanvasEditor {

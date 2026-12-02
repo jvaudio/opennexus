@@ -581,10 +581,11 @@ extension CanvasController {
         }
     }
 
-    /// ⌘. on a DFD process: open (or create) its next level.
+    /// ⌘. on a DFD process: open (or create) its next level. Levels are the data flow rules'
+    /// code, so they open wherever a type's package (or the one it borrows) runs them.
     func drillIntoProcess() -> Bool {
         let c = canvas
-        guard c.type == .dfd || c.type == .threatModel else { return false }
+        guard DiagramDescriptor[c.type].ruleSource?.rules?.provider == DFDRules.id else { return false }
         let id = selection.primary
         guard DiagramCatalog.effectiveType(id, in: c) == .process, let node = c.nodes[id] else { return false }
         if let sub = node.subCanvas, store.canvas(sub) != nil {

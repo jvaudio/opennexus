@@ -1,0 +1,233 @@
+{
+  "aliases": [
+    "dfd",
+    "data flow",
+    "context diagram"
+  ],
+  "asksForNodeTypes": true,
+  "category": "security",
+  "connections": [
+    {
+      "allowed": true,
+      "from": "process"
+    },
+    {
+      "allowed": true,
+      "to": "process"
+    },
+    {
+      "allowed": false,
+      "from": "entity",
+      "to": "store",
+      "why": "Entities can’t write to stores directly."
+    },
+    {
+      "allowed": false,
+      "from": "store",
+      "to": "entity",
+      "why": "Entities can’t read stores directly."
+    },
+    {
+      "allowed": false,
+      "from": "store",
+      "to": "store",
+      "why": "Stores can’t move data between themselves."
+    },
+    {
+      "allowed": false,
+      "why": "Entities exchange data through a process."
+    }
+  ],
+  "edgeKinds": [
+    {
+      "dash": "solid",
+      "ends": [
+        "none",
+        "filled-arrow"
+      ],
+      "id": "flow",
+      "labelStyle": "plain",
+      "line": "elbow",
+      "width": 1.5
+    }
+  ],
+  "export": {
+    "mermaid": "flowchart"
+  },
+  "format": 1,
+  "guide": "guide.json",
+  "hints": [
+    {
+      "command": "topic.addChild",
+      "label": "downstream + flow"
+    },
+    {
+      "command": "topic.addSiblingAfter",
+      "label": "sibling fed by same source"
+    },
+    {
+      "command": "view.focus",
+      "label": "drill into process"
+    }
+  ],
+  "id": "dfd",
+  "inference": {
+    "byText": [
+      {
+        "kind": "store",
+        "words": [
+          "db",
+          "database",
+          "store",
+          "table",
+          "tables",
+          "repository",
+          "ledger",
+          "tokens",
+          "bucket",
+          "storage",
+          "warehouse",
+          "orders db",
+          "log",
+          "logs",
+          "cache",
+          "queue"
+        ]
+      },
+      {
+        "kind": "entity",
+        "words": [
+          "customer",
+          "customers",
+          "user",
+          "users",
+          "client",
+          "provider",
+          "bank",
+          "partner",
+          "vendor",
+          "admin",
+          "external",
+          "merchant",
+          "supplier",
+          "visitor",
+          "browser",
+          "regulator",
+          "courier"
+        ]
+      }
+    ],
+    "otherwise": "process"
+  },
+  "layout": {
+    "direction": "right",
+    "nodeGap": 56,
+    "rankGap": 120,
+    "structure": "graph.right"
+  },
+  "name": "Data Flow",
+  "nodeKinds": [
+    {
+      "caption": "EXTERNAL ENTITY",
+      "category": "Data flow",
+      "id": "entity",
+      "look": "entity",
+      "name": "External entity",
+      "shape": "rectangle",
+      "slug": "entity",
+      "style": {
+        "border": "solid",
+        "borderColor": "entityLine",
+        "borderWidth": 2,
+        "fill": "solid",
+        "fillColor": "entity",
+        "fontWeight": "semibold",
+        "shadow": "hard",
+        "shadowColor": "entityLine",
+        "shape": "rectangle"
+      }
+    },
+    {
+      "caption": "PROCESS",
+      "category": "Data flow",
+      "id": "process",
+      "look": "process",
+      "name": "Process",
+      "shape": "stadium",
+      "slug": "process",
+      "style": {
+        "border": "solid",
+        "borderColor": "processLine",
+        "borderWidth": 2,
+        "fill": "solid",
+        "fillColor": "process",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "pill"
+      }
+    },
+    {
+      "caption": "DATA STORE",
+      "category": "Data flow",
+      "id": "store",
+      "look": "store",
+      "name": "Data store",
+      "shape": "rectangle",
+      "slug": "store",
+      "style": {
+        "align": "left",
+        "border": "none",
+        "borderColor": "storeLine",
+        "borderWidth": 1.5,
+        "fill": "solid",
+        "fillColor": "store",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rectangle"
+      }
+    }
+  ],
+  "order": 12,
+  "root": {
+    "isTitle": true,
+    "text": "Context"
+  },
+  "rules": {
+    "checks": [
+      {
+        "id": "touchesProcess",
+        "severity": "error"
+      },
+      {
+        "id": "storeWritten",
+        "severity": "error"
+      },
+      {
+        "id": "processIO",
+        "severity": "error"
+      },
+      {
+        "id": "labelled",
+        "severity": "warning"
+      },
+      {
+        "id": "levelsBalanced",
+        "severity": "error"
+      }
+    ],
+    "provider": "dfd"
+  },
+  "starters": [
+    "starters/dfd.json",
+    "starters/eventDriven.json",
+    "starters/dataPipeline.json"
+  ],
+  "summary": "Processes, data stores and the data that moves between them",
+  "technical": true,
+  "tint": "#9B51E0",
+  "topicText": {
+    "main": "Process",
+    "sub": "Data"
+  },
+  "version": "1.0.0"
+}
