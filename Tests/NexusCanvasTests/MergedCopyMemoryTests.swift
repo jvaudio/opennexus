@@ -60,6 +60,44 @@ extension SavePathTests {
         #expect(second.store.model.canvases["c8"] == nil)
     }
 
+    /// Review of #37: the person deletes, before the first save, something the copy also
+    /// holds: the canvas it brought, or (`sharedTopic`) a topic the document already had.
+    /// Saved and reopened, the copy isn't offered, and the deleted content doesn't come back.
+    func deletedBeforeTheFirstSave(sharedTopic: Bool) throws {
+        let (url, _) = try dropboxCopy(sharedTopic ? "Topic deleted first" : "Canvas deleted first")
+        let prefs = Preferences.isolated()
+        let first = try untrashableWindow(url, prefs: prefs)
+        let pricing = try #require(first.store.model.canvases["c1"]?.nodes.first { $0.value.text == "Pricing" }?.key)
+        first.mergeConflictCopies()
+        #expect(first.store.model.canvases["c8"] != nil)
+        _ = first.store.commitDocument("Delete", focus: "c1") { d in
+            if sharedTopic {
+                var undo = UndoStack()
+                _ = d.canvases["c1"]?.edit("Delete", undo: &undo) { e in _ = try? e.delete([pricing]) }
+            } else {
+                d.canvases["c8"] = nil
+                d.canvasOrder.removeAll { $0 == "c8" }
+            }
+        }
+        let gone = sharedTopic
+            ? first.store.model.canvases["c1"]?.nodes[pricing] == nil : first.store.model.canvases["c8"] == nil
+        #expect(gone)
+        try save(first, to: url)
+        let second = try untrashableWindow(url, prefs: prefs)
+        #expect(second.conflictCopies.isEmpty, "the copy is offered again")
+        second.mergeConflictCopies()
+        #expect(second.store.model.canvases["c8"] == nil || sharedTopic)
+        #expect(second.store.model.canvases["c1"]?.nodes[pricing] == nil || !sharedTopic)
+    }
+
+    @Test func aCanvasDeletedBeforeTheFirstSaveDoesntComeBack() throws {
+        try deletedBeforeTheFirstSave(sharedTopic: false)
+    }
+
+    @Test func aSharedTopicDeletedBeforeTheFirstSaveDoesntComeBack() throws {
+        try deletedBeforeTheFirstSave(sharedTopic: true)
+    }
+
     /// Hidden by what the copy holds, not by its name and date: a new conflict written at the
     /// same path with the same modification date but other content is offered.
     @Test func aNewCopyAtTheSamePathAndDateIsOffered() throws {
