@@ -57,6 +57,9 @@ jobs:
             echo "load=${load:-0}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: OPN-332 probe (temporary)
+        run: scripts/opn-332-probe.sh
+
       - name: Format
         # Lint as CI does. On a failure, print the diff `swift format` would make.
         if: steps.lines.outputs.swift == 'true'
