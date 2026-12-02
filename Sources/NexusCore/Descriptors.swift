@@ -129,7 +129,6 @@ public struct DiagramDescriptor: Sendable {
 
     static let teal = "#0F9F9A"
     static let violet = "#9B51E0"
-    static let gold = "#E0A300"
 
     /// Every type, by `order`: the kit's packages and the legacy table, and inside
     /// `DiagramKit.withTypes` the packages it adds.
@@ -159,7 +158,8 @@ public struct DiagramDescriptor: Sendable {
     }
 
     /// The types not yet on the kit (OPN-136 moves them), with their places in `all` and their
-    /// interface (the tables below). The data flow diagram is a package (`Types/dfd`, OPN-135).
+    /// interface (the tables below). The data flow diagram (`Types/dfd`, OPN-135) and the ten
+    /// hierarchy types (`Types/mindmap` … `Types/whiteboard`, stage C batch 1) are packages.
     static let legacy: [DiagramDescriptor] = legacyRows.map { row in
         var d = row
         d.chrome = legacyChrome[d.type]
@@ -171,7 +171,7 @@ public struct DiagramDescriptor: Sendable {
     }
 
     // The legacy types' interface, as NexusCanvas's lists and switches had it (OPN-136 stage
-    // B), until their packages carry it (stage C). The data flow diagram's is in its package.
+    // B), until their packages carry it (stage C). The packages' types carry their own.
 
     /// The panels, cards and keys each turns on.
     static let legacyChrome: [DiagramType: String] = [
@@ -181,80 +181,32 @@ public struct DiagramDescriptor: Sendable {
 
     /// The line drawing on each one's cards.
     static let legacyThumbnails: [DiagramType: String] = [
-        .mindmap: "mindmap", .logic: "logic", .brace: "brace", .org: "org", .tree: "tree", .treeTable: "treeTable",
-        .timeline: "timeline", .fishbone: "fishbone", .matrix: "matrix", .flowchart: "flowchart",
-        .swimlane: "swimlane", .threatModel: "threatModel", .architecture: "architecture", .sequence: "sequence",
-        .whiteboard: "whiteboard",
+        .flowchart: "flowchart", .swimlane: "swimlane", .threatModel: "threatModel", .architecture: "architecture",
+        .sequence: "sequence",
     ]
 
-    /// Convert's tiles, featured 1–8 then more 1–7 (the whiteboard has none), and the words
-    /// the assistant converts by, in the order it tried them.
+    /// Their Convert tiles (featured 5, 7, 8; more 6, 7), and the words the assistant converts
+    /// by, in the order it tried them; the packages hold the other tiles and turns.
     static let legacyConvert: [DiagramType: DiagramTypePackage.Convert] = [
-        .mindmap: .init(tile: .featured, order: 1, words: ["mind map"], wordOrder: 10),
-        .logic: .init(tile: .featured, order: 2, words: ["logic"], wordOrder: 11),
-        .org: .init(tile: .featured, order: 3, words: ["org chart"], wordOrder: 6),
-        .timeline: .init(tile: .featured, order: 4, words: ["timeline"], wordOrder: 7),
         .flowchart: .init(tile: .featured, order: 5, words: ["flowchart"], wordOrder: 2),
         .architecture: .init(tile: .featured, order: 7, words: ["architecture"], wordOrder: 3),
         .sequence: .init(tile: .featured, order: 8, words: ["sequence"], wordOrder: 4),
-        .brace: .init(tile: .more, order: 1),
-        .tree: .init(tile: .more, order: 2),
-        .fishbone: .init(tile: .more, order: 3, words: ["fishbone"], wordOrder: 8),
-        .matrix: .init(tile: .more, order: 4),
-        .treeTable: .init(tile: .more, order: 5),
         .swimlane: .init(tile: .more, order: 6, words: ["swimlane"], wordOrder: 9),
         .threatModel: .init(tile: .more, order: 7, words: ["threat"], wordOrder: 5),
     ]
 
-    /// Home's New cards, in order.
+    /// Their places among Home's New cards.
     static let legacyHome: [DiagramType: Int] = [
-        .mindmap: 1, .flowchart: 2, .architecture: 4, .threatModel: 5, .sequence: 6, .whiteboard: 7,
+        .flowchart: 2, .architecture: 4, .threatModel: 5, .sequence: 6,
     ]
 
     /// The theme editor's colour-mode rows.
     static let legacyColorModeRows: [DiagramType: DiagramTypePackage.ColorModeRow] = [
-        .mindmap: .init(label: "Mind maps", modes: ["branch"]),
         .architecture: .init(label: "DFD · Architecture", modes: ["type", "branch"]),
         .threatModel: .init(label: "Threat model", modes: ["risk", "type"]),
     ]
 
     static let legacyRows: [DiagramDescriptor] = [
-        DiagramDescriptor(
-            type: .mindmap, name: "Mind Map", summary: "Ideas branching out from one central topic",
-            category: .thinking, aliases: ["mind map", "mindmap", "brainstorm"], structure: .mindmapBalanced,
-            rootText: "Central Topic", tint: teal, order: 1, colorMode: "branch"),
-        DiagramDescriptor(
-            type: .logic, name: "Logic Chart", summary: "A hierarchy that reads from left to right",
-            category: .thinking, aliases: ["logic chart", "logic", "outline"], structure: .logicRight,
-            rootText: "Central Topic", tint: teal, order: 2),
-        DiagramDescriptor(
-            type: .brace, name: "Brace Map", summary: "A whole and its parts, grouped by braces", category: .thinking,
-            aliases: ["brace map", "brace", "parts"], structure: .braceRight, rootText: "Central Topic", tint: teal,
-            order: 3),
-        DiagramDescriptor(
-            type: .org, name: "Org Chart", summary: "Teams and who reports to whom, top down", category: .planning,
-            aliases: ["org chart", "organisation", "organization", "reporting"], structure: .orgDown,
-            rootText: "Central Topic", mainTopicText: "Lead", subtopicText: "Member", tint: teal, order: 4),
-        DiagramDescriptor(
-            type: .tree, name: "Tree Chart", summary: "An indented hierarchy, like folders in a file tree",
-            category: .thinking, aliases: ["tree chart", "tree", "hierarchy"], structure: .treeIndented,
-            rootText: "Central Topic", tint: teal, order: 5),
-        DiagramDescriptor(
-            type: .treeTable, name: "Tree Table", summary: "A hierarchy laid out as the rows of a table",
-            category: .planning, aliases: ["tree table", "table", "wbs", "work breakdown"], structure: .treeTable,
-            rootText: "Central Topic", tint: gold, order: 6),
-        DiagramDescriptor(
-            type: .timeline, name: "Timeline", summary: "Events in order along a line", category: .planning,
-            aliases: ["timeline", "roadmap", "history"], structure: .timelineHorizontal, rootText: "Timeline",
-            mainTopicText: "Event", tint: gold, order: 7),
-        DiagramDescriptor(
-            type: .fishbone, name: "Fishbone", summary: "The causes behind one effect", category: .process,
-            aliases: ["fishbone", "ishikawa", "root cause", "cause and effect"], structure: .fishboneLeft,
-            rootText: "Central Topic", tint: teal, order: 8),
-        DiagramDescriptor(
-            type: .matrix, name: "Matrix", summary: "Topics in a grid of rows and columns", category: .thinking,
-            aliases: ["matrix", "grid", "2x2", "swot"], structure: .matrix, rootText: "Central Topic", tint: teal,
-            order: 9),
         DiagramDescriptor(
             type: .flowchart, name: "Flowchart", summary: "Steps and decisions from start to finish",
             category: .process, aliases: ["flowchart", "flow", "process", "workflow"], structure: .flowDown,
@@ -295,10 +247,6 @@ public struct DiagramDescriptor: Sendable {
             rootText: "Sequence", tint: teal, technical: true, rootIsTitle: true, palette: .sequence,
             inference: .sequence, order: 15, nodeTypes: DiagramCatalog.sequencePalette,
             inferenceProvider: .participants, drawing: "sequence", export: .init(mermaid: "sequence")),
-        DiagramDescriptor(
-            type: .whiteboard, name: "Whiteboard", summary: "A plain canvas for loose ideas", category: .thinking,
-            aliases: ["whiteboard", "freeform", "sketch"], structure: .mindmapBalanced, rootText: "Central Topic",
-            tint: teal, order: 16),
     ]
 
     static let byType: [DiagramType: DiagramDescriptor] = Dictionary(
