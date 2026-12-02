@@ -178,7 +178,7 @@ private func sent(_ t: RecordedTransport, _ i: Int = 0) -> [String: Any] {
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "test-model", enabled: true)
         let made = ProviderFactory.make(
             config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { key },
-            lock: DocumentLock(false))
+            lock: DocumentLock(false), policy: .consented(to: config))
         let p = try #require(made)
         let engine = ProviderEngine(p)
         let r = AIRequest(action: .ideas, prompt: "", anchorText: "Risks")

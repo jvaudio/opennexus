@@ -145,6 +145,10 @@ public struct ProviderConfig: Codable, Equatable, Sendable, Identifiable {
     public var locality: ProviderLocality {
         url.map { HostAllowList.isLoopback($0) ? .loopback : .remote } ?? .remote
     }
+
+    /// The host requests go to (lower case), or nil when the address isn't valid: what a
+    /// consent is given for (`ProviderConsent`).
+    public var host: String? { url.flatMap(HostAllowList.host) }
 }
 
 /// What a provider's Model field takes (OPN-329): a model's id, never a key. A key pasted
@@ -187,20 +191,24 @@ public enum ModelName {
 
 /// Makes the provider a configuration describes: always a `GuardedProvider`, made for one
 /// document (behind its lock) and masked, so every request to it, from a feature or from the
-/// agent, is checked against that document's lock. The adapters themselves aren't reachable
-/// outside NexusAI, and neither is this factory outside the package: features get their
-/// provider from the document's router (`AIRouter.choose`), which passes its own lock, and
-/// Test Connection (`ProviderCheck`) passes `DocumentLock.noDocument`.
+/// agent, is checked against that document's lock and the settings `policy` reads. The
+/// adapters themselves aren't reachable outside NexusAI, and neither is this factory outside
+/// the package: features get their provider from the document's router (`AIRouter.choose`),
+/// which passes its own lock, and Test Connection (`ProviderCheck`) passes
+/// `DocumentLock.noDocument`.
 package enum ProviderFactory {
     /// Nil while the configuration is off: cloud and local providers are opt-in.
     /// `key` reads the Keychain at request time, so the key is never kept in memory longer.
     /// `lock` is the lock of the document the provider serves, read at each request; nil
-    /// (unreadable) counts as locked. `masking` is Settings › Privacy & Data › Data masking.
-    /// `network` is the switches' transport (`PlatformNetwork.providerNetwork` in the app):
-    /// nothing else can be passed.
+    /// (unreadable) counts as locked. `policy` reads, at each request, whether the provider
+    /// is still on, the person's consent and Settings › Privacy & Data › Data masking: there
+    /// is no default, so no caller gets masking other than what Settings says (Settings has
+    /// names off; `Masker.Options()` has them on). `network` is the switches' transport
+    /// (`PlatformNetwork.providerNetwork` in the app): nothing else can be passed, and the
+    /// guard reads the same switches before it masks anything.
     package static func make(
         _ config: ProviderConfig, allowList: HostAllowList, network: ProviderNetwork,
-        key: @escaping @Sendable () -> String?, lock: DocumentLock, masking: Masker.Options = Masker.Options()
+        key: @escaping @Sendable () -> String?, lock: DocumentLock, policy: ProviderPolicy
     ) -> GuardedProvider? {
         guard config.enabled else { return nil }
         let transport = network.transport
@@ -210,7 +218,8 @@ package enum ProviderFactory {
                 OpenAICompatibleProvider(config, allowList: allowList, transport: transport, key: key)
             case .messages: AnthropicProvider(config, allowList: allowList, transport: transport, key: key)
             }
-        return GuardedProvider(adapter, lock: lock, masking: masking)
+        return GuardedProvider(
+            adapter, host: config.host, lock: lock, remoteAllowed: network.remoteAllowed, policy: policy)
     }
 }
 

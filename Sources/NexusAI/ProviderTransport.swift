@@ -82,9 +82,7 @@ package struct GatedTransport: ProviderTransport {
 
     package func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
         if HostAllowList.isLoopback(request.url) || remoteAllowed() { return base.send(request) }
-        return AsyncThrowingStream {
-            $0.finish(throwing: ProviderError.unreachable("the network is off in Settings › Privacy & Data"))
-        }
+        return AsyncThrowingStream { $0.finish(throwing: ProviderError.networkOff) }
     }
 }
 

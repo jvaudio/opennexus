@@ -9,6 +9,12 @@ import Testing
 /// responses only; every key here is fake. The document side (`DocumentAI`, its controllers)
 /// is in NexusCanvasTests' `DocumentAITests`.
 @Suite struct DocumentLockTests {
+    /// Offers `provider` to `router` as a provider made elsewhere (`choose(external:)`).
+    static func offer(_ provider: GuardedProvider, to router: AIRouter) throws {
+        let network = ProviderNetwork(RecordedTransport([])) { true }
+        try router.choose(external: provider, host: nil, network: network, policy: .consented(to: nil))
+    }
+
     /// `preset`'s provider chosen on `router`, answered by `responses`.
     static func choose(
         _ preset: ProviderPreset, on router: AIRouter, _ responses: [RecordedTransport.Response]
@@ -16,7 +22,9 @@ import Testing
         let t = RecordedTransport(responses)
         var config = ProviderConfig(id: ProviderID(rawValue: preset.rawValue), preset: preset, model: "m")
         config.enabled = true
-        let p = router.choose(config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { "sk-t" })
+        let p = router.choose(
+            config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { "sk-t" },
+            policy: .consented(to: config))
         return (p, t)
     }
 
@@ -30,7 +38,7 @@ import Testing
         #expect(forA.lock === a.lock && forA.lock !== b.lock)
 
         // B's router won't take it, and its choice stays the on-device model.
-        #expect(throws: ProviderError.wrongDocument) { try b.choose(external: forA) }
+        #expect(throws: ProviderError.wrongDocument) { try Self.offer(forA, to: b) }
         #expect(b.provider == nil && b.route() is ScriptedEngine)
 
         // B is unlocked, A is locked: A's provider still answers to A's lock.
@@ -40,13 +48,13 @@ import Testing
 
         // B chose its own provider: one A's provider can't replace.
         let (ownB, bt) = Self.choose(.anthropic, on: b, [])
-        #expect(throws: ProviderError.wrongDocument) { try b.choose(external: forA) }
+        #expect(throws: ProviderError.wrongDocument) { try Self.offer(forA, to: b) }
         #expect(b.provider?.lock === b.lock && b.provider?.id == ownB?.id && b.provider?.id == "anthropic")
         #expect(bt.requests.isEmpty)
 
         // A provider made for B, offered back to A: refused the same way.
         let forB = try #require(b.provider)
-        #expect(throws: ProviderError.wrongDocument) { try a.choose(external: forB) }
+        #expect(throws: ProviderError.wrongDocument) { try Self.offer(forB, to: a) }
         #expect(a.provider?.id == forA.id && a.provider?.lock === a.lock)
         #expect(ProviderError.wrongDocument.errorDescription == "This provider was set up for another document.")
     }

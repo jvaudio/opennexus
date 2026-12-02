@@ -54,7 +54,8 @@ import Testing
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "gpt-test", enabled: true)
         let router = AIRouter(lock: DocumentLock(false), onDevice: ScriptedEngine())
         let made = router.choose(
-            config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { Self.key })
+            config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { Self.key },
+            policy: .consented(to: config))
         _ = try #require(made)
         let (h, _) = Self.harness(router)
         let (toast, answers, file) = await Self.failEverywhere(h)

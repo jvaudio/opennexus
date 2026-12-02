@@ -273,3 +273,18 @@ enum Fixtures {
         return String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
     }
 }
+
+extension ProviderPolicy {
+    /// A test's settings: the provider on, consent given for `host` under today's consent
+    /// text, and masking as `masking` (every kind on unless the test says otherwise, as the
+    /// factory's old default had it, so the tests written before R3 mask as they did).
+    static func consented(to host: String?, masking: Masker.Options = Masker.Options()) -> ProviderPolicy {
+        let consent = host.map { ProviderConsent(version: ProviderConsent.textVersion, host: $0) }
+        return ProviderPolicy(isOn: { true }, consent: { consent }, masking: { masking })
+    }
+
+    /// The same, for the host `config`'s address names.
+    static func consented(to config: ProviderConfig, masking: Masker.Options = Masker.Options()) -> ProviderPolicy {
+        consented(to: config.host, masking: masking)
+    }
+}
