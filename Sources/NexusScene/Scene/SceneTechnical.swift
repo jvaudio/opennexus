@@ -11,7 +11,15 @@ extension SceneBuilder {
     /// brings its own (its package's `nodeKinds[].style`), the rest are drawn by look
     /// (`lookLayers`) over a base of the kind's shape.
     package static func typeLayer(_ info: NodeTypeInfo, diagram: DiagramType) -> TopicStyle {
-        if let style = info.style { return style }
+        let d = DiagramDescriptor[diagram]
+        // A lifeline diagram draws every participant alike, an icon type only adding its icon
+        // (artboard 23). Its own icon kinds carry that in their styles (the sequence's four);
+        // an icon kind it doesn't list (one the icon library or Convert brought, carrying
+        // architecture's style) draws by the participant look below.
+        let lifelineIcon = d.drawsLifelines && info.look == .icon
+        if let style = info.style, !lifelineIcon || d.nodeTypes.contains(where: { $0.id == info.id }) {
+            return style
+        }
         var t = TopicStyle()
         t.shape = info.shape
         t.fill = "solid"
@@ -19,18 +27,16 @@ extension SceneBuilder {
         t.border = "solid"
         t.shadow = "none"
         t.fontWeight = "medium"
-        // A lifeline diagram draws every participant alike, an icon type only adding its
-        // icon (artboard 23).
-        let look: NodeTypeInfo.Look =
-            DiagramDescriptor[diagram].drawsLifelines && info.look == .icon ? .participant : info.look
+        let look: NodeTypeInfo.Look = lifelineIcon ? .participant : info.look
         if let layer = lookLayers[look] { t = layer.merged(over: t) }
         // A third-party service sits outside the system: dashed (artboard 22).
         if look == .icon && info.id == "saas" { t.border = "dashed" }
         return t
     }
 
-    /// What each look adds over a kind's base layer: the legacy types' kinds, which carry no
-    /// style of their own until their types move onto the kit (OPN-136 stage C).
+    /// What each look adds over a kind's base layer: the threat model's kinds, which carry no
+    /// style of their own until it moves onto the kit (OPN-136 stage C, batch 4), and an icon
+    /// kind on a lifeline diagram that doesn't list it (the participant look).
     package nonisolated static let lookLayers: [NodeTypeInfo.Look: TopicStyle] = {
         func layer(_ set: (inout TopicStyle) -> Void) -> TopicStyle {
             var t = TopicStyle()

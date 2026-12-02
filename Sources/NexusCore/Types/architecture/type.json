@@ -1,0 +1,1056 @@
+{
+  "aliases": [
+    "architecture",
+    "system design",
+    "c4",
+    "cloud",
+    "infrastructure"
+  ],
+  "asksForNodeTypes": true,
+  "category": "architecture",
+  "chrome": "architecture",
+  "colorMode": "type",
+  "colorModeRow": {
+    "label": "DFD · Architecture",
+    "modes": [
+      "type",
+      "branch"
+    ]
+  },
+  "convert": {
+    "order": 7,
+    "tile": "featured",
+    "wordOrder": 3,
+    "words": [
+      "architecture"
+    ]
+  },
+  "drawing": "architecture",
+  "export": {
+    "mermaid": "flowchart",
+    "plantuml": "component"
+  },
+  "format": 1,
+  "guide": "guide.json",
+  "home": {
+    "order": 4
+  },
+  "id": "architecture",
+  "inference": {
+    "byText": [
+      {
+        "kind": "db",
+        "words": [
+          "db",
+          "database",
+          "postgres",
+          "postgresql",
+          "mysql",
+          "sql",
+          "mongo",
+          "mongodb",
+          "dynamo",
+          "sqlite"
+        ]
+      },
+      {
+        "kind": "cache",
+        "words": [
+          "cache",
+          "redis",
+          "memcached",
+          "sessions"
+        ]
+      },
+      {
+        "kind": "stream",
+        "words": [
+          "kafka",
+          "kinesis",
+          "stream",
+          "streams"
+        ]
+      },
+      {
+        "kind": "queue",
+        "words": [
+          "queue",
+          "rabbitmq",
+          "sqs",
+          "amqp",
+          "events",
+          "order-events"
+        ]
+      },
+      {
+        "kind": "storage",
+        "words": [
+          "s3",
+          "bucket",
+          "blob",
+          "storage",
+          "files"
+        ]
+      },
+      {
+        "kind": "gateway",
+        "words": [
+          "gateway",
+          "gw",
+          "edge-gw",
+          "ingress",
+          "api gateway"
+        ]
+      },
+      {
+        "kind": "lb",
+        "words": [
+          "lb",
+          "alb",
+          "nlb",
+          "balancer",
+          "load balancer"
+        ]
+      },
+      {
+        "kind": "fn",
+        "words": [
+          "lambda",
+          "function",
+          "fn",
+          "functions"
+        ]
+      },
+      {
+        "kind": "container",
+        "words": [
+          "worker",
+          "container",
+          "pod",
+          "docker",
+          "job",
+          "fulfil-worker"
+        ]
+      },
+      {
+        "kind": "cluster",
+        "words": [
+          "cluster",
+          "k8s",
+          "kubernetes"
+        ]
+      },
+      {
+        "kind": "mobile",
+        "words": [
+          "ios",
+          "android",
+          "mobile"
+        ]
+      },
+      {
+        "kind": "client",
+        "words": [
+          "web",
+          "client",
+          "browser",
+          "frontend",
+          "spa",
+          "web app"
+        ]
+      },
+      {
+        "kind": "actor",
+        "words": [
+          "user",
+          "users",
+          "customer",
+          "customers",
+          "admin",
+          "person",
+          "people"
+        ]
+      },
+      {
+        "kind": "saas",
+        "words": [
+          "stripe",
+          "twilio",
+          "saas",
+          "payments",
+          "provider",
+          "third-party",
+          "paypal"
+        ]
+      },
+      {
+        "kind": "monitor",
+        "words": [
+          "monitor",
+          "monitoring",
+          "metrics",
+          "grafana",
+          "datadog",
+          "logging"
+        ]
+      },
+      {
+        "kind": "auth",
+        "words": [
+          "auth",
+          "login",
+          "identity",
+          "sso",
+          "oauth"
+        ]
+      },
+      {
+        "kind": "secret",
+        "words": [
+          "secret",
+          "secrets",
+          "vault",
+          "kms"
+        ]
+      },
+      {
+        "kind": "firewall",
+        "words": [
+          "firewall",
+          "waf"
+        ]
+      },
+      {
+        "kind": "router",
+        "words": [
+          "router"
+        ]
+      },
+      {
+        "kind": "switch",
+        "words": [
+          "switch"
+        ]
+      },
+      {
+        "kind": "region",
+        "words": [
+          "region"
+        ]
+      },
+      {
+        "kind": "cloud",
+        "words": [
+          "cloud"
+        ]
+      },
+      {
+        "kind": "doc",
+        "words": [
+          "doc",
+          "document",
+          "pdf",
+          "report"
+        ]
+      },
+      {
+        "kind": "host",
+        "words": [
+          "server",
+          "host",
+          "vm",
+          "ec2"
+        ]
+      }
+    ],
+    "otherwise": "service"
+  },
+  "layout": {
+    "direction": "right",
+    "nodeGap": 56,
+    "rankGap": 110,
+    "structure": "graph.right"
+  },
+  "name": "Architecture",
+  "nodeKinds": [
+    {
+      "caption": "CLIENT",
+      "category": "Clients",
+      "icon": "client",
+      "id": "client",
+      "look": "icon",
+      "name": "Client",
+      "protocol": "HTTPS",
+      "shape": "rounded",
+      "slug": "client",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "MOBILE",
+      "category": "Clients",
+      "icon": "mobile",
+      "id": "mobile",
+      "look": "icon",
+      "name": "Mobile",
+      "protocol": "HTTPS",
+      "shape": "rounded",
+      "slug": "mobile",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "USER",
+      "category": "Clients",
+      "icon": "actor",
+      "id": "actor",
+      "look": "icon",
+      "name": "User",
+      "protocol": "HTTPS",
+      "shape": "rounded",
+      "slug": "actor",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "SERVICE",
+      "category": "Compute",
+      "icon": "service",
+      "id": "service",
+      "look": "icon",
+      "name": "Service",
+      "protocol": "gRPC",
+      "shape": "rounded",
+      "slug": "service",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "API GATEWAY",
+      "category": "Compute",
+      "icon": "gateway",
+      "id": "gateway",
+      "look": "icon",
+      "name": "API Gateway",
+      "protocol": "HTTPS",
+      "shape": "rounded",
+      "slug": "gateway",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "LOAD BALANCER",
+      "category": "Network",
+      "icon": "lb",
+      "id": "lb",
+      "look": "icon",
+      "name": "Load Balancer",
+      "protocol": "HTTPS",
+      "shape": "rounded",
+      "slug": "lb",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "FUNCTION",
+      "category": "Compute",
+      "icon": "fn",
+      "id": "fn",
+      "look": "icon",
+      "name": "Function",
+      "protocol": "gRPC",
+      "shape": "rounded",
+      "slug": "fn",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "CONTAINER",
+      "category": "Compute",
+      "icon": "container",
+      "id": "container",
+      "look": "icon",
+      "name": "Container",
+      "protocol": "gRPC",
+      "shape": "rounded",
+      "slug": "container",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "CLUSTER",
+      "category": "Compute",
+      "icon": "cluster",
+      "id": "cluster",
+      "look": "icon",
+      "name": "Cluster",
+      "protocol": "gRPC",
+      "shape": "rounded",
+      "slug": "cluster",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "SERVER",
+      "category": "Compute",
+      "icon": "host",
+      "id": "host",
+      "look": "icon",
+      "name": "Server",
+      "protocol": "gRPC",
+      "shape": "rounded",
+      "slug": "host",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "DATABASE",
+      "category": "Data",
+      "icon": "db",
+      "id": "db",
+      "look": "icon",
+      "name": "Database",
+      "protocol": "SQL · 5432",
+      "shape": "rounded",
+      "slug": "db",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "CACHE",
+      "category": "Data",
+      "icon": "cache",
+      "id": "cache",
+      "look": "icon",
+      "name": "Cache",
+      "protocol": "RESP",
+      "shape": "rounded",
+      "slug": "cache",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "QUEUE",
+      "category": "Data",
+      "icon": "queue",
+      "id": "queue",
+      "look": "icon",
+      "name": "Queue",
+      "protocol": "AMQP",
+      "shape": "rounded",
+      "slug": "queue",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "STREAM",
+      "category": "Data",
+      "icon": "stream",
+      "id": "stream",
+      "look": "icon",
+      "name": "Event Stream",
+      "protocol": "AMQP",
+      "shape": "rounded",
+      "slug": "stream",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "STORAGE",
+      "category": "Data",
+      "icon": "storage",
+      "id": "storage",
+      "look": "icon",
+      "name": "Object Storage",
+      "protocol": "HTTPS",
+      "shape": "rounded",
+      "slug": "storage",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "DOCUMENT",
+      "category": "Data",
+      "icon": "doc",
+      "id": "doc",
+      "look": "icon",
+      "name": "Document",
+      "shape": "rounded",
+      "slug": "doc",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "CLOUD",
+      "category": "Network",
+      "icon": "cloud",
+      "id": "cloud",
+      "look": "icon",
+      "name": "Cloud",
+      "protocol": "HTTPS",
+      "shape": "rounded",
+      "slug": "cloud",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "REGION",
+      "category": "Network",
+      "icon": "region",
+      "id": "region",
+      "look": "icon",
+      "name": "Region",
+      "shape": "rounded",
+      "slug": "region",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "EXT. SAAS",
+      "category": "Network",
+      "icon": "saas",
+      "id": "saas",
+      "look": "icon",
+      "name": "External SaaS",
+      "protocol": "HTTPS",
+      "shape": "rounded",
+      "slug": "saas",
+      "style": {
+        "align": "left",
+        "border": "dashed",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "ROUTER",
+      "category": "Network",
+      "icon": "router",
+      "id": "router",
+      "look": "icon",
+      "name": "Router",
+      "shape": "rounded",
+      "slug": "router",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "SWITCH",
+      "category": "Network",
+      "icon": "switch",
+      "id": "switch",
+      "look": "icon",
+      "name": "Switch",
+      "shape": "rounded",
+      "slug": "switch",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "FIREWALL",
+      "category": "Network",
+      "icon": "firewall",
+      "id": "firewall",
+      "look": "icon",
+      "name": "Firewall",
+      "shape": "rounded",
+      "slug": "firewall",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "AUTH",
+      "category": "Security",
+      "icon": "auth",
+      "id": "auth",
+      "look": "icon",
+      "name": "Lock · Auth",
+      "protocol": "gRPC",
+      "shape": "rounded",
+      "slug": "auth",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "SECRET",
+      "category": "Security",
+      "icon": "secret",
+      "id": "secret",
+      "look": "icon",
+      "name": "Secret",
+      "protocol": "gRPC",
+      "shape": "rounded",
+      "slug": "secret",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "THREAT",
+      "category": "Security",
+      "icon": "threat",
+      "id": "threat",
+      "look": "icon",
+      "name": "Threat",
+      "shape": "rounded",
+      "slug": "threat",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "MITIGATION",
+      "category": "Security",
+      "icon": "mitigation",
+      "id": "mitigation",
+      "look": "icon",
+      "name": "Mitigation",
+      "shape": "rounded",
+      "slug": "mitigation",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "ASSET",
+      "category": "Security",
+      "icon": "asset",
+      "id": "asset",
+      "look": "icon",
+      "name": "Asset",
+      "shape": "rounded",
+      "slug": "asset",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "MONITORING",
+      "category": "Compute",
+      "icon": "monitor",
+      "id": "monitor",
+      "look": "icon",
+      "name": "Monitoring",
+      "protocol": "gRPC",
+      "shape": "rounded",
+      "slug": "monitor",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "PROCESS",
+      "category": "Diagram",
+      "icon": "process",
+      "id": "process",
+      "look": "icon",
+      "name": "Process",
+      "shape": "rounded",
+      "slug": "process",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "EXTERNAL ENTITY",
+      "category": "Diagram",
+      "icon": "entity",
+      "id": "entity",
+      "look": "icon",
+      "name": "External Entity",
+      "shape": "rounded",
+      "slug": "entity",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "DATA STORE",
+      "category": "Diagram",
+      "icon": "store",
+      "id": "store",
+      "look": "icon",
+      "name": "Data Store",
+      "shape": "rounded",
+      "slug": "store",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "DECISION",
+      "category": "Diagram",
+      "icon": "decision",
+      "id": "decision",
+      "look": "icon",
+      "name": "Decision",
+      "shape": "rounded",
+      "slug": "decision",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    }
+  ],
+  "order": 14,
+  "relationships": {
+    "pillLabel": "boxed"
+  },
+  "root": {
+    "isTitle": true,
+    "text": "Platform"
+  },
+  "starters": [
+    "starters/c4.json",
+    "starters/refArch.json",
+    "starters/systemDesign.json",
+    "starters/threeTier.json",
+    "starters/kubernetes.json",
+    "starters/serverless.json",
+    "starters/networkSegmentation.json",
+    "starters/zeroTrust.json"
+  ],
+  "summary": "Services, data stores and networks, drawn as icons",
+  "technical": true,
+  "thumbnail": "architecture",
+  "tint": "#1E8BE0",
+  "version": "1.0.0"
+}
