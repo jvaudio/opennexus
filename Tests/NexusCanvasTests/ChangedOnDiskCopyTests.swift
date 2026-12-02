@@ -56,4 +56,80 @@ extension CollabFileTests {
         #expect(copies.count == 1 && copies.first?.nodes[pricing]?.text == "Pricing (agent 2)")
         #expect(a.store.model.canvasOrder.count == 3)
     }
+
+    /// Review of #37, D2, the review's own steps: a clash on Pricing leaves copy 1 with the
+    /// file's Pricing; Ana's window saves, so the file now has her Pricing; the agent, reading
+    /// that, edits Channels while she does. The second clash's copy has her Pricing, so it
+    /// can't take copy 1's place: the file's first Pricing would exist nowhere but in undo.
+    @Test func reusingACopyNeverDropsTheFilesSideOfAnEarlierClash() async throws {
+        let (a, _) = try await session()
+        let pricing = try topic(a, "Pricing")
+        let channels = try topic(a, "Channels")
+        a.rename(pricing, "Pricing (Ana)")
+        try agentEdits(a, pricing, "Pricing (f1)")
+        #expect(try a.diskChanged() == nil)
+        try a.saveToDisk()
+        a.rename(channels, "Channels (Ana)")
+        try agentEdits(a, channels, "Channels (f2)")
+        #expect(try a.diskChanged() == nil)
+        let canvases = a.store.model.canvases.values
+        #expect(canvases.contains { $0.nodes[pricing]?.text == "Pricing (f1)" }, "the file's first Pricing was dropped")
+        #expect(changedOnDiskCopies(a).contains { $0.nodes[channels]?.text == "Channels (f2)" })
+        #expect(a.text(pricing) == "Pricing (Ana)" && a.text(channels) == "Channels (Ana)")
+    }
+
+    /// Review of #37, D3: Ben has the last clash's copy open. The next clash doesn't remove it
+    /// from under him; the new copy goes beside it.
+    @Test(.timeLimit(.minutes(1))) func aChangedOnDiskCanvasSomeoneHasOpenIsntReplaced() async throws {
+        let (a, b) = try await session()
+        let pricing = try topic(a, "Pricing")
+        a.rename(pricing, "Pricing (Ana 1)")
+        try agentEdits(a, pricing, "Pricing (agent 1)")
+        #expect(try a.diskChanged() == nil)
+        let first = try #require(changedOnDiskCopies(a).first)
+        await whenChanged(b.store) { b.store.model.canvases[first.id] != nil }
+        let ben = try #require(b.session)
+        let anasView = try #require(a.session)
+        ben.setPresence(canvas: first.id, selection: [pricing], editing: nil, viewport: nil)
+        await whenPresence(anasView) { anasView.people.contains { $0.presence?.canvas == first.id.rawValue } }
+        a.rename(pricing, "Pricing (Ana 2)")
+        try agentEdits(a, pricing, "Pricing (agent 2)")
+        #expect(try a.diskChanged() == nil)
+        #expect(a.store.model.canvases[first.id]?.nodes[pricing]?.text == "Pricing (agent 1)", "removed under Ben")
+        #expect(changedOnDiskCopies(a).count == 2)
+    }
+}
+
+/// Waits, without polling, until `check` holds, looking again whenever `store` changes.
+@MainActor
+func whenChanged(_ store: DocumentStore, _ check: @escaping @MainActor () -> Bool) async {
+    if check() { return }
+    let owner = NSObject()
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        var resumed = false
+        store.addObserver(owner) { _ in
+            guard !resumed, check() else { return }
+            resumed = true
+            done.resume()
+        }
+    }
+    store.removeObserver(owner)
+}
+
+/// Waits, without polling, until `check` holds, looking again whenever `session` hears about
+/// people's presence.
+@MainActor
+func whenPresence(_ session: CollabSession, _ check: @escaping @MainActor () -> Bool) async {
+    if check() { return }
+    let before = session.onPresenceChange
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        var resumed = false
+        session.onPresenceChange = {
+            before?()
+            guard !resumed, check() else { return }
+            resumed = true
+            done.resume()
+        }
+    }
+    session.onPresenceChange = before
 }

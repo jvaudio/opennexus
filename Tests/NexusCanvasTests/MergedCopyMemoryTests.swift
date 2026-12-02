@@ -220,3 +220,66 @@ extension SavePathTests {
         #expect(ConflictCopies.merged(prefs).count <= 200)
     }
 }
+
+/// A document whose writes fail, as in a folder that turns out to be read-only.
+final class UnwritableDocument: SavingDocument {
+    override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
+        throw CocoaError(.fileWriteNoPermission)
+    }
+}
+
+/// Review of #37, D1: a merged copy is remembered when the save of the document's own file
+/// has succeeded, for what that save wrote.
+extension SavePathTests {
+    /// Merges an untrashable copy in a document saved through AppKit, saves it (the write
+    /// failing if `fails`), and returns how many copies a new window offers.
+    func offeredAfterASave(fails: Bool) async throws -> Int {
+        let (url, _) = try dropboxCopy(fails ? "Write fails" : "Write succeeds")
+        let doc = try opened(url, fails ? UnwritableDocument() as SavingDocument : SavingDocument())
+        let prefs = Preferences.isolated()
+        let c = CanvasController(store: doc.store)
+        c.prefs = prefs
+        c.onConflictCopiesMerged = { [weak c] copies in
+            c?.finishConflictCopies(copies, of: url, versions: NoVersions()) { _ in
+                throw CocoaError(.fileWriteNoPermission)
+            }
+        }
+        c.offerConflictCopies(ConflictCopies.find(for: url, versions: NoVersions()))
+        c.mergeConflictCopies()
+        #expect(c.store.model.canvases["c8"] != nil)
+        let error: (any Error)? = await withCheckedContinuation { done in
+            doc.save(to: url, ofType: Self.type, for: .saveOperation) { done.resume(returning: $0) }
+        }
+        #expect((error != nil) == fails, "\(String(describing: error))")
+        return try untrashableWindow(url, prefs: prefs).conflictCopies.count
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMergeWhoseSaveFailedLeavesTheCopyOffered() async throws {
+        #expect(try await offeredAfterASave(fails: true) == 1, "hidden although the file never got the merge")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMergeWhoseSaveSucceededHidesTheCopy() async throws {
+        #expect(try await offeredAfterASave(fails: false) == 0)
+    }
+
+    /// The merge is undone while the write is under way (after its contents were made), or
+    /// redone then: what counts is what that save wrote.
+    @Test func aSaveRemembersWhatItWroteNotWhatTheDocumentHoldsWhenItEnds() throws {
+        for undoneDuringTheWrite in [true, false] {
+            let (url, _) = try dropboxCopy(undoneDuringTheWrite ? "Undone during" : "Redone during")
+            let prefs = Preferences.isolated()
+            let undo = StackUndoRegistrar()
+            let c = try untrashableWindow(url, prefs: prefs, undo: undo)
+            c.mergeConflictCopies()
+            if !undoneDuringTheWrite { #expect(undo.undo(c.store)) }
+            // As FileBaseDocument saves: contents made, then the write ends.
+            let base = FileBase()
+            let save = base.begin(inPlace: true)
+            base.writing(save, store: c.store)
+            #expect(undoneDuringTheWrite ? undo.undo(c.store) : undo.redo(c.store))
+            base.finished(save, ok: true, store: c.store, url: url)
+            let offered = try untrashableWindow(url, prefs: prefs).conflictCopies.count
+            #expect(offered == (undoneDuringTheWrite ? 0 : 1), "undone during the write: \(undoneDuringTheWrite)")
+        }
+    }
+}
