@@ -53,7 +53,7 @@ public enum DiagramKit {
 
     /// `Bundle.module` traps when NexusCore's resource bundle is missing altogether, so a
     /// nil here only means a bundle that came without its `Types` folder.
-    static var builtInFolder: URL? { Bundle.module.url(forResource: "Types", withExtension: nil) }
+    public static var builtInFolder: URL? { Bundle.module.url(forResource: "Types", withExtension: nil) }
 
     static let log = Logger(subsystem: "com.opennexus.core", category: "DiagramKit")
 

@@ -60,7 +60,13 @@ links() {
 # Where Bundle.module looks for a product's bundles: its resources folder and its own folder.
 places() {
     local p=$1
-    if [[ -f $p && -x $p ]]; then
+    if [[ -f $p && -x $p && $p == *.app/Contents/Helpers/* ]]; then
+        # A tool in an app's Contents/Helpers: its own folder, or the app's resources when
+        # Foundation takes the app for its main bundle. The run-time check (--run) prints
+        # which one the embedded nexus really uses and requires it to be inside the app.
+        dirname "$p"
+        echo "${p%/Contents/Helpers/*}/Contents/Resources"
+    elif [[ -f $p && -x $p ]]; then
         dirname "$p"
     elif [[ -d $p/Contents ]]; then
         echo "$p/Contents/Resources"
@@ -141,15 +147,28 @@ run_helper() {
     fi
     mkdir -p "$TMP/bin" "$TMP/work"
     ln -s "$TMP/OpenNexus.app/Contents/Helpers/nexus" "$TMP/bin/nexus"
-    local nexus list
+    local nexus list found real
+    real=$(cd -P "$TMP" && pwd -P)
     for nexus in "$TMP/OpenNexus.app/Contents/Helpers/nexus" "$TMP/bin/nexus"; do
         echo "  running $nexus"
+        # Where this run finds its bundles: inside the copied app, or it's no proof.
+        if ! found=$(NEXUS_DEBUG_BUNDLES=1 "$nexus" --version 2>&1 >/dev/null); then
+            echo "$found" | sed 's/^/    /'
+            fail "NEXUS_DEBUG_BUNDLES=1 $nexus --version failed (above)"
+        fi
+        echo "$found" | sed 's/^/    /'
+        for module in NexusCore NexusFormat; do
+            local at
+            at=$(sed -n "s/^bundles: $module //p" <<<"$found")
+            [[ $at == "$TMP/OpenNexus.app/"* || $at == "$real/OpenNexus.app/"* ]] ||
+                fail "$nexus found $module's bundle at “$at”, not inside the copied app"
+        done
         "$nexus" validate "$repo/Tests/NexusFormatTests/Fixtures/LaunchPlan.nexus" >/dev/null ||
             fail "nexus validate failed (exit $?): NexusFormat's bundle isn't reachable from $nexus"
         list=$("$nexus" starters) || fail "nexus starters failed (exit $?): a bundle isn't reachable from $nexus"
         grep -Eq '^blank\.dfd +dfd +Data Flow$' <<<"$list" || fail "nexus starters has no blank Data Flow starter"
         grep -Eq '^dfd +dfd ' <<<"$list" || fail "nexus starters has no dfd starter from the kit"
-        rm -f "$TMP/work/kit.nexus"
+        rm -rf "$TMP/work/kit.nexus"
         "$nexus" new "Kit check" --starter dfd --out "$TMP/work/kit.nexus" >/dev/null ||
             fail "nexus new --starter dfd failed (exit $?)"
         "$nexus" validate "$TMP/work/kit.nexus" >/dev/null || fail "the kit's DFD starter doesn't validate"
