@@ -62,6 +62,12 @@ export function findTopic(c: Canvas, ref: string): string | undefined {
   return walk(c.outline);
 }
 
+/** A reader's camera and the id of the canvas it's on, kept across a redraw. */
+export interface Kept {
+  view: View;
+  canvas: string;
+}
+
 export class MapPanel {
   handle: ViewerHandle | undefined;
   bundle: Bundle | undefined;
@@ -74,7 +80,7 @@ export class MapPanel {
   }
 
   /** Draws `opened`; `keep` puts the camera and canvas back after a redraw. */
-  show(opened: Opened, o: PanelOptions, keep?: { view: View; canvas: number }): void {
+  show(opened: Opened, o: PanelOptions, keep?: Kept): void {
     this.clear();
     this.el.classList.toggle("onx-obsidian", o.followTheme);
     const name = baseName(opened.name);
@@ -102,9 +108,12 @@ export class MapPanel {
         if (o.actions !== undefined) options.actions = o.actions;
         if (o.hostLinks !== undefined) options.hostLinks = o.hostLinks;
         this.handle = mount(this.el, b, options);
-        const canvas = keep !== undefined && keep.canvas < b.canvases.length ? keep.canvas : 0;
+        // By id (OPN-322): canvases may have moved or gone; a gone one's camera isn't put back.
+        const kept = keep?.canvas;
+        const at = kept === undefined ? -1 : b.canvases.findIndex((c) => c.id === kept);
+        const canvas = Math.max(0, at);
         if (o.layout === "expanded" || canvas !== 0) this.handle.show(canvas, o.layout);
-        if (keep !== undefined) this.handle.setView(keep.view);
+        if (keep !== undefined && at >= 0) this.handle.setView(keep.view);
         return;
       }
       case "outline": {
@@ -148,9 +157,10 @@ export class MapPanel {
     return true;
   }
 
-  /** Where the camera is, to `keep` it across a redraw. */
-  keep(): { view: View; canvas: number } | undefined {
-    return this.handle === undefined ? undefined : { view: this.handle.view(), canvas: this.canvas };
+  /** Where the camera is, and on which canvas (by id), to `keep` it across a redraw. */
+  keep(): Kept | undefined {
+    const canvas = this.bundle?.canvases[this.canvas]?.id;
+    return this.handle === undefined || canvas === undefined ? undefined : { view: this.handle.view(), canvas };
   }
 
   clear(): void {

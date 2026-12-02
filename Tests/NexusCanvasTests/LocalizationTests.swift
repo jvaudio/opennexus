@@ -111,8 +111,11 @@ import Testing
         return out
     }
 
+    /// A `Section` is SwiftUI's or a view type named like one (`PanelSection`), not any
+    /// call whose name ends in it, such as a reader's `readSection("x")` (OPN-298).
     nonisolated(unsafe) static let uiLiteral =
-        /(?:Text|Button|Label|Toggle|TextField|Picker|Menu|Section|\.help|\.accessibilityLabel|\.accessibilityHint|\.accessibilityValue|\.navigationTitle|LabeledContent|TableColumn|\.alert|\.confirmationDialog)\(\s*"((?:[^"\\]|\\.)*)"/
+        /(?:Text|Button|Label|Toggle|TextField|Picker|Menu|\b(?:[A-Z]\w*)?Section|\.help|\.accessibilityLabel|\.accessibilityHint|\.accessibilityValue|\.navigationTitle|LabeledContent|TableColumn|\.alert|\.confirmationDialog)\(\s*"((?:[^"\\]|\\.)*)"/
+        .wordBoundaryKind(.simple)
 
     /// Text handed to a toast, an alert, a panel, the tour coach or AppKit chrome (menus,
     /// accessibility labels, tooltips) must already be localised.
@@ -237,6 +240,29 @@ import Testing
             }
         }
         #expect(found.isEmpty, "use Loc.f / Loc.n: \(found.prefix(5))")
+    }
+
+    /// OPN-298: a helper whose name only ends in `Section` isn't interface text, and every
+    /// kind of call the check caught before still is: each name, each modifier, and the
+    /// calls whose names end in one (`PanelSection`, `LabeledMenu`, `ColorPicker`…).
+    @Test func theLiteralCheckMatchesInterfaceCallsOnly() {
+        func caught(_ code: String) -> [String] { code.matches(of: Self.uiLiteral).map { String($0.output.1) } }
+        for helper in [#"readSection("x")"#, #"try manifest.readSection("x")"#, #"let s = nextSection("x")"#] {
+            #expect(caught(helper).isEmpty, "\(helper)")
+        }
+        let calls = [
+            #"Text("x")"#, #"Button("x")"#, #"Label("x", systemImage: "gear")"#, #"Toggle("x", isOn: $on)"#,
+            #"TextField("x", text: $name)"#, #"Picker("x", selection: $pick)"#, #"Menu("x")"#, #"Section("x")"#,
+            "Section(\n    \"x\")", #"SwiftUI.Section("x")"#, #"LabeledContent("x")"#, #"TableColumn("x")"#,
+            #".help("x")"#, #"view.help("x")"#, #".accessibilityLabel("x")"#, #".accessibilityHint("x")"#,
+            #".accessibilityValue("x")"#, #".navigationTitle("x")"#, #".alert("x", isPresented: $shown)"#,
+            #".confirmationDialog("x", isPresented: $shown)"#, #"PanelSection("x")"#, #"LabeledMenu("x")"#,
+            #"ColorPicker("x", selection: $color)"#, #"DatePicker("x", selection: $date)"#, #"textToggle("x")"#,
+            #"StyledText("x")"#,
+        ]
+        for call in calls { #expect(caught(call) == ["x"], "\(call)") }
+        // And in the sources: the format panel's canvas section.
+        #expect(Self.literals().contains { $0.0 == "Canvas" && $0.1 == "FormatPanelMap.swift" })
     }
 
     /// "Slide \(i) of \(n)" → "Slide  of ". An interpolation cut short by a nested
