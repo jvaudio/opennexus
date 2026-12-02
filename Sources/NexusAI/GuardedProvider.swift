@@ -35,6 +35,13 @@ public struct GuardedProvider: ModelProvider {
         return try await lister.listModels()
     }
 
+    /// Fails as the provider would for a key it doesn't take, where `listModels` can't show
+    /// that (OpenRouter's public list). Sends only the key, to the provider's own host.
+    public func verifyKey() async throws {
+        guard let lister = inner as? any ModelLister else { return }
+        try await lister.verifyKey()
+    }
+
     public func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
         guard inner.locality.leavesDevice else { return inner.stream(request) }
         // Read now, not when the provider was made: the document may have changed.

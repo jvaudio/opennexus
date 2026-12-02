@@ -23,7 +23,7 @@ struct AISettingsPane: View {
     let compact = false
     #endif
 
-    /// The three model rows (the rest of the AI pane comes from the schema).
+    /// The model rows (the rest of the AI pane comes from the schema).
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             modelRow(
@@ -32,7 +32,8 @@ struct AISettingsPane: View {
                     "Foundation Models framework. Text and images, tool calling for diagram actions. No download."),
                 status: availability)
             #if os(macOS)
-            // Placeholders for later releases, both about the Mac's own files and ports.
+            // A placeholder for a later release (OPN-123). Local servers and cloud providers
+            // are under Providers (OPN-124).
             modelRow(
                 selected: false, title: Loc.t("Local model via MLX / Core AI"), badge: nil,
                 detail:
@@ -44,22 +45,6 @@ struct AISettingsPane: View {
                     Text("[MODEL NAME] · [SIZE]").foregroundStyle(.chromeSecondary)
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(RoundedRectangle(cornerRadius: 6).stroke(.separator))
-                }
-            }
-            .opacity(0.55)
-            modelRow(
-                selected: false, title: HostDevice.current.says(Loc.t("Local server on this Mac")), badge: nil,
-                detail:
-                    Loc.t(
-                        "An OpenAI-compatible endpoint on localhost, such as Ollama or LM Studio. Needs a network permission OpenNexus doesn’t request in v1."
-                    ),
-                status: nil
-            ) {
-                HStack(spacing: 10) {
-                    Text(verbatim: "http://localhost:11434").font(.chrome(13, design: .monospaced))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 6).stroke(.separator))
-                    Text("Test connection").foregroundStyle(.chromeSecondary)
                 }
             }
             .opacity(0.55)

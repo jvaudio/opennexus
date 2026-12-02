@@ -75,7 +75,7 @@ struct DeviceTextTests {
         // The Mac's Versions (File › Revert To…) isn't on iOS.
         #expect(row("files.versions", on: .iPad) == nil && row("files.versions", on: .mac) != nil)
         let ai = SettingsSchema.panes(for: .iPad).first { $0.id == "ai" }
-        #expect(ai?.subtitle.hasPrefix("Every model runs on this iPad.") == true)
+        #expect(ai?.subtitle.hasPrefix("Apple’s on-device model on this iPad is the default.") == true)
     }
 
     @Test func sentencesNameTheDevice() {

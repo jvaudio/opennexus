@@ -18,6 +18,11 @@ public enum NetworkActivity {
     /// The master switch (Privacy & Data › Network) and share links under it.
     public static func networkOn(_ prefs: Preferences) -> Bool { prefs.bool("network.enabled") }
     public static func sharingOn(_ prefs: Preferences) -> Bool { networkOn(prefs) && prefs.bool("network.sharing") }
+    /// Library sync and live co-editing under it (`SyncCenter.networkOn`, `CollabCenter.networkOn`).
+    public static func syncOn(_ prefs: Preferences) -> Bool { networkOn(prefs) && prefs.bool("network.sync") }
+    public static func collabOn(_ prefs: Preferences) -> Bool { networkOn(prefs) && prefs.bool("network.collab") }
+    /// The AI switch under it (D545, D550), which the providers' requests need.
+    public static func aiOn(_ prefs: Preferences) -> Bool { networkOn(prefs) && prefs.bool("network.ai") }
 
     /// When Sparkle last looked for an update, if ever.
     public static func lastCheck(_ prefs: Preferences) -> Date? {
@@ -53,6 +58,35 @@ public enum NetworkActivity {
         var s = Loc.t(
             "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus itself has no network permission, so macOS blocks any connection it might try."
         )
+        // Each sentence follows the switch the feature's own gate reads, so none can say the
+        // service connects to nothing while one of them may connect (review on PR #30).
+        // A local AI server is reached through the service with the network off (D563).
+        let local = ProviderSettings.localServersOn(prefs, device: .mac)
+        if !networkOn(prefs) {
+            s +=
+                " "
+                + (local
+                    ? Loc.t("The network is off (Privacy & Data › Network), so nothing leaves this Mac.")
+                    : Loc.t(
+                        "The network is off (Privacy & Data › Network), so the network service connects to nothing."))
+        } else if !(sharingOn(prefs) || syncOn(prefs) || collabOn(prefs) || aiOn(prefs)) {
+            s +=
+                " "
+                + (local
+                    ? Loc.t(
+                        "The network is on, but share links, library sync, live co-editing and AI providers are off, so nothing leaves this Mac."
+                    )
+                    : Loc.t(
+                        "The network is on, but share links, library sync, live co-editing and AI providers are off, so the network service connects to nothing."
+                    ))
+        }
+        if local {
+            s +=
+                " "
+                + Loc.t(
+                    "Local AI servers are on: the network service connects to Ollama or LM Studio on this Mac only, even with the network off."
+                )
+        }
         if sharingOn(prefs) {
             let hosts = Set(log.map(\.host)).sorted()
             s +=
@@ -64,10 +98,24 @@ public enum NetworkActivity {
                     : Loc.f(
                         "Share links are on: the separate network service uploads maps, sealed on this Mac, only to the destinations in Settings › Sharing. In the last 7 days it made %@ to %@.",
                         Loc.n("%lld request", "%lld requests", log.count), hosts.joined(separator: ", ")))
-        } else {
+        }
+        let others = [
+            syncOn(prefs) ? Loc.t("library sync") : nil, collabOn(prefs) ? Loc.t("live co-editing") : nil,
+        ]
+        .compactMap { $0 }
+        if !others.isEmpty {
             s +=
                 " "
-                + Loc.t("The network is off (Privacy & Data › Network), so the network service connects to nothing.")
+                + Loc.f(
+                    "The network is on for %@: the network service connects only to the buckets and servers you set up.",
+                    ListFormatter.localizedString(byJoining: others))
+        }
+        if aiOn(prefs) {
+            s +=
+                " "
+                + Loc.t(
+                    "AI providers are on: the network service sends AI requests only to the providers you turn on in Settings › AI, each to its own address."
+                )
         }
         if updateChecksOn(prefs) {
             s +=
@@ -100,6 +148,7 @@ public enum NetworkActivity {
             prefs.bool("network.sharing") ? Loc.t("share links") : nil,
             prefs.bool("network.sync") ? Loc.t("library sync") : nil,
             prefs.bool("network.collab") ? Loc.t("live co-editing") : nil,
+            prefs.bool("network.ai") ? Loc.t("AI providers") : nil,
         ]
         .compactMap { $0 }
         if !networkOn(prefs) {
@@ -108,7 +157,7 @@ public enum NetworkActivity {
             s +=
                 " "
                 + Loc.t(
-                    "The network is on, but share links, library sync and live co-editing are off, so OpenNexus connects to nothing."
+                    "The network is on, but share links, library sync, live co-editing and AI providers are off, so OpenNexus connects to nothing."
                 )
         } else {
             let list = ListFormatter.localizedString(byJoining: uses)

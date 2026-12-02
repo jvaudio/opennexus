@@ -132,17 +132,53 @@ public protocol SecretStore: Sendable {
     func secret(_ account: String) -> Data?
     func setSecret(_ data: Data, _ account: String)
     func deleteSecret(_ account: String)
+    /// Writes a secret, keeping the one there if the write fails; whether it was written.
+    func storeSecret(_ data: Data, _ account: String) -> Bool
+    /// Whether a secret is saved, without reading it.
+    func hasSecret(_ account: String) -> Bool
 }
 
-/// Secrets in memory (tests).
+extension SecretStore {
+    public func storeSecret(_ data: Data, _ account: String) -> Bool {
+        setSecret(data, account)
+        return secret(account) == data
+    }
+
+    public func hasSecret(_ account: String) -> Bool { secret(account) != nil }
+}
+
+/// Secrets in memory (tests). `failWrites` makes every write fail, as a denied Keychain
+/// would, leaving what was stored; `dataReads` counts reads that return a secret's bytes.
 public final class MemorySecrets: SecretStore, @unchecked Sendable {
     private var items: [String: Data] = [:]
+    private var reads = 0
+    private var failing = false
     private let lock = NSLock()
     public init() {}
     public var accounts: [String] { lock.withLock { items.keys.sorted() } }
-    public func secret(_ account: String) -> Data? { lock.withLock { items[account] } }
-    public func setSecret(_ data: Data, _ account: String) { lock.withLock { items[account] = data } }
+    public var dataReads: Int { lock.withLock { reads } }
+    public var failWrites: Bool {
+        get { lock.withLock { failing } }
+        set { lock.withLock { failing = newValue } }
+    }
+    public func secret(_ account: String) -> Data? {
+        lock.withLock {
+            reads += 1
+            return items[account]
+        }
+    }
+    public func setSecret(_ data: Data, _ account: String) {
+        lock.withLock { if !failing { items[account] = data } }
+    }
     public func deleteSecret(_ account: String) { _ = lock.withLock { items.removeValue(forKey: account) } }
+    public func storeSecret(_ data: Data, _ account: String) -> Bool {
+        lock.withLock {
+            guard !failing else { return false }
+            items[account] = data
+            return true
+        }
+    }
+    public func hasSecret(_ account: String) -> Bool { lock.withLock { items[account] != nil } }
 }
 
 // MARK: Records
