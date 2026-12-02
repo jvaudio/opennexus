@@ -512,11 +512,40 @@ public struct PlanDraft: Sendable, Equatable {
     }
 }
 
-/// The model behind every AI feature. Implementations: `AppleEngine` (NexusAI), and
-/// `ScriptedEngine` for tests.
+/// What a model can do (OPN-120). Features check these instead of asking which model it is.
+public struct AICapabilities: Equatable, Hashable, Sendable {
+    /// Answers arrive as they're written.
+    public var streaming: Bool
+    /// The model can call tools (functions) the request offers.
+    public var tools: Bool
+    /// The model can read images.
+    public var images: Bool
+    /// The model can answer in a given JSON shape (natively, or through a forced tool call).
+    public var structuredOutput: Bool
+    /// The context window, in tokens.
+    public var contextTokens: Int
+
+    public init(streaming: Bool, tools: Bool, images: Bool, structuredOutput: Bool, contextTokens: Int) {
+        self.streaming = streaming
+        self.tools = tools
+        self.images = images
+        self.structuredOutput = structuredOutput
+        self.contextTokens = contextTokens
+    }
+
+    /// Apple's on-device model through Foundation Models: guided generation, no images or
+    /// tools through the shared interface, a 4,096-token window.
+    public static let appleOnDevice = AICapabilities(
+        streaming: true, tools: false, images: false, structuredOutput: true, contextTokens: 4096)
+}
+
+/// The model behind every AI feature. Implementations: `AppleEngine` and `AIRouter`
+/// (NexusAI), and `ScriptedEngine` for tests.
 public protocol AIEngine: Sendable {
     /// Current availability (cheap; checked before every request).
     var availability: AIAvailability { get }
+    /// What the model behind this engine can do.
+    var capabilities: AICapabilities { get }
     /// Load the model ahead of the first request.
     func prewarm()
     /// Ghost ideas, streamed one at a time as they arrive.
@@ -525,6 +554,11 @@ public protocol AIEngine: Sendable {
     func draft(_ request: AIRequest) async throws -> PlanDraft
     /// A text answer (summaries, explanations, write-ups), streamed.
     func text(_ request: AIRequest) -> AsyncThrowingStream<String, any Error>
+}
+
+extension AIEngine {
+    /// Engines that don't say are Apple's on-device model, or stand in for it.
+    public var capabilities: AICapabilities { .appleOnDevice }
 }
 
 /// Deterministic engine for tests and previews: answers from fixed tables.

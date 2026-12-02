@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import NexusAI
 import NexusCore
 import NexusFormat
 import NexusReplica
@@ -137,6 +138,90 @@ final class XPCSocket: NSObject, RoomSocket, NetSocketEvents, @unchecked Sendabl
         }
         guard first else { return }
         events(.closed(why))
+        connection.invalidate()
+    }
+}
+
+/// An AI provider's requests through the network service (OPN-127): one XPC connection per
+/// request, the response passed on as it arrives (OPN-176). The key travels in the job's
+/// headers to the service, which never logs them; the log gets host, method, status, sizes.
+/// Internal: app code reaches it only through `PlatformNetwork.providerNetwork`, gated.
+struct XPCProviderTransport: ProviderTransport {
+    var onLog: @Sendable ([NetLogEntry]) -> Void
+
+    init(onLog: @escaping @Sendable ([NetLogEntry]) -> Void) {
+        self.onLog = onLog
+    }
+
+    func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
+        let onLog = onLog
+        return AsyncThrowingStream { c in
+            let call = XPCStream(c, onLog: onLog)
+            call.open(request)
+            c.onTermination = { _ in call.cancel() }
+        }
+    }
+}
+
+final class XPCStream: NSObject, NetStreamEvents, @unchecked Sendable {
+    typealias Continuation = AsyncThrowingStream<TransportPart, any Error>.Continuation
+    let connection = NSXPCConnection(serviceName: NetXPC.serviceName)
+    let continuation: Continuation
+    let onLog: @Sendable ([NetLogEntry]) -> Void
+    let lock = NSLock()
+    var finished = false
+
+    init(_ continuation: Continuation, onLog: @escaping @Sendable ([NetLogEntry]) -> Void) {
+        self.continuation = continuation
+        self.onLog = onLog
+        super.init()
+        connection.remoteObjectInterface = NSXPCInterface(with: NetServiceProtocol.self)
+        connection.exportedInterface = NSXPCInterface(with: NetStreamEvents.self)
+        connection.exportedObject = self
+        connection.interruptionHandler = { [weak self] in self?.finish(Loc.t("The network service stopped.")) }
+        connection.invalidationHandler = { [weak self] in self?.finish(Loc.t("The network service stopped.")) }
+        connection.resume()
+    }
+
+    var proxy: (any NetServiceProtocol)? {
+        connection.remoteObjectProxyWithErrorHandler { [weak self] e in self?.finish(e.localizedDescription) }
+            as? any NetServiceProtocol
+    }
+
+    func open(_ r: ProviderHTTPRequest) {
+        guard let data = try? JSONEncoder().encode(NetStreamJob(r)) else {
+            finish(Loc.t("The request couldn’t be encoded."))
+            return
+        }
+        proxy?.openStream(data, body: r.body)
+    }
+
+    /// The consumer went away: stop the request.
+    func cancel() {
+        let open = lock.withLock { !finished }
+        if open { proxy?.cancelStream() }
+        finish(nil)
+    }
+
+    func streamHead(_ status: Int, headers: Data) {
+        let h = (try? JSONDecoder().decode([String: String].self, from: headers)) ?? [:]
+        continuation.yield(.head(status: status, headers: h))
+    }
+
+    func streamReceived(_ bytes: Data) { continuation.yield(.bytes(bytes)) }
+
+    func streamClosed(_ error: String?, log: Data) {
+        if let entries = try? JSONDecoder().decode([NetLogEntry].self, from: log) { onLog(entries) }
+        finish(error)
+    }
+
+    func finish(_ why: String?) {
+        let first = lock.withLock {
+            defer { finished = true }
+            return !finished
+        }
+        guard first else { return }
+        if let why { continuation.finish(throwing: ProviderError.unreachable(why)) } else { continuation.finish() }
         connection.invalidate()
     }
 }

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import NexusAI
 import NexusCore
 import NexusFormat
 import NexusInterchange
@@ -32,6 +33,23 @@ extension ShareTransport {
 public protocol NetworkProvider {
     func transport() -> any ShareTransport
     func connector(purpose: String, log: NetworkLog) -> any RoomConnector
+    /// AI providers' requests (OPN-127), streamed: the platform's ungated way out, which only
+    /// `PlatformNetwork.providerNetwork` uses, behind the switches. `ProviderFactory` takes
+    /// nothing else.
+    func providerTransport(log: NetworkLog) -> any ProviderTransport
+}
+
+extension NetworkProvider {
+    public func providerTransport(log: NetworkLog) -> any ProviderTransport { NoProviderTransport(NoNetwork.why) }
+}
+
+extension NetStreamJob {
+    /// The service's job for an AI provider's request: its own host, nothing else.
+    public init(_ r: ProviderHTTPRequest) {
+        self.init(
+            purpose: r.purpose, method: r.method, url: r.url.absoluteString, headers: r.headers,
+            allowedHosts: r.allowedHosts)
+    }
 }
 
 /// What the network centres are built with on this platform (M47a): on the Mac, the
@@ -51,6 +69,32 @@ public enum PlatformNetwork {
 
     static func secrets(service: String = "org.opennexus.sharing") -> any SecretStore {
         KeychainSecrets(service: service)
+    }
+
+    /// The way AI providers reach the network (OPN-127), for Settings › AI (OPN-123) to make
+    /// providers with: the network service on the Mac, the app's adapter elsewhere, always
+    /// behind the switches (D313). Requests off this Mac go only while Privacy & Data ›
+    /// Network and its AI switch are on, read at each request; loopback servers always work.
+    /// Every request is in `log`.
+    public static func providerNetwork(log: NetworkLog, prefs: Preferences = .shared) -> ProviderNetwork {
+        #if os(macOS)
+        let base: any ProviderTransport = XPCProviderTransport { entries in
+            Task { @MainActor in log.append(entries) }
+        }
+        #else
+        let base = provider?.providerTransport(log: log) ?? NoProviderTransport(NoNetwork.why)
+        #endif
+        return ProviderNetwork(base, remoteAllowed: aiNetworkOn(prefs.defaults))
+    }
+
+    /// The AI switches as a check any thread may make: the master switch and `network.ai`,
+    /// both off unless the user turned them on.
+    nonisolated static func aiNetworkOn(_ defaults: UserDefaults) -> @Sendable () -> Bool {
+        nonisolated(unsafe) let d = defaults
+        return {
+            (d.object(forKey: "network.enabled") as? Bool ?? false)
+                && (d.object(forKey: "network.ai") as? Bool ?? false)
+        }
     }
 
     static func connector(purpose: String, log: NetworkLog) -> any RoomConnector {

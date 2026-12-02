@@ -7,7 +7,7 @@
 
 An open-source, native **macOS 27**, **iPadOS 27** and **iOS 27** app for mind maps and technical diagrams:
 Xmind's keyboard flow, plus flowcharts, data flow diagrams, threat models, architecture
-and sequence diagrams, and on-device AI. Apple silicon only.
+and sequence diagrams, and AI that runs on your Mac by default. Apple silicon only.
 
 Choosing between OpenNexus and Xmind? [OpenNexus and Xmind compared](docs/compare-xmind.md)
 shows, row by row, where each one is ahead.
@@ -28,7 +28,8 @@ Sources/
   NexusKeys            command registry, key chords, profiles, conflict detection
   NexusInterchange     import and export: Xmind (Zen and XMind 8), OPML, Markdown, Office,
                        MindManager, Mermaid, PlantUML, draw.io, images and PDF to map
-  NexusAI              on-device AI (Apple Intelligence), never the network
+  NexusAI              AI features and the model provider layer: Apple's on-device model by
+                       default; opt-in providers reach the network only through OpenNexusNet
   NexusAgent           the nexus CLI and MCP server's tools
   NexusNet             HTTP client and share destinations, linked only into OpenNexusNet.xpc
                        on the Mac and into the iPad and iPhone app's own process
@@ -210,6 +211,20 @@ it can't read. People without the app see the session's latest view in the brows
 seconds behind. End Session deletes what the server kept; everyone keeps their copy. Edits
 made to a session's document while it's closed are merged in when it reopens. Turn on "Live
 co-editing" in Settings › Privacy & Data › Network first.
+
+### AI and your data
+
+AI runs on Apple's on-device model by default, and nothing leaves your Mac. Other providers
+are opt-in: a local server on your Mac (Ollama, LM Studio), or an API key for OpenAI,
+DeepSeek, Kimi, OpenRouter or Anthropic. Cloud providers stay off until you turn one on;
+their keys are kept in the Keychain, never in the document or a log. Before a request
+leaves your Mac, Data masking replaces the emails, keys, phone numbers and your own patterns
+it finds with placeholders, and puts the real text back in the answer. Names are found by
+Apple's language tagger, which is best effort: a name it doesn't recognise anywhere in the
+request is sent as written. The request goes only to that provider's own host, through
+OpenNexusNet like every other network request, and only while Settings › Privacy & Data ›
+Network allows it. A document set to stay on this Mac refuses cloud providers. (Choosing a provider in
+Settings › AI arrives later in 0.6; until then every request uses Apple's model.)
 
 ### Command-line tool
 

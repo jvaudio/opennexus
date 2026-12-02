@@ -108,6 +108,10 @@ Non-negotiables:
     *Amended in M38 (D275):* the one exception is software update checks, off until the user
     turns them on, made by Sparkle's update service, not by the app, which still has no
     network entitlement.
+    *Amended in 0.6 (Dec 1, 2026, OPN-128):* AI stays on-device by default; local model
+    servers, Sign in with ChatGPT and API-key providers are opt-in. Cloud providers are off
+    until the user turns one on, see only masked text, are refused for a document that stays
+    on this Mac, and are reached only through the network service.
   - Plain, documented, diff-friendly .nexus package format with a published JSON schema.
   - Accessibility: full VoiceOver tree for the canvas, Reduce Motion / Transparency honoured,
     colour never the only signal, WCAG AA for all themes (AAA for High Contrast).

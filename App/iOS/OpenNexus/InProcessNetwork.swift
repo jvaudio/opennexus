@@ -1,4 +1,5 @@
 import Foundation
+import NexusAI
 import NexusCanvas
 import NexusFormat
 import NexusNet
@@ -14,6 +15,34 @@ struct InProcessNetwork: NetworkProvider {
 
     func connector(purpose: String, log: NetworkLog) -> any RoomConnector {
         Connector(purpose: purpose) { entries in Task { @MainActor in log.append(entries) } }
+    }
+
+    func providerTransport(log: NetworkLog) -> any ProviderTransport {
+        Providers { entries in Task { @MainActor in log.append(entries) } }
+    }
+
+    /// AI providers' requests (OPN-127): streamed, to the provider's own host only.
+    struct Providers: ProviderTransport {
+        var onLog: @Sendable ([NetLogEntry]) -> Void
+
+        func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
+            let parts = NetService().stream(NetStreamJob(request), body: request.body)
+            let onLog = onLog
+            return AsyncThrowingStream { c in
+                let task = Task {
+                    for await part in parts {
+                        switch part {
+                        case .head(let status, let headers): c.yield(.head(status: status, headers: headers))
+                        case .bytes(let bytes): c.yield(.bytes(bytes))
+                        case .end(let why, let log):
+                            onLog(log)
+                            if let why { c.finish(throwing: ProviderError.unreachable(why)) } else { c.finish() }
+                        }
+                    }
+                }
+                c.onTermination = { _ in task.cancel() }
+            }
+        }
     }
 
     struct Transport: ShareTransport {

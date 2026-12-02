@@ -79,8 +79,9 @@ public final class CanvasController {
     /// The DFD violation whose card is showing.
     public internal(set) var focusedViolation: String?
     // MARK: On-device AI (M6)
-    /// The model behind every AI feature (Apple's on-device model by default).
-    @ObservationIgnored public var ai: any AIEngine = AppleEngine() {
+    /// The model behind every AI feature: the provider router (OPN-120), which uses Apple's
+    /// on-device model until a provider is turned on.
+    @ObservationIgnored public var ai: any AIEngine = AIRouter() {
         didSet { aiAvailability = ai.availability }
     }
     public internal(set) var aiAvailability: AIAvailability = .ready

@@ -420,6 +420,7 @@ AI in OpenNexus runs on the Mac by default, appears inside the canvas as suggest
 
 - **Model picker in Settings:** Apple on-device (default) · a local model via MLX / Core AI · a local server on the same Mac, such as Ollama or LM Studio. v1 offers no cloud models, including Apple Private Cloud Compute.
 - A small status chip in the toolbar shows which local model is active. Nothing leaves the Mac.
+- *Amended in 0.6 (Dec 1, 2026, OPN-128):* Apple on-device stays the default. Local servers, Sign in with ChatGPT and API keys (OpenAI, DeepSeek, Kimi, OpenRouter, Anthropic) are opt-in providers; cloud ones are off until the user turns one on, masked before anything leaves the Mac, refused for a document set to stay on this Mac, and reached only through the network service. The chip names the active provider.
 - AI-created nodes carry a subtle sparkle indicator until the user edits them; a filter can show all AI-created content.
 - Each accepted AI action is one undo step.
 - OpenNexus runs only on Macs that support Apple's on-device model, so no "unsupported hardware" state is needed. If the user has turned Apple Intelligence off, AI entry points show a one-line explanation and a link to System Settings rather than disappearing silently.
@@ -594,7 +595,7 @@ The product owner resolved every open question on 2026-10-13; the sections above
 | 1 | Tab vs Return | Xmind default: Tab adds a child, Return adds a sibling | Section 4 |
 | 2 | Typing replaces selection | Keep Xmind style; Space also enters Edit mode, keeping the text | Section 4 |
 | 3 | Minimum hardware | Only Macs that run Apple's on-device model | Sections 9 and 12 |
-| 4 | Private Cloud Compute | v1 is strictly on-device and local; no cloud models | Section 9 |
+| 4 | Private Cloud Compute | v1 is strictly on-device and local; no cloud models. *Superseded in 0.6 (OPN-128): on-device by default, other providers opt-in* | Section 9 |
 | 5 | Layout default | Auto-layout for every diagram type; free layout is opt-in per canvas | Section 5 |
 | 6 | Name and icon | OpenNexus (nexus = connection, network, relationship); designer proposes logo and icon direction | Section 13 |
 | 7 | Shortcut clashes | Full remapping with conflict detection, plus a Raycast-style Hyper key | Section 4 |

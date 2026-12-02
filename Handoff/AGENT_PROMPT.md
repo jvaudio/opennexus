@@ -33,6 +33,10 @@ Non-negotiables:
   - Local and owned: no network calls, telemetry or accounts. AI uses Apple on-device
     frameworks only (Foundation Models, Translation, Vision, NaturalLanguage, SpeechAnalyzer,
     Image Playground). Nothing leaves the Mac unless the user explicitly exports or shares.
+    *Amended in 0.6 (Dec 1, 2026, OPN-128):* AI stays on-device by default; local model
+    servers, Sign in with ChatGPT and API-key providers are opt-in. Cloud providers are off
+    until the user turns one on, see only masked text, are refused for a document that stays
+    on this Mac, and are reached only through the network service.
   - Plain, documented, diff-friendly .nexus package format with a published JSON schema.
   - Accessibility: full VoiceOver tree for the canvas, Reduce Motion / Transparency honoured,
     colour never the only signal, WCAG AA for all themes (AAA for High Contrast).
