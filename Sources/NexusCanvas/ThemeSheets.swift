@@ -204,6 +204,15 @@ struct ThemeBuilder: View {
         /// Every type the row sets, by id.
         var types: [String]
         var modes: [String]
+        /// What the row shows when the theme has no mode for `key` (a type the theme's
+        /// defaults don't know): the first type's own colour mode when the row offers it,
+        /// else the first mode the row lists.
+        var fallback: String
+    }
+
+    /// The mode a row shows for a theme's `colorModes`.
+    static func shownMode(_ row: ColorModeRow, in colorModes: [String: String]) -> String {
+        colorModes[row.key] ?? row.fallback
     }
 
     /// The rows, in the order of each row's first type.
@@ -215,7 +224,9 @@ struct ThemeBuilder: View {
                 rows[i].types.append(d.type.rawValue)
             } else {
                 let id = d.type.rawValue
-                rows.append(ColorModeRow(label: r.label, key: id, types: [id], modes: r.modes))
+                let own = d.colorMode.flatMap { r.modes.contains($0) ? $0 : nil }
+                let fallback = own ?? r.modes.first ?? DiagramKit.colorModes[0]
+                rows.append(ColorModeRow(label: r.label, key: id, types: [id], modes: r.modes, fallback: fallback))
             }
         }
         return rows
@@ -227,7 +238,6 @@ struct ThemeBuilder: View {
     }
 
     func modeRow(_ row: ColorModeRow) -> some View {
-        let key = row.key
         let options = Dictionary(row.modes.map { ($0, Self.modeTitles[$0] ?? $0) }, uniquingKeysWith: { a, _ in a })
         return HStack {
             Text(Loc.t(row.label)).foregroundStyle(.chromeSecondary)
@@ -235,7 +245,7 @@ struct ThemeBuilder: View {
             Picker(
                 "",
                 selection: Binding(
-                    get: { theme.colorModes[key] ?? options.keys.first! },
+                    get: { Self.shownMode(row, in: theme.colorModes) },
                     set: { v in
                         for t in row.types { theme.colorModes[t] = v }
                     })

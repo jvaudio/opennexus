@@ -393,6 +393,30 @@ import Testing
         #expect(placed.packages.isEmpty && placed.errors.first?.problems == ["its Convert tile more 1 is “brace”’s"])
     }
 
+    /// A theme with no mode for a row's type (a theme file without it, or a type the theme's
+    /// defaults don't know) shows the type's own colour mode when the row offers it, else the
+    /// row's first mode, the same on every launch. A row with no modes, or one the app doesn't
+    /// know, never loads (`interfaceKeysAreChecked`).
+    @Test func colorModeRowsFallBackToTheTypesOwnMode() throws {
+        let built = ThemeBuilder.colorModeRows().map { "\($0.key)=\(ThemeBuilder.shownMode($0, in: [:]))" }
+        #expect(built == ["mindmap=branch", "dfd=type", "threatModel=risk"])
+        let row = try #require(ThemeBuilder.colorModeRows().first { $0.key == "dfd" })
+        #expect(ThemeBuilder.shownMode(row, in: ["dfd": "branch"]) == "branch", "the theme's own wins")
+        let plain = try Self.erd { $0["colorModeRow"] = ["label": "ERD", "modes": ["branch", "type"]] }
+        let typed = try Self.erd {
+            $0["id"] = "testErdTwo"
+            $0["order"] = 91
+            $0.removeValue(forKey: "convert")
+            $0.removeValue(forKey: "home")
+            $0["colorMode"] = "type"
+            $0["colorModeRow"] = ["label": "ERD typed", "modes": ["branch", "type"]]
+        }
+        try DiagramKit.withTypes([plain, typed]) {
+            let rows = ThemeBuilder.colorModeRows().filter { $0.key.hasPrefix("testErd") }
+            #expect(rows.map { ThemeBuilder.shownMode($0, in: [:]) } == ["branch", "type"])
+        }
+    }
+
     /// Chrome that shows rules or threats needs a type that has them.
     @Test func chromeNeedsWhatItShows() throws {
         func refusal(_ change: (inout [String: JSONValue]) -> Void) throws -> (loader: String, schema: Bool) {
