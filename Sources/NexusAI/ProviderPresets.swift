@@ -254,6 +254,13 @@ enum ProviderHTTP {
         if KeyRedaction.hasKeyShape(config.model) {
             throw ProviderError.badRequest("the model’s name looks like an API key. Choose a model in Settings › AI")
         }
+        // Nor a model that holds the key this request is about to send, in any letter case,
+        // where no word boundary comes before it (`gpt-4sk-proj-…`), which the shape misses
+        // (review of R1, D1). The error doesn't repeat either value.
+        let secret = (key ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !secret.isEmpty, config.model.range(of: secret, options: .caseInsensitive) != nil {
+            throw ProviderError.badRequest("the model’s name holds the API key. Choose a model in Settings › AI")
+        }
         if config.preset.needsKey, (key ?? "").isEmpty { throw ProviderError.noKey }
         return (url, host)
     }
