@@ -185,6 +185,16 @@ async function launch(): Promise<Session> {
         }
       };
     }
+    window.addEventListener("error", (e) => { add(`ERROR ${e.message} ${String((e.error as Error | undefined)?.stack ?? "").slice(0, 300)}`); });
+    window.addEventListener("unhandledrejection", (e) => { add(`REJECTION ${String((e.reason as Error | undefined)?.stack ?? e.reason).slice(0, 300)}`); });
+    const mc = (w.app as unknown as { metadataCache: { getFirstLinkpathDest(...a: unknown[]): unknown } }).metadataCache;
+    const gf = mc.getFirstLinkpathDest.bind(mc);
+    mc.getFirstLinkpathDest = (...a: unknown[]) => {
+      const r = gf(...a);
+      if (a[0] === "Budget" || a[0] === "Risks") add(`getFirstLinkpathDest ${JSON.stringify(a)} -> ${String((r as { path?: string } | null)?.path ?? r)}`);
+      return r;
+    };
+    document.addEventListener("click", (e) => { add(`click bubbled to document ${desc(e.target)} active=${desc(document.activeElement)}`); });
     for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "focusin"]) {
       document.addEventListener(type, (e) => { add(`${type} ${desc(e.target)} trusted=${String(e.isTrusted)}`); }, true);
     }
