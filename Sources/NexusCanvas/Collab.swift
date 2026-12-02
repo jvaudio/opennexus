@@ -491,6 +491,8 @@ public final class CollabSession: CollabBinding {
     /// The "(changed on disk)" canvas the last clash with the file left for each canvas, as it
     /// was left (OPN-306), while the document is open.
     @ObservationIgnored var diskCopies: [CanvasID: (copy: CanvasID, canvas: Canvas)] = [:]
+    /// The canvas this window last said it's on (`setPresence`).
+    @ObservationIgnored var myCanvas: CanvasID?
     /// The join page's read-only view: the document as a viewer bundle, sealed with the
     /// session's key. The host sends it when the session goes live; after that, whoever
     /// edits refreshes it for their own edits (OPN-62), so it keeps up while the host is
@@ -707,7 +709,7 @@ public final class CollabSession: CollabBinding {
         // window's in place, the file's as a copy canvas; a theme both changed keeps the
         // window's, with the file's whole version written beside it first.
         var r = Reopening(file: disk, base: base, replica: store.model, copySuffix: Loc.t("changed on disk"))
-        r.model = reusingDiskCopies(r)
+        r.model = reusingDiskCopies(r, disk: disk, base: base)
         guard r.kind != .unchanged else {
             if pending == nil {
                 setBase(disk)
@@ -750,15 +752,22 @@ public final class CollabSession: CollabBinding {
 
     /// One "(changed on disk)" canvas per canvas while the document is open (OPN-306): a new
     /// clash's copy, the file's latest side, takes the place of the one the last clash left,
-    /// if nobody has changed that one since. One that was changed stays as it is, and the new
-    /// one goes beside it.
-    func reusingDiskCopies(_ r: Reopening) -> DocumentModel {
+    /// but only when that loses nothing (review of #37):
+    /// - nobody has changed the old copy since,
+    /// - nobody (here or elsewhere in the session) has it open, and
+    /// - everything that made the old copy differ from this window's canvas is in the new copy
+    ///   too, or was replaced since by the file itself (`supersedes`).
+    /// Otherwise the old one stays as it is and the new one goes beside it.
+    func reusingDiskCopies(_ r: Reopening, disk: DocumentModel, base: DocumentModel) -> DocumentModel {
         guard let store else { return r.model }
         var model = r.model
         for (copy, source) in r.copiedFrom.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             guard let canvas = model.canvases[copy] else { continue }
             if let last = diskCopies[source], last.copy != copy, store.model.canvases[last.copy] == last.canvas,
-                model.canvases[last.copy] == last.canvas
+                model.canvases[last.copy] == last.canvas, !isOpen(last.copy),
+                Self.supersedes(
+                    canvas, last.canvas, window: model.canvases[source], file: disk.canvases[source],
+                    base: base.canvases[source])
             {
                 model.canvasOrder.removeAll { $0 == copy }
                 if let at = model.canvasOrder.firstIndex(of: last.copy) {
@@ -771,6 +780,36 @@ public final class CollabSession: CollabBinding {
             diskCopies[source] = (copy, canvas)
         }
         return model
+    }
+
+    /// Whether someone in the session, or this window, is on that canvas now.
+    func isOpen(_ canvas: CanvasID) -> Bool {
+        myCanvas == canvas || people.contains { $0.presence?.canvas == canvas.rawValue }
+    }
+
+    /// Whether dropping the copy canvas `old` loses nothing from the file's side: each topic,
+    /// and the canvas's settings, where `old` differs from this window's canvas is the same in
+    /// `new`, or the file has changed it since `base` (its own later value is what `new`
+    /// holds). What `old` holds is then in the window's canvas, in `new`, or replaced by the
+    /// file itself.
+    nonisolated static func supersedes(
+        _ new: Canvas, _ old: Canvas, window: Canvas?, file: Canvas?, base: Canvas?
+    ) -> Bool {
+        for (id, node) in old.nodes where window?.nodes[id] != node {
+            guard new.nodes[id] != node, file?.nodes[id] == base?.nodes[id] else { continue }
+            return false
+        }
+        func settings(_ c: Canvas?) -> Canvas? {
+            guard var c else { return nil }
+            c.nodes = [:]
+            c.id = old.id
+            c.title = ""
+            c.idSuffix = old.idSuffix
+            return c
+        }
+        let o = settings(old)
+        if o != settings(window), o != settings(new), settings(file) == settings(base) { return false }
+        return true
     }
 
     /// No copy of the file's version could be written: the window takes it and leaves the
@@ -1021,6 +1060,7 @@ public final class CollabSession: CollabBinding {
 
     /// Where this participant is (the canvas sends it whenever it changes; at most ten a second leave).
     public func setPresence(canvas: CanvasID, selection: [NodeID], editing: NodeID?, viewport: CGRect?) {
+        myCanvas = canvas
         let me = Presence(
             replica: client.replica.id, name: center?.myName ?? "", canvas: canvas.rawValue,
             selection: selection.map(\.rawValue), editing: editing?.rawValue,
