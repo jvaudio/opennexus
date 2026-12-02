@@ -53,6 +53,12 @@ public enum NetworkActivity {
         var s = Loc.t(
             "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus itself has no network permission, so macOS blocks any connection it might try."
         )
+        // What else the network service connects for while the network is on (OPN-293).
+        let uses = [
+            prefs.bool("network.sync") ? Loc.t("library sync") : nil,
+            prefs.bool("network.collab") ? Loc.t("live co-editing") : nil,
+        ]
+        .compactMap { $0 }
         if sharingOn(prefs) {
             let hosts = Set(log.map(\.host)).sorted()
             s +=
@@ -64,10 +70,35 @@ public enum NetworkActivity {
                     : Loc.f(
                         "Share links are on: the separate network service uploads maps, sealed on this Mac, only to the destinations in Settings › Sharing. In the last 7 days it made %@ to %@.",
                         Loc.n("%lld request", "%lld requests", log.count), hosts.joined(separator: ", ")))
-        } else {
+            if !uses.isEmpty {
+                s +=
+                    " "
+                    + Loc.f(
+                        "The same service also connects for %@, only to the servers and buckets you set up.",
+                        ListFormatter.localizedString(byJoining: uses))
+            }
+        } else if !networkOn(prefs) {
             s +=
                 " "
                 + Loc.t("The network is off (Privacy & Data › Network), so the network service connects to nothing.")
+        } else if uses.isEmpty {
+            s +=
+                " "
+                + Loc.t(
+                    "The network is on, but share links, library sync and live co-editing are off, so the network service connects to nothing."
+                )
+        } else {
+            let list = ListFormatter.localizedString(byJoining: uses)
+            s +=
+                " "
+                + (log.isEmpty
+                    ? Loc.f(
+                        "The network is on for %@: the separate network service reaches only the servers and buckets you set up. It has made no requests in the last 7 days.",
+                        list)
+                    : Loc.f(
+                        "The network is on for %@: the separate network service reaches only the servers and buckets you set up. In the last 7 days it made %@ to %@.",
+                        list, Loc.n("%lld request", "%lld requests", log.count),
+                        Set(log.map(\.host)).sorted().joined(separator: ", ")))
         }
         if updateChecksOn(prefs) {
             s +=
