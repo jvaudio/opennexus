@@ -217,6 +217,39 @@ async function launch(): Promise<Session> {
       }
     }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-opennexus-draws", "hidden"] });
   });
+  const focus = (): Promise<string> =>
+    page.evaluate(() => `hasFocus=${String(document.hasFocus())} is-focused=${String(document.body.classList.contains("is-focused"))}`);
+  const steps: string[] = [`launch ${await focus()}`];
+  await page.bringToFront();
+  await sleep(300);
+  steps.push(`bringToFront ${await focus()}`);
+  const how = await page.evaluate(() => {
+    const req = (window as unknown as { require?: (m: string) => unknown }).require;
+    const tries: string[] = [];
+    for (const m of ["@electron/remote", "electron"]) {
+      try {
+        const mod = req?.(m) as { remote?: unknown } | undefined;
+        const remote = (m === "electron" ? mod?.remote : mod) as { getCurrentWindow?: () => { focus(): void; isFocused(): boolean; show(): void }; app?: { focus(o?: unknown): void } } | undefined;
+        const win = remote?.getCurrentWindow?.();
+        if (win === undefined) {
+          tries.push(`${m}: no window`);
+          continue;
+        }
+        tries.push(`${m}: isFocused=${String(win.isFocused())}`);
+        remote?.app?.focus({ steal: true });
+        win.show();
+        win.focus();
+        tries.push(`${m}: after focus isFocused=${String(win.isFocused())}`);
+        break;
+      } catch (e) {
+        tries.push(`${m}: ${String(e)}`);
+      }
+    }
+    return tries.join("; ");
+  });
+  await sleep(300);
+  steps.push(`electron [${how}] ${await focus()}`);
+  console.log(`---- OPN-291 focus: ${steps.join(" | ")}`);
   return s;
 }
 
