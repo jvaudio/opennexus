@@ -37,7 +37,7 @@ public final class TouchDocument: UIDocument {
     public var onMerged: ((_ conflicts: [String]) -> Void)?
     /// Told of every change-count update, after it's made: the signal a test waits on for a
     /// change marked later (the AI lock's, `onEditedOutsideUndo`).
-    var onChangeCount: ((UIDocument.ChangeKind) -> Void)?
+    var onChangeCount: (@MainActor (UIDocument.ChangeKind) -> Void)?
     var prefs: Preferences { .shared }
 
     public static let packageType = UTType(exportedAs: "com.opennexus.document", conformingTo: .package)

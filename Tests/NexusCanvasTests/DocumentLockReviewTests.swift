@@ -106,7 +106,7 @@ import Testing
     /// that skips `canPerform` can't change the flag where it doesn't govern: sealed, in a live
     /// session (editing or view only), closed. Nothing changes, nothing is marked edited.
     @Test func theSetterIsRefusedWhereTheFlagDoesntGovern() {
-        func store(_ edited: @escaping () -> Void) -> DocumentStore {
+        func store(_ edited: @escaping @MainActor () -> Void) -> DocumentStore {
             let s = DocumentStore(model: Self.model(locked: false))
             s.onEditedOutsideUndo = edited
             return s

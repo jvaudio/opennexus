@@ -37,8 +37,9 @@ public final class DocumentStore {
     /// Called after every change so the document can update its change count.
     @ObservationIgnored public var onChange: ((Patch, ChangeKind) -> Void)?
     /// Called after a document change outside undo that the file must keep (the AI lock):
-    /// the app's document marks itself edited, so autosave writes it.
-    @ObservationIgnored public var onEditedOutsideUndo: (() -> Void)?
+    /// the app's document marks itself edited, so autosave writes it. Called on the main
+    /// actor, and isolated to it, so the document it captures stays there.
+    @ObservationIgnored public var onEditedOutsideUndo: (@MainActor () -> Void)?
     /// The live session this document is in, if any (M46). The document's AI counts it as
     /// locked meanwhile (`DocumentAI`).
     @ObservationIgnored public weak var collab: (any CollabBinding)? {
