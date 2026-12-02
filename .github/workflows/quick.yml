@@ -87,10 +87,12 @@ jobs:
           npx playwright install chromium webkit
           npm run build
           busy=()
-          for _ in $(seq 1 "$QUICK_WEB_LOAD"); do
+          # A counter, not seq: BSD seq 1 0 counts down and prints 1 and 0.
+          for ((i = 0; i < QUICK_WEB_LOAD; i++)); do
             (while :; do :; done) &
             busy+=($!)
           done
+          echo "Busy processes: ${#busy[@]}"
           trap '[ ${#busy[@]} -eq 0 ] || kill "${busy[@]}" 2>/dev/null || true' EXIT
           # xargs splits the line as a shell would quote it, without running it through one.
           printf '%s\n' "$QUICK_WEB" | xargs npx playwright test
