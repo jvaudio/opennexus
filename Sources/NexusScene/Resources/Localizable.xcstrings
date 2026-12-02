@@ -17,12 +17,60 @@
       "comment" : "UI text (HomeView.swift)",
       "extractionState" : "migrated"
     },
+    "%@ answered and lists %@ models." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ answered." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ didn’t accept the key. Check it, then save it again." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ didn’t answer in time. Try again in a moment." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ had a problem (%@). Try again in a moment." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
     "%@ is an iOS shortcut (%@); choose another." : {
       "comment" : "Text with values filled in (ShortcutsPane.swift)",
       "extractionState" : "migrated"
     },
     "%@ is an iPadOS shortcut (%@); choose another." : {
       "comment" : "Text with values filled in (ShortcutsPane.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ is busy. Try again in a moment." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ is limiting requests for this key. Try again in a moment." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ may not reach %@. Nothing was sent." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ refused the request." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ refused the request: %@" : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ says this account has reached its usage limit." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ says this account has reached its usage limit: %@" : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
       "extractionState" : "migrated"
     },
     "%lld attachments" : {
@@ -285,12 +333,48 @@
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
     },
+    "AI providers" : {
+      "comment" : "Settings row",
+      "extractionState" : "migrated"
+    },
+    "AI providers are on: the network service sends AI requests only to the providers you turn on in Settings › AI, each to its own address." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
     "Another file holds this document’s live session, so this one is a document of its own now" : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
+    "API key for %@" : {
+      "comment" : "Text with values filled in (ProvidersCard.swift)",
+      "extractionState" : "migrated"
+    },
+    "Apple’s on-device model on this Mac is the default. Other providers stay off until you turn one on." : {
+      "comment" : "Settings pane subtitle",
+      "extractionState" : "migrated"
+    },
     "changed on disk" : {
       "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "Choose a model for %@" : {
+      "comment" : "Text with values filled in (ProvidersCard.swift)",
+      "extractionState" : "migrated"
+    },
+    "Choose Model" : {
+      "comment" : "UI text (ProvidersCard.swift)",
+      "extractionState" : "migrated"
+    },
+    "Cloud providers also need Network and AI providers turned on in Settings › Privacy & Data." : {
+      "comment" : "UI text (ProvidersCard.swift)",
+      "extractionState" : "migrated"
+    },
+    "Couldn’t reach %@: %@" : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "Each provider is off until you turn it on. Keys are kept in the Keychain." : {
+      "comment" : "UI text (ProvidersCard.swift)",
       "extractionState" : "migrated"
     },
     "edited while closed" : {
@@ -333,6 +417,10 @@
       "comment" : "Text with values filled in (XmindSwitch.swift)",
       "extractionState" : "migrated"
     },
+    "Model for %@" : {
+      "comment" : "Text with values filled in (ProvidersCard.swift)",
+      "extractionState" : "migrated"
+    },
     "Not converted" : {
       "comment" : "UI text (FileViews.swift)",
       "extractionState" : "migrated"
@@ -349,8 +437,36 @@
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
     },
+    "Paste an API key" : {
+      "comment" : "UI text (ProvidersCard.swift)",
+      "extractionState" : "migrated"
+    },
+    "Providers" : {
+      "comment" : "Settings section",
+      "extractionState" : "migrated"
+    },
     "Relationships are drawn in Connect mode: %@, then a hint letter." : {
       "comment" : "Text with values filled in (XmindSwitch.swift)",
+      "extractionState" : "migrated"
+    },
+    "Remove Key" : {
+      "comment" : "UI text (ProvidersCard.swift)",
+      "extractionState" : "migrated"
+    },
+    "Replace Key" : {
+      "comment" : "UI text (ProvidersCard.swift)",
+      "extractionState" : "migrated"
+    },
+    "Save an API key for %@ first. Nothing was sent." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "Save Key" : {
+      "comment" : "UI text (ProvidersCard.swift)",
+      "extractionState" : "migrated"
+    },
+    "Sends AI requests to the cloud providers you turn on in Settings › AI" : {
+      "comment" : "Settings row detail",
       "extractionState" : "migrated"
     },
     "Sheets become canvases." : {
@@ -359,6 +475,14 @@
     },
     "Swimlane (columns)" : {
       "comment" : "UI text (CanvasController+Commands.swift)",
+      "extractionState" : "migrated"
+    },
+    "Test Connection" : {
+      "comment" : "UI text (ProvidersCard.swift)",
+      "extractionState" : "migrated"
+    },
+    "Test the connection to %@" : {
+      "comment" : "Text with values filled in (ProvidersCard.swift)",
       "extractionState" : "migrated"
     },
     "The network is off (Privacy & Data › Network), so OpenNexus connects to nothing." : {
@@ -375,6 +499,18 @@
     },
     "The network is on, but share links, library sync and live co-editing are off, so OpenNexus connects to nothing." : {
       "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "The network is on, but share links, library sync, live co-editing and AI providers are off, so OpenNexus connects to nothing." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "Turn on %@ first. Nothing was sent." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "Turn on Network and AI providers in Settings › Privacy & Data first. Nothing was sent." : {
+      "comment" : "UI text (ProviderSettings.swift)",
       "extractionState" : "migrated"
     },
     "Use the Xmind key profile" : {

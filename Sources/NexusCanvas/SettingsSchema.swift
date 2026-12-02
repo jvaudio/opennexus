@@ -554,11 +554,22 @@ public enum SettingsSchema {
 
     static let ai = SettingPane(
         id: "ai", glyph: "✦", title: "AI", tint: "#0F7F7A",
-        subtitle: "Every model runs on this Mac. OpenNexus v1 offers no cloud models, including Private Cloud Compute.",
+        subtitle: "Apple’s on-device model on this Mac is the default. Other providers stay off until you turn one on.",
         sections: [
             sec(
                 "Model", 0,
-                [G("ai.models", "", "aiModels", nil, ["apple", "on-device", "mlx", "local server", "ollama"])]),
+                [G("ai.models", "", "aiModels", nil, ["apple", "on-device", "mlx"])]),
+            // OPN-124: keys in the Keychain, a model each, Test Connection; every one off at first.
+            sec(
+                "Providers", 0,
+                [
+                    G(
+                        "ai.providers", "", "aiProviders", nil,
+                        [
+                            "openai", "anthropic", "claude", "deepseek", "kimi", "openrouter", "ollama", "lm studio",
+                            "local server", "api key", "cloud", "test connection",
+                        ])
+                ]),
             sec(
                 "", 0,
                 [
@@ -851,6 +862,12 @@ public enum SettingsSchema {
                         "network.collab", "Live co-editing (Labs)", false,
                         "Edit a document with others at the same time through your OpenNexus Server in Settings › Sharing",
                         ["collaborate", "co-edit", "live", "session", "realtime", "together", "invite"]),
+                    // D545: the AI switch the providers' gate reads (D550). Loopback servers
+                    // don't need it (D563).
+                    T(
+                        "network.ai", "AI providers", false,
+                        "Sends AI requests to the cloud providers you turn on in Settings › AI",
+                        ["ai", "cloud", "openai", "anthropic", "provider", "model"]),
                 ], footnote: "A separate service makes every request; OpenNexus itself still has no network permission."
             ),
             sec(

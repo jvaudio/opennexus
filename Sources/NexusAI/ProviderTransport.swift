@@ -59,9 +59,13 @@ public struct NoProviderTransport: ProviderTransport {
 /// tests), so the app and its extensions can't hand the factory an ungated transport.
 public struct ProviderNetwork: Sendable {
     package let transport: any ProviderTransport
+    /// The switches the gate reads (D550), for a caller that explains a refusal before
+    /// making a request (`ProviderCheck`). The gate itself is `transport`.
+    package let remoteAllowed: @Sendable () -> Bool
 
     package init(_ base: any ProviderTransport, remoteAllowed: @escaping @Sendable () -> Bool) {
         transport = GatedTransport(base, remoteAllowed: remoteAllowed)
+        self.remoteAllowed = remoteAllowed
     }
 }
 

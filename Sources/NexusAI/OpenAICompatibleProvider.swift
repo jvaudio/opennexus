@@ -81,6 +81,23 @@ struct OpenAICompatibleProvider: ModelProvider, ModelLister {
         return ids.sorted()
     }
 
+    /// OpenRouter's key check (`GET {base}/key`): its model list is public, so a wrong key
+    /// would still list models. Sends only the key, to the provider's own host.
+    func verifyKey() async throws {
+        guard let path = config.preset.keyCheckPath else { return }
+        let secret = self.key()
+        let (url, host) = try ProviderHTTP.checked(config, path: path, allowList: allowList, key: secret)
+        var h = headers(secret)
+        h["Accept"] = "application/json"
+        let r = try await ProviderHTTP.data(
+            transport,
+            ProviderHTTPRequest("GET", url, headers: h, allowedHosts: [host], purpose: "AI: \(config.name)"),
+            limit: 1 << 20)
+        guard (200..<300).contains(r.status) else {
+            throw Self.failure(status: r.status, headers: r.headers, body: r.body)
+        }
+    }
+
     // MARK: Request
 
     static func body(_ r: ModelRequest, config: ProviderConfig) -> [String: Any] {

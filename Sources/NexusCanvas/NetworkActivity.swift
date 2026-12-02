@@ -18,6 +18,8 @@ public enum NetworkActivity {
     /// The master switch (Privacy & Data › Network) and share links under it.
     public static func networkOn(_ prefs: Preferences) -> Bool { prefs.bool("network.enabled") }
     public static func sharingOn(_ prefs: Preferences) -> Bool { networkOn(prefs) && prefs.bool("network.sharing") }
+    /// The AI switch under it (D545, D550), which the providers' requests need.
+    public static func aiOn(_ prefs: Preferences) -> Bool { networkOn(prefs) && prefs.bool("network.ai") }
 
     /// When Sparkle last looked for an update, if ever.
     public static func lastCheck(_ prefs: Preferences) -> Date? {
@@ -64,10 +66,17 @@ public enum NetworkActivity {
                     : Loc.f(
                         "Share links are on: the separate network service uploads maps, sealed on this Mac, only to the destinations in Settings › Sharing. In the last 7 days it made %@ to %@.",
                         Loc.n("%lld request", "%lld requests", log.count), hosts.joined(separator: ", ")))
-        } else {
+        } else if !aiOn(prefs) {
             s +=
                 " "
                 + Loc.t("The network is off (Privacy & Data › Network), so the network service connects to nothing.")
+        }
+        if aiOn(prefs) {
+            s +=
+                " "
+                + Loc.t(
+                    "AI providers are on: the network service sends AI requests only to the providers you turn on in Settings › AI, each to its own address."
+                )
         }
         if updateChecksOn(prefs) {
             s +=
@@ -100,6 +109,7 @@ public enum NetworkActivity {
             prefs.bool("network.sharing") ? Loc.t("share links") : nil,
             prefs.bool("network.sync") ? Loc.t("library sync") : nil,
             prefs.bool("network.collab") ? Loc.t("live co-editing") : nil,
+            prefs.bool("network.ai") ? Loc.t("AI providers") : nil,
         ]
         .compactMap { $0 }
         if !networkOn(prefs) {
@@ -108,7 +118,7 @@ public enum NetworkActivity {
             s +=
                 " "
                 + Loc.t(
-                    "The network is on, but share links, library sync and live co-editing are off, so OpenNexus connects to nothing."
+                    "The network is on, but share links, library sync, live co-editing and AI providers are off, so OpenNexus connects to nothing."
                 )
         } else {
             let list = ListFormatter.localizedString(byJoining: uses)
