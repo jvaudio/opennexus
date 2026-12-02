@@ -216,7 +216,8 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
         }
         let total = ContinuousClock.now - start
         let head = "probe \(label) at=\(ms(start - born)) prewarmCall=\(ms(prewarmCall)) wait=\(ms(wait))"
-        print("\(head) partial=\(ms(partial ?? total)) ghost=\(ms(ghost ?? total)) total=\(ms(total)) ideas=\(count) n=\(partials)")
+        let tail = "ghost=\(ms(ghost ?? total)) total=\(ms(total)) ideas=\(count) n=\(partials)"
+        print("\(head) partial=\(ms(partial ?? total)) \(tail)")
     }
 
     /// The Mac's state: thermal pressure, power source, and what else is busy.
