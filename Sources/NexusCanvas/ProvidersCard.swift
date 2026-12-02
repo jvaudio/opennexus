@@ -21,9 +21,9 @@ struct ProvidersCard: View {
                 Text(
                     Loc.t("Cloud providers also need Network and AI providers turned on in Settings › Privacy & Data.")
                 )
-                    .font(.chrome(12.5)).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
+                .font(.chrome(12.5)).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
             }
             ForEach(settings.configs) { c in
                 ProviderRow(settings: settings, id: c.id)
