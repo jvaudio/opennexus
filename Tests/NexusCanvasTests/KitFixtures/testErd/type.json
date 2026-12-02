@@ -15,15 +15,6 @@
       "why": "Lookups don’t point at each other."
     }
   ],
-  "convert": {
-    "order": 8,
-    "tile": "more",
-    "wordOrder": 20,
-    "words": [
-      "erd",
-      "entity relationship"
-    ]
-  },
   "drawing": "architecture",
   "edgeKinds": [
     {
@@ -49,9 +40,6 @@
       "label": "related table"
     }
   ],
-  "home": {
-    "order": 8
-  },
   "id": "testErd",
   "inference": {
     "byText": [

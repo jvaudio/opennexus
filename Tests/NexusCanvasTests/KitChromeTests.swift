@@ -261,7 +261,7 @@ import Testing
         let ok = try refusal {
             $0["colorMode"] = "type"
             $0["colorModeRow"] = ["label": "ERD", "modes": ["type", "branch"]]
-            $0["convert"] = ["tile": "featured", "order": 9, "words": ["schema"], "wordOrder": 3]
+            $0["convert"] = ["tile": "featured", "order": 8, "words": ["schema"], "wordOrder": 3]
             $0["home"] = ["order": 2]
         }
         #expect(ok.loader == "" && ok.schema, "\(ok.loader)")
@@ -353,6 +353,17 @@ import Testing
         return try DiagramKit.decode(manifest: JSONEncoder().encode(JSONValue.object(m)), files: [:], source: "erd")
     }
 
+    /// The fixture with the interface places it takes in these tests: Convert's ninth "more"
+    /// tile, Home's eighth card, its words. The fixture itself holds no place, so stage A's
+    /// tests can copy it under another id.
+    static func placedErd(_ change: (inout [String: JSONValue]) -> Void = { _ in }) throws -> DiagramTypePackage {
+        try erd {
+            $0["convert"] = ["tile": "more", "order": 8, "words": ["erd", "entity relationship"], "wordOrder": 20]
+            $0["home"] = ["order": 8]
+            change(&$0)
+        }
+    }
+
     /// The problems `withTypes` refuses `packages` with.
     static func refused(_ packages: [DiagramTypePackage]) -> [String] {
         do {
@@ -374,8 +385,8 @@ import Testing
         #expect(Self.refused([words]) == ["its convert wordOrder 1 is “dfd”’s"])
         let home = try Self.erd { $0["home"] = ["order": 1] }
         #expect(Self.refused([home]) == ["its Home card 1 is “mindmap”’s"])
-        let p = try DiagramKit.load(folder: KitLookupTests.fixture)
-        let twin = try Self.erd {
+        let p = try Self.placedErd()
+        let twin = try Self.placedErd {
             $0["id"] = "testErdTwo"
             $0["order"] = 91
         }
@@ -435,12 +446,13 @@ import Testing
 
     // MARK: A type that is only its package
 
-    /// The entity relationship package in `KitFixtures/testErd` names its tile, Home card,
-    /// words, card drawing and chrome (architecture's protocols). Inside `DiagramKit.withTypes`
-    /// it is listed wherever the interface lists types, and its chrome works on its canvas.
+    /// The entity relationship package in `KitFixtures/testErd` names its card drawing and
+    /// chrome (architecture's protocols); with its tile, Home card and words added to its
+    /// manifest (`placedErd`) it is listed, inside `DiagramKit.withTypes`, wherever the
+    /// interface lists types, and its chrome works on its canvas.
     /// The agent's tool schemas stay the built-ins (`KitScopeTests`).
     @Test func aTypeThatIsOnlyItsPackageJoinsTheInterface() throws {
-        let p = try DiagramKit.load(folder: KitLookupTests.fixture)
+        let p = try Self.placedErd()
         let erd = p.type
         let featured = CanvasController.featuredTypes
         let more = CanvasController.moreTypes
