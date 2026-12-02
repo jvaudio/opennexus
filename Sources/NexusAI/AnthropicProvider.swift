@@ -13,6 +13,8 @@ struct AnthropicProvider: ModelProvider, ModelLister {
     public var allowList: HostAllowList
     public var transport: any ProviderTransport
     public var key: @Sendable () -> String?
+    /// How long a request may stall or run (OPN-318).
+    var timeouts = ProviderTimeouts.standard
 
     public init(
         _ config: ProviderConfig, allowList: HostAllowList, transport: any ProviderTransport,
@@ -50,9 +52,12 @@ struct AnthropicProvider: ModelProvider, ModelLister {
             call = ProviderHTTPRequest(
                 "POST", url, headers: headers(secret), body: body, allowedHosts: [host], purpose: "AI: \(config.name)")
         } catch {
-            return AsyncThrowingStream { $0.finish(throwing: error) }
+            let failure = ProviderError.redacted(error, secret)
+            return AsyncThrowingStream { $0.finish(throwing: failure) }
         }
-        let events = ProviderHTTP.events(transport, call) { Self.failure(status: $0, headers: $1, body: $2) }
+        let events = ProviderHTTP.events(transport, call, timeouts: timeouts) {
+            Self.failure(status: $0, headers: $1, body: $2)
+        }
         return AsyncThrowingStream { c in
             let task = Task {
                 var state = StreamState()
@@ -63,7 +68,8 @@ struct AnthropicProvider: ModelProvider, ModelLister {
                     for m in try state.finish() { c.yield(m) }
                     c.finish()
                 } catch {
-                    c.finish(throwing: error)
+                    // Every error leaves without the key this request sent (review F5).
+                    c.finish(throwing: ProviderError.redacted(error, secret))
                 }
             }
             c.onTermination = { _ in task.cancel() }
@@ -73,17 +79,19 @@ struct AnthropicProvider: ModelProvider, ModelLister {
     /// The models the key can use (`GET {base}/v1/models`), for Settings › AI's picker.
     public func listModels() async throws -> [String] {
         let secret = self.key()
-        let (url, host) = try ProviderHTTP.checked(config, path: "/v1/models", allowList: allowList, key: secret)
-        let r = try await ProviderHTTP.data(
-            transport,
-            ProviderHTTPRequest(
-                "GET", url, headers: headers(secret, accept: "application/json"), allowedHosts: [host],
-                purpose: "AI: \(config.name)"))
-        guard (200..<300).contains(r.status) else {
-            throw Self.failure(status: r.status, headers: r.headers, body: r.body)
+        return try await ProviderHTTP.redacting(secret) {
+            let (url, host) = try ProviderHTTP.checked(config, path: "/v1/models", allowList: allowList, key: secret)
+            let r = try await ProviderHTTP.data(
+                transport,
+                ProviderHTTPRequest(
+                    "GET", url, headers: headers(secret, accept: "application/json"), allowedHosts: [host],
+                    purpose: "AI: \(config.name)"), timeouts: timeouts)
+            guard (200..<300).contains(r.status) else {
+                throw Self.failure(status: r.status, headers: r.headers, body: r.body)
+            }
+            let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]
+            return (o?["data"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
         }
-        let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]
-        return (o?["data"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
     }
 
     // MARK: Request
