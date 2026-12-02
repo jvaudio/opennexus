@@ -19,6 +19,10 @@ public struct DocumentModel: Equatable, Sendable {
     /// AI panel chats (`ai/chats.json`). Document-level and outside undo, so undoing a map
     /// edit never loses a conversation.
     public var chats: [AIChat] = []
+    /// The document stays on this device (OPN-126, OPN-173): AI requests for it use only
+    /// on-device models. Saved in the manifest as `"ai": {"localOnly": true}`, absent when
+    /// false. Document-level and outside undo, like chats.
+    public var aiLocalOnly: Bool
     /// What reading had to repair in a damaged file ("canvases/c1.json: 2 broken or
     /// repeated child links"). Not saved; the next save writes the repaired form.
     public var repairs: [String] = []
@@ -35,7 +39,13 @@ public struct DocumentModel: Equatable, Sendable {
         self.assets = assets
         self.encrypted = false
         self.manifestExtra = [:]
+        self.aiLocalOnly = Self.newDocumentsStayLocal
     }
+
+    /// Whether a new document starts locked to on-device AI (`aiLocalOnly`): the one place
+    /// that decides it. Off: whether encrypted documents should start locked is a decision
+    /// still open (docs/plans/0.6-ai-routing.md §6, item 6).
+    public static let newDocumentsStayLocal = false
 
     /// A new document with one canvas whose root waits to be named.
     public static func blank(type: DiagramType = .mindmap, title: String = "Map 1") -> DocumentModel {
