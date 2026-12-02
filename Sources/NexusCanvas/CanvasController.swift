@@ -148,6 +148,9 @@ public final class CanvasController {
     /// conflict copies other apps' sync left beside the document.
     public internal(set) var resolveState: ResolveState?
     @ObservationIgnored var resolveQueue: [ResolveState] = []
+    /// Copies merged here, until a save has written their merge (OPN-325). It lives with the
+    /// store, so a save that ends after the window went away still counts (round 3, i2).
+    @ObservationIgnored var mergedCopyBook: MergedCopyBook?
     public internal(set) var syncHistory: SyncHistoryState?
     public internal(set) var conflictCopies: [ConflictCopy] = []
     @ObservationIgnored public var syncCenter: SyncCenter = .shared
