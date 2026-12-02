@@ -5,6 +5,8 @@ import Foundation
 public struct DocumentModel: Equatable, Sendable {
     public static let formatName = "opennexus"
     public static let schemaVersion = 1
+    /// Probe: the R2 static alone, no field.
+    public static let newDocumentsStayLocal = false
 
     public var canvases: [CanvasID: Canvas]
     /// Tab order.
