@@ -69,7 +69,8 @@ import Testing
     }
 
     /// The slash menu (+Diagrams.swift:65): every type's kinds, then the icons it hasn't
-    /// listed, except on an architecture diagram, as the old condition had it.
+    /// listed, except on an architecture diagram, as the old condition had it; off technical
+    /// types, the short list first.
     @Test func slashMenusAreAsBefore() {
         for t in Self.types + [DiagramType(rawValue: "unknownType")] {
             let h = CanvasHarness(model: DocumentModel(canvases: [Canvas(id: "c1", title: "", type: t, rootText: "x")]))
@@ -78,6 +79,12 @@ import Testing
                 for info in DiagramCatalog.icons where !before.contains(where: { $0.hasPrefix("\(info.slug)|") }) {
                     before.append("\(info.slug)|\(Loc.t("Icons"))")
                 }
+            }
+            // Unchanged: off technical types the menu opens on artboard 17's short list.
+            if !DiagramCatalog.isTechnical(t) {
+                let lead = ["process", "db", "actor", "decision"]
+                let first = lead.compactMap { slug in before.first { $0.hasPrefix("\(slug)|") } }
+                before = first + before.filter { item in !lead.contains { item.hasPrefix("\($0)|") } }
             }
             let now = h.controller.slashItems().filter {
                 if case .nodeType = $0.action { return true }
