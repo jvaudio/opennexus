@@ -34,7 +34,7 @@ struct KitRenderDump {
             let live = DiagramCatalog.isTechnical(s.type) || s.id.hasPrefix("blank.")
             docs.append(("starter-\(s.id)", s.document(), live))
         }
-        let samples: [(String, Canvas)] = [
+        let samples: [(String, NexusCore.Canvas)] = [
             ("sample-flowchart", TechSamples.flowchart()), ("sample-swimlane", TechSamples.swimlane()),
             ("sample-dfd", TechSamples.dfd()), ("sample-threatModel", TechSamples.threatModel()),
             ("sample-architecture", TechSamples.architecture()), ("sample-sequence", TechSamples.sequence()),
@@ -87,14 +87,14 @@ struct KitRenderDump {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         for t in Self.types + [DiagramType(rawValue: "unknownType")] {
-            let c = Canvas(id: "c1", title: "", type: t, rootText: "x")
+            let c = NexusCore.Canvas(id: "c1", title: "", type: t, rootText: "x")
             let h = CanvasHarness(model: DocumentModel(canvases: [c]))
             let slash = h.controller.slashItems().map { "\($0.title)|\($0.slug)|\($0.section)" }
             lines.append("\(t.rawValue) slash: \(slash)")
             let lanes = CanvasController.laneMoves.keys.sorted { $0.rawValue < $1.rawValue }
                 .map { "\($0.rawValue)=\(h.controller.canPerform($0))" }
             lines.append("\(t.rawValue) lanes: \(lanes)")
-            let second = Canvas(id: "c2", title: "", type: t, rootText: "y")
+            let second = NexusCore.Canvas(id: "c2", title: "", type: t, rootText: "y")
             let url = folder.appending(path: "\(t.rawValue).nexus")
             try NexusPackage.write(DocumentModel(canvases: [c, second]), to: url)
             let home = HomeModel()
