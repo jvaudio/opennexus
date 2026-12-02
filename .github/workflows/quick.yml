@@ -43,3 +43,19 @@ jobs:
           else
             echo "No Quick-Test line in the last commit; no tests run."
           fi
+
+      - name: Render comparison
+        # A `Quick-Render-Compare: <base-sha>` line in the last commit draws the data flow and
+        # threat model starters on that commit and on this one, and fails on any difference
+        # (scripts/render-compare.sh, OPN-135). Only a hex sha is taken from the message.
+        run: |
+          base=$(git log -1 --format=%B | sed -n 's/^Quick-Render-Compare: *//p' | head -1 | tr -d '[:space:]')
+          if [ -z "$base" ]; then
+            echo "No Quick-Render-Compare line in the last commit; nothing compared."
+            exit 0
+          fi
+          if ! printf '%s' "$base" | grep -Eq '^[0-9a-f]{7,40}$'; then
+            echo "Quick-Render-Compare wants a commit sha (7 to 40 hex digits)." >&2
+            exit 1
+          fi
+          scripts/render-compare.sh "$base" "$(git rev-parse HEAD)"
