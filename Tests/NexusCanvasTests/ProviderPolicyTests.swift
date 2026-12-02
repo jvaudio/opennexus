@@ -40,7 +40,7 @@ extension ProviderSettingsTests {
     /// service (`ServiceProviderTransport`, whose log is the Privacy card's).
     static func settled(
         _ prefs: Preferences, lock: DocumentLock
-    ) throws -> (ProviderSettings, GuardedProvider, ServiceProviderTransport) {
+    ) throws -> (ProviderSettings, GuardedProvider, ServiceProviderTransport, BodyRecorder) {
         let secrets = MemorySecrets()
         let (settings, transport) = Self.make(prefs, secrets: secrets)
         settings.setEnabled(true, for: "openai")
@@ -49,11 +49,12 @@ extension ProviderSettingsTests {
         Self.networkOn(prefs)
         #expect(settings.recordConsent(for: "openai"))
         let config = try #require(settings.config("openai"))
-        let network = ProviderNetwork(transport, remoteAllowed: Self.switches(prefs))
+        let recorder = BodyRecorder(transport)
+        let network = ProviderNetwork(recorder, remoteAllowed: Self.switches(prefs))
         let made = ProviderFactory.make(
             config, allowList: HostAllowList(), network: network, key: settings.keys.reader(for: config), lock: lock,
             policy: .settings(for: "openai", prefs: prefs))
-        return (settings, try #require(made), transport)
+        return (settings, try #require(made), transport, recorder)
     }
 
     static func switches(_ prefs: Preferences) -> @Sendable () -> Bool { PlatformNetwork.aiNetworkOn(prefs.defaults) }
@@ -76,7 +77,7 @@ extension ProviderSettingsTests {
         FakeProviders.reset { _ in .reply(200, hello) }
         let prefs = Preferences.isolated()
         let lock = DocumentLock(false)
-        let (settings, provider, transport) = try Self.settled(prefs, lock: lock)
+        let (settings, provider, transport, _) = try Self.settled(prefs, lock: lock)
         let olderText = ProviderConsent(version: ProviderConsent.textVersion - 1, host: "api.openai.com")
         let otherHost = ProviderConsent(version: ProviderConsent.textVersion, host: "api.deepseek.com")
         func store(_ c: ProviderConsent) { prefs.setData(ProviderConsent.key("openai"), try? JSONEncoder().encode(c)) }
@@ -141,9 +142,9 @@ extension ProviderSettingsTests {
     @Test func maskingFollowsSettingsAtEachRequest() async throws {
         FakeProviders.reset { _ in .reply(200, hello) }
         let prefs = Preferences.isolated()
-        let (_, provider, _) = try Self.settled(prefs, lock: DocumentLock(false))
+        let (_, provider, _, recorder) = try Self.settled(prefs, lock: DocumentLock(false))
         let ask = ModelRequest(system: "", messages: [.user("Ask maria.lopez@acme.io or call +1 (415) 555-0134")])
-        func lastBody() -> String { String(decoding: FakeProviders.requests.last?.body ?? Data(), as: UTF8.self) }
+        func lastBody() -> String { recorder.bodies.last ?? "" }
         #expect(await Self.refusal(provider, ask) == nil)
         #expect(!lastBody().contains("maria.lopez@acme.io") && !lastBody().contains("555-0134"))
         prefs.set("privacy.maskEmails", false)
@@ -153,7 +154,7 @@ extension ProviderSettingsTests {
         prefs.set("privacy.maskPatterns", "acme\\.io")
         #expect(await Self.refusal(provider, ask) == nil)
         #expect(!lastBody().contains("acme.io") && lastBody().contains("555-0134"))
-        #expect(FakeProviders.requests.count == 3)
+        #expect(FakeProviders.requests.count == 3 && recorder.bodies.count == 3)
     }
 
     /// The factory has no default masking: every caller passes a policy, and the app's reads
@@ -214,5 +215,21 @@ extension ProviderSettingsTests {
                 }
             }
         }
+    }
+}
+
+/// The bodies of the requests a provider hands its transport, as they leave NexusAI, then
+/// the requests themselves through `base`.
+final class BodyRecorder: ProviderTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [String] = []
+    let base: any ProviderTransport
+    var bodies: [String] { lock.withLock { kept } }
+
+    init(_ base: any ProviderTransport) { self.base = base }
+
+    func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
+        lock.withLock { kept.append(String(decoding: request.body, as: UTF8.self)) }
+        return base.send(request)
     }
 }
