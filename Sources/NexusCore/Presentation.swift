@@ -160,7 +160,8 @@ public enum Deck {
                 note: c.nodes[c.root]?.note?.text)
         ]
         let s = c.presentation
-        if c.type == .sequence {
+        // A lifeline diagram steps through its messages, in time order.
+        if DiagramDescriptor[c.type].drawsLifelines {
             for (i, r) in Mermaid.messages(c).enumerated() {
                 guard let (from, to) = r.topics, visible(from) && visible(to) else { continue }
                 out.append(

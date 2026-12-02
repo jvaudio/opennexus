@@ -149,6 +149,10 @@ public struct NodeTypeInfo: Sendable, Equatable {
     /// The style layer a kit type's kind adds under a topic's own style (its package's
     /// `nodeKinds[].style`); nil draws the kind by its look.
     public var style: TopicStyle?
+    /// The protocol an edge into a node of the kind is labelled with by default (artboard 22).
+    public var edgeProtocol: String?
+    /// The STRIDE categories that apply to the kind (STRIDE per element, artboard 21).
+    public var stride: [Stride] = []
 
     public enum Look: String, Sendable {
         case terminal, step, decision, io, entity, process, store, threat, mitigation, asset, icon, participant
@@ -181,10 +185,18 @@ public enum DiagramCatalog {
             "host": "SERVER", "actor": "USER", "doc": "DOCUMENT", "stream": "STREAM", "storage": "STORAGE",
             "monitor": "MONITORING", "auth": "AUTH", "entity": "EXTERNAL ENTITY", "store": "DATA STORE",
         ]
+        // The protocol an edge into each icon is labelled with (artboard 22).
+        var protocols: [String: String] = ["db": "SQL · 5432", "cache": "RESP", "queue": "AMQP", "stream": "AMQP"]
+        for id in ["saas", "client", "actor", "mobile", "gateway", "lb", "storage", "cloud"] {
+            protocols[id] = "HTTPS"
+        }
+        for id in ["service", "fn", "container", "cluster", "host", "auth", "monitor", "secret"] {
+            protocols[id] = "gRPC"
+        }
         return rows.map { id, name, icon, cat in
             NodeTypeInfo(
                 id: NodeType(rawValue: id), name: name, caption: captions[id] ?? name.uppercased(), slug: id,
-                shape: "rounded", look: .icon, icon: icon, category: cat)
+                shape: "rounded", look: .icon, icon: icon, category: cat, edgeProtocol: protocols[id])
         }
     }()
 
@@ -226,6 +238,10 @@ public enum DiagramCatalog {
                 icon: "asset", category: "Threats"),
         ]
 
+    /// A sequence's participants, classes and the four icons it draws as participants.
+    static let sequencePalette: [NodeTypeInfo] =
+        sequenceTypes + icons.filter { ["actor", "client", "service", "db"].contains($0.slug) }
+
     static let sequenceTypes: [NodeTypeInfo] = [
         NodeTypeInfo(
             id: .participant, name: "Participant", caption: "PARTICIPANT", slug: "participant", shape: "rounded",
@@ -235,18 +251,8 @@ public enum DiagramCatalog {
             icon: nil, category: "Sequence"),
     ]
 
-    /// Node types a diagram offers in pickers and the slash menu.
-    public static func nodeTypes(for type: DiagramType) -> [NodeTypeInfo] {
-        let d = DiagramDescriptor[type]
-        return switch d.palette {
-        case .flow: flowTypes
-        case .kit: d.kit?.nodeTypes ?? []
-        case .threat: threatTypes
-        case .icons: icons
-        case .sequence: sequenceTypes + icons.filter { ["actor", "client", "service", "db"].contains($0.slug) }
-        case .none: []
-        }
-    }
+    /// Node types a diagram offers in pickers and the slash menu: its descriptor's.
+    public static func nodeTypes(for type: DiagramType) -> [NodeTypeInfo] { DiagramDescriptor[type].nodeTypes }
 
     public static func info(_ t: NodeType, in type: DiagramType) -> NodeTypeInfo? {
         nodeTypes(for: type).first { $0.id == t } ?? icons.first { $0.id == t }
@@ -272,29 +278,36 @@ public enum DiagramCatalog {
     public static func effectiveType(_ id: NodeID, in canvas: Canvas, parents: [NodeID: NodeID]? = nil) -> NodeType? {
         guard let node = canvas.nodes[id] else { return nil }
         if let t = node.nodeType { return t }
-        let isRoot = id == canvas.root
         let d = DiagramDescriptor[canvas.type]
-        switch d.inference {
-        case .flow:
-            if isRoot { return .start }
-            let text = node.text.trimmingCharacters(in: .whitespaces)
-            if text.hasSuffix("?") { return .decision }
-            if node.children.isEmpty, NodeTypeSuggester.looksTerminal(text) { return .end }
-            return .process
-        case .kit:
-            guard let inference = d.kit?.inference else { return nil }
-            return isRoot ? inference.root : inference.kind(for: node.text)
-        case .dfd:
-            return isRoot ? nil : NodeTypeSuggester.dfd(node.text)
-        case .architecture:
-            return isRoot ? nil : NodeTypeSuggester.architecture(node.text)
-        case .sequence:
-            guard !isRoot else { return nil }
-            let p = parents ?? canvas.parentMap()
-            return p[id] == canvas.root ? .participant : nil
-        case .none:
-            return nil
-        }
+        if let provider = d.inferenceProvider { return provider.kind(id, node, canvas, parents) }
+        guard let inference = d.inferenceTable else { return nil }
+        return id == canvas.root ? inference.root : inference.kind(for: node.text)
+    }
+}
+
+/// Inference that is code (OPN-136), named by a package's `inference.provider` as rule checks
+/// are by `rules.provider`: what can't be said as words to match, such as a question being a
+/// decision or a participant being the root's child. Data-only packs can name these and no other.
+public struct DiagramInferenceProvider: Sendable {
+    public let id: String
+    /// The kind of the untyped topic `id` (`node`) on `canvas`; `parents` when the caller has them.
+    let kind: @Sendable (_ id: NodeID, _ node: Node, _ canvas: Canvas, _ parents: [NodeID: NodeID]?) -> NodeType?
+
+    /// Flowcharts and swimlanes: the root starts, a question decides, a leaf that reads as an
+    /// ending ends, the rest are steps.
+    public static let flow = DiagramInferenceProvider(id: "flow") { id, node, canvas, _ in
+        if id == canvas.root { return .start }
+        let text = node.text.trimmingCharacters(in: .whitespaces)
+        if text.hasSuffix("?") { return .decision }
+        if node.children.isEmpty, NodeTypeSuggester.looksTerminal(text) { return .end }
+        return .process
+    }
+
+    /// Sequences: the root's children are the participants; nothing else is typed.
+    public static let participants = DiagramInferenceProvider(id: "participants") { id, _, canvas, parents in
+        guard id != canvas.root else { return nil }
+        let p = parents ?? canvas.parentMap()
+        return p[id] == canvas.root ? .participant : nil
     }
 }
 
@@ -322,8 +335,14 @@ public enum NodeTypeSuggester {
 
     static let dfdInference = DiagramKit.package("dfd")?.inference
 
-    /// One of the 32 architecture icons.
+    /// One of the 32 architecture icons: the architecture type's inference.
     public static func architecture(_ text: String) -> NodeType {
+        architectureInference.kind(for: text) ?? "service"
+    }
+
+    /// The architecture type's inference, as data: the first icon whose words the text has,
+    /// else a service; the root stays the title.
+    static let architectureInference: DiagramTypePackage.Inference = {
         let rules: [(String, [String])] = [
             (
                 "db",
@@ -349,15 +368,22 @@ public enum NodeTypeSuggester {
             ("region", ["region"]), ("cloud", ["cloud"]), ("doc", ["doc", "document", "pdf", "report"]),
             ("host", ["server", "host", "vm", "ec2"]),
         ]
-        for (icon, keys) in rules where matches(text, keys) { return NodeType(rawValue: icon) }
-        return "service"
+        return DiagramTypePackage.Inference(
+            root: nil, byText: rules.map { .init(kind: NodeType(rawValue: $0.0), words: $0.1) }, otherwise: "service")
+    }()
+
+    /// The threat model's inference until it has a package: the data flow diagram's, with the
+    /// root left as the title.
+    static let threatModelInference: DiagramTypePackage.Inference? = dfdInference.map {
+        var i = $0
+        i.root = nil
+        return i
     }
 
-    /// A suggestion for the Convert dialog's "Confirm node types" step.
+    /// A suggestion for the Convert dialog's "Confirm node types" step: the type's words,
+    /// else the data flow diagram's.
     public static func suggest(_ text: String, for type: DiagramType) -> NodeType {
-        if type == .architecture { return architecture(text) }
-        if let t = DiagramDescriptor[type].kit?.inference?.kind(for: text) { return t }
-        return dfd(text)
+        DiagramDescriptor[type].inferenceTable?.kind(for: text) ?? dfd(text)
     }
 }
 
@@ -382,28 +408,24 @@ extension CanvasEditor {
                 c.diagram.previousStructure = c.layout.structure
             }
             // Lanes in columns: kept aside while the canvas is another type.
-            if c.type == .swimlane && c.layout.structure != DiagramType.swimlane.defaultStructure {
+            if DiagramDescriptor[c.type].lanes != nil && c.layout.structure != c.type.defaultStructure {
                 c.diagram.swimlaneStructure = c.layout.structure
             }
             c.type = type
-            if type == .swimlane, let lanes = c.diagram.swimlaneStructure {
+            let defaultLanes = DiagramDescriptor[type].lanes
+            if defaultLanes != nil, let lanes = c.diagram.swimlaneStructure {
                 c.layout.structure = lanes.family == type.defaultStructure.family ? lanes : type.defaultStructure
                 c.diagram.swimlaneStructure = nil
             } else if toTechnical {
                 c.layout.structure = type.defaultStructure
-            } else if let previous = c.diagram.previousStructure,
-                previous.family == type.defaultStructure.family
-                    || (type == .mindmap && previous.family == "mindmap")
-            {
+            } else if let previous = c.diagram.previousStructure, previous.family == type.defaultStructure.family {
                 c.layout.structure = previous
                 c.diagram.previousStructure = nil
             } else {
                 c.layout.structure = type.defaultStructure
                 c.diagram.previousStructure = nil
             }
-            if type == .swimlane && c.diagram.lanes.isEmpty {
-                c.diagram.lanes = [Lane(id: "l1", title: "Lane 1"), Lane(id: "l2", title: "Lane 2")]
-            }
+            if let defaultLanes, c.diagram.lanes.isEmpty { c.diagram.lanes = defaultLanes }
         }
     }
 }
@@ -411,16 +433,10 @@ extension CanvasEditor {
 // MARK: Protocol labels (architecture, artboard 22)
 
 extension DiagramCatalog {
-    /// The protocol an edge into a node of this type defaults to.
+    /// The protocol an edge into a node of this type defaults to: the icon's.
     public static func defaultProtocol(for t: NodeType?) -> String? {
-        switch t?.rawValue {
-        case "db": "SQL · 5432"
-        case "cache": "RESP"
-        case "queue", "stream": "AMQP"
-        case "saas", "client", "actor", "mobile", "gateway", "lb", "storage", "cloud": "HTTPS"
-        case "service", "fn", "container", "cluster", "host", "auth", "monitor", "secret": "gRPC"
-        default: nil
-        }
+        guard let t else { return nil }
+        return icons.first { $0.id == t }?.edgeProtocol
     }
 
     /// Suggestions while editing an architecture edge label, best first for the target.

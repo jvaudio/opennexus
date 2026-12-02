@@ -208,18 +208,9 @@ public enum XmindFormat {
         return String(Character(scalar))
     }
 
+    /// The hierarchy type a sheet's structure belongs to; a mind map when it names none.
     static func type(for s: LayoutStructure?) -> DiagramType {
-        switch s {
-        case .logicLeft?, .logicRight?: .logic
-        case .orgDown?: .org
-        case .treeIndented?, .treeDown?: .tree
-        case .fishboneLeft?, .fishboneRight?: .fishbone
-        case .timelineHorizontal?, .timelineVertical?, .timelineAlternating?, .timelineWrapped?: .timeline
-        case .treeTable?: .treeTable
-        case .braceLeft?, .braceRight?: .brace
-        case .matrix?: .matrix
-        default: .mindmap
-        }
+        s.map(DiagramDescriptor.hierarchyType(for:)) ?? .mindmap
     }
 
     /// `(0,2)` → 0...2 (child indices). `master` (a boundary around the topic's whole

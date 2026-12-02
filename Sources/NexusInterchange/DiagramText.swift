@@ -10,15 +10,10 @@ public enum MermaidFormat {
         public var title: String { rawValue }
     }
 
-    /// The flavour that suits the canvas type (artboard 30, "auto-chosen from type"): a kit
-    /// type's package says which.
+    /// The flavour that suits the canvas type (artboard 30, "auto-chosen from type"): its
+    /// descriptor's (a package's `export.mermaid`), else a mind map.
     public static func flavour(for c: Canvas) -> Flavour {
-        if let f = DiagramDescriptor[c.type].kit?.export.mermaid.flatMap(Flavour.init(rawValue:)) { return f }
-        return switch c.type {
-        case .sequence: .sequence
-        case .flowchart, .architecture, .swimlane, .threatModel: .flowchart
-        default: .mindmap
-        }
+        DiagramDescriptor[c.type].export.mermaid.flatMap(Flavour.init(rawValue:)) ?? .mindmap
     }
 
     public static func export(_ c: Canvas, flavour: Flavour? = nil) -> String {
@@ -246,7 +241,7 @@ public enum MermaidFormat {
             case "diamond", "hexagon": t.nodeType = .decision
             case "parallelogram": t.nodeType = .io
             case "cylinder": t.nodeType = .store
-            default: t.nodeType = type == .flowchart ? .process : nil
+            default: t.nodeType = DiagramDescriptor[type].defaultKind
             }
             t.edgeLabel = parent[ref].flatMap { $0.1.isEmpty ? nil : $0.1 }
             t.children = g.order.filter { parent[$0]?.0 == ref }.map(topic)
@@ -447,7 +442,7 @@ public enum PlantUMLFormat {
                 case .store?, "db"?: "database"
                 case .entity?, "actor"?: "actor"
                 case .decision?: "agent"
-                default: c.type == .architecture ? "component" : "rectangle"
+                default: DiagramDescriptor[c.type].export.plantuml ?? "rectangle"
                 }
             out += "\(indent)\(kind) \"\(clean(n.text))\" as \(id.rawValue)\n"
         }

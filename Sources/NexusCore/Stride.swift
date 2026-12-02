@@ -25,14 +25,11 @@ public enum Stride: String, Sendable, CaseIterable {
         self = hit
     }
 
-    /// STRIDE-per-element: which categories apply to each DFD element type.
-    public static func applicable(to type: NodeType?) -> [Stride] {
-        switch type {
-        case .process?: Stride.allCases
-        case .store?: [.tampering, .repudiation, .infoDisclosure, .denialOfService]
-        case .entity?: [.spoofing, .repudiation]
-        default: []
-        }
+    /// STRIDE-per-element: which categories apply to a node kind on a `diagram` (the threat
+    /// model's, until stage B passes each canvas's type): the kind's own `stride` (OPN-136).
+    public static func applicable(to type: NodeType?, in diagram: DiagramType = .threatModel) -> [Stride] {
+        guard let type else { return [] }
+        return DiagramCatalog.info(type, in: diagram)?.stride ?? []
     }
 
     // MARK: Fields

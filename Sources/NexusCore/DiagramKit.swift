@@ -35,6 +35,61 @@ public enum DiagramKit {
     /// The providers a package can name. Data-only packs (0.9) can name these and nothing else.
     public static var ruleProviders: [any DiagramRuleProvider.Type] { [DFDRules.self] }
 
+    /// The inference code a package's `inference.provider` can name (OPN-136).
+    public static let inferenceProviders: [DiagramInferenceProvider] = [.flow, .participants]
+
+    public static func inferenceProvider(_ id: String) -> DiagramInferenceProvider? {
+        inferenceProviders.first { $0.id == id }
+    }
+
+    /// The drawing code a package's `drawing` can name: decorations on typed nodes and how
+    /// tree edges draw as flows. The code is NexusScene's (`SceneBuilder.drawings`, held to
+    /// this list by a test); NexusCore keeps the names so a package is checked where it loads.
+    public static let drawingIDs = ["architecture", "dataFlow", "flowchart", "sequence", "swimlane", "threatModel"]
+
+    /// The theme's colour modes a package's `colorMode` can name.
+    public static let colorModes = ["branch", "type", "risk"]
+
+    // MARK: Types added for a call
+
+    /// The types `withTypes` adds, with the built-ins, as `DiagramDescriptor` reads them.
+    struct AddedTypes: Sendable {
+        let all: [DiagramDescriptor]
+        let byType: [DiagramType: DiagramDescriptor]
+    }
+
+    /// Set only inside `withTypes`, for the task that called it.
+    @TaskLocal static var added: AddedTypes? = nil
+
+    /// Runs `body` with `packages` as diagram types beside the built-ins (OPN-136):
+    /// `DiagramDescriptor.all` lists them and every lookup finds them, inferring, checking,
+    /// laying out, drawing and exporting as for a built-in. Only `body`'s task sees them;
+    /// other tasks and threads keep the built-ins, so nothing outside the call changes. For
+    /// proving a type needs only its package, and for trying a pack before it's installed;
+    /// the 0.9 registry merges installed packs at launch instead. Throws a `DiagramKitError`
+    /// for a package that takes a type's id or order, or doesn't fit (`problems`).
+    public static func withTypes<T>(_ packages: [DiagramTypePackage], _ body: () throws -> T) throws -> T {
+        var descriptors = DiagramDescriptor.builtIn
+        var added: [DiagramDescriptor] = []
+        for p in packages {
+            var found = problems(p)
+            if let other = descriptors.first(where: { $0.type == p.type }) {
+                found.append("its id “\(p.id)” is already “\(other.name)”’s")
+            }
+            if let other = descriptors.first(where: { $0.order == p.order }) {
+                found.append("its order \(p.order) is “\(other.type.rawValue)”’s")
+            }
+            guard found.isEmpty else { throw DiagramKitError(package: p.id, problems: found) }
+            let d = DiagramDescriptor(package: p)
+            descriptors.append(d)
+            added.append(d)
+        }
+        let scope = AddedTypes(
+            all: descriptors.sorted { $0.order < $1.order },
+            byType: Dictionary(added.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first }))
+        return try $added.withValue(scope) { try body() }
+    }
+
     /// The built-in packages that loaded, in folder order.
     public static let builtIns: [DiagramTypePackage] = loadedBuiltIns.packages
     /// Why any built-in didn't load. Empty in a good build; the tests hold it to that.
@@ -308,6 +363,38 @@ public enum DiagramKit {
             }
         }
         need(Set(p.starters.map(\.id)).count == p.starters.count, "starter ids repeat")
+
+        // Traits and the code they name (OPN-136).
+        if let id = p.inference?.provider {
+            need(inferenceProvider(id) != nil, "no inference provider is called “\(id)”")
+        }
+        if let d = p.drawing {
+            need(drawingIDs.contains(d), "no drawing is called “\(d)” (\(drawingIDs.joined(separator: ", ")))")
+        }
+        if let m = p.colorMode {
+            need(colorModes.contains(m), "“\(m)” isn’t a colour mode (\(colorModes.joined(separator: ", ")))")
+        }
+        if let lanes = p.lanes {
+            need(!lanes.isEmpty, "a type with lanes starts with at least one")
+            need(Set(lanes.map(\.id)).count == lanes.count, "lane ids repeat")
+            need(!lanes.contains { $0.id.isEmpty || $0.title.isEmpty }, "a lane needs an id and a title")
+        }
+        for (structure, spacing) in p.layout.byStructure.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            let parts = structure.rawValue.split(separator: ".")
+            need(
+                parts.count == 2 && parts.allSatisfy { !$0.isEmpty },
+                "layout byStructure “\(structure.rawValue)” isn’t family.variant")
+            need(["right", "down"].contains(spacing.direction), "layout direction must be right or down")
+            need(spacing.rankGap > 0 && spacing.nodeGap > 0, "layout gaps must be more than 0")
+        }
+        need(
+            !p.relationships.pillLabel.isEmpty && p.relationships.routedLine != "",
+            "relationships name a label style and a line")
+        need(p.export.plantuml != "", "export.plantuml names an element")
+        for k in p.nodeKinds {
+            need(k.edgeProtocol != "", "node kind “\(k.id.rawValue)” names an empty protocol")
+            need(Set(k.stride).count == k.stride.count, "node kind “\(k.id.rawValue)” repeats a STRIDE category")
+        }
         for h in p.hints {
             need(!h.command.isEmpty && !h.label.isEmpty, "a hint needs a command and a label")
         }

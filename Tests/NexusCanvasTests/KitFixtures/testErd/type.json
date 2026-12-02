@@ -1,0 +1,118 @@
+{
+  "aliases": [
+    "erd",
+    "entity relationship",
+    "schema"
+  ],
+  "asksForNodeTypes": true,
+  "category": "software",
+  "connections": [
+    {
+      "allowed": false,
+      "from": "lookup",
+      "to": "lookup",
+      "why": "Lookups don’t point at each other."
+    }
+  ],
+  "drawing": "architecture",
+  "edgeKinds": [
+    {
+      "dash": "solid",
+      "ends": [
+        "none",
+        "arrow"
+      ],
+      "id": "key",
+      "labelStyle": "plain",
+      "line": "straight",
+      "width": 1.5
+    }
+  ],
+  "export": {
+    "mermaid": "flowchart",
+    "plantuml": "entity"
+  },
+  "format": 1,
+  "hints": [
+    {
+      "command": "topic.addChild",
+      "label": "related table"
+    }
+  ],
+  "id": "testErd",
+  "inference": {
+    "byText": [
+      {
+        "kind": "lookup",
+        "words": [
+          "status",
+          "type",
+          "category",
+          "lookup"
+        ]
+      }
+    ],
+    "otherwise": "table"
+  },
+  "layout": {
+    "direction": "down",
+    "nodeGap": 40,
+    "rankGap": 80,
+    "structure": "graph.right"
+  },
+  "name": "Entity Relationship",
+  "nodeKinds": [
+    {
+      "caption": "TABLE",
+      "category": "Schema",
+      "id": "table",
+      "look": "entity",
+      "name": "Table",
+      "protocol": "FK",
+      "shape": "rectangle",
+      "slug": "table",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 2,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shape": "rectangle"
+      }
+    },
+    {
+      "caption": "LOOKUP",
+      "category": "Schema",
+      "id": "lookup",
+      "look": "store",
+      "name": "Lookup",
+      "shape": "hexagon",
+      "slug": "lookup",
+      "style": {
+        "border": "solid",
+        "borderColor": "storeLine",
+        "borderWidth": 1.5,
+        "fill": "solid",
+        "fillColor": "store",
+        "shape": "hexagon"
+      }
+    }
+  ],
+  "order": 90,
+  "relationships": {
+    "pillLabel": "boxed"
+  },
+  "root": {
+    "isTitle": true,
+    "text": "Schema"
+  },
+  "summary": "Tables and the keys between them",
+  "technical": true,
+  "tint": "#3A7BD5",
+  "topicText": {
+    "main": "Table",
+    "sub": "Table"
+  },
+  "version": "0.1.0"
+}

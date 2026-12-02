@@ -9,7 +9,7 @@ extension Boundary {
     public func drawnColor(theme t: Theme, canvasType: DiagramType, canvasDefault: String?) -> RGBA {
         if let own = color.flatMap(RGBA.init(hexString:)) { return own }
         switch meaning {
-        case "trust": return canvasType == .threatModel ? t.critical : t.processLine
+        case "trust": return DiagramDescriptor[canvasType].trustMarksRisk ? t.critical : t.processLine
         case "zone": return t.critical
         default:
             if isNetwork { return t.entityLine }
