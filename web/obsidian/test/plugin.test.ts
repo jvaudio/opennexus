@@ -170,7 +170,11 @@ describe("A1 · the plugin registers and unregisters cleanly", () => {
     expect(el.querySelector(".onx")).not.toBeNull();
     expect(el.querySelector(".onx-embed")).not.toBeNull();
     plugin.unload();
-    expect(el.querySelector(".onx")).toBeNull();
+    // The code block is as Obsidian made it, without waiting for Obsidian to redraw the note.
+    expect(el.childElementCount).toBe(0);
+    expect(el.className).toBe("");
+    expect(el.getAttribute("style") ?? "").toBe("");
+    expect({ ...el.dataset }).toEqual({});
     vi.unstubAllGlobals();
   });
 });

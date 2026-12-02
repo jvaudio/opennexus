@@ -150,6 +150,14 @@ export class EmbedChild extends MarkdownRenderChild {
     window.clearTimeout(this.timer);
     this.generation++;
     this.panel.clear();
+    // Give Obsidian its code block back as it was. Turning the plugin off redraws the note
+    // only later, so until then nothing of the embed may be left on it.
+    this.panel.el.remove();
+    const el = this.containerEl;
+    el.classList.remove("opennexus-embed", "opennexus-embed-error");
+    el.style.removeProperty("--opennexus-embed-height");
+    delete el.dataset.opennexusFile;
+    delete el.dataset.opennexusReady;
     this.onDone(this);
   }
 

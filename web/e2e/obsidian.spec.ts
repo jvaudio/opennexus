@@ -168,6 +168,23 @@ async function launch(): Promise<Session> {
       add(`openLinkText ${JSON.stringify(a.slice(0, 3))}`);
       return olt(...a);
     };
+    const proto = Object.getPrototypeOf((w.app.workspace as unknown as { getLeaf(b: boolean): object }).getLeaf(false)) as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const ids = new WeakMap<object, number>();
+    let nextId = 1;
+    for (const m of ["openFile", "setViewState"]) {
+      const orig = proto[m];
+      if (orig === undefined) continue;
+      proto[m] = async function (this: object, ...a: unknown[]): Promise<unknown> {
+        if (!ids.has(this)) ids.set(this, nextId++);
+        const what = JSON.stringify(m === "openFile" ? (a[0] as { path?: string } | undefined)?.path : a[0]).slice(0, 90);
+        add(`leaf${String(ids.get(this))} ${m} start ${what}`);
+        try {
+          return await orig.apply(this, a);
+        } finally {
+          add(`leaf${String(ids.get(this))} ${m} end ${what}`);
+        }
+      };
+    }
     for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "focusin"]) {
       document.addEventListener(type, (e) => { add(`${type} ${desc(e.target)} trusted=${String(e.isTrusted)}`); }, true);
     }
@@ -336,7 +353,7 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
     await s.page.evaluate((t) => (window as unknown as { __mark?: (m: string) => void }).__mark?.(`TEST ${t}`), test.info().title).catch(() => undefined);
   });
   test.afterEach(async () => {
-    if (test.info().status !== test.info().expectedStatus) await dump(s, test.info().title);
+    if (test.info().status !== test.info().expectedStatus || test.info().title.includes("links in a map")) await dump(s, test.info().title);
   });
 
   test("A5 · the release assets install by hand and load", async () => {
@@ -477,11 +494,14 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
     await open(page, "Maps/Launch plan.nexusjson");
     await select("Launch plan");
     await page.locator(`${MAP} .onx-details`).getByRole("button", { name: "Risks", exact: true }).click();
-    await expect.poll(() => activeFile(page)).toBe("Notes/Risks.md");
+    await page.waitForFunction(() => window.app.workspace.getActiveFile()?.path === "Notes/Risks.md", undefined, { polling: "raf" });
+    await page.evaluate(() => (window as unknown as { __mark?: (m: string) => void }).__mark?.("MARK active file is Risks"));
 
     await open(page, "Maps/Launch plan.nexusjson");
+    await page.evaluate(() => (window as unknown as { __mark?: (m: string) => void }).__mark?.("MARK reopened"));
     await select("Launch plan");
     await page.locator(`${MAP} .onx-details`).getByRole("button", { name: "the budget" }).click();
+    await page.evaluate(() => (window as unknown as { __mark?: (m: string) => void }).__mark?.("MARK budget clicked"));
     await expect(page.locator(".notice", { hasText: "There’s no note “Budget” in this vault." })).toBeVisible();
     expect(await activeFile(page)).toBe("Maps/Launch plan.nexusjson");
 
