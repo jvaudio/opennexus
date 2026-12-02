@@ -12,6 +12,10 @@ private func node(_ c: Canvas, _ text: String) -> NodeID { c.nodes.first { $0.va
 /// `DiagramKitTests.dataFlowRulesComeFromThePackage` as they stood on `next/0.6` at 6f61477,
 /// before the threat model had a package: written out, not taken from the code under test.
 @Suite struct ThreatModelRuleTests {
+    /// The artboard's violation, as `DFDRuleTests.artboardViolationIsFound` words it.
+    static let receipt =
+        "“receipt” goes from Customer straight to D1 Orders. " + "Entities can’t write to stores directly."
+
     /// The artboard's checkout flow, as a data flow diagram or as a threat model.
     static func checkout(_ type: DiagramType, threats: Bool = false) -> Canvas {
         var c = checkoutDFD()
@@ -45,9 +49,7 @@ private func node(_ c: Canvas, _ text: String) -> NodeID { c.nodes.first { $0.va
                 #expect(v.map(\.rule) == [.touchesProcess], "\(what)")
                 let r = try #require(v.first)
                 #expect(r.severity == .error && r.title == "A data flow must touch a process", "\(what)")
-                #expect(
-                    r.detail == "“receipt” goes from Customer straight to D1 Orders. Entities can’t write to stores directly.",
-                    "\(what)")
+                #expect(r.detail == Self.receipt, "\(what)")
                 #expect(r.fixes.first == .insertProcess(flow: c.relationships[2].id), "\(what)")
                 #expect(
                     r.fixes.contains(.rerouteVia(flow: c.relationships[2].id, process: node(c, "Place order"))),
