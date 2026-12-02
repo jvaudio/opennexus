@@ -266,7 +266,11 @@ import Testing
         var copies: [ConflictCopy] = []
         var resolved: [URL] = []
         func unresolved(_ url: URL) -> [ConflictCopy] { copies }
-        func resolve(_ url: URL) { resolved.append(url) }
+        var resolvedVersions: [URL] = []
+        func resolve(_ url: URL, versions: [URL]) {
+            resolved.append(url)
+            resolvedVersions += versions
+        }
     }
 
     @Test func namesOtherAppsGiveTheirCopies() {

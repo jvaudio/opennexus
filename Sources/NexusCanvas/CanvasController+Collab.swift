@@ -99,7 +99,13 @@ extension CanvasController {
         session.onPresenceChange = { [weak self] in self?.peopleChanged() }
         session.onRefused = { [weak self] why in self?.showToast(why) }
         session.makeView = { [weak self] in self?.collabViewBundle() ?? .object([:]) }
+        // Edits made to the file while it was closed: merged in or kept beside, and said so.
+        session.onReopened = { [weak self, weak session] in
+            if let text = session?.reopenedText { self?.showToast(text) }
+        }
         onCollabAttached?(session)
+        let said = [session.notice, session.reopenedText].compactMap { $0 }
+        if !said.isEmpty { showToast(said.joined(separator: " · ")) }
         presenceDidChange()
         peopleChanged()
     }
