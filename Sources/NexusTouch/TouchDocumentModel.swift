@@ -172,8 +172,8 @@ public final class TouchDocumentModel {
             self?.controller.showToast(Loc.t("Password removed"))
         }
         controller.onConflictCopiesMerged = { [weak self] copies in
-            guard let url = self?.document.fileURL else { return }
-            ConflictCopies.finish(copies, of: url)
+            guard let self else { return }
+            self.controller.finishConflictCopies(copies, of: self.document.fileURL)
         }
         controller.onRestoreSnapshot = { [weak self] s in
             guard let self else { return }
