@@ -488,6 +488,9 @@ public final class CollabSession: CollabBinding {
     /// What reopening found: edits made to the file while it was closed, merged in or kept
     /// beside the session's (nil when there were none).
     public private(set) var reopened: Reopened?
+    /// The "(changed on disk)" canvas the last clash with the file left for each canvas, as it
+    /// was left (OPN-306), while the document is open.
+    @ObservationIgnored var diskCopies: [CanvasID: (copy: CanvasID, canvas: Canvas)] = [:]
     /// The join page's read-only view: the document as a viewer bundle, sealed with the
     /// session's key. The host sends it when the session goes live; after that, whoever
     /// edits refreshes it for their own edits (OPN-62), so it keeps up while the host is
@@ -703,7 +706,8 @@ public final class CollabSession: CollabBinding {
         // Merged with the window three ways, both sides of a clash kept (as on reopening): the
         // window's in place, the file's as a copy canvas; a theme both changed keeps the
         // window's, with the file's whole version written beside it first.
-        let r = Reopening(file: disk, base: base, replica: store.model, copySuffix: Loc.t("changed on disk"))
+        var r = Reopening(file: disk, base: base, replica: store.model, copySuffix: Loc.t("changed on disk"))
+        r.model = reusingDiskCopies(r)
         guard r.kind != .unchanged else {
             if pending == nil {
                 setBase(disk)
@@ -742,6 +746,31 @@ public final class CollabSession: CollabBinding {
         reopened = done
         onReopened?()
         return nil
+    }
+
+    /// One "(changed on disk)" canvas per canvas while the document is open (OPN-306): a new
+    /// clash's copy, the file's latest side, takes the place of the one the last clash left,
+    /// if nobody has changed that one since. One that was changed stays as it is, and the new
+    /// one goes beside it.
+    func reusingDiskCopies(_ r: Reopening) -> DocumentModel {
+        guard let store else { return r.model }
+        var model = r.model
+        for (copy, source) in r.copiedFrom.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            guard let canvas = model.canvases[copy] else { continue }
+            if let last = diskCopies[source], last.copy != copy, store.model.canvases[last.copy] == last.canvas,
+                model.canvases[last.copy] == last.canvas
+            {
+                model.canvasOrder.removeAll { $0 == copy }
+                if let at = model.canvasOrder.firstIndex(of: last.copy) {
+                    model.canvasOrder[at] = copy
+                    model.canvases[last.copy] = nil
+                } else {
+                    model.canvasOrder.append(copy)
+                }
+            }
+            diskCopies[source] = (copy, canvas)
+        }
+        return model
     }
 
     /// No copy of the file's version could be written: the window takes it and leaves the

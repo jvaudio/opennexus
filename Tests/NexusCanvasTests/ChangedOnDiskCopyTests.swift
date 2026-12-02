@@ -44,7 +44,7 @@ extension CollabFileTests {
         try agentEdits(a, pricing, "Pricing (agent 1)")
         #expect(try a.diskChanged() == nil)
         let first = try #require(changedOnDiskCopies(a).first)
-        _ = a.store.commitDocument("Rename Canvas", focus: first.id) { d in
+        _ = a.store.commitDocument("Rename Canvas", focus: "c1") { d in
             d.canvases[first.id]?.title = "Agent's first try"
         }
         a.rename(pricing, "Pricing (Ana 2)")
