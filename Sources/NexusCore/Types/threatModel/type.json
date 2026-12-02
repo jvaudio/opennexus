@@ -1,0 +1,310 @@
+{
+  "aliases": [
+    "threat model",
+    "threat",
+    "stride",
+    "security"
+  ],
+  "asksForNodeTypes": true,
+  "category": "security",
+  "chrome": "threatModel",
+  "colorMode": "risk",
+  "colorModeRow": {
+    "label": "Threat model",
+    "modes": [
+      "risk",
+      "type"
+    ]
+  },
+  "connections": [
+    {
+      "allowed": true,
+      "from": "process"
+    },
+    {
+      "allowed": true,
+      "to": "process"
+    },
+    {
+      "allowed": false,
+      "from": "entity",
+      "to": "store",
+      "why": "Entities can’t write to stores directly."
+    },
+    {
+      "allowed": false,
+      "from": "store",
+      "to": "entity",
+      "why": "Entities can’t read stores directly."
+    },
+    {
+      "allowed": false,
+      "from": "store",
+      "to": "store",
+      "why": "Stores can’t move data between themselves."
+    },
+    {
+      "allowed": false,
+      "why": "Entities exchange data through a process."
+    }
+  ],
+  "convert": {
+    "order": 7,
+    "tile": "more",
+    "wordOrder": 5,
+    "words": [
+      "threat"
+    ]
+  },
+  "drawing": "threatModel",
+  "export": {
+    "mermaid": "flowchart"
+  },
+  "format": 1,
+  "guide": "guide.json",
+  "home": {
+    "order": 5
+  },
+  "id": "threatModel",
+  "inference": {
+    "byText": [
+      {
+        "kind": "store",
+        "words": [
+          "db",
+          "database",
+          "store",
+          "table",
+          "tables",
+          "repository",
+          "ledger",
+          "tokens",
+          "bucket",
+          "storage",
+          "warehouse",
+          "orders db",
+          "log",
+          "logs",
+          "cache",
+          "queue"
+        ]
+      },
+      {
+        "kind": "entity",
+        "words": [
+          "customer",
+          "customers",
+          "user",
+          "users",
+          "client",
+          "provider",
+          "bank",
+          "partner",
+          "vendor",
+          "admin",
+          "external",
+          "merchant",
+          "supplier",
+          "visitor",
+          "browser",
+          "regulator",
+          "courier"
+        ]
+      }
+    ],
+    "otherwise": "process"
+  },
+  "layout": {
+    "structure": "graph.right"
+  },
+  "name": "Threat Model",
+  "nodeKinds": [
+    {
+      "caption": "EXTERNAL ENTITY",
+      "category": "Data flow",
+      "id": "entity",
+      "look": "entity",
+      "name": "External entity",
+      "shape": "rectangle",
+      "slug": "entity",
+      "stride": [
+        "S",
+        "R"
+      ],
+      "style": {
+        "border": "solid",
+        "borderColor": "entityLine",
+        "borderWidth": 2,
+        "fill": "solid",
+        "fillColor": "entity",
+        "fontWeight": "semibold",
+        "shadow": "hard",
+        "shadowColor": "entityLine",
+        "shape": "rectangle"
+      }
+    },
+    {
+      "caption": "PROCESS",
+      "category": "Data flow",
+      "id": "process",
+      "look": "process",
+      "name": "Process",
+      "shape": "stadium",
+      "slug": "process",
+      "stride": [
+        "S",
+        "T",
+        "R",
+        "I",
+        "D",
+        "E"
+      ],
+      "style": {
+        "border": "solid",
+        "borderColor": "processLine",
+        "borderWidth": 2,
+        "fill": "solid",
+        "fillColor": "process",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "pill"
+      }
+    },
+    {
+      "caption": "DATA STORE",
+      "category": "Data flow",
+      "id": "store",
+      "look": "store",
+      "name": "Data store",
+      "shape": "rectangle",
+      "slug": "store",
+      "stride": [
+        "T",
+        "R",
+        "I",
+        "D"
+      ],
+      "style": {
+        "align": "left",
+        "border": "none",
+        "borderColor": "storeLine",
+        "borderWidth": 1.5,
+        "fill": "solid",
+        "fillColor": "store",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rectangle"
+      }
+    },
+    {
+      "caption": "THREAT",
+      "category": "Threats",
+      "icon": "threat",
+      "id": "threat",
+      "look": "threat",
+      "name": "Threat",
+      "shape": "rounded",
+      "slug": "threat",
+      "style": {
+        "border": "solid",
+        "borderColor": "critical",
+        "borderWidth": 2,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "critical@0.1",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "MITIGATION",
+      "category": "Threats",
+      "icon": "mitigation",
+      "id": "mitigation",
+      "look": "mitigation",
+      "name": "Mitigation",
+      "shape": "rounded",
+      "slug": "mitigation",
+      "style": {
+        "border": "solid",
+        "borderColor": "#2E8B57",
+        "borderWidth": 2,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "#2E8B57@0.1",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "ASSET",
+      "category": "Threats",
+      "icon": "asset",
+      "id": "asset",
+      "look": "asset",
+      "name": "Asset",
+      "shape": "rounded",
+      "slug": "asset",
+      "style": {
+        "border": "solid",
+        "borderColor": "#9B51E0",
+        "borderWidth": 2,
+        "cornerRadius": 8,
+        "fill": "solid",
+        "fillColor": "#9B51E0@0.08",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    }
+  ],
+  "order": 13,
+  "root": {
+    "isTitle": true,
+    "text": "System"
+  },
+  "rules": {
+    "checks": [
+      {
+        "id": "touchesProcess",
+        "severity": "error"
+      },
+      {
+        "id": "storeWritten",
+        "severity": "error"
+      },
+      {
+        "id": "processIO",
+        "severity": "error"
+      },
+      {
+        "id": "labelled",
+        "severity": "warning"
+      },
+      {
+        "id": "levelsBalanced",
+        "severity": "error"
+      }
+    ],
+    "kinds": [
+      "entity",
+      "process",
+      "store"
+    ],
+    "provider": "dfd"
+  },
+  "starters": [
+    "starters/threat.json",
+    "starters/webThreatModel.json",
+    "starters/mobileThreatModel.json"
+  ],
+  "summary": "A data flow with STRIDE threats for each element",
+  "technical": true,
+  "threats": true,
+  "thumbnail": "threatModel",
+  "tint": "#D93A3F",
+  "trustMarksRisk": true,
+  "version": "1.0.0"
+}

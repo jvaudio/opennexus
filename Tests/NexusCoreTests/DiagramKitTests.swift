@@ -50,36 +50,36 @@ import Testing
         #expect(
             DiagramKit.builtIns.map(\.id) == [
                 "architecture", "brace", "dfd", "fishbone", "flowchart", "logic", "matrix", "mindmap", "org",
-                "sequence", "swimlane", "timeline", "tree", "treeTable", "whiteboard",
+                "sequence", "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
             ])
         #expect(try Self.refusal() == "", "the data flow package as shipped")
         let kitTypes = DiagramDescriptor.all.filter { $0.kit != nil }
         #expect(
             kitTypes.map(\.type) == [
                 .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .flowchart,
-                .swimlane, .dfd, .architecture, .sequence, .whiteboard,
+                .swimlane, .dfd, .threatModel, .architecture, .sequence, .whiteboard,
             ])
         for d in kitTypes {
             let p = try #require(d.kit)
             #expect(DiagramKit.problems(p).isEmpty, "\(p.id): \(DiagramKit.problems(p))")
             #expect(p.format == DiagramTypePackage.formatVersion && !p.version.isEmpty)
-            // Each label says what the package declares, never a legacy value.
-            #expect(d.palette == (p.nodeKinds.isEmpty ? .none : .kit), "\(p.id)")
-            #expect(d.inference == (p.inference == nil ? .none : .kit), "\(p.id)")
+            // Each trait is what the package declares.
+            #expect(d.nodeTypes == p.nodeTypes, "\(p.id)")
+            #expect(d.inferenceTable == p.inference, "\(p.id)")
             #expect(p.rules == nil ? d.ruleSource == nil : d.ruleSource === p, "\(p.id)")
         }
-        // The hierarchy types keep the legacy rows' values: no palette, no inference, no rules.
+        // The hierarchy types keep the legacy rows' values: no kinds, no inference, no rules.
         let hierarchy: [DiagramType] = [
             .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .whiteboard,
         ]
         for t in hierarchy {
             let d = DiagramDescriptor[t]
-            #expect(d.palette == .none && d.inference == .none && d.ruleSource == nil, "\(t.rawValue)")
+            #expect(d.nodeTypes.isEmpty && d.inferenceTable == nil && d.ruleSource == nil, "\(t.rawValue)")
         }
         // The data flow diagram declares all three.
         let dfd = try #require(DiagramDescriptor[.dfd].kit)
         let flow = DiagramDescriptor[.dfd]
-        #expect(flow.palette == .kit && flow.inference == .kit && flow.ruleSource === dfd)
+        #expect(!flow.nodeTypes.isEmpty && flow.inferenceTable != nil && flow.ruleSource === dfd)
     }
 
     /// A type registered without the parts it needs is refused, each missing part named.
@@ -216,8 +216,8 @@ import Testing
         #expect(tooMany?.problems == ["has more than \(DiagramKit.maxFiles) files"])
     }
 
-    /// A package can't take the id or the order of a type still in the legacy table; a type
-    /// moving onto the kit loses its legacy row in the same change, and then it fits.
+    /// A package can't take the id or the order of a built-in type. (Until stage C batch 4 it
+    /// also couldn't take a legacy type's; the legacy table is gone.)
     @Test func packagesCantTakeALegacyTypesIdOrOrder() throws {
         func package(_ change: (inout [String: JSONValue]) -> Void) throws -> DiagramTypePackage {
             let files = try Self.dfdFiles()
@@ -227,27 +227,6 @@ import Testing
             change(&m)
             return try DiagramKit.decode(manifest: JSONEncoder().encode(JSONValue.object(m)), files: files, source: "x")
         }
-        let legacy = DiagramDescriptor.legacy.map { (type: $0.type, order: $0.order) }
-        let dfd = try #require(DiagramKit.package("dfd"))
-        #expect(DiagramKit.admit([dfd], beside: legacy).packages.map(\.id) == ["dfd"])
-        // The threat model is the example legacy type; this case goes when the legacy table is emptied (batch 4).
-        let taken = try package { $0["order"] = 13 }
-        let orderClash = DiagramKit.admit([taken], beside: legacy)
-        #expect(orderClash.packages.isEmpty)
-        #expect(orderClash.errors == [DiagramKitError(package: "dfd", problems: ["its order 13 is “threatModel”’s"])])
-        let threat = try package {
-            $0["id"] = "threatModel"
-            $0["order"] = 40
-        }
-        let idClash = DiagramKit.admit([threat], beside: legacy)
-        #expect(idClash.packages.isEmpty)
-        #expect(
-            idClash.errors == [
-                DiagramKitError(
-                    package: "threatModel",
-                    problems: ["its id “threatModel” is a type the legacy table still describes"])
-            ])
-        #expect(DiagramKit.admit([threat], beside: legacy.filter { $0.type != .threatModel }).errors.isEmpty)
         // The flowchart's id and order, held by its built-in package since stage C batch 2, are refused too.
         func unplaced(_ change: @escaping (inout [String: JSONValue]) -> Void) throws -> DiagramTypePackage {
             try package {
@@ -268,6 +247,20 @@ import Testing
         #expect(throws: heldID) { try DiagramKit.withTypes([flowID]) {} }
         let heldOrder = DiagramKitError(package: "kitTest", problems: ["its order 10 is “flowchart”’s"])
         #expect(throws: heldOrder) { try DiagramKit.withTypes([flowOrder]) {} }
+        // The threat model's, held by its built-in package since stage C batch 4, the same way.
+        let threatID = try unplaced {
+            $0["id"] = "threatModel"
+            $0["order"] = 40
+        }
+        let threatOrder = try unplaced {
+            $0["id"] = "kitTest"
+            $0["order"] = 13
+        }
+        let heldThreatID = DiagramKitError(
+            package: "threatModel", problems: ["its id “threatModel” is already “Threat Model”’s"])
+        #expect(throws: heldThreatID) { try DiagramKit.withTypes([threatID]) {} }
+        let heldThreatOrder = DiagramKitError(package: "kitTest", problems: ["its order 13 is “threatModel”’s"])
+        #expect(throws: heldThreatOrder) { try DiagramKit.withTypes([threatOrder]) {} }
     }
 
     // MARK: The data flow diagram from its package
@@ -359,7 +352,10 @@ import Testing
         #expect(DFDRules.checkIDs == DFDRules.Rule.allCases.map(\.rawValue))
         let severities = DFDRules.Rule.allCases.map { p.rules?.severity(of: $0.rawValue) }
         #expect(severities == [.error, .error, .error, .warning, .error])
-        #expect(DiagramDescriptor[.threatModel].ruleSource === p && DiagramDescriptor[.threatModel].kit == nil)
+        // The threat model names the same provider and checks in its own package (stage C batch 4).
+        let threat = try #require(DiagramKit.package("threatModel"))
+        #expect(DiagramDescriptor[.threatModel].ruleSource === threat && DiagramDescriptor[.threatModel].kit === threat)
+        #expect(threat.rules?.provider == DFDRules.id && threat.rules?.checks == p.rules?.checks)
         var c = checkoutDFD()
         let v = DFDRules.check(c)
         #expect(v.filter { $0.rule == .touchesProcess }.map(\.severity) == [.error])

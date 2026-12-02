@@ -5,29 +5,18 @@ import NexusFormat
 import NexusKeys
 import NexusScene
 
-/// The built-in guides (M41): JSON files in `Guides/`, checked against
-/// `schema/guide.schema.json`, one per diagram type that has one. A kit type's guide is in
-/// its package (`DiagramTypePackage.guide`, OPN-135).
+/// The built-in guides (M41), checked against `schema/guide.schema.json`, one per diagram
+/// type that has one: each in its type's package (`DiagramTypePackage.guide`, OPN-135, OPN-136).
 public enum GuideLibrary {
     /// Mind map, flowchart, data flow, architecture and threat model, so far.
     public static let all: [Guide] = (try? load()) ?? []
 
     public static func guide(for type: DiagramType) -> Guide? { all.first { $0.type == type } }
 
-    static var folder: URL? { Bundle.module.url(forResource: "Guides", withExtension: nil) }
-
-    /// Every guide file, by id. Throws on the first that doesn't read, so a broken built-in
-    /// fails the tests instead of vanishing.
+    /// Every package's guide, by id. A guide that doesn't read leaves its package out of
+    /// `DiagramKit.builtIns`, which the tests hold to every folder in `Types/`.
     static func load() throws -> [Guide] {
-        var guides = DiagramKit.builtIns.compactMap(\.guide)
-        if let folder {
-            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-                .filter { $0.pathExtension == "json" }
-            guides += try files.map { url in
-                try Guide(json: CanonicalJSON.parse(Data(contentsOf: url)), path: url.lastPathComponent)
-            }
-        }
-        return guides.sorted { $0.id < $1.id }
+        DiagramKit.builtIns.compactMap(\.guide).sorted { $0.id < $1.id }
     }
 }
 

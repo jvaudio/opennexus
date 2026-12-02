@@ -545,7 +545,7 @@ public struct SceneBuilder {
             }
         }
         scene.nodeTypes = nodeTypes
-        // The data flow rules' code runs where a type's package (or the one it borrows) names it.
+        // The data flow rules' code runs where a type's own package names it.
         let isDFD = DiagramDescriptor[diagramType].ruleSource?.rules?.provider == DFDRules.id
         // A kit type draws its flows as its package's edge kind says.
         let flowKind = DiagramDescriptor[diagramType].kit?.edgeKinds.first

@@ -404,12 +404,10 @@ import Testing
         let ninth = try KitLookupTests.refusal { $0["convert"] = ["tile": "featured", "order": 9] }
         #expect(ninth.loader.contains("a featured Convert tile’s order is 1 to 8, its digit key"))
         // Built-ins are placed the same way when they load.
-        #expect(DiagramKit.place(DiagramKit.builtIns, beside: DiagramDescriptor.legacy).errors.isEmpty)
-        // A legacy type's place; this pair goes when the legacy table is emptied (stage C batch 4).
+        #expect(DiagramKit.place(DiagramKit.builtIns).errors.isEmpty)
+        // The threat model's, held by the legacy table until stage C batch 4, still is.
         let threat = try Self.erd { $0["convert"] = ["tile": "more", "order": 7] }
-        let placed = DiagramKit.place([threat], beside: DiagramDescriptor.legacy)
-        #expect(placed.packages.isEmpty)
-        #expect(placed.errors.first?.problems == ["its Convert tile more 7 is “threatModel”’s"])
+        #expect(Self.refused([threat]) == ["its Convert tile more 7 is “threatModel”’s"])
         // A built-in package's place (brace's, OPN-136 stage C) is refused the same way.
         let brace = try Self.erd { $0["convert"] = ["tile": "more", "order": 1] }
         #expect(Self.refused([brace]) == ["its Convert tile more 1 is “brace”’s"])
