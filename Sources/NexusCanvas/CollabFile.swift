@@ -36,6 +36,7 @@ public enum SessionFile {
     /// elsewhere, such as an autosave beside it while changes wait to be kept or discarded).
     public static func willSave(_ store: DocumentStore, inPlace: Bool) {
         guard inPlace else { return }
+        store.onWillSaveFile?()
         session(store)?.fileWillSave(store.model)
     }
 

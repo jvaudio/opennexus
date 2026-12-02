@@ -284,6 +284,8 @@ final class ArrivingVersions: ConflictVersions {
         #expect(
             first.toast?.text == "Couldn’t move the Dropbox copy from Jerry to the Trash · it won’t be merged again")
         #expect(FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)))
+        // Saved as the apps save (OPN-325: remembered once a save holds the merge).
+        SessionFile.willSave(first.store, inPlace: true)
         try CollabMac.write(first.store.model, to: url)
         // Opened again.
         let second = try window()
@@ -291,9 +293,9 @@ final class ArrivingVersions: ConflictVersions {
         second.mergeConflictCopies()
         #expect(log.trashed.count == 1 && fromDropbox(second) == 1)
         #expect(second.store.model.canvasOrder == first.store.model.canvasOrder)
-        // The copy changed since it was merged.
-        try FileManager.default.setAttributes(
-            [.modificationDate: Date().addingTimeInterval(120)], ofItemAtPath: copy.path(percentEncoded: false))
+        // The copy changed since it was merged (OPN-325: its content, not only its date).
+        theirs.canvases["c8"]?.title = "From Dropbox, later"
+        try CollabMac.write(theirs, to: copy)
         #expect(try window().conflictCopies.count == 1)
     }
 

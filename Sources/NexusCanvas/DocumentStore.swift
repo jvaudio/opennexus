@@ -37,6 +37,8 @@ public final class DocumentStore {
     @ObservationIgnored public var onChange: ((Patch, ChangeKind) -> Void)?
     /// The live session this document is in, if any (M46).
     @ObservationIgnored public weak var collab: (any CollabBinding)?
+    /// The document's contents are being made for its own file (`SessionFile.willSave`).
+    @ObservationIgnored public var onWillSaveFile: (() -> Void)?
     /// True while observers hear about someone else's edit: views follow it without
     /// moving this person's canvas, selection or camera.
     @ObservationIgnored public private(set) var applyingRemote = false
