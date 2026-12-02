@@ -7,7 +7,7 @@
 
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -33,11 +33,20 @@ interface Leaf {
   setViewState(state: { type: string; state?: Record<string, unknown>; active?: boolean }): Promise<void>;
 }
 
+/** What Obsidian's `on` returns, for `offref`. */
+type EventRef = object;
+
+interface Events {
+  on(name: string, callback: (...data: unknown[]) => void): EventRef;
+  offref(ref: EventRef): void;
+}
+
 declare global {
   interface Window {
     app: {
-      vault: { getAbstractFileByPath(path: string): unknown };
-      workspace: {
+      vault: Events & { getAbstractFileByPath(path: string): unknown };
+      workspace: Events & {
+        activeLeaf: Leaf | null;
         getLeaf(how?: boolean | "tab"): Leaf;
         getActiveFile(): { path: string } | null;
         getLeavesOfType(type: string): Leaf[];
@@ -54,6 +63,8 @@ declare global {
     __started?: string[];
     /** The Obsidian window it last saw focused: where notices and menus go. */
     activeWindow: Window;
+    /** What a conversion did, from just before its command (`watchConvert`). */
+    __convert?: { t0: number; log: string[]; stop(): void };
   }
 }
 
@@ -189,6 +200,83 @@ const command = (page: Page, id: string): Promise<boolean> => page.evaluate((id)
 const activeFile = (page: Page): Promise<string | null> => page.evaluate(() => window.app.workspace.getActiveFile()?.path ?? null);
 const view = (type: string): string => `.workspace-leaf.mod-active .workspace-leaf-content[data-type="${type}"]`;
 const MAP = view("opennexus-map");
+
+/**
+ * Records what Convert note does from here on: when the vault learns of `out`, which file
+ * opens, which leaf becomes active, and the notices shown (OPN-333). Times are from just
+ * before the command, by the page's clock (this machine's).
+ */
+async function watchConvert(page: Page, out: string): Promise<void> {
+  await page.evaluate((out) => {
+    const { vault, workspace } = window.app;
+    const t0 = Date.now();
+    const log: string[] = [];
+    const at = (s: string): void => {
+      log.push(`${String(Date.now() - t0)} ms: ${s}`);
+    };
+    const pathOf = (f: unknown): string => (f as { path?: string } | null)?.path ?? "none";
+    const fromVault = [
+      vault.on("create", (f) => {
+        if (pathOf(f) === out) at(`the vault has ${out}`);
+      }),
+      vault.on("rename", (f, old) => {
+        if (pathOf(f) === out) at(`the vault has ${out}, renamed from ${String(old)}`);
+      }),
+    ];
+    const fromWorkspace = [
+      workspace.on("file-open", (f) => {
+        at(`file-open ${pathOf(f)}`);
+      }),
+      workspace.on("active-leaf-change", (l) => {
+        at(`active leaf: ${(l as Leaf | null)?.view.getViewType() ?? "none"}`);
+      }),
+    ];
+    const notices = new MutationObserver((records) => {
+      for (const r of records) {
+        for (const n of Array.from(r.addedNodes)) {
+          if (n instanceof Element && (n.classList.contains("notice") || n.querySelector(".notice") !== null)) at(`notice “${n.textContent}”`);
+        }
+      }
+    });
+    notices.observe(document.body, { childList: true, subtree: true });
+    window.__convert = {
+      t0,
+      log,
+      stop: () => {
+        notices.disconnect();
+        for (const r of fromVault) vault.offref(r);
+        for (const r of fromWorkspace) workspace.offref(r);
+      },
+    };
+  }, out);
+}
+
+/** What `watchConvert` saw, and where things stand now: the file on disk and in the vault, the active file and window. */
+async function convertReport(s: Session, out: string, ran: boolean): Promise<string> {
+  const seen = await s.page.evaluate((out) => {
+    const c = window.__convert;
+    c?.stop();
+    return {
+      t0: c?.t0 ?? 0,
+      log: c?.log ?? [],
+      known: window.app.vault.getAbstractFileByPath(out) !== null,
+      active: window.app.workspace.getActiveFile()?.path ?? "none",
+      view: window.app.workspace.activeLeaf?.view.getViewType() ?? "none",
+      inWindow: window.activeWindow === window,
+      focused: document.hasFocus(),
+      notices: Array.from(document.querySelectorAll(".notice")).map((e) => `“${e.textContent}”`),
+    };
+  }, out);
+  const file = path.join(s.vault, out);
+  const disk = existsSync(file) ? `on disk, written ${String(Math.round(statSync(file).mtimeMs - seen.t0))} ms after the command` : "not on disk";
+  return [
+    `Convert note ${ran ? "ran" : "didn't run (its check said no)"}.`,
+    `${out}: ${disk}; the vault ${seen.known ? "has it" : "doesn't have it"}.`,
+    `Active file ${seen.active}, in a ${seen.view} view; activeWindow is ${seen.inWindow ? "" : "not "}this window, which ${seen.focused ? "has" : "hasn't"} focus.`,
+    `Notices showing: ${seen.notices.join(", ") || "none"}.`,
+    ...seen.log,
+  ].join("\n");
+}
 
 /** Waits until the vault has noticed a file written from outside. */
 async function noticed(page: Page, file: string): Promise<void> {
@@ -516,8 +604,16 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
       const leaf = window.app.workspace.getLeavesOfType("markdown").find((l) => l.view.file?.path === "Trip.md");
       if (leaf !== undefined) window.app.workspace.setActiveLeaf(leaf, { focus: true });
     });
-    await command(page, "convert-note");
-    await expect.poll(() => activeFile(page)).toBe("Trip.nexusjson");
+    await watchConvert(page, "Trip.nexusjson");
+    const ran = await command(page, "convert-note");
+    try {
+      expect(ran).toBe(true);
+      await expect.poll(() => activeFile(page)).toBe("Trip.nexusjson");
+    } catch (e) {
+      throw new Error(`${await convertReport(s, "Trip.nexusjson", ran)}\n\n${e instanceof Error ? e.message : String(e)}`, { cause: e });
+    }
+    const converted = await convertReport(s, "Trip.nexusjson", ran);
+    test.info().annotations.push({ type: "convert", description: converted });
     await expect(page.locator(`${MAP} .onx-topic`, { hasText: "Sintra" })).toBeVisible();
     expect(await page.locator(`${MAP} .onx`).evaluate(drawing)).toEqual(fromNote);
     const imported = path.join(s.base, "Trip.nexusjson");
