@@ -25,6 +25,16 @@ jobs:
       TIMED: >-
         \.(PerformanceTests|ScalePerformanceTests|MathPerformanceTests)/|GuideTests/matchingBudgets|StarterGalleryTests/pickerAndCreateAreFast|CollabTests/keyToCaretWithTwoPeopleTyping|CollabTests/theBrowserViewStaysWithinSecondsWhileSomeoneTypes|VoiceOverTreeTests/largeMapsCostNothingUntilRead|SyncTests/typingStaysFastWhileALibrarySyncs|PresentMotionTests/flyToFrameTimes|SceneBoundsTests/boundsCostLessThanLayingOutTheRelationships|MathCorpusTests/warmRenderIsFast|GanttTests/thousandTasksLayOutQuickly|HTMLExportTests/aThousandTopicsExportInUnderASecond|AppleEngineTests/firstGhostUnderOneAndAHalfSeconds|SavePathTests/anAutosaveOverlappedByASaveToMovesTheBaseToWhatItWrote|SavePathTests/anInPlaceSaveOverlappedByASaveToMovesTheBaseToWhatItWrote|SavePathTests/aWriteOfAnotherKindDuringASaveDoesntMoveTheBaseAheadOfTheFile|SavePathTests/aMergeWhoseSave|CollabFileTests/aChangedOnDiskCanvasSomeoneHasOpenIsntReplaced|ImageToMapTests/fileImportReadsAPDFWithVision
     steps:
+      - name: Keep the Mac awake for this job
+        # The runner is a laptop set to sleep after a minute idle. With nobody at it, it slept
+        # every few seconds and woke only for the network, so jobs ran in bursts between
+        # sleeps: waits expired early, timings were off and windows never appeared (OPN-341).
+        # This holds the machine fully awake, display included, until the runner cleans up
+        # this job's processes at its end (ninety minutes at most).
+        run: |
+          echo "JOB_STARTED=$(date '+%Y-%m-%d %H:%M:%S')" >> "$GITHUB_ENV"
+          nohup caffeinate -d -i -s -u -t 5400 >/dev/null 2>&1 &
+
       - uses: actions/checkout@v7
 
       - name: Xcode
@@ -77,3 +87,10 @@ jobs:
         run: |
           xcodebuild -project App/OpenNexus.xcodeproj -scheme OpenNexus -configuration Debug \
             -derivedDataPath .build/xcode CODE_SIGNING_ALLOWED=NO build
+
+      - name: Sleeps during this job
+        # A count only: any number above zero means the step above did not hold.
+        if: always()
+        run: |
+          n=$(pmset -g log | awk -v s="$JOB_STARTED" '$1" "$2 >= s' | grep -c "Entering Sleep" || true)
+          echo "The Mac went to sleep $n times during this job."

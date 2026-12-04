@@ -25,6 +25,14 @@ jobs:
   quick:
     runs-on: [self-hosted, macOS, ARM64, xcode27, gui]
     steps:
+      - name: Keep the Mac awake for this job
+        # The runner is a laptop set to sleep after a minute idle. With nobody at it, it slept
+        # every few seconds and woke only for the network, so jobs ran in bursts between
+        # sleeps: waits expired early, timings were off and windows never appeared (OPN-341).
+        # This holds the machine fully awake, display included, until the runner cleans up
+        # this job's processes at its end (ninety minutes at most).
+        run: nohup caffeinate -d -i -s -u -t 5400 >/dev/null 2>&1 &
+
       - uses: actions/checkout@v7
         with:
           clean: false
