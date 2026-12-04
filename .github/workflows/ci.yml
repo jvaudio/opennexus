@@ -35,6 +35,10 @@ jobs:
           echo "JOB_STARTED=$(date '+%Y-%m-%d %H:%M:%S')" >> "$GITHUB_ENV"
           nohup caffeinate -d -i -s -u -t 5400 >/dev/null 2>&1 &
 
+      - name: Held awake
+        # The step above must outlive itself; this says whether it did.
+        run: pgrep -x caffeinate >/dev/null && echo "held awake" || { echo "not held awake"; exit 1; }
+
       - uses: actions/checkout@v7
 
       - name: Xcode
@@ -94,3 +98,4 @@ jobs:
         run: |
           n=$(pmset -g log | awk -v s="$JOB_STARTED" '$1" "$2 >= s' | grep -c "Entering Sleep" || true)
           echo "The Mac went to sleep $n times during this job."
+          echo "Still held awake at the end: $(pgrep -x caffeinate >/dev/null && echo yes || echo no)"
