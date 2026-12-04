@@ -231,6 +231,29 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         #expect(apple.locality == .onDevice)
     }
 
+    /// Security review of PR 48, F1: a provider adopted from outside, given a loopback host by
+    /// its caller, isn't on this device for that: the host a caller passes says nothing of
+    /// where the provider sends. This one sends through its own transport to OpenAI. Without
+    /// consent its request is refused before its stream is called, and a locked document's
+    /// request is refused by the guard and routed to the on-device model by the router.
+    @MainActor @Test func aLoopbackHostDoesntMakeAnAdoptedProviderLocal() async throws {
+        let own = RecordedTransport([.init(text: Fixtures.openAIText)])
+        let config = ProviderConfig(id: "openai", preset: .openAI, model: "m", enabled: true)
+        let sends = OpenAICompatibleProvider(config, allowList: HostAllowList(), transport: own, key: { "sk-test" })
+        let network = ProviderNetwork(RecordedTransport([])) { true }
+        let noConsent = ProviderPolicy(isOn: { true }, consent: { nil }, masking: { Guarded.settingsMasking })
+        let lock = DocumentLock(false)
+        let router = AIRouter(lock: lock, onDevice: Self.scripted)
+        let adopted = try router.choose(external: sends, host: "127.0.0.1", network: network, policy: noConsent)
+        #expect(adopted.locality == .remote)
+        #expect(await refusal(adopted) == .noConsent)
+        #expect(!router.destination.onDevice && router.destination.masked)
+        lock.set(true)
+        #expect(await refusal(adopted) == .localOnly)
+        #expect(router.route() is ScriptedEngine)
+        #expect(own.requests.isEmpty, "its own transport was never used")
+    }
+
     // MARK: Row (a): turned off, or a switch off, after the provider was made
 
     /// Turning the chosen provider off takes effect at the next request: the router answers
