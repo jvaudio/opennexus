@@ -665,8 +665,10 @@ public final class CollabSession: CollabBinding {
     }
 
     /// The session's state is here (a lost replica): the file's version is merged with it.
+    /// Not while the window's document is locked: its store holds the placeholder, not the
+    /// file's version; unlocking merges it then (OPN-347).
     func reconcilePending() {
-        guard let p = pending, client.status == .live else { return }
+        guard let p = pending, client.status == .live, !locked else { return }
         pending = nil
         reconcile(base: p.base)
         if pending == nil, !detached { saveNow() }
@@ -979,7 +981,7 @@ public final class CollabSession: CollabBinding {
         locked = false
         guard let store else { return }
         store.updateDocument { $0.idSuffix = client.replica.idSuffix }
-        if pending == nil { pullReplica() }
+        if pending == nil { pullReplica() } else { reconcilePending() }
     }
 
     func unbind() {
