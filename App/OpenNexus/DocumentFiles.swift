@@ -97,8 +97,11 @@ extension DocumentWindowController {
             if !offer { controller.showToast(Loc.t("No conflicting copies of this document")) }
             return
         }
-        controller.offerConflictCopies(copies)
-        if !offer { controller.mergeConflictCopies() }
+        // Remembered copies are read and hashed off the main actor first (OPN-338).
+        Task { [controller] in
+            await controller.offerConflictCopies(copies)
+            if !offer { controller.mergeConflictCopies() }
+        }
     }
 
     func wireFileHooks() {

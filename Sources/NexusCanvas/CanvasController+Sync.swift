@@ -121,9 +121,18 @@ extension CanvasController {
     /// A copy merged before that couldn't be moved to the Trash isn't offered again until its
     /// file changes (OPN-301, OPN-325). It's remembered only once a save holds its merge
     /// (`MergedCopyBook`), so an undone, unsaved or unwritten merge leaves it offered.
-    public func offerConflictCopies(_ copies: [ConflictCopy]) {
+    /// The copies remembered as merged are read and hashed off the main actor (a copy may be
+    /// large, or only in the cloud, and reading it downloads it), and the list is set once
+    /// that's done: a copy is hidden only when its digest matches, never on a guess (OPN-338).
+    /// `digest`: how a copy's bytes are read and hashed (`ConflictCopies.digest`).
+    public func offerConflictCopies(
+        _ copies: [ConflictCopy], digest: @escaping @Sendable (URL) -> String? = ConflictCopies.digest
+    ) async {
         let merged = ConflictCopies.merged(prefs)
-        conflictCopies = copies.filter { !ConflictCopies.wasMerged($0, in: merged) }
+        let hidden = await Task.detached(priority: .userInitiated) {
+            Set(copies.filter { ConflictCopies.wasMerged($0, in: merged, digest: digest) }.map(\.url))
+        }.value
+        conflictCopies = copies.filter { !hidden.contains($0.url) }
     }
 
     public func dismissConflictCopies() { conflictCopies = [] }
@@ -139,8 +148,8 @@ extension CanvasController {
             return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
         }
         conflictCopies = []
-        let book = mergedCopyBook ?? MergedCopyBook(store: store, prefs: prefs)
-        mergedCopyBook = book
+        let book = store.mergedCopyBook ?? MergedCopyBook(store: store, prefs: prefs)
+        store.mergedCopyBook = book
         var queue: [ResolveState] = []
         var merged: [ConflictCopy] = []
         var unread: [ConflictCopy] = []
@@ -202,7 +211,7 @@ extension CanvasController {
         trash: (URL) throws -> Void = ConflictCopies.moveToTrash
     ) {
         let stayed = ConflictCopies.finish(copies, of: url, versions: versions, trash: trash)
-        mergedCopyBook?.finished(copies, stayed: stayed)
+        store.mergedCopyBook?.finished(copies, stayed: stayed)
         guard !stayed.isEmpty else { return }
         let names = stayed.map(\.label).joined(separator: ", ")
         showToast(Loc.f("Couldn’t move the %@ to the Trash · it won’t be merged again", names))
