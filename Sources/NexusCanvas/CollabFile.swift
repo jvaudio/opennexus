@@ -66,6 +66,17 @@ public enum SessionFile {
         store.didRead()
     }
 
+    /// An encrypted document locked: its content left memory, and `placeholder` is shown in
+    /// its place until it's unlocked.
+    public static func locked(_ store: DocumentStore, placeholder: DocumentModel) {
+        store.replace(with: placeholder)
+    }
+
+    /// The document was unlocked: `doc` is what it held when it locked.
+    public static func unlocked(_ store: DocumentStore, _ doc: DocumentModel) {
+        store.replace(with: doc)
+    }
+
     /// The file changed on disk while open. Returns the clashes that kept this copy's version
     /// (for the window's "Updated from disk" toast), or nil when nothing was merged here and
     /// the session said what happened instead.

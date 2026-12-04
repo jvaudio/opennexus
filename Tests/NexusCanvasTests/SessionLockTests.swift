@@ -1,0 +1,57 @@
+import Foundation
+import NexusFormat
+import Testing
+
+@testable import NexusCanvas
+@testable import NexusCore
+@testable import NexusReplica
+
+/// OPN-286: an encrypted document locks during a live session (Settings › Security's idle
+/// time, `NexusDocument.lockNow`) while the others keep editing.
+extension CollabFileTests {
+    /// What the window shows while it's locked, as `lockNow` puts it.
+    static let lockedPlaceholder = DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")])
+
+    /// Ben's document locks; Ana renames Pricing meanwhile. Unlocking brings back what Ben had
+    /// (his own edit too) with Ana's rename, his next edit is the session's, and his file keeps
+    /// both. The window is unlocked from its sealed files, as `NexusDocument.unlock` reads them.
+    @Test func editsMadeWhileLockedSurviveTheUnlock() async throws {
+        let (a, b) = try await session()
+        let pricing = try topic(a, "Pricing")
+        let risks = try topic(a, "Risks")
+        let pro = try topic(a, "Pro")
+        b.rename(risks, "Risks (Ben)")
+        await whenChanged(a.store) { a.text(risks) == "Risks (Ben)" }
+        let sealed = try NexusPackage.read(files: NexusPackage.files(for: b.store.model))
+        let bens = try #require(b.session)
+        SessionFile.locked(b.store, placeholder: Self.lockedPlaceholder)
+        a.rename(pricing, "Pricing (Ana)")
+        await whenReplica(bens) { bens.client.replica.doc.canvases["c1"]?.nodes[pricing]?.text == "Pricing (Ana)" }
+        SessionFile.unlocked(b.store, sealed)
+        #expect(b.text(pricing) == "Pricing (Ana)", "Ana's edit made while Ben's copy was locked")
+        #expect(b.text(risks) == "Risks (Ben)")
+        #expect(b.store.model.idSuffix == bens.client.replica.idSuffix, "new ids keep the session's suffix")
+        b.rename(pro, "Pro (Ben)")
+        await whenChanged(a.store) { a.text(pro) == "Pro (Ben)" }
+        #expect(a.text(pricing) == "Pricing (Ana)")
+        try b.closeFile()
+        #expect(try b.fileText(pricing) == "Pricing (Ana)")
+        #expect(try b.fileText(risks) == "Risks (Ben)" && b.fileText(pro) == "Pro (Ben)")
+    }
+}
+
+/// Waits, without polling, until `check` holds, looking again whenever `session`'s connection
+/// hears something from the room (its replica has taken it in by then).
+@MainActor
+func whenReplica(_ session: CollabSession, _ check: @escaping @MainActor () -> Bool) async {
+    if check() { return }
+    let before = session.client.onEvent
+    let ok = await signalled { once in
+        session.client.onEvent = { e in
+            before?(e)
+            if check() { once.fire(true) }
+        }
+    }
+    session.client.onEvent = before
+    #expect(ok, "timed out waiting for the room")
+}

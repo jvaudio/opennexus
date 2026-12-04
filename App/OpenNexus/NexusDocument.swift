@@ -348,7 +348,7 @@ final class NexusDocument: FileBaseDocument {
         let doc = try NexusPackage.read(files: opened)
         cryptoKey = key
         lockedFiles = nil
-        store.replace(with: doc)
+        SessionFile.unlocked(store, doc)
         diskBase = doc
         if remember && prefs.bool("files.keychain") { Keychain.setPassword(password, account: info.keychainAccount) }
         lastActivity = Date()
@@ -422,7 +422,8 @@ final class NexusDocument: FileBaseDocument {
         autosave(withImplicitCancellability: false) { _ in }
         lockedFiles = sealed
         cryptoKey = nil
-        store.replace(with: DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")]))
+        SessionFile.locked(
+            store, placeholder: DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")]))
         for wc in windowControllers { (wc as? DocumentWindowController)?.promptUnlock() }
     }
 
