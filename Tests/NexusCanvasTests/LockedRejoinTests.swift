@@ -45,4 +45,30 @@ extension CollabFileTests {
         try a.closeFile()
         #expect(try a.fileText(pricing) == "Pricing (agent)")
     }
+
+    /// The join page's view as the relay keeps it, and how many have been sent.
+    func joinView(_ s: CollabSession) -> (JSONValue?, Int) {
+        let room = relay.room(s.invite.room)
+        let view = room?.view.flatMap { try? Sealed.openBundle($0, key: s.invite.symmetricKey).bundle }
+        return (view, room?.views.count ?? 0)
+    }
+
+    /// Item 1. Ana hosts; her document locks and her connection drops. Reconnecting, a host
+    /// sends the join page's view at once; while locked it waits, and goes once she unlocks,
+    /// built from her document.
+    @Test func theJoinPageIsNeverSentThePlaceholder() async throws {
+        let (a, _) = try await session()
+        let s = try #require(a.session)
+        let content = try sealed(a)
+        SessionFile.locked(a.store, placeholder: Self.lockedPlaceholder)
+        let before = joinView(s).1
+        relay.drop(s.client.member)
+        await whenReplica(s) { s.status == .reconnecting }
+        await whenReplica(s) { s.status == .live }
+        #expect(joinView(s).1 == before, "no view while locked")
+        SessionFile.unlocked(a.store, content)
+        let (view, count) = joinView(s)
+        #expect(count == before + 1)
+        #expect(view == a.controller.collabViewBundle())
+    }
 }
