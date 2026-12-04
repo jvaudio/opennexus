@@ -219,7 +219,8 @@ package enum ProviderFactory {
             case .messages: AnthropicProvider(config, allowList: allowList, transport: transport, key: key)
             }
         return GuardedProvider(
-            adapter, host: config.host, lock: lock, remoteAllowed: network.remoteAllowed, policy: policy)
+            adapter, host: config.host, fromPreset: true, lock: lock, remoteAllowed: network.remoteAllowed,
+            policy: policy)
     }
 }
 

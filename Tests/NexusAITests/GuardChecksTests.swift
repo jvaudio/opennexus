@@ -183,7 +183,8 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
 
     /// Local is a property of the address, not the name: a "local" preset at an address off
     /// this device is asked for consent and masked like any cloud provider, and an outside
-    /// provider that only says it's local counts as off the device.
+    /// provider counts as off the device whether it says it's local or its caller gives it a
+    /// loopback host.
     @Test func aLocalPresetOffThisDeviceIsNotLocal() async throws {
         for base in ["https://ollama.example.com/v1", "https://localhost.example.com/v1", "https://127.0.0.2/v1"] {
             let g = Guarded(.ollama, base: base, consented: false, allow: true)
@@ -204,8 +205,10 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         #expect(await refusal(unknown) == .noConsent && claims.count == 0)
         let loopback = try AIRouter(lock: DocumentLock(nil), onDevice: Self.scripted)
             .choose(external: claims, host: "127.0.0.1", network: network, policy: .consented(to: nil))
-        #expect(loopback.locality == .loopback)
-        #expect(await refusal(loopback) == nil && claims.count == 1)
+        // Nor does a loopback host its caller passes (security review of PR 48, F1): the
+        // document's unreadable lock refuses it, and its stream is never called.
+        #expect(loopback.locality == .remote)
+        #expect(await refusal(loopback) == .localOnly && claims.count == 0)
     }
 
     /// Review of PR 48: an outside provider that says it runs in this process, adopted with no

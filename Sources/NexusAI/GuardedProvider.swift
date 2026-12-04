@@ -56,15 +56,21 @@ public struct ProviderPolicy: Sendable {
 /// streams, tool-call arguments string by string). A refused request reaches neither the
 /// transport nor the network log.
 ///
-/// Where a request goes is a property of its address, not of the provider's name or what it
-/// says of itself (`locality`): a server on this device's loopback (Ollama, LM Studio) is
+/// Where a request goes is a property of its address, not of the provider's name, what it
+/// says of itself or what a caller says of it (`locality`): a server on this device's loopback
+/// (Ollama, LM Studio), made by the factory from its preset, is
 /// neither locked out, asked for consent, nor masked, because nothing leaves the device; the
 /// same preset at any other address is treated like any provider off the device.
 public struct GuardedProvider: ModelProvider {
     let inner: any ModelProvider
-    /// The host requests go to, from the provider's address; nil for a model in this process
-    /// (or an outside provider whose address isn't known, which counts as off the device).
+    /// The host requests go to: for a provider the factory made, its configuration's address;
+    /// for one adopted from outside, what the caller said (used only to match consent). Nil
+    /// for a model in this process, or an address not known.
     let host: String?
+    /// The factory made it from a preset (`ProviderFactory.make`), so `host` and the address
+    /// the adapter sends to come from the same configuration: only then can a loopback host
+    /// make it local.
+    let fromPreset: Bool
     /// The lock of the one document this provider serves.
     let lock: DocumentLock
     /// The network's switches (D550), as the gate reads them.
@@ -72,11 +78,12 @@ public struct GuardedProvider: ModelProvider {
     let policy: ProviderPolicy
 
     init(
-        _ inner: any ModelProvider, host: String?, lock: DocumentLock, remoteAllowed: @escaping @Sendable () -> Bool,
-        policy: ProviderPolicy
+        _ inner: any ModelProvider, host: String?, fromPreset: Bool, lock: DocumentLock,
+        remoteAllowed: @escaping @Sendable () -> Bool, policy: ProviderPolicy
     ) {
         self.inner = inner
         self.host = host.map { $0.lowercased() }
+        self.fromPreset = fromPreset
         self.lock = lock
         self.remoteAllowed = remoteAllowed
         self.policy = policy
@@ -87,15 +94,16 @@ public struct GuardedProvider: ModelProvider {
     public var capabilities: AICapabilities { inner.capabilities }
     public var availability: AIAvailability { inner.availability }
 
-    /// Where requests go, from the destination's address: loopback (`localhost`,
-    /// `127.0.0.1`, `::1`) is on this device; any other host is off it. Without an address,
-    /// only Apple's model, which runs in this process, is on the device: decided by its type
-    /// (`AppleEngine` is final, so nothing outside NexusAI can be one), never by what a
-    /// provider says of itself. An outside provider that only says it's local or on the
-    /// device counts as off it (review of PR 48).
+    /// Where requests go. Apple's model, which runs in this process, is on the device: decided
+    /// by its type (`AppleEngine` is final, so nothing outside NexusAI can be one). A provider
+    /// the factory made from a preset is on this device when its configuration's address is
+    /// loopback (`localhost`, `127.0.0.1`, `::1`). Everything else is off the device: nothing a
+    /// caller passes and nothing a provider says of itself makes it local (review of PR 48,
+    /// and its security review's F1).
     public var locality: ProviderLocality {
-        if let host { return HostAllowList.loopbackHosts.contains(host) ? .loopback : .remote }
-        return inner is AppleEngine ? .onDevice : .remote
+        if inner is AppleEngine { return .onDevice }
+        if fromPreset, let host, HostAllowList.loopbackHosts.contains(host) { return .loopback }
+        return .remote
     }
 
     /// Whether the provider is still on in Settings › AI, read now.

@@ -367,8 +367,8 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
     }
 
     /// Chooses a provider made outside NexusAI (a sign-in provider), behind this document's
-    /// lock, the switches of `network` and `policy`; `host` is where its requests go (nil
-    /// counts as off the device unless it's a model in this process). A provider that is
+    /// lock, the switches of `network` and `policy`; `host` is the host its consent must name.
+    /// It is always off the device, whatever `host` is, unless it is Apple's model. A provider that is
     /// already guarded is taken as it is, never wrapped twice, and only if it was made for
     /// this document: one made for another document throws `ProviderError.wrongDocument`,
     /// and the choice stays as it was.
@@ -390,7 +390,8 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
             guard g.lock === lock else { throw ProviderError.wrongDocument }
             return g
         }
-        return GuardedProvider(provider, host: host, lock: lock, remoteAllowed: network.remoteAllowed, policy: policy)
+        return GuardedProvider(
+            provider, host: host, fromPreset: false, lock: lock, remoteAllowed: network.remoteAllowed, policy: policy)
     }
 
     /// One request's route: the engine that answers it and where it goes, decided together.
