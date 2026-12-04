@@ -163,12 +163,29 @@ public final class DocumentStore {
     /// Reads `model` in place of this one: opening, Revert To Saved, a version restored. In
     /// a live session the shared part (canvases, tab order, theme) changes as one edit, so
     /// it goes to the others and new ids keep the session's suffix (OPN-63); a view-only
-    /// participant's is turned away, as every edit of theirs is. Outside a session it's
-    /// `replace(with:)`. The AI lock and chats are this copy's: they follow `model` outside
-    /// the session's edit.
+    /// participant's is turned away whole, as every edit of theirs is: the window keeps its
+    /// chats and assets too, and the person is told once (OPN-309). Outside a session it's
+    /// `replace(with:)`. The AI lock is this copy's, not the session's: it follows `model` by
+    /// the lock's own rule (a file may lock, never unlock) for an editor and a view-only
+    /// participant alike. An editor's chats follow `model` too, outside the session's edit.
     public func revert(to model: DocumentModel) {
-        guard collab != nil else { return replace(with: model) }
-        commitDocument(Loc.t("Revert"), focus: model.canvasOrder.first ?? self.model.canvasOrder.first ?? "c1") { d in
+        guard let c = collab else { return replace(with: model) }
+        let focus = model.canvasOrder.first ?? self.model.canvasOrder.first ?? "c1"
+        guard c.allowsEdits else {
+            var after = self.model
+            after.canvases = model.canvases
+            after.canvasOrder = model.canvasOrder
+            after.theme = model.theme
+            let patch = self.model.canvasSetPatch(to: after, focus: focus, actionName: Loc.t("Revert"))
+            if !patch.isEmpty || self.model.chats != model.chats { c.refused(patch) }
+            // Nothing of the file is taken but its lock: a locked file locks this copy, and a
+            // lock this copy holds stays, marked edited so the next save writes it.
+            let kept = ai.read(fileFlag: model.aiLocalOnly)
+            if kept != self.model.aiLocalOnly { updateDocument { $0.aiLocalOnly = kept } }
+            if kept != model.aiLocalOnly { onEditedOutsideUndo?() }
+            return
+        }
+        commitDocument(Loc.t("Revert"), focus: focus) { d in
             d.canvases = model.canvases
             d.canvasOrder = model.canvasOrder
             d.theme = model.theme

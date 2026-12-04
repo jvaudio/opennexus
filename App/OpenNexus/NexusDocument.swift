@@ -360,8 +360,10 @@ final class NexusDocument: FileBaseDocument {
         let doc = try NexusPackage.read(files: opened)
         cryptoKey = key
         lockedFiles = nil
-        store.replace(with: doc)
         diskBase = doc
+        // A document opened locked joins its live session now, as on opening (OPN-347).
+        SessionFile.unlocked(
+            store, doc, rejoin: (windowControllers.first as? DocumentWindowController)?.controller, fileURL: fileURL)
         if remember && prefs.bool("files.keychain") { Keychain.setPassword(password, account: info.keychainAccount) }
         lastActivity = Date()
     }
@@ -434,8 +436,11 @@ final class NexusDocument: FileBaseDocument {
         autosave(withImplicitCancellability: false) { _ in }
         lockedFiles = sealed
         cryptoKey = nil
-        // The AI lock reads as locked before the placeholder is in (bot finding 4771936543).
-        store.seal(showing: DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")]))
+        // Through the session's file code, so a live session leaves the window alone (OPN-286);
+        // it seals the store, so the AI lock reads as locked before the placeholder is in (bot
+        // finding 4771936543).
+        SessionFile.locked(
+            store, placeholder: DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")]))
         for wc in windowControllers { (wc as? DocumentWindowController)?.promptUnlock() }
     }
 
