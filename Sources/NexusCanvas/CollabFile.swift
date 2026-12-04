@@ -67,14 +67,19 @@ public enum SessionFile {
     }
 
     /// An encrypted document locked: its content left memory, and `placeholder` is shown in
-    /// its place until it's unlocked.
+    /// its place until it's unlocked. A live session leaves the window alone meanwhile: the
+    /// others' edits wait in its replica, not in the placeholder (OPN-286).
     public static func locked(_ store: DocumentStore, placeholder: DocumentModel) {
+        session(store)?.lock()
         store.replace(with: placeholder)
     }
 
-    /// The document was unlocked: `doc` is what it held when it locked.
+    /// The document was unlocked: `doc` is what it held when it locked. In a live session the
+    /// window then takes the session's state, so edits the others made while it was locked
+    /// aren't lost or written over (OPN-286).
     public static func unlocked(_ store: DocumentStore, _ doc: DocumentModel) {
         store.replace(with: doc)
+        session(store)?.unlock()
     }
 
     /// The file changed on disk while open. Returns the clashes that kept this copy's version

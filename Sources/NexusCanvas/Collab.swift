@@ -469,6 +469,9 @@ public final class CollabSession: CollabBinding {
     @ObservationIgnored var pending: Pending?
     /// This window left the session to keep the file's edits: nothing more is kept on disk.
     @ObservationIgnored var detached = false
+    /// The window's encrypted document is locked (OPN-286): the store holds a placeholder, so
+    /// the others' edits wait in the replica, and the window takes them when it's unlocked.
+    @ObservationIgnored var locked = false
     /// The window is closing (the iPad's close finishes later): reopening may take over.
     @ObservationIgnored var closing = false
     /// Something to say when the window attaches (the file may be a copy of the session's).
@@ -964,6 +967,21 @@ public final class CollabSession: CollabBinding {
         }
     }
 
+    /// The window's encrypted document locked: its store now holds a placeholder (OPN-286).
+    func lock() { locked = true }
+
+    /// It was unlocked, and its store holds what it had when it locked: new ids take this
+    /// replica's suffix again, and the window takes the session's state, which has everything
+    /// this window sent and what the others did meanwhile (as on opening, D372). A window
+    /// waiting for the session's state keeps the file's version, merged once it's live.
+    func unlock() {
+        guard locked else { return }
+        locked = false
+        guard let store else { return }
+        store.updateDocument { $0.idSuffix = client.replica.idSuffix }
+        if pending == nil { pullReplica() }
+    }
+
     func unbind() {
         viewTask?.cancel()
         viewTask = nil
@@ -1032,6 +1050,8 @@ public final class CollabSession: CollabBinding {
             // Waiting to merge with the file's version: the replica has them, and the window
             // gets them with the merge.
             guard pending == nil else { return reconcilePending() }
+            // Locked: not into the placeholder. The window takes the replica's state on unlocking.
+            guard !locked else { return }
             if !c.assets.isEmpty { store.updateDocument { $0.assets.merge(c.assets) { a, _ in a } } }
             for p in c.patches { store.applyRemote(p) }
             onRemoteChange?()
