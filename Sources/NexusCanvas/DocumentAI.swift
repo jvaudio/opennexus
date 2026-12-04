@@ -27,8 +27,8 @@ import Observation
 /// The control acts only where the flag governs (`flagGoverns`): not while the content is
 /// sealed, not in a live session, not once closed. There it shows the lock (`locksCloud`).
 ///
-/// Nothing chooses a provider yet (routing slices R3 and R4): the router answers with
-/// Apple's on-device model, as before.
+/// Nothing chooses a provider yet (routing slice R4): the router answers with Apple's
+/// on-device model, as before.
 @MainActor
 @Observable
 public final class DocumentAI {

@@ -294,19 +294,47 @@ public struct ProviderEngine: AIEngine {
     }
 }
 
+/// Where a request goes, as the router decides it before anything is sent (OPN-125, routing
+/// R3; design §2 (e)): what R4's badge shows before sending and saves with each answer.
+/// Codable, so an answer can keep it; nothing saves one yet.
+public struct AIDestination: Codable, Equatable, Sendable {
+    /// The provider's name, as people see it ("Apple on-device", "DeepSeek").
+    public var name: String
+    /// The model runs on this device: in this process, or a server on its loopback.
+    public var onDevice: Bool
+    /// The request is masked before it leaves (Settings › Privacy & Data › Data masking):
+    /// every request that goes off the device, and none that stays.
+    public var masked: Bool
+    /// The document was locked (or its lock couldn't be read) when the request was routed,
+    /// so it stays on the device.
+    public var locked: Bool
+
+    public init(name: String, onDevice: Bool, masked: Bool, locked: Bool) {
+        self.name = name
+        self.onDevice = onDevice
+        self.masked = masked
+        self.locked = locked
+    }
+}
+
 /// Picks the provider behind every AI feature (OPN-120), for one document (OPN-315). With no
 /// provider chosen, which is how OpenNexus starts, every request goes to Apple's on-device
 /// model unchanged. A chosen provider is always a `GuardedProvider` made for this document,
-/// behind its lock (`lock`) and masking, and is used through `ProviderEngine`:
-/// - `choose(_:allowList:network:key:masking:)` makes it here, with this router's lock;
-/// - `choose(external:masking:)` puts a provider made outside NexusAI behind the same lock,
-///   and refuses a guarded provider made for another document (`ProviderError.wrongDocument`).
-/// Nothing else can set it. While the document is locked (or its lock can't be read), a
-/// provider off this device is passed over for the on-device model; the provider's own guard
-/// refuses it too, if it's ever called directly.
+/// behind its lock (`lock`), the settings its policy reads and masking, and is used through
+/// `ProviderEngine`:
+/// - `choose(_:allowList:network:key:policy:)` makes it here, with this router's lock;
+/// - `choose(external:host:network:policy:)` puts a provider made outside NexusAI behind the
+///   same lock, and refuses a guarded provider made for another document
+///   (`ProviderError.wrongDocument`).
+/// Nothing else can set it. Each request is routed once (`routed()`), reading the lock and
+/// the provider's on-off setting then: while the document is locked (or its lock can't be
+/// read) a provider off this device is passed over for the on-device model, and so is a
+/// provider turned off since it was chosen; the provider's own guard refuses both too, if
+/// it's ever called directly. Every other refusal (the switches, consent) is the guard's,
+/// before anything is sent: never a silent move to another provider.
 ///
 /// Each open document has one router (`DocumentAI`), shared by all its controllers. Nothing
-/// in the app chooses a provider yet (routing slices R3 and R4).
+/// in the app chooses a provider yet (routing slice R4).
 public final class AIRouter: AIEngine, @unchecked Sendable {
     public let onDevice: any AIEngine
     /// The lock of the document this router serves: every provider it makes or adopts reads it.
@@ -323,52 +351,78 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
     public var provider: GuardedProvider? { chosenLock.withLock { chosen } }
 
     /// Chooses the provider `config` describes, made here for this document: behind this
-    /// router's lock and `masking`, on the switches' `network`, with `key` read at each
-    /// request. Nil, or a configuration that's off, chooses the on-device model. Returns the
-    /// provider chosen.
+    /// router's lock, on the switches' `network`, with `key` read at each request and
+    /// `policy` (on or off, consent, masking) read at each request. Nil, or a configuration
+    /// that's off, chooses the on-device model. Returns the provider chosen.
     @discardableResult
     public func choose(
         _ config: ProviderConfig?, allowList: HostAllowList, network: ProviderNetwork,
-        key: @escaping @Sendable () -> String?, masking: Masker.Options = Masker.Options()
+        key: @escaping @Sendable () -> String?, policy: ProviderPolicy
     ) -> GuardedProvider? {
         let made = config.flatMap {
-            ProviderFactory.make($0, allowList: allowList, network: network, key: key, lock: lock, masking: masking)
+            ProviderFactory.make($0, allowList: allowList, network: network, key: key, lock: lock, policy: policy)
         }
         chosenLock.withLock { chosen = made }
         return made
     }
 
     /// Chooses a provider made outside NexusAI (a sign-in provider), behind this document's
-    /// lock and `masking`. A provider that is already guarded is taken as it is, never
-    /// wrapped twice, and only if it was made for this document: one made for another
-    /// document throws `ProviderError.wrongDocument`, and the choice stays as it was.
+    /// lock, the switches of `network` and `policy`; `host` is the host its consent must name.
+    /// It is always off the device, whatever `host` is, unless it is Apple's model. A provider that is
+    /// already guarded is taken as it is, never wrapped twice, and only if it was made for
+    /// this document: one made for another document throws `ProviderError.wrongDocument`,
+    /// and the choice stays as it was.
     @discardableResult
     public func choose(
-        external provider: any ModelProvider, masking: Masker.Options = Masker.Options()
+        external provider: any ModelProvider, host: String?, network: ProviderNetwork, policy: ProviderPolicy
     ) throws -> GuardedProvider {
-        let guarded = try adopt(provider, masking: masking)
+        let guarded = try adopt(provider, host: host, network: network, policy: policy)
         chosenLock.withLock { chosen = guarded }
         return guarded
     }
 
     /// `provider` behind this document's lock: the one check that a guarded provider serves
     /// only the document it was made for.
-    func adopt(_ provider: any ModelProvider, masking: Masker.Options) throws -> GuardedProvider {
+    func adopt(
+        _ provider: any ModelProvider, host: String?, network: ProviderNetwork, policy: ProviderPolicy
+    ) throws -> GuardedProvider {
         if let g = provider as? GuardedProvider {
             guard g.lock === lock else { throw ProviderError.wrongDocument }
             return g
         }
-        return GuardedProvider(provider, lock: lock, masking: masking)
+        return GuardedProvider(
+            provider, host: host, fromPreset: false, lock: lock, remoteAllowed: network.remoteAllowed, policy: policy)
     }
 
-    /// The engine for the next request. The lock is read here, once, on the task starting
-    /// the request: locked or unreadable, a provider off this device isn't used, and the
-    /// request goes to the on-device model (a server on this Mac still answers).
-    public func route() -> any AIEngine {
-        guard let p = provider, p.id != .apple else { return onDevice }
-        if p.locality.leavesDevice, lock.read() != false { return onDevice }
-        return ProviderEngine(p)
+    /// One request's route: the engine that answers it and where it goes, decided together.
+    public struct Routed {
+        public var engine: any AIEngine
+        public var destination: AIDestination
     }
+
+    /// The engine for the next request and its destination, from one reading of the lock and
+    /// of the provider's on-off setting, on the task starting the request. Locked or
+    /// unreadable, a provider off this device isn't used; nor is a provider turned off since
+    /// it was chosen: the request goes to the on-device model (a server on this device still
+    /// answers while the document is locked). Keep `destination` with the answer.
+    public func routed() -> Routed {
+        let locked = lock.read() != false
+        if let p = provider, p.id != .apple, p.isOn, !(p.locality.leavesDevice && locked) {
+            let leaves = p.locality.leavesDevice
+            return Routed(
+                engine: ProviderEngine(p),
+                destination: AIDestination(name: p.name, onDevice: !leaves, masked: leaves, locked: locked))
+        }
+        let name = (onDevice as? any ModelProvider)?.name ?? AppleEngine.displayName
+        return Routed(
+            engine: onDevice, destination: AIDestination(name: name, onDevice: true, masked: false, locked: locked))
+    }
+
+    /// The engine for the next request (`routed()`).
+    public func route() -> any AIEngine { routed().engine }
+
+    /// Where the next request would go, before it's sent (`routed()`).
+    public var destination: AIDestination { routed().destination }
 
     public var availability: AIAvailability { route().availability }
     public var capabilities: AICapabilities { route().capabilities }

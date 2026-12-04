@@ -48,10 +48,11 @@ public enum ProviderCheck {
         // is taken out of the outcome, even if the Keychain changes while the check runs.
         let secret = key()
         // A check carries no document, and nothing here streams: its lock is one that reads
-        // as locked and can't be opened.
+        // as locked and can't be opened, and its policy refuses any request.
         guard
             let provider = ProviderFactory.make(
-                config, allowList: allowList, network: network, key: { secret }, lock: .noDocument)
+                config, allowList: allowList, network: network, key: { secret }, lock: .noDocument,
+                policy: .noRequests)
         else { return .off }
         return await withTaskGroup(of: Outcome?.self) { group in
             group.addTask {

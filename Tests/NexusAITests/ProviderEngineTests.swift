@@ -16,7 +16,8 @@ private func configured(
     var on = config
     on.enabled = true
     let network = ProviderNetwork(t) { true }
-    let p = ProviderFactory.make(on, allowList: HostAllowList(), network: network, key: { "sk-test" }, lock: lock)!
+    let p = ProviderFactory.make(
+        on, allowList: HostAllowList(), network: network, key: { "sk-test" }, lock: lock, policy: .consented(to: on))!
     return (p, t)
 }
 
@@ -29,7 +30,9 @@ private func choose(
     let t = RecordedTransport(responses)
     var config = ProviderConfig(id: ProviderID(rawValue: preset.rawValue), preset: preset, model: "m")
     config.enabled = true
-    router.choose(config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { "sk-test" })
+    router.choose(
+        config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { "sk-test" },
+        policy: .consented(to: config))
     return t
 }
 
@@ -376,7 +379,10 @@ final class Remote: ModelProvider, @unchecked Sendable {
         let outside = Remote()
         let lock = DocumentLock(true)
         let router = AIRouter(lock: lock, onDevice: AIRouterTests.scripted)
-        let guarded = try router.choose(external: outside)
+        let network = ProviderNetwork(RecordedTransport([])) { true }
+        let consented = ProviderPolicy.consented(to: "remote.example")
+        let host = "remote.example"
+        let guarded = try router.choose(external: outside, host: host, network: network, policy: consented)
         let hi = ModelRequest(system: "", messages: [.user("Tim Cook approved the budget. Ask maria.lopez@acme.io")])
         await #expect(throws: ProviderError.localOnly) { _ = try await guarded.collect(hi) }
         #expect(outside.seen.isEmpty)
@@ -384,7 +390,7 @@ final class Remote: ModelProvider, @unchecked Sendable {
         _ = try await guarded.collect(hi)
         let sent = outside.seen.joined().lowercased()
         #expect(!sent.contains("maria.lopez") && !sent.contains("tim cook") && sent.contains("[email_1]"))
-        let again = try router.choose(external: guarded)
+        let again = try router.choose(external: guarded, host: host, network: network, policy: consented)
         #expect(again.inner is Remote, "not wrapped twice")
         #expect(router.route() is ProviderEngine)
     }
@@ -413,7 +419,8 @@ final class Remote: ModelProvider, @unchecked Sendable {
         #expect(app.onDevice is AppleEngine)
         #expect(app.route() is AppleEngine)
         // Choosing Apple's model as the provider is the same thing.
-        try app.choose(external: AppleEngine())
+        let none = ProviderNetwork(RecordedTransport([])) { true }
+        try app.choose(external: AppleEngine(), host: nil, network: none, policy: .consented(to: nil))
         #expect(app.route() is AppleEngine)
     }
 

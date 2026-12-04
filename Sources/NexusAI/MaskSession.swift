@@ -84,6 +84,10 @@ public struct MaskSession: Sendable {
     /// Whether anything was masked.
     public var isActive: Bool { !originals.isEmpty }
 
+    /// How many items were masked: one per placeholder, however often its text occurs. A
+    /// count only, which says nothing of the text (`ModelEvent.masked`).
+    public var count: Int { originals.count }
+
     /// A line for the system prompt when placeholders went out.
     public var instruction: String {
         isActive

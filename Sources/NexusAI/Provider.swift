@@ -185,6 +185,11 @@ public enum ModelEvent: Equatable, Sendable {
     case text(String)
     case toolCall(ToolCall)
     case usage(input: Int?, output: Int?)
+    /// How many items (distinct emails, keys, names, phone numbers, custom matches) the guard
+    /// masked in this request before it left the device: the first event of every request to
+    /// a provider off the device, and only from the guard (`GuardedProvider`), which drops
+    /// any a provider sends. A count only, never the masked text.
+    case masked(Int)
     /// The last event of a stream that ended well.
     case finished(FinishReason)
 }
@@ -221,6 +226,12 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
     /// A provider made for one document was offered to another document's router
     /// (OPN-315): refused, never used.
     case wrongDocument
+    /// The provider was turned off in Settings › AI after it was chosen (OPN-125): nothing
+    /// is sent to it.
+    case providerOff
+    /// No consent is recorded for this provider, or it was given for an older consent text
+    /// or another host (OPN-125, `ProviderConsent`): nothing is sent until it's given again.
+    case noConsent
     /// The model can't do what the request needs (tools on Apple's model, say).
     case unsupported(String)
     /// No answer at all: offline, the server isn't running, TLS failed.
@@ -248,12 +259,18 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
         case .hostNotAllowed(let h): "\(h) isn’t allowed yet. Allow it in Settings › AI."
         case .localOnly: "AI for this document uses only on-device models, so cloud providers are off for it."
         case .wrongDocument: "This provider was set up for another document."
+        case .providerOff: "This provider is turned off in Settings › AI."
+        case .noConsent: "You haven’t agreed to send AI requests to this provider yet."
         case .unsupported(let what): "This model can’t \(what)."
         case .unreachable(let why): "Couldn’t reach the provider: \(why)"
         case .timedOut: "The provider stopped answering. Try again."
         case .plan(let why): why.message
         }
     }
+
+    /// What a request off this device meets while the network, or its AI switch, is off
+    /// (D550): the gate's refusal (`GatedTransport`), and the guard's, which comes first.
+    public static let networkOff = ProviderError.unreachable("the network is off in Settings › Privacy & Data")
 }
 
 /// A model OpenNexus can use. Apple's on-device model conforms (`AppleEngine`), and so does

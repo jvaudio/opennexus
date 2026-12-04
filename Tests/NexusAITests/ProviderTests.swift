@@ -455,7 +455,8 @@ private let weather = ToolSpec(
         let off = ProviderNetwork(base) { false }
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "m", enabled: true)
         let p = ProviderFactory.make(
-            config, allowList: HostAllowList(), network: off, key: { "sk" }, lock: DocumentLock(false))
+            config, allowList: HostAllowList(), network: off, key: { "sk" }, lock: DocumentLock(false),
+            policy: .consented(to: config))
         if case .unreachable? = await events(p!).error {} else { Issue.record("not refused") }
         #expect(base.requests.isEmpty)
     }
@@ -481,14 +482,17 @@ private let weather = ToolSpec(
         let t = ProviderNetwork(RecordedTransport([])) { true }
         let none = HostAllowList()
         let open = DocumentLock(false)
-        #expect(ProviderFactory.make(config, allowList: none, network: t, key: { "sk" }, lock: open) == nil)
+        let agreed = ProviderPolicy.consented(to: config)
+        let off = ProviderFactory.make(config, allowList: none, network: t, key: { "sk" }, lock: open, policy: agreed)
+        #expect(off == nil)
         var on = config
         on.enabled = true
         // The factory hands out only the guarded form; the adapter is inside it.
-        let openAI = ProviderFactory.make(on, allowList: none, network: t, key: { "sk" }, lock: open)
+        let openAI = ProviderFactory.make(on, allowList: none, network: t, key: { "sk" }, lock: open, policy: agreed)
         #expect(openAI?.inner is OpenAICompatibleProvider)
         let claude = ProviderConfig(id: "claude", preset: .anthropic, enabled: true)
-        let guarded = ProviderFactory.make(claude, allowList: none, network: t, key: { "sk" }, lock: open)
+        let guarded = ProviderFactory.make(
+            claude, allowList: none, network: t, key: { "sk" }, lock: open, policy: .consented(to: claude))
         #expect(guarded?.inner is AnthropicProvider && guarded?.id == "claude" && guarded?.locality == .remote)
     }
 }

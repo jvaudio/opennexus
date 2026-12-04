@@ -67,7 +67,7 @@ public final class ProviderSettings {
         network: { PlatformNetwork.providerNetwork(log: ShareCenter.shared.log) })
 
     /// The providers' settings in preferences: on or off and the model. Never a key.
-    public static let configsKey = "ai.providerConfigs"
+    public nonisolated static let configsKey = "ai.providerConfigs"
 
     /// The providers a device lists: the cloud ones everywhere; the local servers
     /// (Ollama, LM Studio) only on the Mac, where they run. A typed address

@@ -265,7 +265,10 @@ public struct UnavailableEngine: AIEngine {
 /// generation; this is the plain conversation every provider offers (no tools).
 extension AppleEngine: ModelProvider {
     public var id: ProviderID { .apple }
-    public var name: String { "Apple on-device" }
+    /// The name people see for Apple's model, wherever a request goes to it.
+    public static let displayName = "Apple on-device"
+
+    public var name: String { Self.displayName }
     public var locality: ProviderLocality { .onDevice }
     public var capabilities: AICapabilities { .appleOnDevice }
 
