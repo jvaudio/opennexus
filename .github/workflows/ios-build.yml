@@ -1,15 +1,28 @@
 name: iOS build
 
-# The integration branches (`next/**`): after each merge, the iPad and iPhone app and its
-# tests still compile for the simulator. ci.yml builds and tests only the Mac side, so code
-# inside `#if os(iOS)` would otherwise go uncompiled until someone ran it by hand. The tests
-# are built, not run: on this runner the hosted suite ran past 18 minutes with the one
-# runner held, so running it (and scripts/test-ipad.sh: Docker, MinIO, the relay) stays a
+# The iPad and iPhone app and its tests still compile for the simulator. ci.yml builds and
+# tests only the Mac side, so code inside `#if os(iOS)`, `Sources/NexusTouch` and `App/iOS`
+# would otherwise go uncompiled until someone ran it by hand.
+#
+# Runs on the integration branches (`next/**`) after each merge, and on a pull request that
+# changes anything this build compiles (OPN-342): a pull request that broke the iPad build
+# used to be green until a person built it. Documentation, the web viewer and the relay
+# don't start it, so the one runner isn't held for changes that can't affect it.
+#
+# The tests are built, not run: on this runner the hosted suite ran past 18 minutes with the
+# one runner held, so running it (and scripts/test-ipad.sh: Docker, MinIO, the relay) stays a
 # hand run.
 
 on:
   push:
     branches: ["next/**"]
+  pull_request:
+    paths:
+      - "Sources/**"
+      - "App/**"
+      - "Package.swift"
+      - "scripts/build-ios.sh"
+      - ".github/workflows/ios-build.yml"
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -17,6 +30,8 @@ concurrency:
 
 jobs:
   ios:
+    # As in ci.yml: pull requests from forks never run on the maintainer's Mac.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, ARM64, xcode27, gui]
     steps:
       - uses: actions/checkout@v7

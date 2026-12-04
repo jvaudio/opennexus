@@ -133,6 +133,21 @@ import Testing
         #expect(open.setAILocalOnly(true) && edited == 1)
     }
 
+    /// Locking after the idle time goes through `SessionFile.locked` (OPN-286), which seals as
+    /// `seal(showing:)` does: the lock never reads unlocked while the placeholder is shown, and
+    /// unlocking reads the content's own flag again.
+    @Test(arguments: [false, true]) func lockingThroughTheSessionFileSealsTheLock(locked: Bool) {
+        let content = Self.model(locked: locked)
+        let store = DocumentStore(model: content)
+        var seen: [Bool?] = []
+        store.ai.onPublish = { seen.append($0) }
+        SessionFile.locked(store, placeholder: Self.placeholder)
+        #expect(store.ai.lock.read() != false, "a sealed document read as unlocked")
+        #expect(!seen.contains(false), "the lock passed through unlocked while sealing")
+        SessionFile.unlocked(store, content, keptChats: { _ in [] })
+        #expect(store.ai.lock.read() == locked && store.model.aiLocalOnly == locked)
+    }
+
     // MARK: Reload, revert and restore never lift a lock (F3)
 
     /// Revert To Saved, a version restored, or the file reloaded after a change elsewhere:

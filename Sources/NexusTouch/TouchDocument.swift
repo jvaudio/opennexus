@@ -191,7 +191,8 @@ public final class TouchDocument: UIDocument {
         let doc = try NexusPackage.read(files: opened)
         cryptoKey = key
         lockedFiles = nil
-        store.replace(with: doc)
+        // Chats kept on this device come back with it (OPN-349).
+        SessionFile.unlocked(store, doc)
         diskBase = doc
         if remember && prefs.bool("files.keychain") {
             Self.passwords.setSecret(Data(password.utf8), info.keychainAccount)

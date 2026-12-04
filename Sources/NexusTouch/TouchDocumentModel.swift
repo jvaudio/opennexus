@@ -605,6 +605,8 @@ public final class TouchDocumentModel {
             try document.unlock(password: password, remember: remember)
             needsPassword = false
             if let first = document.store.model.canvasOrder.first { controller.switchCanvas(to: first) }
+            // Opened locked, it had no document id to find its live session by: it joins now (OPN-347).
+            if document.store.collab == nil { resumeSession() }
             return true
         } catch {
             return false
