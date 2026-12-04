@@ -69,17 +69,39 @@ public enum SessionFile {
     /// An encrypted document locked: its content left memory, and `placeholder` is shown in
     /// its place until it's unlocked. A live session leaves the window alone meanwhile: the
     /// others' edits wait in its replica, not in the placeholder (OPN-286).
+    /// The placeholder keeps the document's id, so closing the document while it's locked
+    /// still finds its session (OPN-347).
     public static func locked(_ store: DocumentStore, placeholder: DocumentModel) {
         session(store)?.lock()
+        var placeholder = placeholder
+        if let id = store.model.manifestExtra["documentID"] { placeholder.manifestExtra["documentID"] = id }
         store.replace(with: placeholder)
     }
 
     /// The document was unlocked: `doc` is what it held when it locked. In a live session the
     /// window then takes the session's state, so edits the others made while it was locked
     /// aren't lost or written over (OPN-286).
-    public static func unlocked(_ store: DocumentStore, _ doc: DocumentModel) {
+    /// `rejoin`: the window's controller, for a document that was opened locked and so isn't
+    /// in its session yet. `keptChats`: the AI chats kept on this device for a document id
+    /// (Settings › Privacy & Data › Keep AI chats). Returns the session the window is in afterwards.
+    @discardableResult
+    public static func unlocked(
+        _ store: DocumentStore, _ doc: DocumentModel, rejoin controller: CanvasController? = nil, fileURL: URL? = nil,
+        center: CollabCenter = .shared, keptChats: (String) -> [AIChat] = { ChatStore.load(documentID: $0) }
+    ) -> CollabSession? {
         store.replace(with: doc)
-        session(store)?.unlock()
+        // Chats kept on this device were left out of the sealed files: back, as on opening (OPN-349).
+        if store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] {
+            let chats = keptChats(id)
+            if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
+        }
+        if let s = session(store) {
+            s.unlock()
+            return s
+        }
+        // Opened locked: the session couldn't be found before; it can now (OPN-347).
+        guard let controller, case .string(let id)? = doc.manifestExtra["documentID"] else { return nil }
+        return opened(controller, documentID: id, fileURL: fileURL, center: center)
     }
 
     /// The file changed on disk while open. Returns the clashes that kept this copy's version

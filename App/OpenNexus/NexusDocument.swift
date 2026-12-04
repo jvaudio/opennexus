@@ -348,8 +348,10 @@ final class NexusDocument: FileBaseDocument {
         let doc = try NexusPackage.read(files: opened)
         cryptoKey = key
         lockedFiles = nil
-        SessionFile.unlocked(store, doc)
         diskBase = doc
+        // A document opened locked joins its live session now, as on opening (OPN-347).
+        SessionFile.unlocked(
+            store, doc, rejoin: (windowControllers.first as? DocumentWindowController)?.controller, fileURL: fileURL)
         if remember && prefs.bool("files.keychain") { Keychain.setPassword(password, account: info.keychainAccount) }
         lastActivity = Date()
     }
