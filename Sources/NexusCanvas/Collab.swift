@@ -982,6 +982,8 @@ public final class CollabSession: CollabBinding {
         guard let store else { return }
         store.updateDocument { $0.idSuffix = client.replica.idSuffix }
         if pending == nil { pullReplica() } else { reconcilePending() }
+        // A view owed while locked goes now, built from the document (OPN-347).
+        if viewDirtySince != nil { sendViewNow() }
     }
 
     func unbind() {
@@ -1135,6 +1137,11 @@ public final class CollabSession: CollabBinding {
     public func sendViewNow() {
         viewTask?.cancel()
         viewTask = nil
+        // Locked: the window holds the placeholder. The view is owed, and goes on unlocking.
+        if locked {
+            if viewDirtySince == nil { viewDirtySince = .now }
+            return
+        }
         guard client.status == .live, client.role == .edit, let bundle = makeView?(),
             let data = try? Sealed.seal(bundle: bundle, header: Sealed.Header(), key: invite.symmetricKey)
         else { return }
