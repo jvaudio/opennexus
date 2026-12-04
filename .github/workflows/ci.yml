@@ -29,15 +29,17 @@ jobs:
         # The runner is a laptop set to sleep after a minute idle. With nobody at it, it slept
         # every few seconds and woke only for the network, so jobs ran in bursts between
         # sleeps: waits expired early, timings were off and windows never appeared (OPN-341).
-        # This holds the machine fully awake, display included, until the runner cleans up
-        # this job's processes at its end (ninety minutes at most).
+        # This holds the machine fully awake, display included, for as long as the runner's
+        # worker for this job is alive (`-w`): the hold ends when the job does. The runner's
+        # own cleanup can't be relied on to end it; it doesn't see caffeinate.
         run: |
           echo "JOB_STARTED=$(date '+%Y-%m-%d %H:%M:%S')" >> "$GITHUB_ENV"
-          nohup caffeinate -d -i -s -u -t 5400 >/dev/null 2>&1 &
+          echo "held for as long as $(ps -o comm= -p $PPID) ($PPID) runs"
+          nohup caffeinate -d -i -s -u -w $PPID >/dev/null 2>&1 &
 
       - name: Held awake
-        # The step above must outlive itself; this says whether it did.
-        run: pgrep -x caffeinate >/dev/null && echo "held awake" || { echo "not held awake"; exit 1; }
+        # The hold must outlive the step that started it; this fails the job if it didn't.
+        run: pgrep -f "caffeinate -d -i -s -u -w $PPID" >/dev/null && echo "held awake" || { echo "not held awake"; exit 1; }
 
       - uses: actions/checkout@v7
 
@@ -98,4 +100,3 @@ jobs:
         run: |
           n=$(pmset -g log | awk -v s="$JOB_STARTED" '$1" "$2 >= s' | grep -c "Entering Sleep" || true)
           echo "The Mac went to sleep $n times during this job."
-          echo "Still held awake at the end: $(pgrep -x caffeinate >/dev/null && echo yes || echo no)"
