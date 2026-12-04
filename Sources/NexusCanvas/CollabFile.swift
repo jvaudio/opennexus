@@ -90,8 +90,13 @@ public enum SessionFile {
         center: CollabCenter = .shared, keptChats: (String) -> [AIChat] = { ChatStore.load(documentID: $0) }
     ) -> CollabSession? {
         store.replace(with: doc)
-        session(store)?.unlock()
-        return session(store)
+        if let s = session(store) {
+            s.unlock()
+            return s
+        }
+        // Opened locked: the session couldn't be found before; it can now (OPN-347).
+        guard let controller, case .string(let id)? = doc.manifestExtra["documentID"] else { return nil }
+        return opened(controller, documentID: id, fileURL: fileURL, center: center)
     }
 
     /// The file changed on disk while open. Returns the clashes that kept this copy's version
