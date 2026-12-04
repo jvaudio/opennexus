@@ -352,7 +352,7 @@ import Testing
             finished = copies
             ConflictCopies.finish(copies, of: url, versions: versions) { trashed.append($0) }
         }
-        c.offerConflictCopies(ConflictCopies.find(for: url, versions: versions))
+        await c.offerConflictCopies(ConflictCopies.find(for: url, versions: versions))
         #expect(c.conflictCopies.count == 3)
         c.mergeConflictCopies()
         #expect(c.conflictCopies.isEmpty)
@@ -383,7 +383,7 @@ import Testing
         let c = CanvasController(store: DocumentStore(model: try NexusPackage.read(from: url)))
         var finished = false
         c.onConflictCopiesMerged = { _ in finished = true }
-        c.offerConflictCopies(ConflictCopies.find(for: url, versions: versions))
+        await c.offerConflictCopies(ConflictCopies.find(for: url, versions: versions))
         c.dismissConflictCopies()
         #expect(c.conflictCopies.isEmpty && !finished)
         #expect(ConflictCopies.find(for: url, versions: versions).count == 3)

@@ -448,7 +448,7 @@ struct NoVersions: ConflictVersions {
         v.controller.onConflictCopiesMerged = { copies in
             ConflictCopies.finish(copies, of: url, versions: NoVersions(), trash: { trashed.append($0) })
         }
-        v.controller.offerConflictCopies(found)
+        await v.controller.offerConflictCopies(found)
         v.controller.mergeConflictCopies()
         #expect(trashed.isEmpty && v.controller.conflictCopies == found)
         #expect(v.controller.toast?.text == "This session is view only: the conflicting copies stay as they are")
@@ -635,7 +635,7 @@ struct NoVersions: ConflictVersions {
         a.controller.onConflictCopiesMerged = { copies in
             ConflictCopies.finish(copies, of: url, versions: versions, trash: { trashed.append($0) })
         }
-        a.controller.offerConflictCopies(found)
+        await a.controller.offerConflictCopies(found)
         a.controller.mergeConflictCopies()
         // (`find` marks copies as directories, so names are compared, not URLs.)
         #expect(trashed.map(\.lastPathComponent) == [readable.lastPathComponent])

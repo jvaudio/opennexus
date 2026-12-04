@@ -199,7 +199,7 @@ public enum ConflictCopies {
     }
 
     /// A digest of the copy's bytes: the file's, or a package's files by name.
-    static func digest(_ url: URL) -> String? {
+    public static func digest(_ url: URL) -> String? {
         var hash = SHA256()
         if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
             guard let w = try? FileWrapper(url: url, options: [.immediate]) else { return nil }
@@ -236,7 +236,9 @@ public enum ConflictCopies {
     }
 
     /// Whether `c` was merged before and its file hasn't changed since.
-    static func wasMerged(_ c: ConflictCopy, in merged: [String: Merged]) -> Bool {
+    static func wasMerged(
+        _ c: ConflictCopy, in merged: [String: Merged], digest: (URL) -> String? = ConflictCopies.digest
+    ) -> Bool {
         guard !c.isVersion, let m = merged[key(c)] else { return false }
         return digest(c.url) == m.digest
     }
