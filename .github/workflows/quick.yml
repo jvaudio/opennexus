@@ -1,7 +1,8 @@
 name: Quick check
 
-# PROBE BRANCH ONLY, never merged: did the CI Mac sleep during the runs of 2026-12-04?
-# Prints sleep and wake events for two windows of that afternoon and the sleep settings.
+# PROBE BRANCH ONLY, never merged: is the CI Mac awake with its lid open right now?
+# Prints the lid state, the power source, and how many times it went to sleep in the
+# last 20 minutes (a count only).
 
 on:
   push:
@@ -11,12 +12,12 @@ jobs:
   quick:
     runs-on: [self-hosted, macOS, ARM64, xcode27, gui]
     steps:
-      - name: Sleep and wake events, 15:30 to 17:20 local
+      - name: Lid, power and recent sleeps
         run: |
-          pmset -g log | grep -E "^2026-12-04 (15:[3-5]|16:|17:[01])" \
-            | grep -E "Entering Sleep|Wake from|DarkWake from|Entering DarkWake" \
-            | sed -E 's/[[:space:]]+/ /g' | cut -c1-110 | tail -60 || true
-      - name: Sleep settings and power source
-        run: |
-          pmset -g ps | head -2
-          pmset -g custom | grep -E "^(Battery|AC) Power|^ (sleep|displaysleep|powernap|standby|ttyskeepawake|lidwake) " || true
+          echo "lid closed: $(ioreg -r -k AppleClamshellState -d 4 | grep -m1 AppleClamshellState | awk '{print $NF}')"
+          pmset -g ps | head -1
+          since=$(date -v-20M '+%Y-%m-%d %H:%M:%S')
+          n=$(pmset -g log | awk -v s="$since" '$1" "$2 >= s' | grep -c "Entering Sleep" || true)
+          echo "sleeps in the last 20 minutes: $n"
+          echo "display asleep now: $(pmset -g powerstate IODisplayWrangler 2>/dev/null | awk 'NR>1 && /IODisplayWrangler/ {print ($2 < 4) ? "yes" : "no"}' | head -1)"
+          pmset -g custom | awk '/^AC Power/{p=1} p && / (sleep|displaysleep) /{print "AC " $1 " = " $2}'
