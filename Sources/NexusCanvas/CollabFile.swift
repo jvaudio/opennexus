@@ -90,6 +90,11 @@ public enum SessionFile {
         center: CollabCenter = .shared, keptChats: (String) -> [AIChat] = { ChatStore.load(documentID: $0) }
     ) -> CollabSession? {
         store.replace(with: doc)
+        // Chats kept on this device were left out of the sealed files: back, as on opening (OPN-349).
+        if store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] {
+            let chats = keptChats(id)
+            if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
+        }
         if let s = session(store) {
             s.unlock()
             return s
