@@ -78,11 +78,12 @@ public enum SessionFile {
     /// window then takes the session's state, so edits the others made while it was locked
     /// aren't lost or written over (OPN-286).
     /// `rejoin`: the window's controller, for a document that was opened locked and so isn't
-    /// in its session yet. Returns the session the window is in afterwards.
+    /// in its session yet. `keptChats`: the AI chats kept on this device for a document id
+    /// (Settings › Privacy & Data › Keep AI chats). Returns the session the window is in afterwards.
     @discardableResult
     public static func unlocked(
         _ store: DocumentStore, _ doc: DocumentModel, rejoin controller: CanvasController? = nil, fileURL: URL? = nil,
-        center: CollabCenter = .shared
+        center: CollabCenter = .shared, keptChats: (String) -> [AIChat] = { ChatStore.load(documentID: $0) }
     ) -> CollabSession? {
         store.replace(with: doc)
         session(store)?.unlock()
