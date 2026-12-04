@@ -71,4 +71,18 @@ extension CollabFileTests {
         #expect(count == before + 1)
         #expect(view == a.controller.collabViewBundle())
     }
+
+    /// Item 2. Ben closes his document while it's locked (the Mac writes back the sealed files,
+    /// never the placeholder): the session is suspended, as for any document closing, and
+    /// reopening takes it up again.
+    @Test func closingALockedDocumentSuspendsItsSession() async throws {
+        let (_, b) = try await session()
+        let pricing = try topic(b, "Pricing")
+        let id = try #require(b.currentID)
+        SessionFile.locked(b.store, placeholder: Self.lockedPlaceholder)
+        try b.closeFile(save: false)
+        #expect(b.center.sessions[id] == nil, "suspended")
+        let again = try #require(try b.openFile())
+        #expect(again.reopened == nil && b.text(pricing) == "Pricing")
+    }
 }
