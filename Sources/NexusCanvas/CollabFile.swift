@@ -151,27 +151,38 @@ public struct SaveTicket: Hashable, Sendable {
 /// `called` once `UIDocument`'s save has returned, and `ended` when the save is done.
 @MainActor
 public final class DocumentSaves {
-    /// One save, from its start to its end.
-    public final class Save: @unchecked Sendable {}
+    /// One save, from its start to its end, and the ticket of the contents made for it. Read
+    /// and written on the main actor only.
+    public final class Save: @unchecked Sendable {
+        var ticket: SaveTicket?
+    }
 
-    /// Tickets of contents made that no save has ended with yet, in order.
-    var waiting: [SaveTicket] = []
+    /// The save whose `super.save` is running: `UIDocument` makes its contents then,
+    /// synchronously, on the calling queue.
+    var current: Save?
 
     public nonisolated init() {}
 
-    public func begin() -> Save { Save() }
+    public func begin() -> Save {
+        let save = Save()
+        current = save
+        return save
+    }
 
-    /// Contents were made (`ticket` nil: a locked document's, which make none).
+    /// Contents were made (`ticket` nil: a locked document's, which make none). They go with
+    /// the save making them; contents made outside a save go with none, so no save's end
+    /// takes their ticket.
     public func made(_ ticket: SaveTicket?) {
-        if let ticket { waiting.append(ticket) }
+        current?.ticket = ticket
     }
 
-    public func called(_ save: Save) {}
-
-    /// The save ended: the ticket its end goes with. One save at a time, so the first waiting.
-    public func ended(_ save: Save) -> SaveTicket? {
-        waiting.isEmpty ? nil : waiting.removeFirst()
+    /// `UIDocument`'s save has returned: its contents are made.
+    public func called(_ save: Save) {
+        if current === save { current = nil }
     }
+
+    /// The save ended: the ticket of the contents it made, if any.
+    public func ended(_ save: Save) -> SaveTicket? { save.ticket }
 }
 
 /// What a document knows its own file holds: the base for merging a change made to the file
