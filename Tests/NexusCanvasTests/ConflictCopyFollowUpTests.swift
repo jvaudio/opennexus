@@ -44,4 +44,33 @@ extension SavePathTests {
         #expect(remembered.contains(key(first)) && remembered.contains(key(second)), "\(remembered)")
         #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.isEmpty)
     }
+
+    /// Item 2. The iPad pairs a save's end with the contents made for that save, not with the
+    /// oldest contents made. Here contents are made outside any save while a merge is applied
+    /// (nothing documents that `UIDocument` does, but nothing stopped it), the merge is undone,
+    /// and a save writes the document without it: the copy stays offered.
+    @Test func aSavesEndGoesWithTheContentsThatSaveMade() throws {
+        let (url, _) = try dropboxCopy("Stray contents")
+        let prefs = Preferences.isolated()
+        let undo = StackUndoRegistrar()
+        let c = try untrashableWindow(url, prefs: prefs, undo: undo)
+        c.mergeConflictCopies()
+        let saves = DocumentSaves()
+        let stray = SessionFile.willSave(c.store, inPlace: true)
+        saves.made(stray)
+        #expect(undo.undo(c.store) && c.store.model.canvases["c8"] == nil)
+        let save = saves.begin()
+        let own = SessionFile.willSave(c.store, inPlace: true)
+        saves.made(own)
+        saves.called(save)
+        try CollabMac.write(c.store.model, to: url)
+        let ended = saves.ended(save)
+        #expect(ended == own && ended != stray)
+        SessionFile.wrote(c.store, ok: true, ticket: ended)
+        #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.count == 1, "hidden without its merge")
+        // A save that made no contents (a locked document's) ends with no ticket.
+        let locked = saves.begin()
+        saves.called(locked)
+        #expect(saves.ended(locked) == nil)
+    }
 }

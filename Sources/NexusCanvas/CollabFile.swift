@@ -145,6 +145,35 @@ public struct SaveTicket: Hashable, Sendable {
     let number: Int
 }
 
+/// The iPad's saves (`UIDocument`), each paired with the ticket of the contents made for it,
+/// so a save's end hands `SessionFile.wrote` that save's own ticket (round 3 of the review of
+/// #37, i1). `TouchDocument` calls `begin` as a save starts, `made` when it makes contents,
+/// `called` once `UIDocument`'s save has returned, and `ended` when the save is done.
+@MainActor
+public final class DocumentSaves {
+    /// One save, from its start to its end.
+    public final class Save: @unchecked Sendable {}
+
+    /// Tickets of contents made that no save has ended with yet, in order.
+    var waiting: [SaveTicket] = []
+
+    public nonisolated init() {}
+
+    public func begin() -> Save { Save() }
+
+    /// Contents were made (`ticket` nil: a locked document's, which make none).
+    public func made(_ ticket: SaveTicket?) {
+        if let ticket { waiting.append(ticket) }
+    }
+
+    public func called(_ save: Save) {}
+
+    /// The save ended: the ticket its end goes with. One save at a time, so the first waiting.
+    public func ended(_ save: Save) -> SaveTicket? {
+        waiting.isEmpty ? nil : waiting.removeFirst()
+    }
+}
+
 /// What a document knows its own file holds: the base for merging a change made to the file
 /// elsewhere (M9, and a live session's `fileChanged`). Moved by reads, and by a save only once
 /// it has written the document's own file, to what that save wrote (OPN-63): a copy saved
