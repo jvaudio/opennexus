@@ -1,8 +1,8 @@
 name: Quick check
 
-# PROBE BRANCH ONLY, never merged: is the CI Mac awake with its lid open right now?
-# Prints the lid state, the power source, and how many times it went to sleep in the
-# last 20 minutes (a count only).
+# PROBE BRANCH ONLY, never merged: end the two keep-awake processes that the first version
+# of the keep-awake step left running (they would hold the Mac awake for ninety minutes),
+# and say how many of that exact command are left.
 
 on:
   push:
@@ -12,12 +12,9 @@ jobs:
   quick:
     runs-on: [self-hosted, macOS, ARM64, xcode27, gui]
     steps:
-      - name: Lid, power and recent sleeps
+      - name: End the leftover holds
         run: |
-          echo "lid closed: $(ioreg -r -k AppleClamshellState -d 4 | grep -m1 AppleClamshellState | awk '{print $NF}')"
-          pmset -g ps | head -1
-          since=$(date -v-20M '+%Y-%m-%d %H:%M:%S')
-          n=$(pmset -g log | awk -v s="$since" '$1" "$2 >= s' | grep -c "Entering Sleep" || true)
-          echo "sleeps in the last 20 minutes: $n"
-          echo "display asleep now: $(pmset -g powerstate IODisplayWrangler 2>/dev/null | awk 'NR>1 && /IODisplayWrangler/ {print ($2 < 4) ? "yes" : "no"}' | head -1)"
-          pmset -g custom | awk '/^AC Power/{p=1} p && / (sleep|displaysleep) /{print "AC " $1 " = " $2}'
+          echo "before: $(pgrep -f 'caffeinate -d -i -s -u -t 5400' | wc -l | tr -d ' ')"
+          pkill -f 'caffeinate -d -i -s -u -t 5400' || true
+          sleep 1
+          echo "after: $(pgrep -f 'caffeinate -d -i -s -u -t 5400' | wc -l | tr -d ' ')"
