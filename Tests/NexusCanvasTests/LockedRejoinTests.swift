@@ -85,4 +85,24 @@ extension CollabFileTests {
         let again = try #require(try b.openFile())
         #expect(again.reopened == nil && b.text(pricing) == "Pricing")
     }
+
+    /// Item 3. Ben's copy is encrypted and the Keychain doesn't have its password: it opens
+    /// locked, with no document id to find its session by. Once unlocked it joins the session,
+    /// as the Mac's unlock passes its window, and takes what Ana did while it was closed.
+    @Test func aDocumentOpenedLockedJoinsItsSessionOnUnlock() async throws {
+        let (a, b) = try await session()
+        let pricing = try topic(a, "Pricing")
+        try b.closeFile()
+        a.rename(pricing, "Pricing (Ana)")
+        b.open(.blank())
+        #expect(SessionFile.opened(b.controller, documentID: nil, fileURL: b.fileURL, center: b.center) == nil)
+        let doc = try b.readFile()
+        b.fileBase.read(doc)
+        let s = try #require(
+            SessionFile.unlocked(b.store, doc, rejoin: b.controller, fileURL: b.fileURL, center: b.center))
+        #expect(b.store.collab === s && b.session === s)
+        await whenChanged(b.store) { b.text(pricing) == "Pricing (Ana)" }
+        try b.closeFile()
+        #expect(try b.fileText(pricing) == "Pricing (Ana)")
+    }
 }

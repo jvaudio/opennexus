@@ -77,9 +77,16 @@ public enum SessionFile {
     /// The document was unlocked: `doc` is what it held when it locked. In a live session the
     /// window then takes the session's state, so edits the others made while it was locked
     /// aren't lost or written over (OPN-286).
-    public static func unlocked(_ store: DocumentStore, _ doc: DocumentModel) {
+    /// `rejoin`: the window's controller, for a document that was opened locked and so isn't
+    /// in its session yet. Returns the session the window is in afterwards.
+    @discardableResult
+    public static func unlocked(
+        _ store: DocumentStore, _ doc: DocumentModel, rejoin controller: CanvasController? = nil, fileURL: URL? = nil,
+        center: CollabCenter = .shared
+    ) -> CollabSession? {
         store.replace(with: doc)
         session(store)?.unlock()
+        return session(store)
     }
 
     /// The file changed on disk while open. Returns the clashes that kept this copy's version
