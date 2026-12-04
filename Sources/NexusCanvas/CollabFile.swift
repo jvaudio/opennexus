@@ -69,8 +69,12 @@ public enum SessionFile {
     /// An encrypted document locked: its content left memory, and `placeholder` is shown in
     /// its place until it's unlocked. A live session leaves the window alone meanwhile: the
     /// others' edits wait in its replica, not in the placeholder (OPN-286).
+    /// The placeholder keeps the document's id, so closing the document while it's locked
+    /// still finds its session (OPN-347).
     public static func locked(_ store: DocumentStore, placeholder: DocumentModel) {
         session(store)?.lock()
+        var placeholder = placeholder
+        if let id = store.model.manifestExtra["documentID"] { placeholder.manifestExtra["documentID"] = id }
         store.replace(with: placeholder)
     }
 
