@@ -121,12 +121,18 @@ extension CanvasController {
     /// A copy merged before that couldn't be moved to the Trash isn't offered again until its
     /// file changes (OPN-301, OPN-325). It's remembered only once a save holds its merge
     /// (`MergedCopyBook`), so an undone, unsaved or unwritten merge leaves it offered.
-    /// `digest`: how a remembered copy's bytes are read and hashed (`ConflictCopies.digest`).
+    /// The copies remembered as merged are read and hashed off the main actor (a copy may be
+    /// large, or only in the cloud, and reading it downloads it), and the list is set once
+    /// that's done: a copy is hidden only when its digest matches, never on a guess (OPN-338).
+    /// `digest`: how a copy's bytes are read and hashed (`ConflictCopies.digest`).
     public func offerConflictCopies(
         _ copies: [ConflictCopy], digest: @escaping @Sendable (URL) -> String? = ConflictCopies.digest
     ) async {
         let merged = ConflictCopies.merged(prefs)
-        conflictCopies = copies.filter { !ConflictCopies.wasMerged($0, in: merged, digest: digest) }
+        let hidden = await Task.detached(priority: .userInitiated) {
+            Set(copies.filter { ConflictCopies.wasMerged($0, in: merged, digest: digest) }.map(\.url))
+        }.value
+        conflictCopies = copies.filter { !hidden.contains($0.url) }
     }
 
     public func dismissConflictCopies() { conflictCopies = [] }
