@@ -142,8 +142,8 @@ extension CanvasController {
             return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
         }
         conflictCopies = []
-        let book = mergedCopyBook ?? MergedCopyBook(store: store, prefs: prefs)
-        mergedCopyBook = book
+        let book = store.mergedCopyBook ?? MergedCopyBook(store: store, prefs: prefs)
+        store.mergedCopyBook = book
         var queue: [ResolveState] = []
         var merged: [ConflictCopy] = []
         var unread: [ConflictCopy] = []
@@ -205,7 +205,7 @@ extension CanvasController {
         trash: (URL) throws -> Void = ConflictCopies.moveToTrash
     ) {
         let stayed = ConflictCopies.finish(copies, of: url, versions: versions, trash: trash)
-        mergedCopyBook?.finished(copies, stayed: stayed)
+        store.mergedCopyBook?.finished(copies, stayed: stayed)
         guard !stayed.isEmpty else { return }
         let names = stayed.map(\.label).joined(separator: ", ")
         showToast(Loc.f("Couldn’t move the %@ to the Trash · it won’t be merged again", names))
