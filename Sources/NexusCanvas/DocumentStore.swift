@@ -118,11 +118,22 @@ public final class DocumentStore {
     /// Reads `model` in place of this one: opening, Revert To Saved, a version restored. In
     /// a live session the shared part (canvases, tab order, theme) changes as one edit, so
     /// it goes to the others and new ids keep the session's suffix (OPN-63); a view-only
-    /// participant's is turned away, as every edit of theirs is. Outside a session it's
+    /// participant's is turned away whole, as every edit of theirs is: the window keeps its
+    /// chats and assets too, and the person is told once (OPN-309). Outside a session it's
     /// `replace(with:)`.
     public func revert(to model: DocumentModel) {
-        guard collab != nil else { return replace(with: model) }
-        commitDocument(Loc.t("Revert"), focus: model.canvasOrder.first ?? self.model.canvasOrder.first ?? "c1") { d in
+        guard let c = collab else { return replace(with: model) }
+        let focus = model.canvasOrder.first ?? self.model.canvasOrder.first ?? "c1"
+        guard c.allowsEdits else {
+            var after = self.model
+            after.canvases = model.canvases
+            after.canvasOrder = model.canvasOrder
+            after.theme = model.theme
+            let patch = self.model.canvasSetPatch(to: after, focus: focus, actionName: Loc.t("Revert"))
+            if !patch.isEmpty || self.model.chats != model.chats { c.refused(patch) }
+            return
+        }
+        commitDocument(Loc.t("Revert"), focus: focus) { d in
             d.canvases = model.canvases
             d.canvasOrder = model.canvasOrder
             d.theme = model.theme
