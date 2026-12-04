@@ -1,0 +1,48 @@
+import Foundation
+import NexusFormat
+import Testing
+
+@testable import NexusCanvas
+@testable import NexusCore
+@testable import NexusReplica
+
+/// OPN-347: a locked document's window holds the "Locked" placeholder, never the document;
+/// nothing built from it may reach the session.
+extension CollabFileTests {
+    /// The window's content as `NexusDocument.lockNow` seals it and `unlock` reads it back.
+    func sealed(_ m: CollabMac) throws -> DocumentModel {
+        try NexusPackage.read(files: NexusPackage.files(for: m.store.model))
+    }
+
+    /// Ana's replica is lost, so her window waits for the session's state with the file's
+    /// version (an agent's edit to Pricing in it). Her document locks before the session goes
+    /// live. Going live sends nothing built from the placeholder; Ben keeps every topic. Once
+    /// unlocked, her window merges the file's version as it would have, and Ben gets the edit.
+    @Test func aLockedWindowGoingLiveSendsNothingFromThePlaceholder() async throws {
+        let (a, b) = try await session()
+        let pricing = try topic(a, "Pricing")
+        let id = try #require(a.currentID)
+        try a.closeFile()
+        try agentEdits(a, pricing, "Pricing (agent)")
+        try FileManager.default.removeItem(at: a.center.file(id, "replica"))
+        let s = try #require(try a.openFile())
+        #expect(s.pending != nil, "waiting for the session's state")
+        let content = try sealed(a)
+        SessionFile.locked(a.store, placeholder: Self.lockedPlaceholder)
+        await whenReplica(s) { s.status == .live }
+        SessionFile.unlocked(a.store, content)
+        // Ana's next presence goes after anything her window sent on going live and unlocking.
+        let bens = try #require(b.session)
+        s.setPresence(canvas: "c1", selection: [pricing], editing: pricing, viewport: nil)
+        await whenPresence(bens) { bens.people.contains { $0.presence?.editing == pricing.rawValue } }
+        let plan = try #require(launchPlanDocument().canvases["c1"])
+        let bensPlan = try #require(b.store.model.canvases["c1"])
+        #expect(bensPlan.nodes.count == plan.nodes.count, "Ben lost no topics")
+        #expect(!bensPlan.nodes.values.contains { $0.text == "Locked" } && bensPlan.title == "Launch plan")
+        #expect(b.text(pricing) == "Pricing (agent)", "the file's version merged after unlocking")
+        #expect(a.text(pricing) == "Pricing (agent)")
+        #expect(sharedCanonical(a.store.model) == sharedCanonical(b.store.model))
+        try a.closeFile()
+        #expect(try a.fileText(pricing) == "Pricing (agent)")
+    }
+}
