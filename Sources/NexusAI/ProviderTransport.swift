@@ -55,10 +55,10 @@ public struct NoProviderTransport: ProviderTransport {
 }
 
 /// The way providers reach the network, as `ProviderFactory` takes it: always behind the
-/// switches. Only `PlatformNetwork.providerNetwork` makes one outside tests (OPN-318): the
-/// initialiser is `package`, so code outside this package can't call it, and
-/// `ProviderNetworkMakerTests` fails if any other code in the package does, so no module can
-/// hand the factory a transport behind switches other than the user's.
+/// switches. Only `PlatformNetwork.providerNetwork(log:)` makes one outside tests (OPN-318),
+/// always over the user's own switches: the initialiser is `package`, so code outside this
+/// package can't call it, and `ProviderNetworkMakerTests` fails if any other code in the
+/// package does.
 public struct ProviderNetwork: Sendable {
     package let transport: any ProviderTransport
     /// The switches the gate reads (D550), for a caller that explains a refusal before
@@ -150,8 +150,10 @@ public final class RecordedTransport: ProviderTransport, @unchecked Sendable {
 /// An allowance belongs to the provider it was given to, not to its id alone (OPN-318): it
 /// records the provider's kind (`ProviderPreset`), so another kind of provider made under the
 /// same id inherits nothing; `forget` drops a removed provider's allowances; and the list as
-/// loaded is passed through `keeping(only:)` with the providers that exist, so a removal that
-/// skipped `forget` leaves nothing behind for the next provider with that id.
+/// loaded is passed through `keeping(only:)` with the providers that exist, so allowances of
+/// providers that are gone don't linger. A provider of the same kind made under the same id
+/// after a removal that skipped `forget` would still find them: the id itself must not be
+/// reused (OPN-123 gives each typed provider a fresh id).
 public struct HostAllowList: Codable, Equatable, Sendable {
     /// One provider's allowances: the kind of provider they were given to, and the hosts
     /// (lower case).
@@ -169,10 +171,18 @@ public struct HostAllowList: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey { case grants }
 
     /// A list saved before allowances recorded their provider's kind (`[id: [host]]`) reads
-    /// as empty: those allowances have to be given again.
+    /// as empty, and an entry this version can't read (a kind of provider it doesn't know) is
+    /// left out while the others are kept: those allowances have to be given again.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        allowed = (try? c.decodeIfPresent([String: Grant].self, forKey: .grants)) ?? [:]
+        let entries = (try? c.decodeIfPresent([String: Lenient].self, forKey: .grants)) ?? [:]
+        allowed = entries.compactMapValues(\.grant)
+    }
+
+    /// One saved entry, or nil where it can't be read.
+    private struct Lenient: Decodable {
+        var grant: Grant?
+        init(from decoder: any Decoder) throws { grant = try? Grant(from: decoder) }
     }
 
     public func encode(to encoder: any Encoder) throws {

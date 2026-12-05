@@ -75,8 +75,15 @@ public enum PlatformNetwork {
     /// providers with: the network service on the Mac, the app's adapter elsewhere, always
     /// behind the switches (D313). Requests off this Mac go only while Privacy & Data ›
     /// Network and its AI switch are on, read at each request; loopback servers always work.
-    /// Every request is in `log`.
-    public static func providerNetwork(log: NetworkLog, prefs: Preferences = .shared) -> ProviderNetwork {
+    /// Every request is in `log`. The switches are always the user's (`Preferences.shared`):
+    /// no caller can hand it other preferences (OPN-318), and it is the only maker of a
+    /// `ProviderNetwork` outside tests (`ProviderNetworkMakerTests`).
+    package static func providerNetwork(log: NetworkLog) -> ProviderNetwork {
+        providerNetwork(log: log, prefs: .shared)
+    }
+
+    /// The same, reading the switches from `prefs`: for tests only (`@testable`).
+    static func providerNetwork(log: NetworkLog, prefs: Preferences) -> ProviderNetwork {
         #if os(macOS)
         let base: any ProviderTransport = XPCProviderTransport { entries in
             Task { @MainActor in log.append(entries) }

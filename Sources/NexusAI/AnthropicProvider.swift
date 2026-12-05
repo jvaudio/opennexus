@@ -13,6 +13,8 @@ struct AnthropicProvider: ModelProvider, ModelLister {
     /// is done can't keep the request going.
     static let modelPageSize = 1000
     static let maxModelPages = 50
+    /// The longest `last_id` sent back as `after_id`; a model id is a few dozen characters.
+    static let maxCursorBytes = 512
 
     public var config: ProviderConfig
     public var allowList: HostAllowList
@@ -85,8 +87,9 @@ struct AnthropicProvider: ModelProvider, ModelLister {
     /// page of them (OPN-318): while a page says `has_more`, the next is asked for with
     /// `after_id` set to its `last_id`, as a query value only. Checked Dec 5, 2026:
     /// https://platform.claude.com/docs/en/api/models/list
-    /// A list that doesn't end (`has_more` without a new `last_id`, or more than
-    /// `maxModelPages`) fails rather than loops, and all its pages together are held to the
+    /// A list that doesn't end (`has_more` without a new `last_id` of at most
+    /// `maxCursorBytes`, or more than `maxModelPages`) fails rather than loops; an id listed
+    /// twice is kept once; and all its pages together are held to the
     /// one answer's limit (`ProviderHTTP.maxResponseBytes`).
     public func listModels() async throws -> [String] {
         let secret = self.key()
@@ -94,6 +97,7 @@ struct AnthropicProvider: ModelProvider, ModelLister {
             var ids: [String] = []
             var cursor: String?
             var cursors: Set<String> = []
+            var seen: Set<String> = []
             var budget = ProviderHTTP.maxResponseBytes
             for _ in 0..<Self.maxModelPages {
                 var query = [("limit", String(Self.modelPageSize))]
@@ -110,9 +114,14 @@ struct AnthropicProvider: ModelProvider, ModelLister {
                     throw Self.failure(status: r.status, headers: r.headers, body: r.body)
                 }
                 let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]
-                ids += (o?["data"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+                for id in (o?["data"] as? [[String: Any]] ?? []).compactMap({ $0["id"] as? String })
+                where seen.insert(id).inserted {
+                    ids.append(id)
+                }
                 guard o?["has_more"] as? Bool == true else { return ids }
-                guard let next = o?["last_id"] as? String, !next.isEmpty, cursors.insert(next).inserted else {
+                guard let next = o?["last_id"] as? String, !next.isEmpty, next.utf8.count <= Self.maxCursorBytes,
+                    cursors.insert(next).inserted
+                else {
                     throw ProviderError.malformedStream("the model list didn’t end")
                 }
                 cursor = next

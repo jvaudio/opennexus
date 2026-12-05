@@ -78,15 +78,20 @@ enum ProviderAddress {
     /// A query name or value with everything but unreserved characters escaped.
     static func encoded(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "" }
 
-    /// A host name in letters, digits, dots and hyphens (punycode for other scripts), or an
-    /// IPv6 literal in brackets.
+    /// A host name of dot-separated labels in letters, digits and hyphens (punycode for other
+    /// scripts), or an IPv6 literal in brackets.
     private static func isHost(_ h: String) -> Bool {
         guard !h.isEmpty else { return false }
         if h.hasPrefix("[") {
             return h.hasSuffix("]") && h.count > 2
                 && h.dropFirst().dropLast().allSatisfy { $0.isHexDigit || $0 == ":" || $0 == "." }
         }
-        return h.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "." || $0 == "-" }
+        // Labels of letters, digits and inner hyphens: no empty label (`a..b`, a trailing
+        // dot), none starting or ending with a hyphen.
+        return h.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { label in
+            !label.isEmpty && label.count <= 63 && label.first != "-" && label.last != "-"
+                && label.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "-" }
+        }
     }
 
     /// Path characters RFC 3986 allows unescaped (unreserved, sub-delimiters, `:`, `@`, `/`)
@@ -97,7 +102,9 @@ enum ProviderAddress {
         guard path.allSatisfy(allowed.contains) else { return false }
         for segment in path.split(separator: "/", omittingEmptySubsequences: false) {
             guard let decoded = Self.decoded(segment), decoded != ".", decoded != "..",
-                !decoded.unicodeScalars.contains(where: { $0 == "/" || $0 == "\\" || $0.value < 0x20 || $0.value == 0x7F })
+                !decoded.unicodeScalars.contains(where: {
+                    $0 == "/" || $0 == "\\" || $0.value < 0x20 || $0.value == 0x7F
+                })
             else { return false }
         }
         return true

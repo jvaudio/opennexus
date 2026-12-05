@@ -92,6 +92,18 @@ private func query(_ url: URL) -> [String: String] {
         #expect(t3.requests.count == AnthropicProvider.maxModelPages)
     }
 
+    /// A cursor longer than any model id isn't sent back; an id listed twice is kept once.
+    @Test func cursorsAreShortAndIdsListedOnce() async throws {
+        let long = String(repeating: "x", count: AnthropicProvider.maxCursorBytes + 1)
+        let (p, t) = anthropic([page(["claude-a"], more: true, last: long), page([], more: false)])
+        await #expect(throws: ProviderError.self) { try await p.listModels() }
+        #expect(t.requests.count == 1)
+        let (q, _) = anthropic([
+            page(["claude-a", "claude-b"], more: true), page(["claude-b", "claude-c"], more: false),
+        ])
+        #expect(try await q.listModels() == ["claude-a", "claude-b", "claude-c"])
+    }
+
     /// An error on a later page is the provider's error, as on the first.
     @Test func aLaterPagesErrorIsPassedOn() async {
         let denied = RecordedTransport.Response(
@@ -174,6 +186,9 @@ private func query(_ url: URL) -> [String: String] {
             // Spaces, controls and broken escapes inside.
             "https://llm.example.com/v 1", "https://llm.example.com/v1\u{0}x", "https://llm.example.com/v1\nx",
             "https://llm.example.com/v%zz", "https://llm.example.com/v%2",
+            // Host names that aren't: empty labels, a trailing dot, hyphens at a label's ends.
+            "https://..", "https://-", "https://a..b/v1", "https://api.openai.com./v1", "https://-a.example/v1",
+            "https://a-.example/v1", "https://[]/v1",
         ]
         for base in refused {
             let (p, t, config) = Self.custom(base)
@@ -264,6 +279,19 @@ private func query(_ url: URL) -> [String: String] {
         #expect(loaded.hosts(for: "other").isEmpty && loaded.hosts(for: "gone").isEmpty)
     }
 
+    /// A saved entry this version can't read is left out, the others kept; a list saved in
+    /// the old shape (`[id: [host]]`) reads as empty.
+    @Test func savedAllowancesAreReadOneByOne() throws {
+        let saved =
+            #"{"grants":{"work":{"preset":"openAICompatible","hosts":["llm.example.com"]},"#
+            + #""later":{"preset":"someFutureKind","hosts":["x.example"]}}}"#
+        let list = try JSONDecoder().decode(HostAllowList.self, from: Data(saved.utf8))
+        #expect(list.hosts(for: "work") == ["llm.example.com"] && list.hosts(for: "later").isEmpty)
+        let old = try JSONDecoder().decode(
+            HostAllowList.self, from: Data(#"{"allowed":{"work":["llm.example.com"]}}"#.utf8))
+        #expect(old.allowed.isEmpty)
+    }
+
     /// An allowance is for an address the user typed for that provider: https off this Mac.
     @Test func onlyAnHTTPSAddressOffThisMacIsAnAllowance() {
         var allow = HostAllowList()
@@ -287,45 +315,93 @@ private func query(_ url: URL) -> [String: String] {
         return (e?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
     }
 
-    /// The one initialiser takes the transport under the label `gating:`, so every way of
-    /// calling it (`ProviderNetwork(gating:`, `.init(gating:`, `ProviderNetwork.init(gating:`)
-    /// has that label in its text. Outside tests, it may appear only in
-    /// `PlatformNetwork.providerNetwork` (Sharing.swift) and the declaration itself, and
-    /// nothing may add another initialiser or an extension to the type.
+    /// Code with its comments taken out (`//` at a line's start or after a space, and
+    /// `/* … */`), keeping `//` inside a string such as `"https://…"`.
+    static func code(_ text: String) -> String {
+        let noBlocks = text.replacingOccurrences(of: #"/\*[\s\S]*?\*/"#, with: " ", options: .regularExpression)
+        return noBlocks.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            line.replacingOccurrences(of: #"(^|\s)//.*$"#, with: "", options: .regularExpression)
+        }.joined(separator: "\n")
+    }
+
+    /// Every way to reach `ProviderNetwork`'s initialiser in source text: the type followed
+    /// by `(` or `.init` (a call, or the initialiser taken as a value), or its `gating:`
+    /// label, plain or in backticks (`.init(gating:`, `Self(gating:`, `type(of:).init(…`).
+    static let makers = [#"\bProviderNetwork\s*(\(|\.\s*init\b)"#, #"`?\bgating`?\s*:"#]
+
+    /// Where each pattern matches in `text`, as offsets.
+    static func hits(_ text: String) -> [Int] {
+        makers.flatMap { p in
+            let re = try! NSRegularExpression(pattern: p)
+            return re.matches(in: text, range: NSRange(text.startIndex..., in: text)).map(\.range.location)
+        }
+    }
+
+    /// Outside tests, `ProviderNetwork`'s initialiser is reached only inside
+    /// `PlatformNetwork.providerNetwork(log:prefs:)`; nothing extends the type, and it has one
+    /// initialiser, whose `gating:` label every call has to spell.
     @Test func onlyPlatformNetworkMakesAProviderNetwork() throws {
-        var makers: [String] = []
-        var declarations = 0
+        var outside: [String] = []
+        var inside = 0
         for dir in ["Sources", "App"] {
             for f in Self.swiftFiles(under: dir) {
-                let text = try String(contentsOf: f, encoding: .utf8)
-                let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-                for (n, line) in lines.enumerated() {
-                    let code = line.split(separator: "//", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
-                    if code.contains("init(gating ") {
-                        declarations += 1
-                        #expect(f.lastPathComponent == "ProviderTransport.swift", "\(f.lastPathComponent):\(n + 1)")
-                    } else if code.range(of: #"\bgating\s*:"#, options: .regularExpression) != nil {
-                        makers.append("\(f.lastPathComponent):\(n + 1)")
-                    }
-                    #expect(
-                        code.range(of: #"extension\s+(NexusAI\.)?ProviderNetwork\b"#, options: .regularExpression)
-                            == nil, "\(f.lastPathComponent):\(n + 1) extends ProviderNetwork")
+                let text = Self.code(try String(contentsOf: f, encoding: .utf8))
+                let name = f.lastPathComponent
+                #expect(
+                    text.range(of: #"extension\s+(NexusAI\.)?ProviderNetwork\b"#, options: .regularExpression) == nil,
+                    "\(name) extends ProviderNetwork")
+                // The body of `providerNetwork(log:prefs:)` in PlatformNetwork's file, if here.
+                var allowed: Range<Int>?
+                if text.contains("enum PlatformNetwork"),
+                    let fn = text.range(
+                        of: #"func providerNetwork\(log: NetworkLog, prefs: Preferences\)"#,
+                        options: .regularExpression),
+                    let end = text.range(of: "\n    }\n", range: fn.upperBound..<text.endIndex)
+                {
+                    allowed =
+                        text.distance(
+                            from: text.startIndex, to: fn.upperBound)..<text.distance(
+                            from: text.startIndex, to: end.lowerBound)
                 }
-                if let call = text.range(of: "ProviderNetwork(gating:") {
-                    let fn = try #require(text.range(of: "func providerNetwork("), "\(f.lastPathComponent)")
-                    #expect(fn.upperBound < call.lowerBound, "made outside providerNetwork(log:prefs:)")
-                    #expect(text.contains("enum PlatformNetwork"), "\(f.lastPathComponent)")
+                for at in Self.hits(text) {
+                    if let allowed, allowed.contains(at) {
+                        inside += 1
+                        continue
+                    }
+                    let line = text.prefix(at).filter { $0 == "\n" }.count + 1
+                    outside.append("\(name):\(line)")
                 }
             }
         }
-        #expect(declarations == 1)
-        #expect(makers.count == 1 && makers.first?.hasPrefix("Sharing.swift:") == true, "\(makers)")
+        #expect(outside.isEmpty, "ProviderNetwork's initialiser reached outside PlatformNetwork: \(outside)")
+        #expect(inside == 2, "PlatformNetwork.providerNetwork makes it once, by its label")
 
         let transport = try String(
             contentsOf: Self.repo.appending(path: "Sources/NexusAI/ProviderTransport.swift"), encoding: .utf8)
         let start = try #require(transport.range(of: "public struct ProviderNetwork: Sendable {"))
         let end = try #require(transport.range(of: "\n}\n", range: start.upperBound..<transport.endIndex))
-        let body = transport[start.upperBound..<end.lowerBound]
+        let body = Self.code(String(transport[start.upperBound..<end.lowerBound]))
         #expect(body.components(separatedBy: "init(").count - 1 == 1, "ProviderNetwork has one initialiser")
+        #expect(body.contains("package init(gating base:"), "its one initialiser is labelled gating:")
+    }
+
+    /// The patterns find the ways round a plain search that the review of this change
+    /// compiled, and not the type used as a type.
+    @Test func theSearchFindsEveryWayToMakeOne() {
+        let ways = [
+            "let n = ProviderNetwork(gating: t) { true }",
+            "let n: ProviderNetwork = .init(gating: t) { true }",
+            "let make: (any ProviderTransport, @escaping @Sendable () -> Bool) -> ProviderNetwork = ProviderNetwork.init",
+            "let n = ProviderNetwork(`gating`: t) { true }",
+            "let u = \"https://x\"; let n = ProviderNetwork (gating: t) { true }",
+            "let n = NexusAI.ProviderNetwork . init(gating: t, remoteAllowed: { true })",
+            "/* x */ let n: ProviderNetwork = .init(gating: t) { true }",
+        ]
+        for w in ways { #expect(!Self.hits(Self.code(w)).isEmpty, "\(w)") }
+        let fine = [
+            "func f(_ n: ProviderNetwork) -> ProviderNetwork? { n }", "let ns: [ProviderNetwork] = []",
+            "// ProviderNetwork(gating: t)", "/// `ProviderNetwork(gating:`",
+        ]
+        for f in fine { #expect(Self.hits(Self.code(f)).isEmpty, "\(f)") }
     }
 }
