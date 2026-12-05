@@ -85,13 +85,9 @@ public final class TouchDocumentModel {
     }
 
     /// The commands the screen runs rather than the controller (the Mac's window commands,
-    /// less Move to New Window: an iPad scene shows one canvas of a document).
-    public static let windowCommands: Set<CommandID> = [
-        .newCanvas, .inspector, .importFile, .setPassword, .recoverySnapshots, .renameCanvas, .duplicateCanvas,
-        .deleteCanvas, .copyCanvas, .pasteCanvas, .saveCanvasAsDocument, .mergeDocuments, .printDocument, .export,
-        .exportHTML, .shareLink, .manageShareLinks, .mapShot, .splitByBranch, .nextPanel, .previousPanel,
-        .syncHistory, .resolveConflicts, .mergeConflictCopies, .collaborate, .joinSession,
-    ]
+    /// less Move to New Window: an iPad scene shows one canvas of a document). The list is
+    /// `TouchCommands.window`, so the package tests read it on the Mac.
+    public static let windowCommands: Set<CommandID> = TouchCommands.window
 
     public init(document: TouchDocument) {
         self.document = document
