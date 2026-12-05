@@ -11,6 +11,10 @@ public protocol DiagramRuleProvider {
     /// The node kinds its code names (a fix inserts one, a check or a number looks for one). A
     /// package naming it must have each among the kinds its rules see (`DiagramKit.problems`).
     static var kinds: [NodeType] { get }
+    /// The check through which it reports the connections the package refuses, or nil. When a
+    /// type's rules name a provider that has one, the connection table is that provider's
+    /// business and `ConnectionRules.check` leaves the type alone, so nothing is flagged twice.
+    static var refusalCheck: String? { get }
 }
 
 /// A package that can't be used, and every reason why.

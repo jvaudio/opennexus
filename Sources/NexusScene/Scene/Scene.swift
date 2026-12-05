@@ -317,6 +317,9 @@ public struct Scene {
     public var nodeTypes: [NodeID: NodeType] = [:]
     /// DFD rule checks for this canvas.
     public var violations: [DFDRules.Violation] = []
+    /// The flows its type's package refuses, with the package's reasons, on a type whose rule
+    /// provider doesn't report them itself (OPN-320). Flagged as the DFD's errors are.
+    public var refusals: [ConnectionRules.Refusal] = []
     public var theme: Theme = .classic
     /// Canvas colour after the Map tab's background override.
     public var canvasColor: RGBA = Theme.classic.canvas
@@ -1176,17 +1179,24 @@ public struct SceneBuilder {
                 families: families, cells: cells, canvas: canvas, frames: frames,
                 branch: { pending[$0]?.branch ?? env.theme.ink2 }, env: env)
         }
-        // DFD rule checks flag their flows and nodes.
+        // DFD rule checks flag their flows and nodes; on any other type with a connection
+        // table, the flows it refuses (OPN-320). `ConnectionRules` skips the DFD's types.
+        var flaggedFlows = Set<String>()
         if isDFD {
             let v = DFDRules.check(canvas, level: levels)
             scene.violations = v
-            var flaggedFlows = Set<String>()
             for x in v where x.severity == .error {
                 switch x.subject {
                 case .flow(let f): flaggedFlows.insert(f)
                 case .node(let n): scene.nodes[n]?.tech.flagged = true
                 }
             }
+        }
+        if technical {
+            scene.refusals = ConnectionRules.check(canvas, types: nodeTypes)
+            flaggedFlows.formUnion(scene.refusals.map(\.flow))
+        }
+        if !flaggedFlows.isEmpty {
             for i in scene.relationships.indices where flaggedFlows.contains(scene.relationships[i].relationship.id) {
                 scene.relationships[i].flagged = true
                 scene.relationships[i].color = env.theme.critical
