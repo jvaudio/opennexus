@@ -168,6 +168,8 @@ package final class DecorRenderer {
             return Paint(fill: color.alpha(0.14), stroke: color, width: 1.2)
         case .band:
             return Paint()
+        case .compartments(_, _, let fill, let stroke, let width):
+            return Paint(fill: fill, stroke: stroke, width: width)
         }
     }
 
@@ -208,6 +210,15 @@ package final class DecorRenderer {
             return CGPath(rect: CGRect(x: f.midX - w / 2, y: y0, width: w, height: y1 - y0), transform: nil)
         case .band:
             return nil
+        case .compartments(let node, let dividers, _, _, _):
+            guard let f = frame(node) else { return nil }
+            let m = CGMutablePath()
+            m.addPath(CGPath(roundedRect: f, cornerWidth: 4, cornerHeight: 4, transform: nil))
+            for y in dividers {
+                m.move(to: CGPoint(x: f.minX, y: f.minY + y))
+                m.addLine(to: CGPoint(x: f.maxX, y: f.minY + y))
+            }
+            return m
         }
     }
 

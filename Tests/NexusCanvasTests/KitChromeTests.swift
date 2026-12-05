@@ -125,7 +125,10 @@ import Testing
     /// code before stage B.
     @Test func interfaceListsAreAsBefore() {
         let featured: [DiagramType] = [.mindmap, .logic, .org, .timeline, .flowchart, .dfd, .architecture, .sequence]
-        let more: [DiagramType] = [.brace, .tree, .fishbone, .matrix, .treeTable, .swimlane, .threatModel]
+        // The class diagram (OPN-138) is the first type after stage B to take a tile.
+        let more: [DiagramType] = [
+            .brace, .tree, .fishbone, .matrix, .treeTable, .swimlane, .threatModel, DiagramType(rawValue: "classDiagram"),
+        ]
         #expect(CanvasController.featuredTypes == featured)
         #expect(CanvasController.moreTypes == more)
         let cards = [
@@ -364,7 +367,7 @@ import Testing
     /// tests can copy it under another id.
     static func placedErd(_ change: (inout [String: JSONValue]) -> Void = { _ in }) throws -> DiagramTypePackage {
         try erd {
-            $0["convert"] = ["tile": "more", "order": 8, "words": ["erd", "entity relationship"], "wordOrder": 20]
+            $0["convert"] = ["tile": "more", "order": 9, "words": ["erd", "entity relationship"], "wordOrder": 20]
             $0["home"] = ["order": 8]
             change(&$0)
         }
@@ -397,7 +400,7 @@ import Testing
             $0["order"] = 91
         }
         let clashes = [
-            "its Convert tile more 8 is “testErd”’s", "its convert wordOrder 20 is “testErd”’s",
+            "its Convert tile more 9 is “testErd”’s", "its convert wordOrder 20 is “testErd”’s",
             "its Home card 8 is “testErd”’s",
         ]
         #expect(Self.refused([p, twin]) == clashes)
@@ -473,7 +476,7 @@ import Testing
         let rows = ThemeBuilder.colorModeRows()
         try DiagramKit.withTypes([p]) {
             #expect(CanvasController.featuredTypes == featured)
-            #expect(CanvasController.moreTypes == more + [erd], "its tile, after the seventh")
+            #expect(CanvasController.moreTypes == more + [erd], "its tile, after the class diagram’s")
             #expect(CanvasController.filtered("entity") == [erd], "Convert's search finds it")
             #expect(HomeView.newTypes.map(\.0) == home + [erd])
             #expect(HomeView.newTypes.last?.1 == "Entity Relationship")

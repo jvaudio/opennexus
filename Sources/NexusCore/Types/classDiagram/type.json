@@ -1,0 +1,279 @@
+{
+  "aliases": [
+    "class diagram",
+    "uml class",
+    "classes",
+    "object model"
+  ],
+  "category": "software",
+  "chrome": "classDiagram",
+  "colorMode": "type",
+  "compartments": [
+    "attribute",
+    "method"
+  ],
+  "connections": [
+    {
+      "allowed": false,
+      "from": "attribute",
+      "why": "Relationships join classes, not their members."
+    },
+    {
+      "allowed": false,
+      "from": "method",
+      "why": "Relationships join classes, not their members."
+    }
+  ],
+  "convert": {
+    "order": 8,
+    "tile": "more",
+    "wordOrder": 12,
+    "words": [
+      "class diagram",
+      "uml class"
+    ]
+  },
+  "drawing": "classDiagram",
+  "edgeKinds": [
+    {
+      "dash": "solid",
+      "ends": [
+        "none",
+        "arrow"
+      ],
+      "id": "association",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Association",
+      "width": 1.5
+    },
+    {
+      "dash": "solid",
+      "ends": [
+        "none",
+        "triangle"
+      ],
+      "id": "inheritance",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Inheritance",
+      "width": 1.5
+    },
+    {
+      "dash": "dashed",
+      "ends": [
+        "none",
+        "triangle"
+      ],
+      "id": "realization",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Realization",
+      "width": 1.5
+    },
+    {
+      "dash": "dashed",
+      "ends": [
+        "none",
+        "arrow"
+      ],
+      "id": "dependency",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Dependency",
+      "width": 1.5
+    },
+    {
+      "dash": "solid",
+      "ends": [
+        "diamond",
+        "none"
+      ],
+      "id": "aggregation",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Aggregation",
+      "width": 1.5
+    },
+    {
+      "dash": "solid",
+      "ends": [
+        "filled-diamond",
+        "none"
+      ],
+      "id": "composition",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Composition",
+      "width": 1.5
+    }
+  ],
+  "export": {
+    "mermaid": "class"
+  },
+  "format": 1,
+  "hints": [
+    {
+      "command": "topic.addChild",
+      "label": "add a member"
+    },
+    {
+      "command": "topic.addSiblingAfter",
+      "label": "next class or member"
+    },
+    {
+      "command": "element.connect",
+      "label": "relationship, then its kind"
+    }
+  ],
+  "id": "classDiagram",
+  "inference": {
+    "provider": "classes"
+  },
+  "layout": {
+    "direction": "right",
+    "nodeGap": 48,
+    "rankGap": 120,
+    "structure": "graph.right"
+  },
+  "name": "Class Diagram",
+  "nodeKinds": [
+    {
+      "caption": "CLASS",
+      "category": "Class",
+      "id": "class",
+      "look": "step",
+      "name": "Class",
+      "shape": "rectangle",
+      "slug": "class",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "INTERFACE",
+      "category": "Class",
+      "id": "interface",
+      "look": "step",
+      "name": "Interface",
+      "shape": "rectangle",
+      "slug": "interface",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "ABSTRACT",
+      "category": "Class",
+      "id": "abstract",
+      "look": "step",
+      "name": "Abstract class",
+      "shape": "rectangle",
+      "slug": "abstract",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "italic": true,
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "ENUMERATION",
+      "category": "Class",
+      "id": "enum",
+      "look": "step",
+      "name": "Enumeration",
+      "shape": "rectangle",
+      "slug": "enum",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "ATTRIBUTE",
+      "category": "Member",
+      "id": "attribute",
+      "look": "step",
+      "name": "Attribute",
+      "shape": "rectangle",
+      "slug": "attribute",
+      "style": {
+        "align": "left",
+        "border": "none",
+        "fill": "none",
+        "fontSize": 13,
+        "fontWeight": "regular",
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "METHOD",
+      "category": "Member",
+      "id": "method",
+      "look": "step",
+      "name": "Method",
+      "shape": "rectangle",
+      "slug": "method",
+      "style": {
+        "align": "left",
+        "border": "none",
+        "fill": "none",
+        "fontSize": 13,
+        "fontWeight": "regular",
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "ink"
+      }
+    }
+  ],
+  "order": 17,
+  "root": {
+    "isTitle": true,
+    "text": "Classes"
+  },
+  "summary": "Classes with their attributes and methods, and how they relate",
+  "technical": true,
+  "thumbnail": "classDiagram",
+  "tint": "#1E8BE0",
+  "topicText": {
+    "main": "Class",
+    "sub": "attribute"
+  },
+  "version": "1.0.0"
+}

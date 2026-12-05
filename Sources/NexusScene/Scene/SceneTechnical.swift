@@ -73,11 +73,19 @@ extension SceneBuilder {
         package var decor: [SceneDecor] = []
         /// Sequence message endpoints by relationship id.
         package var messagePoints: [String: [CGPoint]] = [:]
+        /// A type with compartments (a class diagram): each box's lines between its header and
+        /// compartments, as offsets from its top. The box's frame is its header's topic's.
+        package var compartments: [NodeID: [CGFloat]] = [:]
     }
+
+    /// A compartment's padding above and below its rows, and the height of an empty one.
+    package static let compartmentInset: CGFloat = 3
+    package static let emptyCompartment: CGFloat = 10
 
     /// Lays out a technical canvas. `included` are the nodes in the graph, in tree order.
     package func techLayout(
-        _ canvas: Canvas, sizes: [NodeID: CGSize], order: [NodeID], parents: [NodeID: NodeID], env: StyleEnvironment
+        _ canvas: Canvas, sizes: [NodeID: CGSize], order: [NodeID], parents: [NodeID: NodeID], env: StyleEnvironment,
+        types: [NodeID: NodeType] = [:]
     ) -> TechLayout {
         var out = TechLayout()
         let type = canvas.type
@@ -123,13 +131,24 @@ extension SceneBuilder {
                 }
             }
         } else {
+            // A type with compartments lays out one box per top-level topic, its members inside.
+            let boxes = Self.compartmentBoxes(canvas, kinds: traits.compartments, included: included, sizes: sizes,
+                parents: parents, types: types)
+            let boxed = !traits.compartments.isEmpty
+            let graph = boxed ? included.filter { boxes.owners[$0] == nil } : included
+            let inGraph = boxed ? Set(graph) : set
+            let sizes = boxed ? sizes.merging(boxes.sizes) { _, box in box } : sizes
             var edges: [(NodeID, NodeID)] = []
-            for id in included {
-                if let p = parents[id], set.contains(p) { edges.append((p, id)) }
+            for id in graph {
+                if let p = parents[id], inGraph.contains(p) { edges.append((p, id)) }
             }
             for r in canvas.relationships {
                 // Returns and feedback loops shouldn't pull ranks backwards.
-                guard let (from, to) = r.topics, set.contains(from) && set.contains(to) else { continue }
+                guard let (a, b) = r.topics else { continue }
+                // An end inside a box ranks as its box.
+                let from = boxes.owners[a] ?? a
+                let to = boxes.owners[b] ?? b
+                guard inGraph.contains(from) && inGraph.contains(to) else { continue }
                 edges.append((from, to))
             }
             var o = GraphLayout.Options()
@@ -158,8 +177,9 @@ extension SceneBuilder {
                 o.lanes = laneOf
                 o.laneCount = max(lanes.count, 1)
             }
-            let r = GraphLayout.layout(nodes: sizes, order: included, edges: edges, options: o)
+            let r = GraphLayout.layout(nodes: sizes, order: graph, edges: edges, options: o)
             out.frames = r.frames
+            Self.placeCompartments(boxes, sizes: sizes, into: &out)
             // Customer blue, support indigo, finance teal (artboard 19).
             let laneColors = [env.theme.entityLine, env.theme.processLine, env.theme.storeLine, env.theme.amber]
             for (i, band) in r.bands.enumerated() {
@@ -176,6 +196,71 @@ extension SceneBuilder {
                 depth: 0)
         }
         return out
+    }
+
+    // MARK: Compartments
+
+    /// Each top-level topic's box on a type with compartments (OPN-138): its members (every
+    /// topic under it, in tree order) by compartment, a member's being its kind's place in
+    /// `kinds` (the first when its kind isn't listed), and the box's size: as wide as its
+    /// widest row, its header's height plus each compartment's.
+    package struct CompartmentBoxes {
+        /// Member → its box's topic.
+        package var owners: [NodeID: NodeID] = [:]
+        package var rows: [NodeID: [[NodeID]]] = [:]
+        package var headers: [NodeID: CGSize] = [:]
+        package var sizes: [NodeID: CGSize] = [:]
+    }
+
+    package static func compartmentBoxes(
+        _ canvas: Canvas, kinds: [NodeType], included: [NodeID], sizes: [NodeID: CGSize], parents: [NodeID: NodeID],
+        types: [NodeID: NodeType]
+    ) -> CompartmentBoxes {
+        var out = CompartmentBoxes()
+        guard !kinds.isEmpty else { return out }
+        let set = Set(included)
+        out.owners = canvas.compartmentOwners(parents: parents)
+        for top in canvas.compartmentTops where set.contains(top) {
+            guard let header = sizes[top] else { continue }
+            var rows = Array(repeating: [NodeID](), count: kinds.count)
+            for id in included where out.owners[id] == top {
+                rows[types[id].flatMap { kinds.firstIndex(of: $0) } ?? 0].append(id)
+            }
+            let width = rows.joined().compactMap { sizes[$0]?.width }.reduce(header.width, max)
+            let height = rows.reduce(header.height) { h, r in h + compartmentHeight(r, sizes: sizes) }
+            out.rows[top] = rows
+            out.headers[top] = header
+            out.sizes[top] = CGSize(width: ceil(width), height: ceil(height))
+        }
+        return out
+    }
+
+    static func compartmentHeight(_ rows: [NodeID], sizes: [NodeID: CGSize]) -> CGFloat {
+        rows.isEmpty
+            ? emptyCompartment : rows.reduce(2 * compartmentInset) { $0 + (sizes[$1]?.height ?? 0) }
+    }
+
+    /// Sets each member's frame inside its box, rows left-aligned under the header, and the
+    /// box's compartment lines.
+    static func placeCompartments(_ boxes: CompartmentBoxes, sizes: [NodeID: CGSize], into out: inout TechLayout) {
+        for (top, rows) in boxes.rows {
+            guard let box = out.frames[top]?.rect, let header = boxes.headers[top] else { continue }
+            var y = header.height
+            var dividers: [CGFloat] = []
+            for compartment in rows {
+                dividers.append(y)
+                var rowY = y + (compartment.isEmpty ? 0 : compartmentInset)
+                for id in compartment {
+                    guard let s = sizes[id] else { continue }
+                    out.frames[id] = NodeFrame(
+                        center: CGPoint(x: box.minX + s.width / 2, y: box.minY + rowY + s.height / 2), size: s,
+                        side: .right, depth: 2)
+                    rowY += s.height
+                }
+                y += compartmentHeight(compartment, sizes: sizes)
+            }
+            out.compartments[top] = dividers
+        }
     }
 
     // MARK: Flows

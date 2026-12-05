@@ -62,13 +62,20 @@ final class CanvasHarness {
         send(chars: chars, keyCode: code, flags: chord.eventModifierFlags)
     }
 
-    /// Types printable text one key at a time.
+    /// The US key a shifted punctuation character is typed on.
+    static let shifted: [Character: Character] = [
+        "+": "=", "_": "-", "*": "8", "(": "9", ")": "0", "|": "\\", ">": ".", "<": ",", ":": ";", "~": "`",
+        "\"": "'", "{": "[", "}": "]", "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "?": "/",
+    ]
+
+    /// Types printable text one key at a time, on the key a US keyboard types it with.
     func type(_ text: String) {
         for ch in text {
             let s = String(ch)
             let lower = s.lowercased()
-            let code = KeyChord.ansi.first { String($0.value) == lower }?.key ?? kVK_Space
-            let flags: NSEvent.ModifierFlags = s != lower ? [.shift] : []
+            let base = Self.shifted[ch].map(String.init) ?? lower
+            let code = KeyChord.ansi.first { String($0.value) == base }?.key ?? kVK_Space
+            let flags: NSEvent.ModifierFlags = s != base ? [.shift] : []
             send(chars: s, keyCode: UInt16(code), flags: flags)
         }
     }
