@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Mutates a canvas while recording the before-image of everything it touches, so
 /// the result is a reversible `Patch`. All model changes go through an editor.

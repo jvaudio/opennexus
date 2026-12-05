@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A headless undo/redo stack of patches, used by the CLI, MCP server and tests.
 /// The app bridges the same patches to `NSUndoManager`.

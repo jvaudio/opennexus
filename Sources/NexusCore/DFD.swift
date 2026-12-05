@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// The flows of a technical canvas: tree edges (parent → child, labelled by the child's
 /// `edgeLabel`) plus relationships. In title-rooted types the root's own edges are not

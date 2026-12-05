@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A swimlane (artboard 19: CUSTOMER · SUPPORT · FINANCE).
 public struct Lane: Hashable, Sendable, JSONRepresentable {
