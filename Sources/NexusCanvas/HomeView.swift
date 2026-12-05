@@ -410,25 +410,45 @@ public struct HomeView: View {
 
     // MARK: Main column
 
-    var header: some View {
-        HStack {
-            Text(model.section == "recents" ? Loc.t("Recents") : greeting)
-                .font(.chrome(27, weight: .bold))
-            Spacer()
-            // The iPad's search field is the navigation bar's (`.searchable`, D404).
-            #if os(macOS)
-            TextField("Search maps and nodes", text: $model.query).textFieldStyle(.roundedBorder).controlSize(.large)
-                .font(.chrome(13))
-                .frame(width: 300)
-                .accessibilityLabel("Search maps and nodes")
-            #endif
-            if let openXmind = model.onOpenXmind {
-                Button("Open Xmind File…") { openXmind() }.controlSize(.large)
-                    .help("Opens an .xmind file as a new map, with a report of what converted")
-                    .accessibilityIdentifier("home.openXmind")
+    @ViewBuilder var header: some View {
+        if compact {
+            // The iPhone's column is too narrow for the title and both buttons on one line
+            // (OPN-292): the buttons go under it.
+            VStack(alignment: .leading, spacing: 8) {
+                headerTitle
+                HStack(spacing: 20) { headerButtons }
             }
-            Button("Import…") { model.onImport() }.controlSize(.large)
+        } else {
+            HStack {
+                headerTitle
+                Spacer()
+                // The iPad's search field is the navigation bar's (`.searchable`, D404).
+                #if os(macOS)
+                TextField("Search maps and nodes", text: $model.query).textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .font(.chrome(13))
+                    .frame(width: 300)
+                    .accessibilityLabel("Search maps and nodes")
+                #endif
+                headerButtons
+            }
         }
+    }
+
+    var headerTitle: some View {
+        Text(model.section == "recents" ? Loc.t("Recents") : greeting)
+            .font(.chrome(27, weight: .bold))
+    }
+
+    /// Open Xmind File… (where the app wires it: the Mac, OPN-56; the iPad and iPhone,
+    /// OPN-292) and Import….
+    @ViewBuilder var headerButtons: some View {
+        if let openXmind = model.onOpenXmind {
+            Button("Open Xmind File…") { openXmind() }.controlSize(.large)
+                .help("Opens an .xmind file as a new map, with a report of what converted")
+                .accessibilityIdentifier("home.openXmind")
+        }
+        Button("Import…") { model.onImport() }.controlSize(.large)
     }
 
     var newRow: some View {

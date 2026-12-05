@@ -20,6 +20,8 @@ public final class TouchScene {
     /// The document pickers and Settings, shown by the window.
     public var opening = false
     public var importing = false
+    /// Home's Open Xmind File…: the picker that shows only .xmind files (OPN-292).
+    public var openingXmind = false
     public var settings = false
     /// Image to map's progress while it runs.
     public var importProgress: ImageImportProgress?
@@ -48,6 +50,7 @@ public final class TouchScene {
         }
         home.onOpen = { [weak self] url in self?.open(url) }
         home.onImport = { [weak self] in self?.importing = true }
+        home.onOpenXmind = { [weak self] in self?.openingXmind = true }
         home.onDropFiles = { [weak self] urls in
             for url in urls {
                 if ["nexus", "nexusjson"].contains(url.pathExtension.lowercased()) {
@@ -141,15 +144,29 @@ public final class TouchScene {
             guard let self else { return }
             self.importProgress = nil
             switch result {
-            case .success(let imported):
-                self.newDocument(imported.document, named: imported.report.source, fresh: false) { m in
-                    if let first = imported.document.canvasOrder.first { m.controller.switchCanvas(to: first) }
-                    m.controller.showImportReport(imported.report)
-                }
-            case .failure(let error):
-                self.error = Loc.f("Couldn’t import “%@”", url.lastPathComponent) + "\n" + String(describing: error)
+            case .success(let imported): self.openImported(imported)
+            case .failure(let error): self.importFailed(url.lastPathComponent, error)
             }
         }
+    }
+
+    /// Home's Open Xmind File… (OPN-292), as the Mac's (OPN-56): the chosen .xmind file opens
+    /// as a new map on its first canvas with its import report; anything else is refused.
+    public func openXmind(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        XmindSwitch.open([url], into: { openImported($0) }, failed: { importFailed($0, $1) })
+    }
+
+    /// A new document from an import, on its first canvas, showing the import report.
+    func openImported(_ imported: Imported) {
+        newDocument(imported.document, named: imported.report.source, fresh: false) { m in
+            m.controller.presentImport(imported)
+        }
+    }
+
+    func importFailed(_ name: String, _ error: any Error) {
+        self.error = Loc.f("Couldn’t import “%@”", name) + "\n" + String(describing: error)
     }
 
     /// Joins a live session from its invite (M46).
@@ -271,6 +288,12 @@ public struct TouchSceneView: View {
                                 }
                                 .accessibilityIdentifier("settings")
                             }
+                        }
+                        // Home's Open Xmind File…: .xmind files only, as on the Mac (OPN-292).
+                        .fileImporter(
+                            isPresented: $scene.openingXmind, allowedContentTypes: XmindSwitch.contentTypes
+                        ) { result in
+                            if case .success(let url) = result { scene.openXmind(url) }
                         }
                         .navigationTitle(Loc.t("Home"))
                         .navigationBarTitleDisplayMode(.inline)
