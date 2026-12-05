@@ -27,7 +27,7 @@ extension ProviderSettingsTests {
         for (status, body) in [(400, refused), (200, failed)] {
             FakeProviders.reset { _ in .reply(status, body) }
             let transport = ServiceProviderTransport()
-            let network = ProviderNetwork(transport) { true }
+            let network = ProviderNetwork(gating: transport) { true }
             let p = ResponsesProvider(model: "gpt-6.1-sol", transport: network.transport, token: { Self.planToken })
             var failure: (any Error)?
             do {

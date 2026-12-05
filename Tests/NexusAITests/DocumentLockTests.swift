@@ -11,7 +11,7 @@ import Testing
 @Suite struct DocumentLockTests {
     /// Offers `provider` to `router` as a provider made elsewhere (`choose(external:)`).
     static func offer(_ provider: GuardedProvider, to router: AIRouter) throws {
-        let network = ProviderNetwork(RecordedTransport([])) { true }
+        let network = ProviderNetwork(gating: RecordedTransport([])) { true }
         try router.choose(external: provider, host: nil, network: network, policy: .consented(to: nil))
     }
 
@@ -23,7 +23,7 @@ import Testing
         var config = ProviderConfig(id: ProviderID(rawValue: preset.rawValue), preset: preset, model: "m")
         config.enabled = true
         let p = router.choose(
-            config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { "sk-t" },
+            config, allowList: HostAllowList(), network: ProviderNetwork(gating: t) { true }, key: { "sk-t" },
             policy: .consented(to: config))
         return (p, t)
     }
