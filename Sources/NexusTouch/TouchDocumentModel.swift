@@ -57,6 +57,8 @@ public final class TouchDocumentModel {
     @ObservationIgnored public var onClose: () -> Void = {}
     /// File › Import…, joining a live session, and new documents go through the library.
     @ObservationIgnored public var onImport: () -> Void = {}
+    /// Open Xmind File… (OPN-292): the window's .xmind picker, as on Home.
+    @ObservationIgnored public var onOpenXmind: () -> Void = {}
     @ObservationIgnored public var onJoin: (String) -> Void = { _ in }
     @ObservationIgnored public var onOpenDocument: (DocumentModel, String) -> Void = { _, _ in }
 
@@ -361,6 +363,7 @@ public final class TouchDocumentModel {
         case .newCanvas: addCanvas()
         case .inspector: inspectorVisible.toggle()
         case .importFile: onImport()
+        case .openXmind: onOpenXmind()
         case .setPassword:
             controller.documentEncrypted = document.isEncrypted
             controller.passwordSheet = true
