@@ -84,7 +84,7 @@ public enum PlatformNetwork {
         #else
         let base = provider?.providerTransport(log: log) ?? NoProviderTransport(NoNetwork.why)
         #endif
-        return ProviderNetwork(base, remoteAllowed: aiNetworkOn(prefs.defaults))
+        return ProviderNetwork(gating: base, remoteAllowed: aiNetworkOn(prefs.defaults))
     }
 
     /// The AI switches as a check any thread may make: the master switch and `network.ai`,

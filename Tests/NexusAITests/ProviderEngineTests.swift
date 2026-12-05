@@ -15,7 +15,7 @@ private func configured(
     let config = ProviderConfig(id: ProviderID(rawValue: preset.rawValue), preset: preset, baseURL: base, model: "m")
     var on = config
     on.enabled = true
-    let network = ProviderNetwork(t) { true }
+    let network = ProviderNetwork(gating: t) { true }
     let p = ProviderFactory.make(
         on, allowList: HostAllowList(), network: network, key: { "sk-test" }, lock: lock, policy: .consented(to: on))!
     return (p, t)
@@ -31,7 +31,7 @@ private func choose(
     var config = ProviderConfig(id: ProviderID(rawValue: preset.rawValue), preset: preset, model: "m")
     config.enabled = true
     router.choose(
-        config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { "sk-test" },
+        config, allowList: HostAllowList(), network: ProviderNetwork(gating: t) { true }, key: { "sk-test" },
         policy: .consented(to: config))
     return t
 }
@@ -379,7 +379,7 @@ final class Remote: ModelProvider, @unchecked Sendable {
         let outside = Remote()
         let lock = DocumentLock(true)
         let router = AIRouter(lock: lock, onDevice: AIRouterTests.scripted)
-        let network = ProviderNetwork(RecordedTransport([])) { true }
+        let network = ProviderNetwork(gating: RecordedTransport([])) { true }
         let consented = ProviderPolicy.consented(to: "remote.example")
         let host = "remote.example"
         let guarded = try router.choose(external: outside, host: host, network: network, policy: consented)
@@ -419,7 +419,7 @@ final class Remote: ModelProvider, @unchecked Sendable {
         #expect(app.onDevice is AppleEngine)
         #expect(app.route() is AppleEngine)
         // Choosing Apple's model as the provider is the same thing.
-        let none = ProviderNetwork(RecordedTransport([])) { true }
+        let none = ProviderNetwork(gating: RecordedTransport([])) { true }
         try app.choose(external: AppleEngine(), host: nil, network: none, policy: .consented(to: nil))
         #expect(app.route() is AppleEngine)
     }

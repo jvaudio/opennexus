@@ -360,7 +360,8 @@ private let weather = ToolSpec(
         #expect(await events(p).error == .hostNotAllowed("llm.example.com"))
         #expect(t.requests.isEmpty)
         var allow = HostAllowList()
-        let allowed = allow.allow(URL(string: base)!, for: ProviderID(rawValue: "openAICompatible"))
+        let allowed = allow.allow(
+            URL(string: base)!, for: ProviderConfig(id: "openAICompatible", preset: .openAICompatible, baseURL: base))
         #expect(allowed)
         let (q, u) = provider(.openAICompatible, base: base, allow: allow, [.init(text: Fixtures.openAIText)])
         #expect(await events(q).error == nil)
@@ -378,7 +379,9 @@ private let weather = ToolSpec(
     /// allowed for another provider, not this Mac, not plain http (review item 4).
     @Test func aKeyedCloudPresetReachesOnlyItsOwnHost() async throws {
         var allow = HostAllowList()
-        allow.allow(URL(string: "https://llm.example.com/v1")!, for: "openAICompatible")
+        allow.allow(
+            URL(string: "https://llm.example.com/v1")!,
+            for: ProviderConfig(id: "openAICompatible", preset: .openAICompatible))
         let elsewhere: [(ProviderPreset, String, String)] = [
             (.openAI, "https://llm.example.com/v1", "llm.example.com"),
             (.openAI, "https://proxy.example.net/v1", "proxy.example.net"),
@@ -387,12 +390,18 @@ private let weather = ToolSpec(
             (.anthropic, "http://127.0.0.1:8080", "127.0.0.1"),
             (.anthropic, "https://api.openai.com", "api.openai.com"),
             (.deepSeek, "https://api.deepseek.com.evil.example", "api.deepseek.com.evil.example"),
-            (.kimi, "https://api.moonshot.ai@evil.example/v1", "evil.example"),
         ]
         for (preset, base, host) in elsewhere {
             let (p, t) = provider(preset, base: base, allow: allow, [.init(text: Fixtures.openAIText)])
             #expect(await events(p).error == .hostNotAllowed(host), "\(preset) at \(base)")
             #expect(t.requests.isEmpty, "\(preset) at \(base) sent a request")
+        }
+        // Credentials in the address are refused as an address before any host is chosen
+        // (OPN-318, `ProviderAddressTests`).
+        for base in ["https://api.moonshot.ai@evil.example/v1", "https://evil.example@api.moonshot.ai/v1"] {
+            let (p, t) = provider(.kimi, base: base, allow: allow, [.init(text: Fixtures.openAIText)])
+            #expect(await events(p).error == .badRequest("the provider’s address isn’t valid"), "\(base)")
+            #expect(t.requests.isEmpty, "\(base) sent a request")
         }
     }
 
@@ -402,7 +411,7 @@ private let weather = ToolSpec(
         let ollama = ProviderConfig(id: "ollama", preset: .ollama)
         let custom = ProviderConfig(id: "custom", preset: .openAICompatible)
         let openAI = ProviderConfig(id: "openai", preset: .openAI)
-        allow.allow(URL(string: "https://llm.example.com")!, for: custom.id)
+        allow.allow(URL(string: "https://llm.example.com")!, for: custom)
         let cases: [(String, ProviderConfig, Bool)] = [
             ("https://api.openai.com/v1", openAI, true),
             ("https://API.OpenAI.com/v1", openAI, true),
@@ -424,8 +433,8 @@ private let weather = ToolSpec(
         for (url, config, expected) in cases {
             #expect(allow.permits(URL(string: url)!, for: config) == expected, "\(url) for \(config.id.rawValue)")
         }
-        let plain = allow.allow(URL(string: "http://llm.example.com/v1")!, for: custom.id)
-        let loopback = allow.allow(URL(string: "https://localhost/v1")!, for: openAI.id)
+        let plain = allow.allow(URL(string: "http://llm.example.com/v1")!, for: custom)
+        let loopback = allow.allow(URL(string: "https://localhost/v1")!, for: openAI)
         #expect(!plain, "plain http can't be allowed")
         #expect(!loopback, "loopback isn't an allowance")
         #expect(allow.hosts(for: openAI.id).isEmpty)
@@ -452,7 +461,7 @@ private let weather = ToolSpec(
     /// review, item 3).
     @Test func theFactorysProvidersObeyTheSwitches() async {
         let base = RecordedTransport([.init(text: Fixtures.openAIText)])
-        let off = ProviderNetwork(base) { false }
+        let off = ProviderNetwork(gating: base) { false }
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "m", enabled: true)
         let p = ProviderFactory.make(
             config, allowList: HostAllowList(), network: off, key: { "sk" }, lock: DocumentLock(false),
@@ -479,7 +488,7 @@ private let weather = ToolSpec(
     @Test func providersAreOffUntilTurnedOn() {
         let config = ProviderConfig(id: "openai", preset: .openAI)
         #expect(!config.enabled && config.keyAccount == "ai.openai")
-        let t = ProviderNetwork(RecordedTransport([])) { true }
+        let t = ProviderNetwork(gating: RecordedTransport([])) { true }
         let none = HostAllowList()
         let open = DocumentLock(false)
         let agreed = ProviderPolicy.consented(to: config)

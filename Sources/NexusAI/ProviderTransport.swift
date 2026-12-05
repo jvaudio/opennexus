@@ -55,15 +55,19 @@ public struct NoProviderTransport: ProviderTransport {
 }
 
 /// The way providers reach the network, as `ProviderFactory` takes it: always behind the
-/// switches. Only code in this package can make one (`PlatformNetwork.providerNetwork`, and
-/// tests), so the app and its extensions can't hand the factory an ungated transport.
+/// switches. Only `PlatformNetwork.providerNetwork` makes one outside tests (OPN-318): the
+/// initialiser is `package`, so code outside this package can't call it, and
+/// `ProviderNetworkMakerTests` fails if any other code in the package does, so no module can
+/// hand the factory a transport behind switches other than the user's.
 public struct ProviderNetwork: Sendable {
     package let transport: any ProviderTransport
     /// The switches the gate reads (D550), for a caller that explains a refusal before
     /// making a request (`ProviderCheck`). The gate itself is `transport`.
     package let remoteAllowed: @Sendable () -> Bool
 
-    package init(_ base: any ProviderTransport, remoteAllowed: @escaping @Sendable () -> Bool) {
+    /// The one initialiser. Its `gating:` label is how a test finds every call outside tests
+    /// (`ProviderNetworkMakerTests`): only `PlatformNetwork.providerNetwork` may make one.
+    package init(gating base: any ProviderTransport, remoteAllowed: @escaping @Sendable () -> Bool) {
         transport = GatedTransport(base, remoteAllowed: remoteAllowed)
         self.remoteAllowed = remoteAllowed
     }
@@ -142,12 +146,39 @@ public final class RecordedTransport: ProviderTransport, @unchecked Sendable {
 /// loopback, never a host allowed for another provider. A local or custom preset reaches
 /// this Mac's loopback, and hosts the user allowed for that provider by an explicit action
 /// (a local server's or an OpenRouter-style address they typed), `https` off this Mac.
+///
+/// An allowance belongs to the provider it was given to, not to its id alone (OPN-318): it
+/// records the provider's kind (`ProviderPreset`), so another kind of provider made under the
+/// same id inherits nothing; `forget` drops a removed provider's allowances; and the list as
+/// loaded is passed through `keeping(only:)` with the providers that exist, so a removal that
+/// skipped `forget` leaves nothing behind for the next provider with that id.
 public struct HostAllowList: Codable, Equatable, Sendable {
-    /// Hosts the user allowed (lower case), by provider id. Changed only by `allow` and
-    /// `remove`, which Settings › AI calls when the user says so (OPN-123).
-    public private(set) var allowed: [String: Set<String>] = [:]
+    /// One provider's allowances: the kind of provider they were given to, and the hosts
+    /// (lower case).
+    public struct Grant: Codable, Equatable, Sendable {
+        public var preset: ProviderPreset
+        public var hosts: Set<String>
+    }
+
+    /// Allowances by provider id. Changed only by `allow`, `remove`, `forget` and
+    /// `keeping(only:)`, which Settings › AI calls when the user says so (OPN-123).
+    public private(set) var allowed: [String: Grant] = [:]
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey { case grants }
+
+    /// A list saved before allowances recorded their provider's kind (`[id: [host]]`) reads
+    /// as empty: those allowances have to be given again.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        allowed = (try? c.decodeIfPresent([String: Grant].self, forKey: .grants)) ?? [:]
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(allowed, forKey: .grants)
+    }
 
     public static let loopbackHosts: Set<String> = ["localhost", "127.0.0.1", "::1"]
 
@@ -161,30 +192,52 @@ public struct HostAllowList: Codable, Equatable, Sendable {
         return scheme == "https" || (scheme == "http" && isLoopback(url))
     }
 
-    /// The user allows `url`'s host for provider `id`. Nothing else adds to the list.
+    /// The user allows `url`'s host for provider `config`. Nothing else adds to the list. An
+    /// allowance kept for another kind of provider under the same id is dropped first.
     @discardableResult
-    public mutating func allow(_ url: URL, for id: ProviderID) -> Bool {
-        guard let h = Self.host(url), url.scheme?.lowercased() == "https", !Self.loopbackHosts.contains(h) else {
-            return false
-        }
-        allowed[id.rawValue, default: []].insert(h)
+    public mutating func allow(_ url: URL, for config: ProviderConfig) -> Bool {
+        guard let h = Self.host(url), !h.isEmpty, url.scheme?.lowercased() == "https",
+            !Self.loopbackHosts.contains(h), url.user() == nil, url.password() == nil
+        else { return false }
+        let id = config.id.rawValue
+        if allowed[id]?.preset != config.preset { allowed[id] = Grant(preset: config.preset, hosts: []) }
+        allowed[id]?.hosts.insert(h)
         return true
     }
 
     public mutating func remove(_ host: String, for id: ProviderID) {
-        allowed[id.rawValue]?.remove(host.lowercased())
-        if allowed[id.rawValue]?.isEmpty == true { allowed[id.rawValue] = nil }
+        allowed[id.rawValue]?.hosts.remove(host.lowercased())
+        if allowed[id.rawValue]?.hosts.isEmpty == true { allowed[id.rawValue] = nil }
     }
 
-    public func hosts(for id: ProviderID) -> Set<String> { allowed[id.rawValue] ?? [] }
+    /// Drops every allowance of provider `id`: Settings › AI calls it when the provider is
+    /// removed, so a provider made later under the same id starts with none.
+    public mutating func forget(_ id: ProviderID) { allowed[id.rawValue] = nil }
+
+    /// The list with only the allowances of `configs`, each as the kind of provider it was
+    /// given to: apply it to the list as loaded, with the providers that exist.
+    public func keeping(only configs: [ProviderConfig]) -> HostAllowList {
+        var out = HostAllowList()
+        for c in configs {
+            if let g = allowed[c.id.rawValue], g.preset == c.preset { out.allowed[c.id.rawValue] = g }
+        }
+        return out
+    }
+
+    public func hosts(for id: ProviderID) -> Set<String> { allowed[id.rawValue]?.hosts ?? [] }
 
     /// Whether provider `config` may reach `url`.
     public func permits(_ url: URL, for config: ProviderConfig) -> Bool {
-        guard let h = Self.host(url), let scheme = url.scheme?.lowercased() else { return false }
+        guard let h = Self.host(url), let scheme = url.scheme?.lowercased(), url.user() == nil,
+            url.password() == nil
+        else { return false }
         let builtIn = config.preset.builtInHosts
         if !builtIn.isEmpty { return scheme == "https" && builtIn.contains(h) }
         if Self.loopbackHosts.contains(h) { return scheme == "http" || scheme == "https" }
-        return scheme == "https" && hosts(for: config.id).contains(h)
+        guard scheme == "https", let grant = allowed[config.id.rawValue], grant.preset == config.preset else {
+            return false
+        }
+        return grant.hosts.contains(h)
     }
 }
 

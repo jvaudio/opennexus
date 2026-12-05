@@ -8,6 +8,11 @@ struct AnthropicProvider: ModelProvider, ModelLister {
     /// The API version every request names. 2026-10-21 removed `temperature`, `top_p` and
     /// `top_k`, which OpenNexus never sends.
     public static let apiVersion = "2026-10-21"
+    /// The model list's pages (OPN-318): 1,000 models a page, the most the API gives, and
+    /// at most 50 pages, far more than any real list, so a server that never says the list
+    /// is done can't keep the request going.
+    static let modelPageSize = 1000
+    static let maxModelPages = 50
 
     public var config: ProviderConfig
     public var allowList: HostAllowList
@@ -76,21 +81,43 @@ struct AnthropicProvider: ModelProvider, ModelLister {
         }
     }
 
-    /// The models the key can use (`GET {base}/v1/models`), for Settings › AI's picker.
+    /// The models the key can use (`GET {base}/v1/models`), for Settings › AI's picker, every
+    /// page of them (OPN-318): while a page says `has_more`, the next is asked for with
+    /// `after_id` set to its `last_id`, as a query value only. Checked Dec 5, 2026:
+    /// https://platform.claude.com/docs/en/api/models/list
+    /// A list that doesn't end (`has_more` without a new `last_id`, or more than
+    /// `maxModelPages`) fails rather than loops, and all its pages together are held to the
+    /// one answer's limit (`ProviderHTTP.maxResponseBytes`).
     public func listModels() async throws -> [String] {
         let secret = self.key()
         return try await ProviderHTTP.redacting(secret) {
-            let (url, host) = try ProviderHTTP.checked(config, path: "/v1/models", allowList: allowList, key: secret)
-            let r = try await ProviderHTTP.data(
-                transport,
-                ProviderHTTPRequest(
-                    "GET", url, headers: headers(secret, accept: "application/json"), allowedHosts: [host],
-                    purpose: "AI: \(config.name)"), timeouts: timeouts)
-            guard (200..<300).contains(r.status) else {
-                throw Self.failure(status: r.status, headers: r.headers, body: r.body)
+            var ids: [String] = []
+            var cursor: String?
+            var cursors: Set<String> = []
+            var budget = ProviderHTTP.maxResponseBytes
+            for _ in 0..<Self.maxModelPages {
+                var query = [("limit", String(Self.modelPageSize))]
+                if let cursor { query.append(("after_id", cursor)) }
+                let (url, host) = try ProviderHTTP.checked(
+                    config, path: "/v1/models", query: query, allowList: allowList, key: secret)
+                let r = try await ProviderHTTP.data(
+                    transport,
+                    ProviderHTTPRequest(
+                        "GET", url, headers: headers(secret, accept: "application/json"), allowedHosts: [host],
+                        purpose: "AI: \(config.name)"), limit: budget, timeouts: timeouts)
+                budget -= r.body.count
+                guard (200..<300).contains(r.status) else {
+                    throw Self.failure(status: r.status, headers: r.headers, body: r.body)
+                }
+                let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]
+                ids += (o?["data"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+                guard o?["has_more"] as? Bool == true else { return ids }
+                guard let next = o?["last_id"] as? String, !next.isEmpty, cursors.insert(next).inserted else {
+                    throw ProviderError.malformedStream("the model list didn’t end")
+                }
+                cursor = next
             }
-            let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]
-            return (o?["data"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+            throw ProviderError.malformedStream("the model list didn’t end")
         }
     }
 

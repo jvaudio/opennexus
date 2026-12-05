@@ -54,14 +54,14 @@ struct Guarded {
         let config = ProviderConfig(id: id, preset: preset, baseURL: base, model: "m", enabled: true)
         consent = Setting(consented ? config.host.map { ProviderConsent(version: version, host: $0) } : nil)
         var hosts = HostAllowList()
-        if allow, let url = config.url { hosts.allow(url, for: id) }
+        if allow, let url = config.url { hosts.allow(url, for: config) }
         let (isOn, net, agreed, mask) = (self.on, self.network, self.consent, self.masking)
         let stored = defaults.map { ProviderConsent.reader(id, defaults: $0) }
         let policy = ProviderPolicy(
             isOn: { isOn.value }, consent: { stored?() ?? agreed.value }, masking: { mask.value })
         router = AIRouter(lock: lock, onDevice: GuardChecksTests.scripted)
         provider = router.choose(
-            config, allowList: hosts, network: ProviderNetwork(t) { net.value }, key: { "sk-test" },
+            config, allowList: hosts, network: ProviderNetwork(gating: t) { net.value }, key: { "sk-test" },
             policy: policy)!
         transport = t
     }
@@ -197,7 +197,7 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         #expect(error == nil && es.first == .masked(1))
         #expect(!g.sent.contains("maria.lopez@acme.io") && g.sent.contains("[EMAIL_1]"))
 
-        let network = ProviderNetwork(RecordedTransport([])) { true }
+        let network = ProviderNetwork(gating: RecordedTransport([])) { true }
         let claims = SaysLocal()
         let unknown = try AIRouter(lock: DocumentLock(false), onDevice: Self.scripted)
             .choose(external: claims, host: nil, network: network, policy: .consented(to: nil))
@@ -217,7 +217,7 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
     /// request goes to the on-device model instead.
     @MainActor @Test func anOutsideProviderSayingOnDeviceIsNotOnDevice() async throws {
         let claims = SaysOnDevice()
-        let network = ProviderNetwork(RecordedTransport([])) { true }
+        let network = ProviderNetwork(gating: RecordedTransport([])) { true }
         let lock = DocumentLock(false)
         let router = AIRouter(lock: lock, onDevice: Self.scripted)
         let adopted = try router.choose(external: claims, host: nil, network: network, policy: .consented(to: nil))
@@ -243,7 +243,7 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         let own = RecordedTransport([.init(text: Fixtures.openAIText)])
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "m", enabled: true)
         let sends = OpenAICompatibleProvider(config, allowList: HostAllowList(), transport: own, key: { "sk-test" })
-        let network = ProviderNetwork(RecordedTransport([])) { true }
+        let network = ProviderNetwork(gating: RecordedTransport([])) { true }
         let noConsent = ProviderPolicy(isOn: { true }, consent: { nil }, masking: { Guarded.settingsMasking })
         let lock = DocumentLock(false)
         let router = AIRouter(lock: lock, onDevice: Self.scripted)
@@ -328,7 +328,7 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
 
         // An outside provider's own `.masked` never passes the guard.
         let liar = SaysMasked()
-        let network = ProviderNetwork(RecordedTransport([])) { true }
+        let network = ProviderNetwork(gating: RecordedTransport([])) { true }
         let guarded = try AIRouter(lock: DocumentLock(false), onDevice: Self.scripted)
             .choose(external: liar, host: "remote.example", network: network, policy: .consented(to: "remote.example"))
         let (outside, _) = await events(guarded)
