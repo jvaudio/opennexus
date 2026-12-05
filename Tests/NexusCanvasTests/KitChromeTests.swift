@@ -127,7 +127,8 @@ import Testing
         let featured: [DiagramType] = [.mindmap, .logic, .org, .timeline, .flowchart, .dfd, .architecture, .sequence]
         // The class diagram (OPN-138) is the first type after stage B to take a tile.
         let more: [DiagramType] = [
-            .brace, .tree, .fishbone, .matrix, .treeTable, .swimlane, .threatModel, DiagramType(rawValue: "classDiagram"),
+            .brace, .tree, .fishbone, .matrix, .treeTable, .swimlane, .threatModel,
+            DiagramType(rawValue: "classDiagram"),
         ]
         #expect(CanvasController.featuredTypes == featured)
         #expect(CanvasController.moreTypes == more)

@@ -532,7 +532,9 @@ public enum DiagramKit {
             p.compartments.isEmpty || (p.technical && p.layout.structure.family != DiagramDescriptor.lifelineFamily),
             "compartments need a technical type laid out as a graph")
         for e in p.edgeKinds {
-            need(e.name.map { !$0.isEmpty && !matches($0, "\\p{Cc}") } ?? true, "edge kind “\(e.id)” needs a one-line name")
+            need(
+                e.name.map { !$0.isEmpty && !matches($0, "\\p{Cc}") } ?? true,
+                "edge kind “\(e.id)” needs a one-line name")
         }
         need(p.export.mermaid != nil, "a type says how it exports to Mermaid")
         if let m = p.export.mermaid {

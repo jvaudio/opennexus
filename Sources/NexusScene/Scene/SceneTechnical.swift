@@ -132,7 +132,8 @@ extension SceneBuilder {
             }
         } else {
             // A type with compartments lays out one box per top-level topic, its members inside.
-            let boxes = Self.compartmentBoxes(canvas, kinds: traits.compartments, included: included, sizes: sizes,
+            let boxes = Self.compartmentBoxes(
+                canvas, kinds: traits.compartments, included: included, sizes: sizes,
                 parents: parents, types: types)
             let boxed = !traits.compartments.isEmpty
             let graph = boxed ? included.filter { boxes.owners[$0] == nil } : included

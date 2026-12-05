@@ -262,7 +262,9 @@ public enum MermaidClass {
         return ic
     }
 
-    static func annotate(_ id: String, _ annotation: String, _ kinds: inout [String: NodeType], _ report: inout ImportReport) {
+    static func annotate(
+        _ id: String, _ annotation: String, _ kinds: inout [String: NodeType], _ report: inout ImportReport
+    ) {
         let a = annotation.lowercased()
         if let k = annotations.first(where: { $0.annotation == a })?.kind ?? (a == "enum" ? "enum" : nil) {
             kinds[id] = k

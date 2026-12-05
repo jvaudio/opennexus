@@ -57,7 +57,8 @@ import Testing
         #expect(
             kitTypes.map(\.type) == [
                 .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .flowchart,
-                .swimlane, .dfd, .threatModel, .architecture, .sequence, .whiteboard, DiagramType(rawValue: "classDiagram"),
+                .swimlane, .dfd, .threatModel, .architecture, .sequence, .whiteboard,
+                DiagramType(rawValue: "classDiagram"),
             ])
         for d in kitTypes {
             let p = try #require(d.kit)

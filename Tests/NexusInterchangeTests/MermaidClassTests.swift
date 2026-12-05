@@ -55,7 +55,8 @@ import Testing
                 Box : +size() int
             """)
         #expect(c.type == Self.type)
-        #expect(try members(c, "Animal") == ["+String name", "-int age$", "+eat(food) bool", "+sleep()*", "+breathe()"])
+        #expect(
+            try members(c, "Animal") == ["+String name", "-int age$", "+eat(food) bool", "+sleep()*", "+breathe()"])
         #expect(try kind(c, "+String name") == "attribute" && kind(c, "-int age$") == "attribute")
         #expect(try kind(c, "+eat(food) bool") == "method" && kind(c, "+breathe()") == "method")
         #expect(try members(c, "Box<T>") == ["+List<T> items", "+put(item T) void", "+size() int"])

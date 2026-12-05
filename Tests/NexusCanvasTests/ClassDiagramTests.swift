@@ -192,7 +192,10 @@ import Testing
     /// after the arrow. Other text is a label.
     @Test func relationshipKindFromText() {
         let kinds = DiagramDescriptor[Self.type].kit?.edgeKinds ?? []
-        #expect(kinds.map(\.id) == ["association", "inheritance", "realization", "dependency", "aggregation", "composition"])
+        #expect(
+            kinds.map(\.id) == [
+                "association", "inheritance", "realization", "dependency", "aggregation", "composition",
+            ])
         func k(_ s: String) -> String? {
             CanvasController.relationshipKind(s, among: kinds).map { "\($0.kind.id)|\($0.label ?? "")" }
         }
@@ -220,7 +223,8 @@ struct ClassModel: Equatable {
             let members = c.subtree(top).filter { $0 != top }.map { m in
                 "\(c.nodes[m]?.text ?? ""):\(DiagramCatalog.effectiveType(m, in: c, parents: parents)?.rawValue ?? "-")"
             }
-            return "\(c.nodes[top]?.text ?? "") \(kind) {\(members.joined(separator: ", "))} note=\(c.nodes[top]?.note?.text ?? "")"
+            return
+                "\(c.nodes[top]?.text ?? "") \(kind) {\(members.joined(separator: ", "))} note=\(c.nodes[top]?.note?.text ?? "")"
         }
         relationships = c.relationships.map { r in
             let (a, b) = r.topics ?? (c.root, c.root)
