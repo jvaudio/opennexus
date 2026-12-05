@@ -1,0 +1,23 @@
+{
+  "aliases": [
+    "risk map"
+  ],
+  "category": "planning",
+  "colorMode": "risk",
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "id": "testRiskMap",
+  "layout": {
+    "structure": "mindmap.balanced"
+  },
+  "name": "Risk Map",
+  "order": 92,
+  "root": {
+    "text": "Risks"
+  },
+  "summary": "A test type that is only its package and names its colour mode",
+  "tint": "#D93A3F",
+  "version": "1.0.0"
+}
