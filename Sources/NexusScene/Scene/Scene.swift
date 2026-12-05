@@ -395,7 +395,8 @@ public struct Scene {
                 let reach = RelationshipGeometry.reach(
                     r.relationship, from: from, to: to, t: Self.labelAt(r.relationship)),
                 soFar.contains(reach.line.insetBy(dx: -w, dy: -w)),
-                size.map({ soFar.contains(reach.anchor.insetBy(dx: -$0.width / 2 - 54, dy: -$0.height / 2 - 54)) }) ?? true
+                size.map({ soFar.contains(reach.anchor.insetBy(dx: -$0.width / 2 - 54, dy: -$0.height / 2 - 54)) })
+                    ?? true
             {
                 continue
             }

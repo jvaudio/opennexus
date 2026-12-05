@@ -54,7 +54,8 @@ import Testing
             var cells: [NodeID: LayoutCell] = [:]
             for (i, (id, f)) in frames.sorted(by: { $0.key < $1.key }).enumerated() where i % 2 == 0 {
                 cells[id] = LayoutCell(
-                    kind: .tableCell, rect: CGRect(x: -f.size.width / 3, y: -f.size.height / 7, width: 41.3, height: 17.9))
+                    kind: .tableCell,
+                    rect: CGRect(x: -f.size.width / 3, y: -f.size.height / 7, width: 41.3, height: 17.9))
             }
             let want = (
                 scene: Self.bits(scene.bounds),
@@ -105,7 +106,9 @@ import Testing
         // Null rectangles are skipped, as `union` skips them; empty ones count.
         #expect(CGRect.enclosing([]).isNull)
         #expect(CGRect.enclosing([.null, .null]).isNull)
-        #expect(CGRect.enclosing([.null, CGRect(x: 3, y: 4, width: 0, height: 0)]) == CGRect(x: 3, y: 4, width: 0, height: 0))
+        #expect(
+            CGRect.enclosing([.null, CGRect(x: 3, y: 4, width: 0, height: 0)])
+                == CGRect(x: 3, y: 4, width: 0, height: 0))
         #expect(
             CGRect.enclosing([CGRect(x: 0, y: 0, width: 1, height: 1), CGRect(x: 5, y: 5, width: -2, height: -2)])
                 == CGRect(x: 0, y: 0, width: 5, height: 5))
