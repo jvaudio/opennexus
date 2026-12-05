@@ -359,7 +359,9 @@ public enum DefaultCommands {
         C(
             .iconLibrary, "Icon Library", .view, scope: .global, keys: [k("shift+cmd+y")], menu: .view,
             note: "Architecture icons; ↩ inserts a child"),
-        C(.copyMermaid, "Copy as Mermaid", .file, scope: .global, menu: .edit, note: "Sequence and flowchart"),
+        C(
+            .copyMermaid, "Copy as Mermaid", .file, scope: .global, menu: .edit,
+            note: "The diagram type’s flavour, as Export writes it"),
         C(.threatTable, "Threat Table", .view, scope: .global, menu: .view, note: "Threat models"),
         C(.setNodeType, "Set Node Type…", .elements, menu: .format, note: "Format › Data › Type"),
         C(.suggestThreats, "Suggest STRIDE Threats", .ai, menu: .ai, note: "Threat models"),
