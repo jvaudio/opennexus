@@ -161,11 +161,11 @@ public struct Node: Hashable, Sendable {
     public var folded: Bool = false
     public var markers: [String] = []
     public var labels: [String] = []
-    public var todo: Todo?
-    public var note: Note?
+    @OutOfLineOptional public var todo: Todo?
+    @OutOfLineOptional public var note: Note?
     public var link: String?
     /// Node-level style override (highest priority in style resolution).
-    public var style: TopicStyle?
+    @OutOfLineOptional public var style: TopicStyle?
     /// Applied quick style id (`very-important`, `done`, … or a custom one).
     public var quickStyle: String?
     /// Key-value fields (Data tab).
@@ -173,10 +173,10 @@ public struct Node: Hashable, Sendable {
     /// Rich-text runs over `text` (bold, italic, underline, strikethrough, link).
     public var marks: [TextMark] = []
     /// A sticker (built-in id or asset) shown beside the title.
-    public var sticker: AssetRef?
-    public var image: AssetRef?
+    @OutOfLineOptional public var sticker: AssetRef?
+    @OutOfLineOptional public var image: AssetRef?
     public var attachments: [AssetRef] = []
-    public var audio: AudioNote?
+    @OutOfLineOptional public var audio: AudioNote?
     /// Review comments, oldest first (M14). Omitted from the file when empty.
     public var comments: [TopicComment] = []
     /// Created by AI and not yet edited by the user (shows a sparkle).
