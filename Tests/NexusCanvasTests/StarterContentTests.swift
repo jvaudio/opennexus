@@ -32,7 +32,7 @@ import Testing
     ]
 
     static var templates: [Starter] { StarterLibrary.templates }
-    /// The 75 written for M50.
+    /// The 75 written for M50, and those added since.
     static var added: [Starter] { templates.filter { $0.order > 25 } }
 
     /// An outline line's text, depth and node type.
@@ -97,8 +97,15 @@ import Testing
 
     /// A hundred or more, every diagram type three or more times and every collection five.
     @Test func everyTypeAndCollectionIsStocked() {
-        #expect(Self.templates.count == 100)
-        #expect(Self.added.count == 75)
+        #expect(Self.templates.count >= 100)
+        Self.stocked(.checkedIn)
+    }
+
+    /// The kit inventory's templates (OPN-330), the first 25 of them Home's; every type has
+    /// three or more and every collection five.
+    static func stocked(_ kit: KitInventory) {
+        #expect(Self.templates.map(\.id) == kit.starters)
+        #expect(Self.added.count == kit.starters.count - 25, "Home's shelves keep their 25")
         for d in DiagramDescriptor.all {
             #expect(Self.templates.count { $0.type == d.type } >= 3, "\(d.type.rawValue)")
         }

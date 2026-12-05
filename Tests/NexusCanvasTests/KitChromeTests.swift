@@ -122,17 +122,15 @@ import Testing
     /// Convert's tiles (+Diagrams.swift:237), Home's New cards (HomeView.swift:150), each
     /// type's card drawing (HomeView.swift:763), the colour-mode rows (ThemeSheets.swift:165,
     /// :213) and the starter picker's blanks: the lists the user sees, written out from the
-    /// code before stage B.
+    /// code before stage B. Since OPN-330 the lists a new type can join are the kit
+    /// inventory's (`interfaceMatches`), which held these values when it was written.
     @Test func interfaceListsAreAsBefore() {
+        // Literal: all eight are taken (`DiagramKit.maxFeaturedTiles`) and keys 1–8 choose
+        // them, so a change here is a user-visible change, not a new type.
         let featured: [DiagramType] = [.mindmap, .logic, .org, .timeline, .flowchart, .dfd, .architecture, .sequence]
-        let more: [DiagramType] = [.brace, .tree, .fishbone, .matrix, .treeTable, .swimlane, .threatModel]
         #expect(CanvasController.featuredTypes == featured)
-        #expect(CanvasController.moreTypes == more)
-        let cards = [
-            "mindmap=Mind Map", "flowchart=Flowchart", "dfd=Data Flow", "architecture=Architecture",
-            "threatModel=Threat Model", "sequence=Sequence", "whiteboard=Whiteboard",
-        ]
-        #expect(HomeView.newTypes.map { "\($0.0.rawValue)=\($0.1)" } == cards)
+        Self.interfaceMatches(.checkedIn)
+        #expect(HomeView.newTypes.allSatisfy { $0.1 == DiagramDescriptor[$0.0].name }, "cards show the type's name")
         for t in Self.types + [DiagramType(rawValue: "unknownType")] {
             let before: String =
                 switch t {
@@ -155,19 +153,24 @@ import Testing
                 }
             #expect(TypeGlyph.drawing(for: t) == before, "\(t.rawValue)")
         }
-        // Old rows: (label, key read, keys set, the options' keys).
-        let rows = ThemeBuilder.colorModeRows().map { "\($0.label)|\($0.key)|\($0.types)|\($0.modes.sorted())" }
-        let rowsBefore = [
-            "Mind maps|mindmap|[\"mindmap\"]|[\"branch\"]",
-            "DFD · Architecture|dfd|[\"dfd\", \"architecture\"]|[\"branch\", \"type\"]",
-            "Threat model|threatModel|[\"threatModel\"]|[\"risk\", \"type\"]",
-        ]
-        #expect(rows == rowsBefore)
         let titles = ["branch": "Colour by branch", "type": "Colour by node type", "risk": "Colour by risk"]
         #expect(ThemeBuilder.modeTitles == titles)
         #expect(StarterLibrary.typeBlanks.map(\.id) == StarterLibrary.blanks.map(\.id))
         let g = StarterGallery(purpose: .canvas, prefs: .isolated(), role: .security)
         #expect(g.starters(in: .blank).map(\.id) == StarterLibrary.blanks.map(\.id))
+    }
+
+    /// Convert's "more" tiles, Home's New cards and the theme's colour-mode rows are the kit
+    /// inventory's (OPN-330), in order: the lists a new type joins with its package.
+    static func interfaceMatches(_ kit: KitInventory) {
+        #expect(CanvasController.moreTypes.map(\.rawValue) == kit.convertMore)
+        #expect(HomeView.newTypes.map(\.0.rawValue) == kit.homeCards)
+        let rows = ThemeBuilder.colorModeRows().map {
+            KitInventory.Row(key: $0.key, label: $0.label, types: $0.types, modes: $0.modes.sorted())
+        }
+        #expect(rows == kit.colorModeRows)
+        let shown = ThemeBuilder.colorModeRows().map { "\($0.key)=\(ThemeBuilder.shownMode($0, in: [:]))" }
+        #expect(shown == kit.colorModeRows.map { "\($0.key)=\(kit.colorModes[$0.key] ?? "")" }, "the type's own mode")
     }
 
     /// A recent's detail line (HomeView.swift:83) for a two-canvas document of every type,
@@ -421,8 +424,7 @@ import Testing
     /// row's first mode, the same on every launch. A row with no modes, or one the app doesn't
     /// know, never loads (`interfaceKeysAreChecked`).
     @Test func colorModeRowsFallBackToTheTypesOwnMode() throws {
-        let built = ThemeBuilder.colorModeRows().map { "\($0.key)=\(ThemeBuilder.shownMode($0, in: [:]))" }
-        #expect(built == ["mindmap=branch", "dfd=type", "threatModel=risk"])
+        Self.interfaceMatches(.checkedIn)
         let row = try #require(ThemeBuilder.colorModeRows().first { $0.key == "dfd" })
         #expect(ThemeBuilder.shownMode(row, in: ["dfd": "branch"]) == "branch", "the theme's own wins")
         let plain = try Self.erd { $0["colorModeRow"] = ["label": "ERD", "modes": ["branch", "type"]] }

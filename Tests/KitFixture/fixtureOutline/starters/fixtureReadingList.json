@@ -1,0 +1,31 @@
+{
+  "aliases": [
+    "fixture reading",
+    "fixture books"
+  ],
+  "category": "thinking",
+  "collection": "thinking",
+  "id": "fixtureReadingList",
+  "kicker": "FIXTURE LIST",
+  "name": "Fixture reading list",
+  "note": "A test fixture: add a heading per kind of book and a line per title.",
+  "order": 101,
+  "outline": [
+    "Fixture reading list",
+    "  Novels",
+    "    Harbour town saga",
+    "    Winter orchard",
+    "    The quiet station",
+    "  Essays",
+    "    On walking",
+    "    Small rooms",
+    "  Poetry",
+    "    Tide tables",
+    "    Field notes",
+    "  Next up",
+    "    Borrowed atlas"
+  ],
+  "summary": "Books sorted by kind",
+  "title": "Fixture reading list",
+  "type": "fixtureOutline"
+}

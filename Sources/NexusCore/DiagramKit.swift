@@ -117,6 +117,13 @@ public enum DiagramKit {
         return try $added.withValue(scope) { try body() }
     }
 
+    /// The packages the running `withTypes` calls added, in type order; empty outside them.
+    /// Their starters and guides are listed beside the built-ins' while they run (OPN-330).
+    public static var addedPackages: [DiagramTypePackage] {
+        guard let a = added else { return [] }
+        return a.all.compactMap { a.byType[$0.type]?.kit }
+    }
+
     /// The built-in packages that loaded, in folder order.
     public static let builtIns: [DiagramTypePackage] = loadedBuiltIns.packages
     /// Why any built-in didn't load. Empty in a good build; the tests hold it to that.
