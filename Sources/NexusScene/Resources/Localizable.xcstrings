@@ -9773,6 +9773,14 @@
       "comment" : "Text with values filled in (SettingsCards.swift)",
       "extractionState" : "migrated"
     },
+    "OpenNexus couldn’t load the %@ diagram type, so this document is open read-only and won’t be saved." : {
+      "comment" : "Text with values filled in (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "OpenNexus couldn’t load the %@ diagram types, so this document is open read-only and won’t be saved." : {
+      "comment" : "Text with values filled in (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
     "OpenNexus doesn’t use the network unless you turn it on. Turn on “Use the network” and “Live co-editing” in Settings › Privacy & Data." : {
       "comment" : "UI text (CollabViews.swift)",
       "extractionState" : "migrated"
@@ -10683,6 +10691,14 @@
     },
     "Read maps" : {
       "comment" : "Settings row",
+      "extractionState" : "migrated"
+    },
+    "Read only" : {
+      "comment" : "UI text (ReadOnlyNotice.swift)",
+      "extractionState" : "migrated"
+    },
+    "Read only: your changes aren’t kept" : {
+      "comment" : "UI text (CanvasController.swift)",
       "extractionState" : "migrated"
     },
     "Readers fetch the sealed map from the bucket, so it needs public read for the folder and CORS for the viewer (Set Up CORS does that)." : {

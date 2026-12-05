@@ -82,9 +82,41 @@ public final class DocumentStore {
 
     public func canvas(_ id: CanvasID) -> Canvas? { model.canvases[id] }
 
-    /// Applies a new edit and registers it for undo.
+    /// The diagram types of this document's canvases that didn't load: a built-in whose
+    /// package is broken or missing (OPN-297). While there's any, the document is read-only:
+    /// edits are turned away, their canvases aren't drawn, and no save writes the file
+    /// (`FileBaseDocument`, `TouchDocument`). Drawn as another type and saved, the document
+    /// would lose what only its own type knows.
+    public var unloadedTypes: [DiagramType] { DiagramKit.unloadedTypes(in: model) }
+
+    /// What the person is told while the document is read-only, naming each type by its id
+    /// (its name is in the package that didn't load); nil while it isn't.
+    public var readOnlyMessage: String? { Self.readOnlyMessage(unloadedTypes) }
+
+    static func readOnlyMessage(_ types: [DiagramType]) -> String? {
+        guard !types.isEmpty else { return nil }
+        let names = ListFormatter.localizedString(byJoining: types.map { "“\($0.rawValue)”" })
+        return types.count == 1
+            ? Loc.f(
+                "OpenNexus couldn’t load the %@ diagram type, so this document is open read-only and won’t be saved.",
+                names)
+            : Loc.f(
+                "OpenNexus couldn’t load the %@ diagram types, so this document is open read-only and won’t be saved.",
+                names)
+    }
+
+    /// Told, with `readOnlyMessage`, when an edit is turned away because the document is
+    /// read-only.
+    @ObservationIgnored public var onReadOnly: ((String) -> Void)?
+
+    /// Applies a new edit and registers it for undo. Turned away while the document is
+    /// read-only (`unloadedTypes`).
     public func commit(_ patch: Patch) {
         guard !patch.isEmpty else { return }
+        if let why = readOnlyMessage {
+            onReadOnly?(why)
+            return
+        }
         if let c = collab, !c.allowsEdits { return c.refused(patch) }
         model.apply(patch)
         revision += 1
@@ -227,6 +259,11 @@ public final class DocumentStore {
         _ disk: DocumentModel, base: DocumentModel, focus: CanvasID, actionName: String = Loc.t("Change on Disk"),
         keepBoth: String? = nil
     ) -> [String] {
+        // A read-only document has no edits of its own to keep: it shows the file as it is.
+        if readOnlyMessage != nil {
+            replace(with: disk)
+            return []
+        }
         var merge = DocumentMerge(base: base, current: model, disk: disk)
         if let keepBoth, !merge.clashes.isEmpty {
             let choices = Dictionary(merge.clashes.map { ($0.id, MergeClash.Choice.both) }) { a, _ in a }

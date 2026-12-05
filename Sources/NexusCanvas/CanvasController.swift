@@ -384,6 +384,9 @@ public final class CanvasController {
         rebuildLookup()
         rebuildScene()
         store.addObserver(self) { [weak self] patch in self?.storeDidApply(patch) }
+        // An edit turned away because the document is read-only (OPN-297): the notice says
+        // why; the toast says it happened.
+        store.onReadOnly = { [weak self] _ in self?.showToast(Loc.t("Read only: your changes aren’t kept")) }
         observePreferences()
     }
 
@@ -519,6 +522,15 @@ public final class CanvasController {
         }
         let s = signposter.beginInterval("scene")
         scene = builder.build(canvas, env: styleEnvironment, editing: state, view: currentViewState())
+        // A canvas whose type didn't load would be laid out as a mind map: only its paper is
+        // drawn, under the read-only notice (OPN-297).
+        if canvasTypeDidntLoad {
+            var empty = Scene()
+            empty.theme = scene.theme
+            empty.canvasColor = scene.canvasColor
+            empty.grid = scene.grid
+            scene = empty
+        }
         // A relationship label grows with the live text while it's edited.
         if let e = edit, case .relationship(let id) = e.element,
             let i = scene.relationships.firstIndex(where: { $0.relationship.id == id })
