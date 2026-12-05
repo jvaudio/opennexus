@@ -108,6 +108,15 @@ jobs:
           scripts/check-resource-bundles.sh --run .build/xcode/Build/Products/Debug/OpenNexus.app || status=1
           exit $status
 
+      - name: Crash reports
+        # When a test process dies (a crash, or a kill for memory) `swift test` names only the
+        # target, and on this Mac the reports and the kernel's log lines that say why are gone
+        # within days (OPN-346). This prints what macOS recorded about test processes during
+        # the job: exception and faulting thread, jetsam reason, and the log lines. Full copies
+        # stay on the runner, never in the job's artifacts (the reports describe the whole Mac).
+        if: failure()
+        run: python3 -I scripts/crash-reports.py --since "$JOB_STARTED" --keep ~/actions-runner/crash-reports || echo "The crash reports could not be read."
+
       - name: Sleeps during this job
         # A count only: any number above zero means the keep-awake step did not hold.
         if: always()
