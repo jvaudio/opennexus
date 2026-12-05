@@ -476,3 +476,130 @@ final class Remote: ModelProvider, @unchecked Sendable {
         #expect(AppleEngine.transcript([.user("A"), .assistant("B"), .user("C")]) == "User: A\nYou: B\n\nC")
     }
 }
+
+/// A provider off this Mac without tools (a small model on a server elsewhere): it records
+/// what it's sent and answers with `reply`, as text.
+final class PlainRemote: ModelProvider, @unchecked Sendable {
+    let reply: String
+    private let l = NSLock()
+    private var texts: [String] = []
+    var seen: String { l.withLock { texts.joined(separator: "\n") } }
+    init(reply: String) { self.reply = reply }
+    var id: ProviderID { "plain-remote" }
+    var name: String { "Plain remote" }
+    var locality: ProviderLocality { .remote }
+    var capabilities: AICapabilities {
+        AICapabilities(streaming: true, tools: false, images: false, structuredOutput: true, contextTokens: 4096)
+    }
+    var availability: AIAvailability { .ready }
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
+        l.withLock { texts += [request.system] + request.messages.map(\.text) }
+        let reply = reply
+        return AsyncThrowingStream { c in
+            // In pieces, as a model streams, splitting a placeholder.
+            for piece in stride(from: 0, to: reply.count, by: 7).map({ i in
+                String(reply.dropFirst(i).prefix(7))
+            }) { c.yield(.text(piece)) }
+            c.yield(.finished(.stop))
+            c.finish()
+        }
+    }
+}
+
+/// Masking quality (routing R5): a common word is masked only where it's a name (OPN-316);
+/// a secret in a JSON key or number of a tool call is masked, and a structured answer
+/// without tools survives an original with a quote (OPN-317).
+@Suite struct MaskingQualityTests {
+    /// The tagger finds "Grace" and "Mark" alone as names here, and "Will" only as part of
+    /// "Will Turner": it never tags a lone "Will".
+    static let names = "Grace said yes. Mark signed off on it. Will Turner wrote the brief."
+    static let ordinary = [
+        "We will ship it next week.", "Will this ship on time?", "Put a mark on the calendar.",
+        "Mark the date on the calendar.", "She handled the launch with grace.", "Keep grace under pressure.",
+    ]
+
+    /// OPN-316: "will", "mark" and "grace" used as ordinary words go out as written, in the
+    /// system prompt and in the turns, while the same words used as names are masked.
+    @Test func commonWordsAreMaskedOnlyWhereTheyAreNames() {
+        let system = "You will write short titles. Mark each title with care, and keep grace under pressure."
+        let first = Self.names + " " + Self.ordinary.joined(separator: " ")
+        let second = "Thanks, Grace. Ask Mark and Will Turner about Grace's notes."
+        let r = ModelRequest(system: system, messages: [.user(first), .user(second)])
+        let session = MaskSession(options: Masker.Options(), texts: MaskSession.texts(r))
+        let sent = session.mask(r)
+        #expect(sent.system.hasPrefix(system), "the system prompt went out changed: \(sent.system)")
+        let text = sent.messages[0].text
+        for s in Self.ordinary { #expect(text.contains(s), "“\(s)” went out changed: \(text)") }
+        for name in ["Grace said", "Mark signed", "Will Turner"] { #expect(!text.contains(name), "\(name) went out") }
+        #expect(text.hasPrefix("[NAME_1] said yes. [NAME_2] signed off on it. [NAME_3] wrote the brief."), "\(text)")
+        #expect(sent.messages[1].text == "Thanks, [NAME_1]. Ask [NAME_2] and [NAME_3] about [NAME_1]'s notes.")
+        #expect(session.count == 3)
+        // Restored text keeps each word's case: nothing ordinary came back as a name.
+        #expect(session.restored(text) == first)
+        #expect(session.restored(sent.messages[1].text) == second)
+    }
+
+    /// A name that isn't a common word keeps D548: every copy, in any case, as a whole word,
+    /// including short texts the tagger misses.
+    @Test func otherNamesAreStillMaskedInAnyCase() {
+        let texts = ["Maria said yes.", "ask maria about it", "MARIA offer"]
+        let session = MaskSession(options: Masker.Options(), texts: texts)
+        #expect(texts.map { session.mask($0) } == ["[NAME_1] said yes.", "ask [NAME_1] about it", "[NAME_1] offer"])
+    }
+
+    /// OPN-317: a secret used as a JSON object key, or written as a JSON number, in tool-call
+    /// arguments doesn't go out; other keys and numbers go out exactly as written; and the
+    /// model's call comes back restored.
+    @Test func secretsInJSONKeysAndNumbersAreMasked() async throws {
+        let args = #"{"maria.lopez@acme.io": {"phone": 4155550134, "account": 4242, "n": 3, "ratio": 1.50}}"#
+        var options = Masker.Options()
+        options.custom = [#"\b4242\b"#]
+        let r = ModelRequest(
+            system: "", messages: [.assistant("", toolCalls: [ToolCall(id: "c1", name: "lookup", arguments: args)])])
+        let session = MaskSession(options: options, texts: MaskSession.texts(r))
+        let masked = try #require(session.mask(r).messages.first?.toolCalls.first?.arguments)
+        #expect(masked == #"{"[EMAIL_1]": {"phone": "[PHONE_1]", "account": "[PRIVATE_1]", "n": 3, "ratio": 1.50}}"#)
+        #expect(
+            session.restoredArguments(#"{"[EMAIL_1]":{"phone":"[PHONE_1]"}}"#)
+                == #"{"maria.lopez@acme.io":{"phone":"4155550134"}}"#)
+
+        // Through the guard, as the agent will send them.
+        let answer = #"{"[EMAIL_1]":"call [PHONE_1]"}"#
+        let (p, t) = configured(.openAI, [.init(text: Fixtures.openAIToolCall("send", answer))])
+        let direct = ModelRequest(
+            system: "",
+            messages: [
+                .user("Look them up."),
+                .assistant("", toolCalls: [ToolCall(id: "c1", name: "lookup", arguments: args)]),
+                .toolResult("c1", "Found."),
+            ], tools: [ToolSpec(name: "send", description: "Send", parameters: .schema(["to": .text("Who")]))])
+        let (_, calls) = try await p.collect(direct)
+        let sent = sentText(t)
+        for secret in ["maria.lopez", "4155550134"] { #expect(!sent.contains(secret), "\(secret) went out") }
+        let back = try #require(calls.first?.object)
+        #expect(back["maria.lopez@acme.io"] as? String == "call 4155550134")
+    }
+
+    /// OPN-317: a model without tools answers a structured request in JSON text; an original
+    /// restored into it with a quote or a backslash (only a custom pattern can match one)
+    /// keeps the JSON valid, and the edit lands as written.
+    @Test func aJSONReplySurvivesAQuoteInARestoredOriginal() async throws {
+        let reply =
+            #"Sure: {"answer":"Planned [PRIVATE_1].","adds":[{"parent":"Launch","text":"Brief for [PRIVATE_1] in "#
+            + #"[PRIVATE_2]"}],"renames":[]} Done."#
+        let inner = PlainRemote(reply: reply)
+        var options = Masker.Options()
+        options.custom = [#"Codename "[^"]+""#, #"C:\\Briefs\\\w+"#]
+        let guarded = GuardedProvider(
+            inner, host: "remote.example", fromPreset: false, lock: DocumentLock(false), remoteAllowed: { true },
+            policy: .consented(to: "remote.example", masking: options))
+        let req = AIRequest(
+            action: .generateMap, prompt: #"Plan the launch of Codename "Falcon", filed in C:\Briefs\Falcon."#,
+            outline: "- Launch", anchorPath: "Launch", anchorText: "Launch")
+        let draft = try await ProviderEngine(guarded).draft(req)
+        #expect(!inner.seen.contains("Falcon"), "\(inner.seen)")
+        #expect(draft.answer == #"Planned Codename "Falcon"."#)
+        #expect(
+            draft.adds == [PlanDraft.Add(parent: "Launch", text: #"Brief for Codename "Falcon" in C:\Briefs\Falcon"#)])
+    }
+}
