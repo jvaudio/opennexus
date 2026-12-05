@@ -262,13 +262,14 @@ import Testing
     }
 
     /// Architecture keeps its flows in its drawing's code: a call to a third-party service is
-    /// dashed, which no one edge kind can say. Without that drawing it is refused for want of one.
+    /// dashed, which no one edge kind can say. Without saying so (`drawingDrawsFlows`) it is refused
+    /// for want of an edge kind.
     @Test func architectureFlowsAreItsDrawings() throws {
         #expect(DiagramDescriptor[.architecture].kit?.edgeKinds.isEmpty == true)
         #expect(DiagramKit.flowDrawingIDs.contains("architecture"))
         #expect(try Self.problems("architecture") { _ in } == [], "the architecture diagram as shipped")
         let edge = "a technical type needs an edge kind for its flows"
-        #expect(try Self.problems("architecture") { $0.removeValue(forKey: "drawing") } == [edge])
+        #expect(try Self.problems("architecture") { $0.removeValue(forKey: "drawingDrawsFlows") } == [edge])
         let c = TechSamples.architecture()
         let scene = SceneBuilder(measurer: NodeMeasurer()).build(
             c, env: StyleEnvironment(theme: .classic, canvasStyle: c.style))
