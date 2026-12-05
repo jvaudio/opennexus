@@ -539,6 +539,60 @@ final class PlainRemote: ModelProvider, @unchecked Sendable {
         #expect(session.restored(sent.messages[1].text) == second)
     }
 
+    /// OPN-316 fails closed: a common-word name is the ordinary word only in running prose.
+    /// In the shapes a map is sent in (outline items, the list of existing children, a note
+    /// after a colon) and in lower case with no prose around it, every copy is masked.
+    @Test func namesInListsAndLowerCaseCopiesAreMasked() {
+        let outline =
+            "The map:\n- Owners\n  - Grace\n  - Mark (to-do)\n  - note: Grace owns the budget\n\n"
+            + "Existing children of “Owners”: Mark; Grace\n\nGrace said yes. Mark signed off on it. Summarize."
+        let others = [
+            "cc grace on the thread", "ask mark about it", "Files in /Users/grace/notes", "Owner: Grace",
+            "Grace | Owner", "Will (finance) and Mark approved it.", "Mark approved the budget.",
+        ]
+        let session = MaskSession(options: Masker.Options(), texts: [outline] + others)
+        for text in [outline] + others {
+            let masked = session.mask(text).lowercased()
+            #expect(!masked.contains("grace") && !masked.contains("mark"), "went out: \(masked)")
+        }
+        // A tool call's value is a text of its own, with no prose around it.
+        let call = ToolCall(id: "c1", name: "assign", arguments: #"{"assignee":"grace","by":"Mark"}"#)
+        let r = ModelRequest(system: "", messages: [.user(outline), .assistant("", toolCalls: [call])])
+        let sent = MaskSession(options: Masker.Options(), texts: MaskSession.texts(r)).mask(r)
+        #expect(sent.messages[1].toolCalls[0].arguments == #"{"assignee":"[NAME_1]","by":"[NAME_2]"}"#)
+    }
+
+    /// The tagger never finds a lone "Will", so it is never a hit on its own; where it is
+    /// one (`NameUse`, given the hit), each copy is judged by its use.
+    @Test func willIsJudgedByItsUse() {
+        func isName(_ s: String) -> Bool {
+            NameUse(s).isName((s as NSString).range(of: "will", options: .caseInsensitive))
+        }
+        for s in ["We will ship it next week.", "Will this ship on time?", "the will to win", "You will write titles."]
+        {
+            #expect(!isName(s), "\(s)")
+        }
+        for s in [
+            "Thanks, Will.", "- Will", "Owners: Mark; Will", "cc will on the thread", "Will approved the budget.",
+            "Ask Will about it.", "Will's notes", "Will",
+        ] {
+            #expect(isName(s), "\(s)")
+        }
+    }
+
+    /// A custom pattern's hit is masked in every copy even when the tagger also found its
+    /// text as a common-word name, in either order.
+    @Test func aCustomHitIsMaskedEverywhereEvenWhenItIsAlsoACommonWordName() {
+        var options = Masker.Options()
+        options.custom = [#"(?<=codename: )\w+"#]
+        let texts = ["Grace said yes.", "codename: Grace", "keep grace under pressure"]
+        let session = MaskSession(options: options, texts: texts)
+        #expect(
+            texts.map { session.mask($0) } == [
+                "[NAME_1] said yes.", "codename: [NAME_1]", "keep [NAME_1] under pressure",
+            ])
+    }
+
     /// A name that isn't a common word keeps D548: every copy, in any case, as a whole word,
     /// including short texts the tagger misses.
     @Test func otherNamesAreStillMaskedInAnyCase() {
