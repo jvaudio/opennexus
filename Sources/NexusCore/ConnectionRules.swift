@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// The connection table's own check (OPN-320): every flow whose kinds a type's package
 /// refuses, with the package's reason, for any type and without code of the type's own. A
