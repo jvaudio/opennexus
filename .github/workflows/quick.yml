@@ -12,4 +12,6 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, xcode27, gui]
     steps:
       - name: Holds left from earlier jobs
-        run: echo "holds left: $(pgrep -f 'caffeinate -d -i -s -u -w' | wc -l | tr -d ' ')"
+        run: |
+          n=$(pgrep -f 'caffeinate -d -i -s -u -w' | wc -l | tr -d ' ') || true
+          echo "holds left = $n"
