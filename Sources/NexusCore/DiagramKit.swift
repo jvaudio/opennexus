@@ -128,10 +128,78 @@ public enum DiagramKit {
             report(missing)
             return ([], missing)
         }
-        let loaded = loadAll(in: folder)
+        var loaded = loadAll(in: folder)
+        loaded.errors += missingBuiltIns(loaded: loaded.packages, errors: loaded.errors)
         report(loaded.errors)
         return loaded
     }()
+
+    // MARK: Types that didn't load (OPN-297)
+
+    /// The types the app ships, one package each in `Types/` (a test holds this to the
+    /// folders). One that doesn't load is a broken build: its documents open read-only with a
+    /// message naming it, never drawn as another type. A type no build ships (from a newer
+    /// file) isn't among them and still reads as a mind map (D6).
+    public static let builtInIDs: [DiagramType] = [
+        .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .flowchart, .swimlane,
+        .dfd, .threatModel, .architecture, .sequence, .whiteboard,
+    ]
+
+    /// An error for each of `expecting` that neither loaded nor failed with an error of its
+    /// own: its folder isn't in the bundle. Without this a missing folder would be silent.
+    static func missingBuiltIns(
+        loaded: [DiagramTypePackage], errors: [DiagramKitError], expecting: [DiagramType] = builtInIDs
+    ) -> [DiagramKitError] {
+        let named = Set(loaded.map(\.id) + errors.map(\.package))
+        return expecting.filter { !named.contains($0.rawValue) }.map {
+            DiagramKitError(package: $0.rawValue, problems: ["its package is missing"])
+        }
+    }
+
+    /// Why `type` didn't load: a type the app ships with no descriptor, because its package
+    /// is broken, missing or refused its place. Nil for a type that loaded, and for one no
+    /// build ships.
+    public static func failure(_ type: DiagramType) -> DiagramKitError? {
+        if let failed, let e = failed[type] { return e }
+        guard builtInIDs.contains(type), DiagramDescriptor.byType[type] == nil else { return nil }
+        let errors = builtInErrors + DiagramDescriptor.placedBuiltIns.errors
+        return errors.first { $0.package == type.rawValue }
+            ?? errors.first { $0.package == "Types" }
+            ?? DiagramKitError(package: type.rawValue, problems: ["its package didn’t load"])
+    }
+
+    /// The types of `doc`'s canvases that didn't load, once each, in tab order (canvases not
+    /// in the order last). A document with any is read-only.
+    public static func unloadedTypes(in doc: DocumentModel) -> [DiagramType] {
+        let ordered = doc.canvasOrder.compactMap { doc.canvases[$0] }
+        let rest = doc.canvases.values.filter { !doc.canvasOrder.contains($0.id) }.sorted { $0.id < $1.id }
+        var out: [DiagramType] = []
+        for c in ordered + rest where !out.contains(c.type) && failure(c.type) != nil { out.append(c.type) }
+        return out
+    }
+
+    /// Set only inside `withFailures`, for the task that called it.
+    @TaskLocal static var failed: [DiagramType: DiagramKitError]? = nil
+
+    /// Runs `body` as a build in which each of `errors`' packages (by folder name, the type's
+    /// id) didn't load: `failure` answers with its error, and the type is in no list and has
+    /// no descriptor of its own, as in a release build where it failed. Only `body`'s task
+    /// sees it. For testing what a broken package does without breaking the build's own.
+    public static func withFailures<T>(_ errors: [DiagramKitError], _ body: () throws -> T) rethrows -> T {
+        try $failed.withValue(failures(errors)) { try body() }
+    }
+
+    nonisolated(nonsending) public static func withFailures<T>(
+        _ errors: [DiagramKitError], _ body: nonisolated(nonsending) () async throws -> T
+    ) async rethrows -> T {
+        try await $failed.withValue(failures(errors), operation: body)
+    }
+
+    static func failures(_ errors: [DiagramKitError]) -> [DiagramType: DiagramKitError] {
+        var out = failed ?? [:]
+        for e in errors { out[DiagramType(rawValue: e.package)] = e }
+        return out
+    }
 
     /// `Bundle.module` traps when NexusCore's resource bundle is missing altogether, so a
     /// nil here only means a bundle that came without its `Types` folder.

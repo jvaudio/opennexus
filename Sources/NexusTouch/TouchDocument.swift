@@ -96,6 +96,12 @@ public final class TouchDocument: UIDocument {
         to url: URL, for saveOperation: UIDocument.SaveOperation, completionHandler: ((Bool) -> Void)? = nil
     ) {
         nonisolated(unsafe) let (me, done) = (self, completionHandler)
+        // A document of a type that didn't load writes nothing (OPN-297); it is never marked
+        // edited either (`updateChangeCount`), so only a save asked for in code gets here.
+        if MainActor.assumeIsolated({ me.store.readOnlyMessage != nil }) {
+            done?(false)
+            return
+        }
         // UIDocument makes this save's contents during `super.save`, on this queue (the main one).
         let save = MainActor.assumeIsolated { me.saves.begin() }
         super.save(to: url, for: saveOperation) { ok in
@@ -105,6 +111,14 @@ public final class TouchDocument: UIDocument {
             done?(ok)
         }
         MainActor.assumeIsolated { me.saves.called(save) }
+    }
+
+    /// A read-only document (OPN-297) is never marked edited, so autosave and closing write
+    /// nothing. The app and UIKit mark it on the main thread; a call from elsewhere passes.
+    public nonisolated override func updateChangeCount(_ change: UIDocument.ChangeKind) {
+        nonisolated(unsafe) let me = self
+        if Thread.isMainThread, MainActor.assumeIsolated({ me.store.readOnlyMessage != nil }) { return }
+        super.updateChangeCount(change)
     }
 
     /// A stable id for this document's per-device chats (kept in the manifest).
