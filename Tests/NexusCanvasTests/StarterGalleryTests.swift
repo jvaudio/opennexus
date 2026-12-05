@@ -25,16 +25,16 @@ import Testing
         StarterGallery(purpose: purpose, prefs: .isolated(), role: role, mine: mine)
     }
 
-    /// All 16 types and 100 templates are listed; each collection holds its own (five or
+    /// All 17 types and 100 templates are listed; each collection holds its own (five or
     /// more), and every template is in exactly one.
     @Test func listsEveryTypeAndTemplate() {
         let g = gallery()
-        #expect(g.visible.count == 116)
+        #expect(g.visible.count == 117)
         #expect(g.visible.first?.id == "blank.mindmap", "Blank first: what ⌘N makes")
         #expect(Set(g.visible.filter(\.isBlank).map(\.type)) == Set(DiagramDescriptor.all.map(\.type)))
         let collections = StarterCollection.allCases.map { g.starters(in: .collection($0)).count }
         #expect(collections.reduce(0, +) == 100 && !collections.contains { $0 < 5 })
-        #expect(g.starters(in: .blank).count == 16 && g.starters(in: .mine).isEmpty)
+        #expect(g.starters(in: .blank).count == 17 && g.starters(in: .mine).isEmpty)
         #expect(
             g.sections == [.all, .forYou, .mine, .blank] + StarterCollection.allCases.map { .collection($0) },
             "Recent and Favourites appear once there are some")
@@ -54,7 +54,7 @@ import Testing
     @Test func searchMatchesNamesAliasesAndCategories() {
         let all = StarterLibrary.all
         func ids(_ q: String) -> [String] { StarterGallery.search(q, in: all).map(\.id) }
-        #expect(ids("").count == 116)
+        #expect(ids("").count == 117)
         #expect(ids("threat").prefix(2) == ["blank.threatModel", "threat"], "names first")
         #expect(ids("ishikawa").first == "ishikawa", "names first")
         #expect(Set(ids("ishikawa")).isSuperset(of: ["blank.fishbone", "fishbone"]), "aliases match")
@@ -164,7 +164,7 @@ import Testing
             s.name = "\(t.name) (mine)"
             try mine.install([s], clash: .keepBoth)
         }
-        #expect(gallery(mine: mine).visible.count == 150)
+        #expect(gallery(mine: mine).visible.count == 151)
         func open() -> Double {
             let start = ContinuousClock.now
             let w = NSWindow(
@@ -487,7 +487,7 @@ import Testing
         #expect(s.id == "shop-swot" && s.mine)
         #expect(g.starters(in: .mine).map(\.id) == ["shop-swot"])
         #expect(g.starters(in: .collection(.business)).last?.id == "shop-swot")
-        #expect(g.starters(in: .all).count == 117)
+        #expect(g.starters(in: .all).count == 118)
         #expect(StarterGallery.search("corner", in: g.starters(in: .all)).map(\.id) == ["shop-swot"])
 
         g.update(s) {

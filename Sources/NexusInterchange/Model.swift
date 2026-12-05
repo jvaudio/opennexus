@@ -83,6 +83,8 @@ public struct ICanvas: Sendable, Equatable {
         public var dash: String?
         public var width: Double?
         public var color: String?
+        /// pill, plain or boxed, when the source sets it.
+        public var labelStyle: String?
         /// The source's id for the relationship, which kept data can name (D242).
         public var ref: String?
         public init(from: String, to: String, label: String = "", kind: String? = nil) {
@@ -451,6 +453,7 @@ public enum CanvasBuilder {
             if let v = l.dash { r.dash = v }
             if let v = l.width { r.width = v }
             if let v = l.color { r.color = v }
+            if let v = l.labelStyle { r.labelStyle = v }
             c.relationships.append(r)
             if let ref = l.ref { linkRefs[ref] = r.id }
         }

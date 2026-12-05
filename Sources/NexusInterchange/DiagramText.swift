@@ -45,8 +45,10 @@ public enum MermaidFormat {
     }
 
     /// Main topics become classes, everything under them their members; relationships
-    /// become associations.
+    /// become associations. A class diagram (a type whose kinds draw in compartments) writes
+    /// its kinds, members and relationship kinds as they are (`MermaidClass`, OPN-138).
     public static func classDiagram(_ c: Canvas) -> String {
+        if !DiagramDescriptor[c.type].compartments.isEmpty { return MermaidClass.export(c) }
         var out = "classDiagram\n"
         let mains = c.nodes[c.root]?.children ?? []
         func name(_ id: NodeID) -> String { "C\(id.rawValue)" }
@@ -71,7 +73,18 @@ public enum MermaidFormat {
     // MARK: Import
 
     public static func parse(_ text: String, title: String, report: inout ImportReport) throws -> ICanvas {
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        // Front matter (`---` … `---` before the diagram): its title names the canvas.
+        var title = title
+        if let first = lines.firstIndex(where: { !$0.trimmed.isEmpty }), lines[first].trimmed == "---",
+            let end = lines[(first + 1)...].firstIndex(where: { $0.trimmed == "---" })
+        {
+            for l in lines[(first + 1)..<end] where l.trimmed.hasPrefix("title:") {
+                let t = l.trimmed.dropFirst(6).trimmed
+                if !t.isEmpty { title = t }
+            }
+            lines.removeSubrange(first...end)
+        }
         let body = lines.filter { !$0.trimmed.isEmpty && !$0.trimmed.hasPrefix("%%") }
         guard let head = body.first?.trimmed.lowercased() else { throw ImportError.empty(title) }
         report.sheets = 1
@@ -82,7 +95,11 @@ public enum MermaidFormat {
         if head.hasPrefix("sequencediagram") {
             return sequenceParse(Array(body.dropFirst()), title: title, report: &report)
         }
-        if head.hasPrefix("classdiagram") { return classParse(Array(body.dropFirst()), title: title, report: &report) }
+        if head.hasPrefix("classdiagram") {
+            // As the class diagram type, when it's loaded (OPN-138); as a map of classes before.
+            return MermaidClass.parse(Array(body.dropFirst()), title: title, report: &report)
+                ?? classParse(Array(body.dropFirst()), title: title, report: &report)
+        }
         throw ImportError.invalid(title, "Mermaid \(head.split(separator: " ").first ?? "") diagrams aren’t supported")
     }
 

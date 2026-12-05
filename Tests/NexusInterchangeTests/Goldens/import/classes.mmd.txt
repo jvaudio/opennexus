@@ -7,7 +7,7 @@ classes.mmd · Mermaid
   "id": "c1",
   "layout": {
     "mode": "auto",
-    "structure": "mindmap.balanced"
+    "structure": "graph.right"
   },
   "nodes": {
     "n1": {
@@ -29,12 +29,12 @@ classes.mmd · Mermaid
     "n3": {
       "children": [],
       "kind": "topic",
-      "text": "String name"
+      "text": "+String name"
     },
     "n4": {
       "children": [],
       "kind": "topic",
-      "text": "eat()"
+      "text": "+eat()"
     },
     "n5": {
       "children": [
@@ -46,20 +46,24 @@ classes.mmd · Mermaid
     "n6": {
       "children": [],
       "kind": "topic",
-      "text": "bark()"
+      "text": "+bark()"
     }
   },
   "relationships": [
     {
+      "dash": "solid",
       "ends": [
         "none",
-        "arrow"
+        "triangle"
       ],
-      "from": "n2",
+      "from": "n5",
       "id": "r1",
+      "kind": "inheritance",
       "label": "inherits",
-      "line": "curved",
-      "to": "n5"
+      "labelStyle": "plain",
+      "line": "straight",
+      "to": "n2",
+      "width": 1.5
     }
   ],
   "root": "n1",
@@ -70,5 +74,5 @@ classes.mmd · Mermaid
     "theme": "classic"
   },
   "title": "classes",
-  "type": "mindmap"
+  "type": "classDiagram"
 }

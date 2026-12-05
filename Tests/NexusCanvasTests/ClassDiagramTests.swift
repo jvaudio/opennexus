@@ -1,0 +1,235 @@
+import AppKit
+import Foundation
+import Testing
+
+@testable import NexusCanvas
+@testable import NexusCore
+@testable import NexusInterchange
+@testable import NexusKeys
+@testable import NexusScene
+
+/// OPN-138: the UML class diagram, built with keys only. CI has no Automation permission for an
+/// XCUITest (OPN-44), so this drives the canvas through the same key handling the app's window
+/// uses (`CanvasHarness`: real key events into the canvas view and its editor).
+@MainActor
+@Suite(.serialized) struct ClassDiagramTests {
+    static let type = DiagramType(rawValue: "classDiagram")
+
+    func node(_ h: CanvasHarness, _ text: String) throws -> NodeID {
+        try #require(h.canvas.nodes.first { $0.value.text == text }?.key, "no topic \(text)")
+    }
+
+    func kind(_ h: CanvasHarness, _ text: String) throws -> NodeType? {
+        let c = h.canvas
+        return DiagramCatalog.effectiveType(try node(h, text), in: c, parents: c.parentMap())
+    }
+
+    /// Tab, Return, `/` and Connect mode: three classes and an interface with their attributes
+    /// and methods, then an inheritance, a realization and a composition from Car.
+    func build() throws -> CanvasHarness {
+        let h = CanvasHarness(model: .blank(type: Self.type, title: "Vehicles"), width: 1200, height: 800)
+        #expect(h.canvas.type == Self.type)
+        h.controller.beginEditing(replacingWith: "")
+        h.type("Vehicles")
+        h.press("return")
+
+        // Tab on the title: a class; Tab while naming it: its first member.
+        h.press("tab")
+        h.type("Vehicle")
+        h.press("tab")
+        h.type("+speed: int")
+        h.press("return")
+        // Members are written in UML's spacing as they're committed (Preferences ▸ Editing).
+        #expect(h.text(h.controller.selection.primary) == "+ speed: int")
+        // Tab on a member adds the next member, not a member of the member.
+        h.press("tab")
+        h.type("+move()")
+        h.press("return")
+        h.press("up")
+        h.press("up")
+        #expect(h.text(h.controller.selection.primary) == "Vehicle")
+
+        // Return on a class: the next class.
+        h.press("return")
+        h.type("Wheel")
+        h.press("tab")
+        h.type("-size: int")
+        h.press("return")
+        h.press("up")
+        #expect(h.text(h.controller.selection.primary) == "Wheel")
+
+        h.press("return")
+        h.type("Drivable")
+        h.press("return")
+        // `/interface` makes it an interface.
+        h.press("/")
+        h.type("interface")
+        h.press("return")
+        h.press("tab")
+        h.type("+start()")
+        h.press("return")
+        h.press("up")
+        #expect(h.text(h.controller.selection.primary) == "Drivable")
+
+        h.press("return")
+        h.type("Car")
+        h.press("tab")
+        h.type("-owner: String")
+        h.press("return")
+        // Return on a member: the next member.
+        h.press("return")
+        h.type("+drive()")
+        h.press("return")
+        h.press("up")
+        h.press("up")
+        #expect(h.text(h.controller.selection.primary) == "Car")
+
+        // Connect mode, then the relationship's kind: picked from the suggestions…
+        h.press("shift+cmd+l")
+        h.type("vehicle")
+        h.press("return")
+        #expect(h.controller.mode == .edit)
+        h.type("inh")
+        #expect(h.controller.protocolSuggestions == [Loc.t("Inheritance")])
+        h.press("down")
+        h.press("return")
+        #expect(h.controller.mode == .select)
+        // …typed as a Mermaid arrow…
+        h.press("shift+cmd+l")
+        h.type("drivable")
+        h.press("return")
+        h.type("..|>")
+        h.press("return")
+        // …or an arrow and a label.
+        h.press("shift+cmd+l")
+        h.type("wheel")
+        h.press("return")
+        h.type("*-- wheels")
+        h.press("return")
+        #expect(h.controller.mode == .select)
+        return h
+    }
+
+    @Test func buildsAClassDiagramWithKeysOnly() throws {
+        let h = try build()
+        let c = h.canvas
+        let tops = c.compartmentTops.map { c.nodes[$0]?.text ?? "" }
+        #expect(tops == ["Vehicle", "Wheel", "Drivable", "Car"])
+        #expect(try kind(h, "Vehicle") == .umlClass && kind(h, "Car") == .umlClass && kind(h, "Wheel") == .umlClass)
+        #expect(try kind(h, "Drivable") == "interface")
+        for a in ["+ speed: int", "- size: int", "- owner: String"] { #expect(try kind(h, a) == .attribute, "\(a)") }
+        for m in ["+move()", "+start()", "+drive()"] { #expect(try kind(h, m) == .method, "\(m)") }
+        // Members are the class's children, in typed order; none has members of its own.
+        let car = try node(h, "Car")
+        #expect(c.nodes[car]?.children.map { c.nodes[$0]?.text ?? "" } == ["- owner: String", "+drive()"])
+        let vehicle = try node(h, "Vehicle")
+        #expect(c.nodes[vehicle]?.children.map { c.nodes[$0]?.text ?? "" } == ["+ speed: int", "+move()"])
+        #expect(c.nodes.values.filter { $0.children.isEmpty == false }.count == 5)  // title + four classes
+
+        let rels = c.relationships.map { r -> String in
+            let (a, b) = r.topics!
+            return "\(c.nodes[a]!.text) \(r.kind ?? "-") \(c.nodes[b]!.text) [\(r.label)]"
+        }
+        #expect(
+            rels == [
+                "Car inheritance Vehicle []", "Car realization Drivable []", "Car composition Wheel [wheels]",
+            ])
+        let kinds = DiagramDescriptor[Self.type].kit?.edgeKinds ?? []
+        for r in c.relationships {
+            let k = try #require(kinds.first { $0.id == r.kind })
+            #expect(r.ends == k.ends && r.dash == k.dash && r.line == k.line, "\(k.id) carries its look")
+        }
+
+        // Drawn as UML boxes: one compartments decor per class (header | attributes | methods),
+        // no tree edge from a class to its members, «interface» over the interface.
+        let scene = h.controller.scene
+        let boxes = scene.decor.compactMap { d -> (NodeID, [CGFloat])? in
+            if case .compartments(let n, let dividers, _, _, _) = d { return (n, dividers) }
+            return nil
+        }
+        #expect(Set(boxes.map(\.0)) == Set(c.compartmentTops))
+        #expect(boxes.allSatisfy { $0.1.count == 2 })
+        #expect(scene.nodes[try node(h, "Drivable")]?.tech.kicker == "«interface»")
+        let members = Set(c.compartmentOwners(parents: c.parentMap()).keys)
+        #expect(!members.isEmpty && scene.edges.allSatisfy { !members.contains($0.child) })
+
+        // Every member sits inside its class's box.
+        let owners = c.compartmentOwners(parents: c.parentMap())
+        for (member, owner) in owners {
+            let m = try #require(scene.nodes[member]?.frame.rect)
+            let o = try #require(scene.nodes[owner]?.frame.rect)
+            #expect(o.contains(CGPoint(x: m.midX, y: m.midY)), "\(c.nodes[member]!.text) is inside its class")
+        }
+
+        // The offscreen render (attached to the pull request).
+        h.press("shift+cmd+0")
+        let rep = try #require(h.renderOffscreen(scale: 2))
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        let out =
+            ProcessInfo.processInfo.environment["OPENNEXUS_CLASS_RENDER"].map(URL.init(fileURLWithPath:))
+            ?? FileManager.default.temporaryDirectory.appending(path: "opn-138-class-diagram.png")
+        try png.write(to: out)
+    }
+
+    /// The built diagram exports to Mermaid `classDiagram`, imports back, and the two models
+    /// are the same: classes and their kinds, members in order, relationships with their kind,
+    /// look and label, the title.
+    @Test func roundTripsThroughMermaid() throws {
+        let h = try build()
+        let text = MermaidFormat.export(h.canvas)
+        #expect(text.hasPrefix("---\ntitle: Vehicles\n---\nclassDiagram\n"))
+        #expect(text.contains("    class Drivable {\n        <<interface>>\n        +start()\n    }\n"))
+        #expect(text.contains("    Car --|> Vehicle\n"))
+        #expect(text.contains("    Car ..|> Drivable\n"))
+        #expect(text.contains("    Car *-- Wheel : wheels\n"))
+        let back = try #require(try Interchange.importFile(name: "c.mmd", data: Data(text.utf8)).canvases.first)
+        #expect(back.type == Self.type)
+        #expect(ClassModel(back) == ClassModel(h.canvas))
+        #expect(MermaidFormat.export(back) == text)
+    }
+
+    /// A relationship's kind: its name (as shown or its id), or a Mermaid arrow, with a label
+    /// after the arrow. Other text is a label.
+    @Test func relationshipKindFromText() {
+        let kinds = DiagramDescriptor[Self.type].kit?.edgeKinds ?? []
+        #expect(
+            kinds.map(\.id) == [
+                "association", "inheritance", "realization", "dependency", "aggregation", "composition",
+            ])
+        func k(_ s: String) -> String? {
+            CanvasController.relationshipKind(s, among: kinds).map { "\($0.kind.id)|\($0.label ?? "")" }
+        }
+        #expect(k("Inheritance") == "inheritance|")
+        #expect(k("composition") == "composition|")
+        #expect(k("--|>") == "inheritance|")
+        #expect(k("o-- parts") == "aggregation|parts")
+        #expect(k("..>") == "dependency|")
+        #expect(k("owns") == nil)
+        #expect(CanvasController.relationshipKind("Inheritance", among: []) == nil)
+    }
+}
+
+/// What a class diagram says, independent of ids and layout.
+struct ClassModel: Equatable {
+    var title: String
+    var classes: [String]
+    var relationships: [String]
+
+    init(_ c: Canvas) {
+        let parents = c.parentMap()
+        title = c.nodes[c.root]?.text ?? ""
+        classes = c.compartmentTops.map { top in
+            let kind = DiagramCatalog.effectiveType(top, in: c, parents: parents)?.rawValue ?? "-"
+            let members = c.subtree(top).filter { $0 != top }.map { m in
+                "\(c.nodes[m]?.text ?? ""):\(DiagramCatalog.effectiveType(m, in: c, parents: parents)?.rawValue ?? "-")"
+            }
+            return
+                "\(c.nodes[top]?.text ?? "") \(kind) {\(members.joined(separator: ", "))} note=\(c.nodes[top]?.note?.text ?? "")"
+        }
+        relationships = c.relationships.map { r in
+            let (a, b) = r.topics ?? (c.root, c.root)
+            return
+                "\(c.nodes[a]?.text ?? "") \(r.kind ?? "-") \(c.nodes[b]?.text ?? "") [\(r.label)] \(r.ends) \(r.dash) \(r.line) \(r.width)"
+        }
+    }
+}

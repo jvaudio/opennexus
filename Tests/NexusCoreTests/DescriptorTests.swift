@@ -55,6 +55,11 @@ import Testing
             .whiteboard, .mindmapBalanced, "Whiteboard", "Central Topic", ["Main Topic", "Main Topic", "Subtopic"],
             false, false, false
         ),
+        // The class diagram (OPN-138), the first type added after these answers were pinned.
+        (
+            DiagramType(rawValue: "classDiagram"), .graphRight, "Class Diagram", "Classes",
+            ["attribute", "Class", "attribute"], true, false, true
+        ),
     ]
 
     @Test func everyTypeKeepsItsAnswers() {

@@ -49,8 +49,8 @@ import Testing
         #expect(DiagramKit.builtInErrors.isEmpty, "\(DiagramKit.builtInErrors)")
         #expect(
             DiagramKit.builtIns.map(\.id) == [
-                "architecture", "brace", "dfd", "fishbone", "flowchart", "logic", "matrix", "mindmap", "org",
-                "sequence", "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
+                "architecture", "brace", "classDiagram", "dfd", "fishbone", "flowchart", "logic", "matrix", "mindmap",
+                "org", "sequence", "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
             ])
         #expect(try Self.refusal() == "", "the data flow package as shipped")
         let kitTypes = DiagramDescriptor.all.filter { $0.kit != nil }
@@ -58,6 +58,7 @@ import Testing
             kitTypes.map(\.type) == [
                 .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .flowchart,
                 .swimlane, .dfd, .threatModel, .architecture, .sequence, .whiteboard,
+                DiagramType(rawValue: "classDiagram"),
             ])
         for d in kitTypes {
             let p = try #require(d.kit)

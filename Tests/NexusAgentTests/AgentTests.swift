@@ -471,7 +471,7 @@ final class Session {
         #expect(run(["new", "X", "--starter", "dfd", "--type", "dfd"], in: box.root).0 == 64)
         let (s6, list, _, _) = run(["starters"], in: box.root)
         let rows = list.split(separator: "\n")
-        #expect(s6 == 0 && rows.count == 116, "16 blank starters and 100 templates")
+        #expect(s6 == 0 && rows.count == 117, "17 blank starters and 100 templates")
         #expect(rows.first?.hasPrefix("blank.mindmap") == true && rows.contains { $0.hasPrefix("threat ") })
         // import
         try "# Trip\n## Packing\n- Passport\n- Charger\n## Trains\n".write(
@@ -501,7 +501,7 @@ final class Session {
         #expect(run(["starter", "install", "ski.nexusstarter", "--replace"], in: box.root, env: env).0 == 0)
         let (_, list, _, _) = run(["starters"], in: box.root, env: env)
         let rows = list.split(separator: "\n")
-        #expect(rows.count == 118 && rows[116].hasPrefix("ski-week ") && rows[117].hasPrefix("ski-week-2 "))
+        #expect(rows.count == 119 && rows[117].hasPrefix("ski-week ") && rows[118].hasPrefix("ski-week-2 "))
         // A pack, and a file that isn't a starter.
         try StarterFile.pack([s, try #require(StarterLibrary.starter("swot"))]).write(
             to: box.root.appending(path: "two.nexusstarters"))

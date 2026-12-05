@@ -113,7 +113,7 @@ import Testing
                 #expect(Set(provider.kinds).isSubset(of: d.nodeTypes.map(\.id)), "\(d.type.rawValue)")
             }
         }
-        #expect(Set(DiagramKit.inferenceProviders.map(\.id)) == ["flow", "participants"])
+        #expect(Set(DiagramKit.inferenceProviders.map(\.id)) == ["flow", "participants", "classes"])
     }
 
     // MARK: Architecture and the icon set

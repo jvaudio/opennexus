@@ -757,8 +757,8 @@ struct TypeGlyph: View {
     /// the same names (a test holds them together). "mindmap", an unknown name and none draw
     /// a hub with spokes.
     static let drawings = [
-        "architecture", "brace", "dataFlow", "fishbone", "flowchart", "logic", "matrix", "mindmap", "org", "sequence",
-        "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
+        "architecture", "brace", "classDiagram", "dataFlow", "fishbone", "flowchart", "logic", "matrix", "mindmap",
+        "org", "sequence", "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
     ]
 
     /// The drawing a type's cards show.
@@ -848,6 +848,16 @@ struct TypeGlyph: View {
             p.closeSubpath()
             line((0.5, 0.16), (0.5, 0.32))
             box(0.04, 0.68, 0.26, 0.22); line((0.3, 0.79), (0.7, 0.79)); box(0.7, 0.68, 0.26, 0.22)
+        case "classDiagram":
+            // A superclass over two subclasses, each in compartments, one hollow triangle.
+            box(0.3, 0.0, 0.4, 0.4); line((0.3, 0.13), (0.7, 0.13)); line((0.3, 0.27), (0.7, 0.27))
+            for x in [0.0, 0.64] { box(x, 0.62, 0.36, 0.34); line((x, 0.74), (x + 0.36, 0.74)) }
+            line((0.18, 0.62), (0.18, 0.52)); line((0.18, 0.52), (0.82, 0.52)); line((0.82, 0.52), (0.82, 0.62))
+            line((0.5, 0.52), (0.5, 0.47))
+            p.move(to: CGPoint(x: w * 0.5, y: h * 0.4))
+            p.addLine(to: CGPoint(x: w * 0.56, y: h * 0.47))
+            p.addLine(to: CGPoint(x: w * 0.44, y: h * 0.47))
+            p.closeSubpath()
         case "sequence":
             for x in [0.05, 0.38, 0.71] { box(x, 0.0, 0.24, 0.18); line((x + 0.12, 0.18), (x + 0.12, 0.98)) }
             line((0.17, 0.45), (0.83, 0.45)); line((0.17, 0.28), (0.5, 0.28))

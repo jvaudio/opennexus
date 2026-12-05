@@ -91,6 +91,9 @@ import Testing
             for c in (d.ruleSource ?? d.kit)?.connections ?? [] {
                 if let why = c.why { out.append((why, "Why a flow isn’t allowed (\(d.name))")) }
             }
+            for k in d.kit?.edgeKinds ?? [] {
+                if let name = k.name { out.append((name, "A kind of relationship (\(d.name)), picked after Connect")) }
+            }
         }
         return out
     }
