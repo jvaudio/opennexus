@@ -1,8 +1,7 @@
 name: Quick check
 
-# PROBE BRANCH ONLY, never merged: end the two keep-awake processes that the first version
-# of the keep-awake step left running (they would hold the Mac awake for ninety minutes),
-# and say how many of that exact command are left.
+# PROBE BRANCH ONLY, never merged: after a job has ended, is its keep-awake hold gone?
+# A count only.
 
 on:
   push:
@@ -12,9 +11,5 @@ jobs:
   quick:
     runs-on: [self-hosted, macOS, ARM64, xcode27, gui]
     steps:
-      - name: End the leftover holds
-        run: |
-          echo "before: $(pgrep -f 'caffeinate -d -i -s -u -t 5400' | wc -l | tr -d ' ')"
-          pkill -f 'caffeinate -d -i -s -u -t 5400' || true
-          sleep 1
-          echo "after: $(pgrep -f 'caffeinate -d -i -s -u -t 5400' | wc -l | tr -d ' ')"
+      - name: Holds left from earlier jobs
+        run: echo "holds left: $(pgrep -f 'caffeinate -d -i -s -u -w' | wc -l | tr -d ' ')"
