@@ -3941,6 +3941,10 @@
       "comment" : "UI text (Sync.swift)",
       "extractionState" : "migrated"
     },
+    "cancel" : {
+      "comment" : "UI text (Overlays.swift)",
+      "extractionState" : "migrated"
+    },
     "Cancel" : {
       "comment" : "UI text (ShortcutsPane.swift)",
       "extractionState" : "migrated"
@@ -4127,6 +4131,10 @@
     },
     "Chemistry" : {
       "comment" : "UI text (CanvasController+Diagrams.swift)",
+      "extractionState" : "migrated"
+    },
+    "child" : {
+      "comment" : "UI text (Overlays.swift)",
       "extractionState" : "migrated"
     },
     "Children move up a level" : {
@@ -4453,6 +4461,10 @@
       "comment" : "UI text (ShareViews.swift)",
       "extractionState" : "migrated"
     },
+    "commit" : {
+      "comment" : "UI text (Overlays.swift)",
+      "extractionState" : "migrated"
+    },
     "Commit" : {
       "comment" : "Command title (menus, palette, cheat sheet, Settings › Shortcuts)",
       "extractionState" : "migrated"
@@ -4519,6 +4531,10 @@
     },
     "Conflicts are checked against OpenNexus, the menu bar and macOS system shortcuts." : {
       "comment" : "UI text (ShortcutsPane.swift)",
+      "extractionState" : "migrated"
+    },
+    "connect" : {
+      "comment" : "Key hint (Flowchart), after the key it explains",
       "extractionState" : "migrated"
     },
     "Connect" : {
@@ -4623,6 +4639,10 @@
     },
     "Conversation" : {
       "comment" : "UI text (AIViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "convert" : {
+      "comment" : "UI text (Overlays.swift)",
       "extractionState" : "migrated"
     },
     "Convert · ↩" : {
@@ -5539,6 +5559,10 @@
     },
     "Edges" : {
       "comment" : "UI text (CanvasAccessibility.swift)",
+      "extractionState" : "migrated"
+    },
+    "edit" : {
+      "comment" : "UI text (Overlays.swift)",
       "extractionState" : "migrated"
     },
     "Edit" : {
@@ -8821,6 +8845,10 @@
       "comment" : "Settings section",
       "extractionState" : "migrated"
     },
+    "move" : {
+      "comment" : "UI text (Overlays.swift)",
+      "extractionState" : "migrated"
+    },
     "Move" : {
       "comment" : "UI text (CanvasController+Elements.swift)",
       "extractionState" : "migrated"
@@ -12081,6 +12109,10 @@
       "comment" : "UI text (FormatPanelElements.swift)",
       "extractionState" : "migrated"
     },
+    "sibling" : {
+      "comment" : "UI text (Overlays.swift)",
+      "extractionState" : "migrated"
+    },
     "sibling fed by same source" : {
       "comment" : "UI text (Overlays.swift)",
       "extractionState" : "migrated"
@@ -13691,6 +13723,10 @@
     },
     "Underline" : {
       "comment" : "Settings option",
+      "extractionState" : "migrated"
+    },
+    "undo" : {
+      "comment" : "UI text (Overlays.swift)",
       "extractionState" : "migrated"
     },
     "Undo" : {
