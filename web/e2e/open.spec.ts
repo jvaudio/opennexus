@@ -167,34 +167,23 @@ interface Topic {
 }
 
 /**
- * The file chooser `act` opens. In Chromium on the CI Mac it now and then never came (runs
- * 46906050692, 46929385929), cause unknown: if it hasn't come 10 s after `act`, this says what
- * the page saw (the key and click events and where they went, whether the file input was
- * clicked, user activation, focus and visibility, console messages) and whether the chooser
- * came in the 5 s after that, then fails.
+ * The file chooser `act` opens.
+ *
+ * Playwright intercepts file choosers only while the page has a `filechooser` listener, and
+ * adding one turns interception on without waiting for Chromium to apply it: the DevTools
+ * command goes out and the test's key goes straight after it. Chromium applies interception in
+ * the renderer, which gets DevTools commands and input on separate channels, so under load the
+ * key can get there first. The page then opens an ordinary chooser, which headless Chromium
+ * drops, and no `filechooser` event ever comes (OPN-340: CI runs 46906050692 and 46929385929;
+ * locally 7 in 600 runs under load, the protocol log showing interception acknowledged after
+ * the key). So the listener goes on first, and an evaluate on the same DevTools session follows
+ * before `act`: the renderer answers it only after the interception command sent before it.
+ *
+ * If the chooser still hasn't come 10 s after `act`, this fails with what the page saw (the
+ * key and click events and where they went, user activation, focus and visibility, console
+ * messages) and whether the chooser came in the 5 s after that.
  */
 async function choose(page: Page, act: () => Promise<void>): Promise<FileChooser> {
-  const consoled: string[] = [];
-  const onConsole = (m: { type(): string; text(): string }): void => {
-    consoled.push(`${m.type()}: ${m.text()}`);
-  };
-  page.on("console", onConsole);
-  await page.evaluate(() => {
-    const t0 = performance.now();
-    const log: string[] = [];
-    (window as unknown as { __chooser: string[] }).__chooser = log;
-    const state = (): string =>
-      `activation ${navigator.userActivation.isActive ? "active" : "inactive"}, focus ${String(document.hasFocus())}, ${document.visibilityState}`;
-    const at = (what: string): void => {
-      log.push(`${String(Math.round(performance.now() - t0))} ms: ${what} (${state()})`);
-    };
-    const name = (t: EventTarget | null): string => (t instanceof Element ? `${t.tagName.toLowerCase()}${t.id === "" ? "" : `#${t.id}`} “${t.textContent.trim().slice(0, 20)}”` : t === window ? "window" : "document");
-    for (const type of ["keydown", "keyup", "click"]) {
-      document.addEventListener(type, (e) => { at(`${type} on ${name(e.target)}${e instanceof KeyboardEvent ? ` ${e.key}` : ""}, trusted ${String(e.isTrusted)}`); }, true);
-    }
-    for (const type of ["focus", "blur", "visibilitychange"]) window.addEventListener(type, () => { at(type); });
-    at(`watching; active element ${name(document.activeElement)}`);
-  });
   let firedAt = 0;
   let resolveFired: (c: FileChooser) => void = () => undefined;
   const fired = new Promise<FileChooser>((resolve) => {
@@ -204,10 +193,32 @@ async function choose(page: Page, act: () => Promise<void>): Promise<FileChooser
     firedAt = Date.now();
     resolveFired(c);
   };
+  const consoled: string[] = [];
+  const onConsole = (m: { type(): string; text(): string }): void => {
+    consoled.push(`${m.type()}: ${m.text()}`);
+  };
   page.on("filechooser", onChooser);
-  const within = (ms: number): Promise<undefined> => new Promise((r) => setTimeout(r, ms));
-  const acted = Date.now();
+  page.on("console", onConsole);
   try {
+    // The round trip that puts interception ahead of the key; it also starts the page's record.
+    await page.evaluate(() => {
+      const t0 = performance.now();
+      const log: string[] = [];
+      (window as unknown as { __chooser: string[] }).__chooser = log;
+      const state = (): string =>
+        `activation ${navigator.userActivation.isActive ? "active" : "inactive"}, focus ${String(document.hasFocus())}, ${document.visibilityState}`;
+      const at = (what: string): void => {
+        log.push(`${String(Math.round(performance.now() - t0))} ms: ${what} (${state()})`);
+      };
+      const name = (t: EventTarget | null): string => (t instanceof Element ? `${t.tagName.toLowerCase()}${t.id === "" ? "" : `#${t.id}`} “${t.textContent.trim().slice(0, 20)}”` : t === window ? "window" : "document");
+      for (const type of ["keydown", "keyup", "click"]) {
+        document.addEventListener(type, (e) => { at(`${type} on ${name(e.target)}${e instanceof KeyboardEvent ? ` ${e.key}` : ""}, trusted ${String(e.isTrusted)}`); }, true);
+      }
+      for (const type of ["focus", "blur", "visibilitychange"]) window.addEventListener(type, () => { at(type); });
+      at(`watching; active element ${name(document.activeElement)}`);
+    });
+    const within = (ms: number): Promise<undefined> => new Promise((r) => setTimeout(r, ms));
+    const acted = Date.now();
     await act();
     const c = await Promise.race([fired, within(10_000)]);
     if (c !== undefined) return c;
