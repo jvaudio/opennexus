@@ -30,9 +30,8 @@ public final class TouchDocument: UIDocument {
     private lazy var undoBridge = UndoManagerRegistrar { [weak self] in self?.undoManager }
     /// What's on disk as far as this document knows: the base for merging (M9).
     public private(set) var diskBase: DocumentModel?
-    /// Tickets of saves whose contents were made and that haven't ended (round 3 of the review
-    /// of #37, i1).
-    var savingTickets: [SaveTicket] = []
+    /// Each save and the ticket of the contents it made (round 3 of the review of #37, i1).
+    let saves = DocumentSaves()
     /// An encrypted package waiting for its password.
     public private(set) var lockedFiles: [String: Data]?
     /// The key while the document is password-protected (memory only).
@@ -77,7 +76,7 @@ public final class TouchDocument: UIDocument {
         diskBase = store.model
         // UIDocument writes only the document's own file (OPN-63). Its ticket goes to the
         // save's end (`save(to:for:)`); a save that made no contents (locked) has none.
-        if let ticket = SessionFile.willSave(store, inPlace: true) { savingTickets.append(ticket) }
+        saves.made(SessionFile.willSave(store, inPlace: true))
         if isJSON {
             return Data(ViewerCopy.json(doc, pretty: prefs.string("files.jsonLayout") != "compact", prefs: prefs).utf8)
         }
@@ -97,16 +96,15 @@ public final class TouchDocument: UIDocument {
         to url: URL, for saveOperation: UIDocument.SaveOperation, completionHandler: ((Bool) -> Void)? = nil
     ) {
         nonisolated(unsafe) let (me, done) = (self, completionHandler)
+        // UIDocument makes this save's contents during `super.save`, on this queue (the main one).
+        let save = MainActor.assumeIsolated { me.saves.begin() }
         super.save(to: url, for: saveOperation) { ok in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    // UIDocument runs one save at a time: a ticket waiting is this save's.
-                    let ticket = me.savingTickets.isEmpty ? nil : me.savingTickets.removeFirst()
-                    SessionFile.wrote(me.store, ok: ok, ticket: ticket)
-                }
+                MainActor.assumeIsolated { SessionFile.wrote(me.store, ok: ok, ticket: me.saves.ended(save)) }
             }
             done?(ok)
         }
+        MainActor.assumeIsolated { me.saves.called(save) }
     }
 
     /// A stable id for this document's per-device chats (kept in the manifest).

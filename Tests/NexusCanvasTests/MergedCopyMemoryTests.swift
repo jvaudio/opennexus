@@ -23,7 +23,7 @@ extension SavePathTests {
     /// A window on the document whose merges can't move the copy to the Trash.
     func untrashableWindow(
         _ url: URL, prefs: Preferences, undo: StackUndoRegistrar? = nil
-    ) throws -> CanvasController {
+    ) async throws -> CanvasController {
         let c = CanvasController(store: DocumentStore(model: try NexusPackage.read(from: url)))
         c.store.undoRegistrar = undo
         c.prefs = prefs
@@ -32,7 +32,7 @@ extension SavePathTests {
                 throw CocoaError(.fileWriteNoPermission)
             }
         }
-        c.offerConflictCopies(ConflictCopies.find(for: url, versions: NoVersions()))
+        await c.offerConflictCopies(ConflictCopies.find(for: url, versions: NoVersions()))
         return c
     }
 
@@ -46,10 +46,10 @@ extension SavePathTests {
 
     /// The copy was merged and saved; the person then deletes the canvas and a topic it
     /// brought. Reopened, the copy isn't offered, so nothing deleted comes back.
-    @Test func aRememberedCopyStaysHiddenAfterWhatItBroughtIsDeleted() throws {
+    @Test func aRememberedCopyStaysHiddenAfterWhatItBroughtIsDeleted() async throws {
         let (url, _) = try dropboxCopy("Deleted since")
         let prefs = Preferences.isolated()
-        let first = try untrashableWindow(url, prefs: prefs)
+        let first = try await untrashableWindow(url, prefs: prefs)
         #expect(first.conflictCopies.count == 1)
         first.mergeConflictCopies()
         #expect(first.store.model.canvases["c8"] != nil)
@@ -59,7 +59,7 @@ extension SavePathTests {
             d.canvasOrder.removeAll { $0 == "c8" }
         }
         try save(first, to: url)
-        let second = try untrashableWindow(url, prefs: prefs)
+        let second = try await untrashableWindow(url, prefs: prefs)
         #expect(second.conflictCopies.isEmpty, "a copy whose content was deleted since is offered again")
         second.mergeConflictCopies()
         #expect(second.store.model.canvases["c8"] == nil)
@@ -68,10 +68,10 @@ extension SavePathTests {
     /// Review of #37: the person deletes, before the first save, something the copy also
     /// holds: the canvas it brought, or (`sharedTopic`) a topic the document already had.
     /// Saved and reopened, the copy isn't offered, and the deleted content doesn't come back.
-    func deletedBeforeTheFirstSave(sharedTopic: Bool) throws {
+    func deletedBeforeTheFirstSave(sharedTopic: Bool) async throws {
         let (url, _) = try dropboxCopy(sharedTopic ? "Topic deleted first" : "Canvas deleted first")
         let prefs = Preferences.isolated()
-        let first = try untrashableWindow(url, prefs: prefs)
+        let first = try await untrashableWindow(url, prefs: prefs)
         let pricing = try #require(first.store.model.canvases["c1"]?.nodes.first { $0.value.text == "Pricing" }?.key)
         first.mergeConflictCopies()
         #expect(first.store.model.canvases["c8"] != nil)
@@ -89,45 +89,45 @@ extension SavePathTests {
             ? first.store.model.canvases["c1"]?.nodes[pricing] == nil : first.store.model.canvases["c8"] == nil
         #expect(gone)
         try save(first, to: url)
-        let second = try untrashableWindow(url, prefs: prefs)
+        let second = try await untrashableWindow(url, prefs: prefs)
         #expect(second.conflictCopies.isEmpty, "the copy is offered again")
         second.mergeConflictCopies()
         #expect(second.store.model.canvases["c8"] == nil || sharedTopic)
         #expect(second.store.model.canvases["c1"]?.nodes[pricing] == nil || !sharedTopic)
     }
 
-    @Test func aCanvasDeletedBeforeTheFirstSaveDoesntComeBack() throws {
-        try deletedBeforeTheFirstSave(sharedTopic: false)
+    @Test func aCanvasDeletedBeforeTheFirstSaveDoesntComeBack() async throws {
+        try await deletedBeforeTheFirstSave(sharedTopic: false)
     }
 
-    @Test func aSharedTopicDeletedBeforeTheFirstSaveDoesntComeBack() throws {
-        try deletedBeforeTheFirstSave(sharedTopic: true)
+    @Test func aSharedTopicDeletedBeforeTheFirstSaveDoesntComeBack() async throws {
+        try await deletedBeforeTheFirstSave(sharedTopic: true)
     }
 
     /// Review of #37, the cases around "the merge is still applied when the file is saved".
     /// Undo then Redo before saving, and Undo of a later edit only: still applied, remembered.
-    @Test func aMergeUndoneAndRedoneOrBelowALaterUndoIsRemembered() throws {
+    @Test func aMergeUndoneAndRedoneOrBelowALaterUndoIsRemembered() async throws {
         let (url, _) = try dropboxCopy("Undo and redo")
         let prefs = Preferences.isolated()
         let undo = StackUndoRegistrar()
-        let first = try untrashableWindow(url, prefs: prefs, undo: undo)
+        let first = try await untrashableWindow(url, prefs: prefs, undo: undo)
         first.mergeConflictCopies()
         #expect(undo.undo(first.store) && first.store.model.canvases["c8"] == nil)
         #expect(undo.redo(first.store) && first.store.model.canvases["c8"] != nil)
         _ = first.store.commitDocument("Rename Canvas", focus: "c1") { d in d.canvases["c1"]?.title = "Renamed" }
         #expect(undo.undo(first.store) && first.store.model.canvases["c1"]?.title != "Renamed")
         try save(first, to: url)
-        #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.isEmpty)
+        #expect(try await untrashableWindow(url, prefs: prefs).conflictCopies.isEmpty)
     }
 
     /// Undone and then edited over (Redo can't bring it back), or the document read again
     /// (Revert To Saved): the merge isn't applied, the copy is offered again.
-    @Test func aMergeUndoneThenEditedOverOrRevertedIsOfferedAgain() throws {
+    @Test func aMergeUndoneThenEditedOverOrRevertedIsOfferedAgain() async throws {
         for reverted in [false, true] {
             let (url, _) = try dropboxCopy(reverted ? "Reverted" : "Edited over")
             let prefs = Preferences.isolated()
             let undo = StackUndoRegistrar()
-            let first = try untrashableWindow(url, prefs: prefs, undo: undo)
+            let first = try await untrashableWindow(url, prefs: prefs, undo: undo)
             first.mergeConflictCopies()
             if reverted {
                 SessionFile.read(first.store, try NexusPackage.read(from: url))
@@ -137,12 +137,12 @@ extension SavePathTests {
             }
             #expect(first.store.model.canvases["c8"] == nil)
             try save(first, to: url)
-            #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.count == 1, "reverted: \(reverted)")
+            #expect(try await untrashableWindow(url, prefs: prefs).conflictCopies.count == 1, "reverted: \(reverted)")
         }
     }
 
     /// Two copies merged in one go, the second undone: only the first is remembered.
-    @Test func ofTwoCopiesMergedTogetherOnlyTheOneStillAppliedIsRemembered() throws {
+    @Test func ofTwoCopiesMergedTogetherOnlyTheOneStillAppliedIsRemembered() async throws {
         let (url, _) = try dropboxCopy("Two copies")
         var other = launchPlanDocument()
         other.canvases["c9"] = NexusCore.Canvas(id: "c9", title: "From Syncthing", rootText: "From Syncthing")
@@ -151,7 +151,7 @@ extension SavePathTests {
         try CollabMac.write(other, to: syncthing)
         let prefs = Preferences.isolated()
         let undo = StackUndoRegistrar()
-        let first = try untrashableWindow(url, prefs: prefs, undo: undo)
+        let first = try await untrashableWindow(url, prefs: prefs, undo: undo)
         #expect(first.conflictCopies.count == 2)
         first.mergeConflictCopies()
         #expect(first.store.model.canvases.values.contains { $0.title == "From Syncthing" })
@@ -159,13 +159,13 @@ extension SavePathTests {
         #expect(!first.store.model.canvases.values.contains { $0.title == "From Syncthing" })
         #expect(first.store.model.canvases["c8"] != nil)
         try save(first, to: url)
-        let second = try untrashableWindow(url, prefs: prefs)
+        let second = try await untrashableWindow(url, prefs: prefs)
         #expect(second.conflictCopies.map(\.source) == ["Syncthing"])
     }
 
     /// A save while the resolve sheet is still open remembers nothing (the copy isn't finished
     /// yet); once the clashes are applied, the next save remembers it.
-    @Test func aSaveWhileTheResolveSheetIsOpenRemembersNothingYet() throws {
+    @Test func aSaveWhileTheResolveSheetIsOpenRemembersNothingYet() async throws {
         let url = root.appending(path: "Sheet open.nexus")
         try CollabMac.write(launchPlanDocument(), to: url)
         var theirs = try NexusPackage.read(from: url)
@@ -175,25 +175,25 @@ extension SavePathTests {
         theirs.canvasOrder.append("c8")
         try CollabMac.write(theirs, to: root.appending(path: "Sheet open (Jerry's conflicted copy 2026-12-01).nexus"))
         let prefs = Preferences.isolated()
-        let first = try untrashableWindow(url, prefs: prefs)
+        let first = try await untrashableWindow(url, prefs: prefs)
         first.mergeConflictCopies()
         #expect(first.resolveState != nil)
         try save(first, to: url)
         #expect(ConflictCopies.merged(prefs).isEmpty)
         first.applyResolution()
         try save(first, to: url)
-        #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.isEmpty)
+        #expect(try await untrashableWindow(url, prefs: prefs).conflictCopies.isEmpty)
     }
 
     /// Hidden by what the copy holds, not by its name and date: a new conflict written at the
     /// same path with the same modification date but other content is offered.
-    @Test func aNewCopyAtTheSamePathAndDateIsOffered() throws {
+    @Test func aNewCopyAtTheSamePathAndDateIsOffered() async throws {
         let (url, copy) = try dropboxCopy("Same path")
         let prefs = Preferences.isolated()
-        let first = try untrashableWindow(url, prefs: prefs)
+        let first = try await untrashableWindow(url, prefs: prefs)
         first.mergeConflictCopies()
         try save(first, to: url)
-        #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.isEmpty)
+        #expect(try await untrashableWindow(url, prefs: prefs).conflictCopies.isEmpty)
         let date = try #require(
             try copy.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
         var newer = try NexusPackage.read(from: copy)
@@ -201,14 +201,14 @@ extension SavePathTests {
         newer.canvasOrder.append("c9")
         try CollabMac.write(newer, to: copy)
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: copy.path(percentEncoded: false))
-        let third = try untrashableWindow(url, prefs: prefs)
+        let third = try await untrashableWindow(url, prefs: prefs)
         #expect(third.conflictCopies.count == 1)
         third.mergeConflictCopies()
         #expect(third.store.model.canvases.values.contains { $0.title == "Later conflict" })
     }
 
     /// The memory keeps a bounded number of copies, however many couldn't be trashed.
-    @Test func theMemoryOfMergedCopiesIsBounded() throws {
+    @Test func theMemoryOfMergedCopiesIsBounded() async throws {
         let prefs = Preferences.isolated()
         let folder = root.appending(path: "Many")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -246,14 +246,14 @@ extension SavePathTests {
                 throw CocoaError(.fileWriteNoPermission)
             }
         }
-        c.offerConflictCopies(ConflictCopies.find(for: url, versions: NoVersions()))
+        await c.offerConflictCopies(ConflictCopies.find(for: url, versions: NoVersions()))
         c.mergeConflictCopies()
         #expect(c.store.model.canvases["c8"] != nil)
         let error: (any Error)? = await withCheckedContinuation { done in
             doc.save(to: url, ofType: Self.type, for: .saveOperation) { done.resume(returning: $0) }
         }
         #expect((error != nil) == fails, "\(String(describing: error))")
-        return try untrashableWindow(url, prefs: prefs).conflictCopies.count
+        return try await untrashableWindow(url, prefs: prefs).conflictCopies.count
     }
 
     @Test(.timeLimit(.minutes(1))) func aMergeWhoseSaveFailedLeavesTheCopyOffered() async throws {
@@ -266,12 +266,12 @@ extension SavePathTests {
 
     /// The merge is undone while the write is under way (after its contents were made), or
     /// redone then: what counts is what that save wrote.
-    @Test func aSaveRemembersWhatItWroteNotWhatTheDocumentHoldsWhenItEnds() throws {
+    @Test func aSaveRemembersWhatItWroteNotWhatTheDocumentHoldsWhenItEnds() async throws {
         for undoneDuringTheWrite in [true, false] {
             let (url, _) = try dropboxCopy(undoneDuringTheWrite ? "Undone during" : "Redone during")
             let prefs = Preferences.isolated()
             let undo = StackUndoRegistrar()
-            let c = try untrashableWindow(url, prefs: prefs, undo: undo)
+            let c = try await untrashableWindow(url, prefs: prefs, undo: undo)
             c.mergeConflictCopies()
             if !undoneDuringTheWrite { #expect(undo.undo(c.store)) }
             // As FileBaseDocument saves: contents made, then the write ends.
@@ -280,31 +280,32 @@ extension SavePathTests {
             base.writing(save, store: c.store)
             #expect(undoneDuringTheWrite ? undo.undo(c.store) : undo.redo(c.store))
             base.finished(save, ok: true, store: c.store, url: url)
-            let offered = try untrashableWindow(url, prefs: prefs).conflictCopies.count
+            let offered = try await untrashableWindow(url, prefs: prefs).conflictCopies.count
             #expect(offered == (undoneDuringTheWrite ? 0 : 1), "undone during the write: \(undoneDuringTheWrite)")
         }
     }
 
     /// Round 3, i1: a save's end that matches no start (the iPad's save of a locked document
     /// makes no contents) isn't taken for the end of the save under way, which then fails.
-    @Test func aSaveEndThatMatchesNoStartIsIgnored() throws {
+    @Test func aSaveEndThatMatchesNoStartIsIgnored() async throws {
         let (url, _) = try dropboxCopy("Unmatched end")
         let prefs = Preferences.isolated()
-        let c = try untrashableWindow(url, prefs: prefs)
+        let c = try await untrashableWindow(url, prefs: prefs)
         c.mergeConflictCopies()
         let ticket = SessionFile.willSave(c.store, inPlace: true)
         SessionFile.wrote(c.store, ok: true, ticket: nil)
         SessionFile.wrote(c.store, ok: false, ticket: ticket)
-        #expect(try untrashableWindow(url, prefs: prefs).conflictCopies.count == 1, "hidden by another save's end")
+        #expect(
+            try await untrashableWindow(url, prefs: prefs).conflictCopies.count == 1, "hidden by another save's end")
     }
 
     /// Round 3, i2: the window goes away before the close's save makes its contents and ends
     /// (the iPad lets go of its window as soon as closing starts). The save wrote the merge,
     /// so the copy is remembered all the same.
-    @Test func aSaveEndingAfterTheWindowWentAwayStillRemembersTheCopy() throws {
+    @Test func aSaveEndingAfterTheWindowWentAwayStillRemembersTheCopy() async throws {
         let (url, _) = try dropboxCopy("Closed quickly")
         let prefs = Preferences.isolated()
-        var window: CanvasController? = try untrashableWindow(url, prefs: prefs)
+        var window: CanvasController? = try await untrashableWindow(url, prefs: prefs)
         let store = try #require(window?.store)
         window?.mergeConflictCopies()
         weak var gone = window
@@ -313,7 +314,7 @@ extension SavePathTests {
         let ticket = SessionFile.willSave(store, inPlace: true)
         try CollabMac.write(store.model, to: url)
         SessionFile.wrote(store, ok: true, ticket: ticket)
-        let offered = try untrashableWindow(url, prefs: prefs).conflictCopies
+        let offered = try await untrashableWindow(url, prefs: prefs).conflictCopies
         #expect(offered.isEmpty, "offered again after its merge was saved")
     }
 }

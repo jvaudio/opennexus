@@ -209,7 +209,7 @@ final class ArrivingVersions: ConflictVersions {
     /// OPN-301 (review of #27, item 3). A merge whose copy couldn't be trashed is undone, or
     /// never saved (the document reopens from its file without it): the copy's content isn't in
     /// the document, so it's offered again.
-    @Test func aCopyWhoseMergeDidntStayIsOfferedAgain() throws {
+    @Test func aCopyWhoseMergeDidntStayIsOfferedAgain() async throws {
         let url = root.appending(path: "Undone plan.nexus")
         try CollabMac.write(launchPlanDocument(), to: url)
         var theirs = launchPlanDocument()
@@ -232,19 +232,19 @@ final class ArrivingVersions: ConflictVersions {
         }
         func found() -> [ConflictCopy] { ConflictCopies.find(for: url, versions: NoVersions()) }
         let first = try window()
-        first.offerConflictCopies(found())
+        await first.offerConflictCopies(found())
         first.mergeConflictCopies()
         #expect(first.store.model.canvases["c8"] != nil)
         // Undone (the toast offers ⌘Z): offered again.
         #expect(undo.undo(first.store))
         #expect(first.store.model.canvases["c8"] == nil)
-        first.offerConflictCopies(found())
+        await first.offerConflictCopies(found())
         #expect(first.conflictCopies.count == 1, "an undone merge's copy isn't offered")
         // Merged again and never saved: the document opens from its file without it.
         first.mergeConflictCopies()
         #expect(first.store.model.canvases["c8"] != nil)
         let second = try window()
-        second.offerConflictCopies(found())
+        await second.offerConflictCopies(found())
         #expect(second.conflictCopies.count == 1, "a merge that wasn't kept hides its copy")
     }
 
@@ -265,7 +265,7 @@ final class ArrivingVersions: ConflictVersions {
     /// OPN-301. A Dropbox copy is merged but can't be moved to the Trash: it's said, and
     /// opening the document again neither offers nor merges it a second time. Changed since,
     /// it has something new, and it's offered again.
-    @Test func aMergedCopyThatCantBeTrashedIsntMergedAgain() throws {
+    @Test func aMergedCopyThatCantBeTrashedIsntMergedAgain() async throws {
         let url = root.appending(path: "Plan.nexus")
         try CollabMac.write(launchPlanDocument(), to: url)
         var theirs = launchPlanDocument()
@@ -275,7 +275,7 @@ final class ArrivingVersions: ConflictVersions {
         try CollabMac.write(theirs, to: copy)
         let prefs = Preferences.isolated()
         let log = SaveLog()
-        func window() throws -> CanvasController {
+        func window() async throws -> CanvasController {
             let c = CanvasController(store: DocumentStore(model: try NexusPackage.read(from: url)))
             c.prefs = prefs
             // As the apps finish a merge (NexusDocument's window, TouchDocumentModel).
@@ -285,13 +285,13 @@ final class ArrivingVersions: ConflictVersions {
                     throw CocoaError(.fileWriteNoPermission)
                 }
             }
-            c.offerConflictCopies(ConflictCopies.find(for: url, versions: NoVersions()))
+            await c.offerConflictCopies(ConflictCopies.find(for: url, versions: NoVersions()))
             return c
         }
         func fromDropbox(_ c: CanvasController) -> Int {
             c.store.model.canvases.values.filter { $0.title == "From Dropbox" }.count
         }
-        let first = try window()
+        let first = try await window()
         #expect(first.conflictCopies.count == 1)
         first.mergeConflictCopies()
         #expect(log.trashed.count == 1 && fromDropbox(first) == 1)
@@ -303,7 +303,7 @@ final class ArrivingVersions: ConflictVersions {
         try CollabMac.write(first.store.model, to: url)
         SessionFile.wrote(first.store, ok: true, ticket: ticket)
         // Opened again.
-        let second = try window()
+        let second = try await window()
         #expect(second.conflictCopies.isEmpty, "a merged copy is offered again")
         second.mergeConflictCopies()
         #expect(log.trashed.count == 1 && fromDropbox(second) == 1)
@@ -311,7 +311,7 @@ final class ArrivingVersions: ConflictVersions {
         // The copy changed since it was merged (OPN-325: its content, not only its date).
         theirs.canvases["c8"]?.title = "From Dropbox, later"
         try CollabMac.write(theirs, to: copy)
-        #expect(try window().conflictCopies.count == 1)
+        #expect(try await window().conflictCopies.count == 1)
     }
 
     /// OPN-302 (the iPad's Resolve Conflicts). A version arrives while the others are being

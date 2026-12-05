@@ -54,6 +54,11 @@ public final class DocumentStore {
     @ObservationIgnored var savesStarted = 0
     /// The document's AI: its lock and the one router its controllers share (OPN-315).
     @ObservationIgnored public let ai: DocumentAI
+
+    /// Conflict copies merged into this document, until a save has written their merge
+    /// (OPN-325). One per document, whichever window merges (OPN-338), and it lives as long as
+    /// the store, so a save that ends after the window went away still counts (round 3, i2).
+    @ObservationIgnored var mergedCopyBook: MergedCopyBook?
     /// True while observers hear about someone else's edit: views follow it without
     /// moving this person's canvas, selection or camera.
     @ObservationIgnored public private(set) var applyingRemote = false
