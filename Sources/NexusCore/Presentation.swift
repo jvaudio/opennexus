@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Present mode settings stored with the canvas (artboard 32).
 public struct PresentationSettings: Hashable, Sendable, JSONRepresentable {

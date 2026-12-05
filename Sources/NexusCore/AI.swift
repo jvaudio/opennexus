@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 // MARK: Availability (artboard 29)
 
@@ -91,9 +95,10 @@ public enum MapContext {
     public static func references(in text: String, canvas c: Canvas) -> [NodeID] {
         var out: [NodeID] = []
         let pattern = try? NSRegularExpression(pattern: "@([\\p{L}\\p{N}][\\p{L}\\p{N} _·&-]*)")
-        let ns = text as NSString
-        for m in pattern?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
-            let name = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces).lowercased()
+        for m in pattern?.matches(in: text, range: NSRange(location: 0, length: text.utf16.count)) ?? [] {
+            let group = m.range(at: 1)
+            let name = Portable.substring(text, location: group.location, length: group.length)
+                .trimmingCharacters(in: .whitespaces).lowercased()
             // Longest topic whose text starts the reference.
             let hit = c.nodes.filter { name.hasPrefix($0.value.text.lowercased()) && !$0.value.text.isEmpty }
                 .max { $0.value.text.count < $1.value.text.count }

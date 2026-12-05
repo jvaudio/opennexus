@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A reversible change to one canvas: the before and after image of every node it
 /// touched, plus the canvas's non-node fields when those changed.

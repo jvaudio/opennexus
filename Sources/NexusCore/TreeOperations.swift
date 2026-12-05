@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Why a tree operation did nothing. The canvas shows these as quiet toasts.
 public enum TreeOperationRefusal: Error, Equatable, Sendable, CustomStringConvertible {

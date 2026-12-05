@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// When a task runs, in calendar days (M11).
 public struct TaskSpan: Hashable, Sendable {

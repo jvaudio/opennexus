@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// One thing both sides changed differently (M45): a topic, a canvas's settings, or a
 /// whole canvas. The merge keeps a side for it (this copy's, unless a choice says

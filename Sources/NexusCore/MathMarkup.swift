@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Where formulas sit in topic text and notes (M48): `$…$` inline and `$$…$$` display, by
 /// Pandoc's rules so prices don't turn into maths: an opening `$` has a non-space after
@@ -57,7 +61,7 @@ public enum MathMarkup {
                     j += 1
                 }
                 if let end, end > i + 2 {
-                    let source = String(utf16CodeUnits: Array(u[(i + 2)..<end]), count: end - i - 2)
+                    let source = String(decoding: u[(i + 2)..<end], as: UTF16.self)
                     if !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         out.formulas.append(
                             Formula(
@@ -92,7 +96,7 @@ public enum MathMarkup {
                 out.formulas.append(
                     Formula(
                         range: NSRange(location: i, length: end + 1 - i),
-                        source: String(utf16CodeUnits: Array(u[(i + 1)..<end]), count: end - i - 1),
+                        source: String(decoding: u[(i + 1)..<end], as: UTF16.self),
                         display: false))
                 i = end + 1
             } else {
@@ -107,7 +111,7 @@ public enum MathMarkup {
     public static func wholeDisplay(_ text: String) -> String? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let f = scan(t).formulas
-        guard f.count == 1, f[0].display, f[0].range == NSRange(location: 0, length: (t as NSString).length)
+        guard f.count == 1, f[0].display, f[0].range == NSRange(location: 0, length: t.utf16.count)
         else { return nil }
         return f[0].source
     }
@@ -117,10 +121,8 @@ public enum MathMarkup {
     public static func plain(_ text: String) -> String {
         let s = scan(text)
         guard !s.formulas.isEmpty || !s.escapes.isEmpty else { return text }
-        let out = NSMutableString(string: text)
         let edits =
-            s.formulas.map { ($0.range, $0.source) } + s.escapes.map { (NSRange(location: $0, length: 2), "$") }
-        for (r, t) in edits.sorted(by: { $0.0.location > $1.0.location }) { out.replaceCharacters(in: r, with: t) }
-        return out as String
+            s.formulas.map { ($0.range.location, $0.range.length, $0.source) } + s.escapes.map { ($0, 2, "$") }
+        return Portable.replacing(text, edits)
     }
 }

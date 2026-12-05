@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Read-only tree queries. The file stores only `children`, so parents are derived.
 extension Canvas {

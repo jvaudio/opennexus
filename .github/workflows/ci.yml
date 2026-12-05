@@ -53,6 +53,12 @@ jobs:
       - name: Build packages
         run: swift build
 
+      - name: NexusCore without Foundation
+        # NexusCore builds against FoundationEssentials alone, as the web's WebAssembly core
+        # will (OPN-151). swift-foundation is built from source for the Mac, so no Swift SDK
+        # is needed; the first run takes a few minutes for it and swift-syntax.
+        run: scripts/build-essentials.sh
+
       - name: Test packages
         # Everything but the timing tests, in parallel.
         run: swift test --skip "$TIMED"

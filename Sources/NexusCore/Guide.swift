@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A guide (M41): the steps toward a well-formed diagram of one type, each matched against
 /// what the canvas already has. Guides are data (`Guides/<id>.json` in NexusCanvas, checked

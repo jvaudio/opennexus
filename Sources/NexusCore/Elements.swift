@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A shape around one or more branches (⇧⌘B). In technical canvases it doubles as a
 /// group, zone, region, VPC, subnet or trust boundary.
