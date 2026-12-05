@@ -365,12 +365,20 @@
       "comment" : "Settings pane subtitle",
       "extractionState" : "migrated"
     },
+    "Bring an open-weights model. Stored in ~/Library/Application Support/OpenNexus/Models. Arrives in a later release." : {
+      "comment" : "UI text (AISettingsView.swift)",
+      "extractionState" : "migrated"
+    },
     "During a live session, AI requests for this document use only on-device models" : {
       "comment" : "UI text (CanvasController+AI.swift)",
       "extractionState" : "migrated"
     },
     "Enter the document’s password to change this" : {
       "comment" : "UI text (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "ready" : {
+      "comment" : "UI text (AISettingsView.swift)",
       "extractionState" : "migrated"
     },
     "That looks like an API key, so it wasn’t kept as the model. Paste keys in the key field." : {
