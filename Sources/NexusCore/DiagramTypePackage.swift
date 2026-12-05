@@ -49,6 +49,10 @@ public final class DiagramTypePackage: Sendable {
     /// The drawing code the scene runs for the type's typed nodes and flows: an id from
     /// `DiagramKit.drawingIDs` (OPN-136). Nil draws them with no decorations.
     public let drawing: String?
+    /// The drawing's code draws the type's tree edges as flows (`drawingDrawsFlows`, OPN-327),
+    /// so a technical type may leave out `edgeKinds`. Only a drawing in
+    /// `DiagramKit.flowDrawingIDs` can, and only for a technical type without edge kinds.
+    public let drawingDrawsFlows: Bool
     /// How the theme colours the type by default: `branch`, `type` or `risk`.
     public let colorMode: String?
     /// How relationships (not flows) draw on the type.
@@ -470,6 +474,7 @@ public final class DiagramTypePackage: Sendable {
             }
         }
         let drawing = try r.optionalString("drawing")
+        let drawingDrawsFlows = try r.bool("drawingDrawsFlows", default: false)
         let colorMode = try r.optionalString("colorMode")
         let chrome = try r.optionalString("chrome")
         let thumbnail = try r.optionalString("thumbnail")
@@ -550,6 +555,7 @@ public final class DiagramTypePackage: Sendable {
         self.guide = guide
         self.starters = starters
         self.drawing = drawing
+        self.drawingDrawsFlows = drawingDrawsFlows
         self.colorMode = colorMode
         self.relationships = relationships
         self.lanes = lanes
