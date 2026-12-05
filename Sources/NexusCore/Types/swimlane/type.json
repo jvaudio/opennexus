@@ -20,6 +20,24 @@
     "mermaid": "flowchart"
   },
   "format": 1,
+  "hints": [
+    {
+      "command": "topic.addChild",
+      "label": "next step"
+    },
+    {
+      "command": "topic.addSiblingAfter",
+      "label": "parallel step"
+    },
+    {
+      "command": "insert.slash",
+      "label": "shape"
+    },
+    {
+      "command": "element.connect",
+      "label": "connect"
+    }
+  ],
   "id": "swimlane",
   "inference": {
     "provider": "flow"

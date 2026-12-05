@@ -351,6 +351,43 @@ import Testing
         }
     }
 
+    /// Every label the key hint bar shows, for every type and an unknown one, in each mode, is
+    /// looked up: it is a catalog key and comes out accented under pseudo-localisation, so no
+    /// label is a literal shown as written (OPN-326).
+    @Test func everyKeyHintLabelIsLookedUpInTheCatalog() throws {
+        let catalog = try LocalizationTests.catalogKeys()
+        for t in Self.types + [DiagramType(rawValue: "unknownType")] {
+            let c = NexusCore.Canvas(id: "c1", title: "", type: t, rootText: "x")
+            let h = CanvasHarness(model: DocumentModel(canvases: [c]))
+            for mode in [CanvasMode.select, .edit, .connect] {
+                h.controller.mode = mode
+                let bar = CanvasStatusBar(controller: h.controller)
+                let english = bar.hints.map(\.label)
+                Loc.pseudo = true
+                let shown = bar.hints.map(\.label)
+                Loc.pseudo = false
+                #expect(!english.isEmpty, "\(t.rawValue) \(mode)")
+                for (label, pseudo) in zip(english, shown) {
+                    #expect(catalog.contains(label), "\(t.rawValue) \(mode): “\(label)” isn’t in the catalog")
+                    #expect(
+                        pseudo == Loc.pseudolocalize(label),
+                        "\(t.rawValue) \(mode): “\(label)” isn’t looked up (shows “\(pseudo)”)")
+                }
+            }
+        }
+    }
+
+    /// The flowchart's and the swimlane's key hints are their packages' (OPN-326), worded and
+    /// keyed as the bar's own arm for them was.
+    @Test func flowchartAndSwimlaneHintsComeFromTheirPackages() throws {
+        for t in [DiagramType.flowchart, .swimlane] {
+            let hints = try #require(DiagramDescriptor[t].kit?.hints, "\(t.rawValue)")
+            #expect(
+                hints.map(\.command) == ["topic.addChild", "topic.addSiblingAfter", "insert.slash", "element.connect"])
+            #expect(hints.map(\.label) == ["next step", "parallel step", "shape", "connect"])
+        }
+    }
+
     /// The fixture's package with `change` made to its manifest.
     static func erd(_ change: (inout [String: JSONValue]) -> Void) throws -> DiagramTypePackage {
         let data = try Data(contentsOf: KitLookupTests.fixture.appending(path: "type.json"))
