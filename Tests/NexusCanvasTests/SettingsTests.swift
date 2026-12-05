@@ -171,7 +171,15 @@ import Testing
 @MainActor
 @Suite struct TemplateTests {
     @Test func everyTemplateIsAValidDocumentAndRolesFilterTheShelf() {
-        #expect(StarterLibrary.templates.count == 100)
+        Self.templatesMatch(.checkedIn)
+        for shelf in Starter.Shelf.allCases { #expect(StarterLibrary.shelf(shelf).count == 5) }
+        #expect(Role.engineer.shelf == .engineering && Role.security.tourConversion == .dfd)
+        #expect(StarterLibrary.shelf(.engineering).map(\.name).prefix(2) == ["System context", "API request flow"])
+    }
+
+    /// The kit inventory's templates (OPN-330), each a valid document of its type.
+    static func templatesMatch(_ kit: KitInventory) {
+        #expect(StarterLibrary.templates.map(\.id) == kit.starters)
         for t in StarterLibrary.templates {
             let d = t.document()
             let c = d.orderedCanvases[0]
@@ -179,9 +187,6 @@ import Testing
             #expect(c.nodes.count >= 4, "\(t.id)")
             #expect(c.type == t.type, "\(t.id)")
         }
-        for shelf in Starter.Shelf.allCases { #expect(StarterLibrary.shelf(shelf).count == 5) }
-        #expect(Role.engineer.shelf == .engineering && Role.security.tourConversion == .dfd)
-        #expect(StarterLibrary.shelf(.engineering).map(\.name).prefix(2) == ["System context", "API request flow"])
     }
 }
 

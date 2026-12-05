@@ -264,7 +264,7 @@ import Testing
             #expect(Stride.applicable(to: k, in: .threatModel) == Self.strideBefore(k), "\(k.rawValue)")
             #expect(Stride.applicable(to: k) == Self.strideBefore(k), "built: \(k.rawValue)")
         }
-        let modes = ["mindmap": "branch", "dfd": "type", "architecture": "type", "threatModel": "risk"]
+        let modes = KitInventory.checkedIn.colorModes  // OPN-330: mindmap, dfd, architecture, threatModel
         #expect(DiagramDescriptor.defaultColorModes(of: broken) == modes)
         #expect(DiagramDescriptor.defaultColorModes(of: DiagramDescriptor.builtIn) == modes)
     }
@@ -429,7 +429,7 @@ import Testing
                 #expect(b.drawnColor(theme: theme, canvasType: t, canvasDefault: nil) == before, "\(t.rawValue)")
             }
         }
-        let modes = ["mindmap": "branch", "dfd": "type", "architecture": "type", "threatModel": "risk"]
+        let modes = KitInventory.checkedIn.colorModes  // OPN-330: mindmap, dfd, architecture, threatModel
         #expect(Theme.classic.colorModes == modes)
         let structures: [LayoutStructure?] = [
             nil, .mindmapBalanced, .mindmapRight, .mindmapLeft, .logicRight, .logicLeft, .braceRight, .braceLeft,
