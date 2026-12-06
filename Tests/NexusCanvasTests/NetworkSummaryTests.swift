@@ -51,7 +51,7 @@ struct NetworkSummaryTests {
         let on = PlatformNetwork.aiNetworkOn(prefs.defaults)
         let providers = ProviderSettings(
             prefs: prefs, keys: ProviderKeys(store: MemorySecrets()), device: .mac,
-            network: { ProviderNetwork(RecordedTransport([]), remoteAllowed: on) })
+            network: { ProviderNetwork(gating: RecordedTransport([]), remoteAllowed: on) })
         providers.setEnabled(row.local, for: "ollama")
         return prefs
     }

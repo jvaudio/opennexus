@@ -53,7 +53,8 @@ public struct ProviderPolicy: Sendable {
 /// tool-call arguments, tool results) is masked with one `MaskSession`, using the masking
 /// options as Settings has them now; the stream opens with `ModelEvent.masked(n)`, the
 /// number of items masked; and every event that comes back is restored (text as it
-/// streams, tool-call arguments string by string). A refused request reaches neither the
+/// streams, tool-call arguments string by string, and a reply asked for as JSON whole at the
+/// end, string by string: `ModelRequest.expectsJSON`). A refused request reaches neither the
 /// transport nor the network log.
 ///
 /// Where a request goes is a property of its address, not of the provider's name, what it
@@ -149,17 +150,24 @@ public struct GuardedProvider: ModelProvider {
         }
         let mask = MaskSession(options: masking, texts: MaskSession.texts(request))
         let events = inner.stream(mask.mask(request))
+        let json = request.expectsJSON
         return AsyncThrowingStream { c in
             c.yield(.masked(mask.count))
             let task = Task {
                 var restorer = StreamRestorer(mask)
+                // A JSON reply is held whole: an original can only be put back into it safely
+                // once its strings can be found (OPN-317).
+                var reply = ""
                 func flush() {
-                    let rest = restorer.finish()
+                    let rest = json ? mask.restoredReply(reply) : restorer.finish()
+                    reply = ""
                     if !rest.isEmpty { c.yield(.text(rest)) }
                 }
                 do {
                     for try await e in events {
                         switch e {
+                        case .text(let t) where json:
+                            reply += t
                         case .text(let t):
                             let ready = restorer.feed(t)
                             if !ready.isEmpty { c.yield(.text(ready)) }

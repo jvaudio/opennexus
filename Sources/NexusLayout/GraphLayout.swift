@@ -17,7 +17,8 @@ public enum GraphLayout {
         public var frames: [NodeID: NodeFrame] = [:]
         /// Swimlane bands (one per lane), in canvas coordinates.
         public var bands: [CGRect] = []
-        public var bounds: CGRect { frames.values.reduce(CGRect.null) { $0.union($1.rect) } }
+        /// Every frame, the same in any dictionary order (`BoundingBox`, OPN-328).
+        public var bounds: CGRect { CGRect.enclosing(frames.values.lazy.map(\.rect)) }
     }
 
     public struct Options: Sendable {

@@ -266,11 +266,11 @@ public struct ProviderEngine: AIEngine {
         if provider.capabilities.tools {
             request = ModelRequest(
                 system: system + " Answer by calling \(tool.name).", messages: messages, tools: [tool],
-                toolChoice: .named(tool.name))
+                toolChoice: .named(tool.name), expectsJSON: true)
         } else {
             request = ModelRequest(
                 system: system + " Reply with one JSON object, and nothing else, matching this JSON Schema (under "
-                    + "\"s\"): \(schema)", messages: messages)
+                    + "\"s\"): \(schema)", messages: messages, expectsJSON: true)
         }
         let (text, calls) = try await provider.collect(request)
         if let call = calls.first(where: { $0.name == tool.name }), let o = call.object { return o }

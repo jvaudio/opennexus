@@ -29,13 +29,15 @@ struct LocalLayout {
     var families: [NodeID: String] = [:]
     var cells: [NodeID: LayoutCell] = [:]
 
+    /// Every frame and cell, the same in any dictionary order (`BoundingBox`, OPN-328).
     var bbox: CGRect {
-        var r = frames.values.reduce(CGRect.null) { $0.union($1.rect) }
+        var r = BoundingBox()
+        for f in frames.values { r.add(f.rect) }
         for (id, c) in cells {
             guard let f = frames[id] else { continue }
-            r = r.union(c.rect.offsetBy(dx: f.center.x, dy: f.center.y))
+            r.add(c.rect.offsetBy(dx: f.center.x, dy: f.center.y))
         }
-        return r
+        return r.rect
     }
 
     func translated(by d: CGPoint) -> LocalLayout {

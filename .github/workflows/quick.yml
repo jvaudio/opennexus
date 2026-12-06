@@ -33,6 +33,7 @@ jobs:
         # worker for this job is alive (`-w`): the hold ends when the job does. The runner's
         # own cleanup can't be relied on to end it; it doesn't see caffeinate.
         run: |
+          echo "JOB_STARTED=$(date '+%Y-%m-%d %H:%M:%S')" >> "$GITHUB_ENV"
           echo "held for as long as $(ps -o comm= -p $PPID) ($PPID) runs"
           nohup caffeinate -d -i -s -u -w $PPID >/dev/null 2>&1 &
 
@@ -150,3 +151,8 @@ jobs:
           trap '[ ${#busy[@]} -eq 0 ] || kill "${busy[@]}" 2>/dev/null || true' EXIT
           # xargs splits the line as a shell would quote it, without running it through one.
           printf '%s\n' "$QUICK_WEB" | xargs npx playwright test
+
+      - name: Crash reports
+        # What macOS recorded about test processes that died during the job (ci.yml, OPN-346).
+        if: failure()
+        run: python3 -I scripts/crash-reports.py --since "$JOB_STARTED" --keep ~/actions-runner/crash-reports || echo "The crash reports could not be read."

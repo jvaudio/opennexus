@@ -353,25 +353,30 @@ public struct Scene {
         return ceil(CTLineGetTypographicBounds(line, nil, nil, nil))
     }
 
+    /// Everything drawn, as one box. Taken as the min and max of every edge
+    /// (`BoundingBox`), so the order `nodes` hands its values over can't move an edge
+    /// (OPN-328: a chain of unions exported the same document a pixel wider or narrower
+    /// from one launch to the next).
     public var bounds: CGRect {
-        var b = nodes.values.reduce(CGRect.null) { $0.union($1.frame.rect) }
-        for z in zones { b = b.union(z.rect) }
-        for bd in boundaries { b = b.union(bd.rect) }
-        if let l = legend { b = b.union(l.rect) }
+        var b = BoundingBox()
+        for n in nodes.values { b.add(n.frame.rect) }
+        for z in zones { b.add(z.rect) }
+        for bd in boundaries { b.add(bd.rect) }
+        if let l = legend { b.add(l.rect) }
         // A trailing caption (I/O) reads on past the node's right edge.
         for n in nodes.values {
             guard let c = n.tech.caption, n.tech.captionPlacement == .trailing else { continue }
             let box = n.tech.captionRect(nodeSize: n.frame.size).offsetBy(dx: n.frame.rect.minX, dy: n.frame.rect.minY)
-            b = b.union(CGRect(x: box.minX, y: box.minY, width: Self.captionWidth(c), height: box.height))
+            b.add(CGRect(x: box.minX, y: box.minY, width: Self.captionWidth(c), height: box.height))
         }
         for d in decor {
             switch d {
-            case .band(let r, _, _): b = b.union(r)
+            case .band(let r, _, _): b.add(r)
             // A sequence's lifelines run on below its participants, past the last message
             // (M50: fitting and exporting cut the messages off).
             case .lifeline(let id, let bottom, _):
                 if let f = nodes[id]?.frame.rect, bottom > f.maxY {
-                    b = b.union(CGRect(x: f.minX, y: f.maxY, width: f.width, height: bottom - f.maxY))
+                    b.add(CGRect(x: f.minX, y: f.maxY, width: f.width, height: bottom - f.maxY))
                 }
             default: break
             }
@@ -385,21 +390,23 @@ public struct Scene {
             guard let from = rect(of: r.relationship.from), let to = rect(of: r.relationship.to) else { continue }
             let w = CGFloat(r.relationship.width) / 2
             let size = r.relationship.label.isEmpty ? nil : Self.labelSize(r.relationship)
+            let soFar = b.rect
             if r.points == nil,
                 let reach = RelationshipGeometry.reach(
                     r.relationship, from: from, to: to, t: Self.labelAt(r.relationship)),
-                b.contains(reach.line.insetBy(dx: -w, dy: -w)),
-                size.map({ b.contains(reach.anchor.insetBy(dx: -$0.width / 2 - 54, dy: -$0.height / 2 - 54)) }) ?? true
+                soFar.contains(reach.line.insetBy(dx: -w, dy: -w)),
+                size.map({ soFar.contains(reach.anchor.insetBy(dx: -$0.width / 2 - 54, dy: -$0.height / 2 - 54)) })
+                    ?? true
             {
                 continue
             }
             let all = frames ?? topicFrames
             frames = all
             let g = geometry(of: r, from: from, to: to, frames: all)
-            b = b.union(g.path.boundingBoxOfPath.insetBy(dx: -w, dy: -w))
-            if let size { b = b.union(labelRect(of: r, g, size: size, frames: all)) }
+            b.add(g.path.boundingBoxOfPath.insetBy(dx: -w, dy: -w))
+            if let size { b.add(labelRect(of: r, g, size: size, frames: all)) }
         }
-        return b
+        return b.rect
     }
 }
 
