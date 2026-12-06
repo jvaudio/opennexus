@@ -133,7 +133,9 @@ public enum SVGExporter {
             var attrs = s.fill.map { paint($0, "fill") } ?? "fill=\"none\""
             if let c = s.stroke { attrs += " " + paint(c, "stroke") + " stroke-width=\"\(n(s.width))\"" }
             if let dash = s.dash { attrs += " stroke-dasharray=\"\(dash.map { n($0) }.joined(separator: " "))\"" }
-            w.line("<path class=\"decor\" d=\"\(d(p))\" \(attrs) stroke-linecap=\"round\" stroke-linejoin=\"round\"/>")
+            w.line(
+                "<path class=\"decor\" d=\"\(d(p))\" \(attrs)\(opacity(s.opacity)) stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+            )
             if let accent = s.accent, let stripe = DecorRenderer.accentPath(item, frame: frame) {
                 w.line("<path class=\"decor\" d=\"\(d(stripe))\" \(paint(accent, "fill"))/>")
             }

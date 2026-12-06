@@ -70,6 +70,45 @@ public enum MermaidFormat {
         return out
     }
 
+    // MARK: Front matter
+
+    /// `s` as a YAML front-matter value: as written when YAML reads it back the same, else
+    /// in double quotes with `\` and `"` escaped (`Orders: pending`, `Vehicles #1`).
+    static func yamlScalar(_ s: String) -> String {
+        let indicators = Set("-?:,[]{}#&*!|>'\"%@`")
+        let plain =
+            !s.isEmpty && s.trimmed == s && !indicators.contains(s.first!) && !s.contains(": ")
+            && !s.contains(" #") && !s.hasSuffix(":") && !s.contains("\"") && !s.contains("\\")
+        if plain { return s }
+        return "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+
+    /// A YAML scalar's text: double quotes with their escapes decoded, single quotes with
+    /// `''` for a quote, anything else as written.
+    static func yamlValue(_ s: String) -> String {
+        if s.count >= 2, s.hasPrefix("'"), s.hasSuffix("'") {
+            return String(s.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'")
+        }
+        guard s.count >= 2, s.hasPrefix("\""), s.hasSuffix("\"") else { return s }
+        var out = ""
+        var escaped = false
+        for ch in s.dropFirst().dropLast() {
+            if escaped {
+                switch ch {
+                case "n": out.append("\n")
+                case "t": out.append("\t")
+                default: out.append(ch)
+                }
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else {
+                out.append(ch)
+            }
+        }
+        return out
+    }
+
     // MARK: Import
 
     public static func parse(_ text: String, title: String, report: inout ImportReport) throws -> ICanvas {
@@ -80,7 +119,7 @@ public enum MermaidFormat {
             let end = lines[(first + 1)...].firstIndex(where: { $0.trimmed == "---" })
         {
             for l in lines[(first + 1)..<end] where l.trimmed.hasPrefix("title:") {
-                let t = l.trimmed.dropFirst(6).trimmed
+                let t = yamlValue(String(l.trimmed.dropFirst(6).trimmed))
                 if !t.isEmpty { title = t }
             }
             lines.removeSubrange(first...end)

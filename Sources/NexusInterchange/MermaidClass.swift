@@ -31,7 +31,7 @@ public enum MermaidClass {
     public static func export(_ c: Canvas) -> String {
         var out = ""
         if let title = c.nodes[c.root]?.text, !title.isEmpty {
-            out += "---\ntitle: \(oneLine(title))\n---\n"
+            out += "---\ntitle: \(MermaidFormat.yamlScalar(oneLine(title)))\n---\n"
         }
         out += "classDiagram\n"
         let parents = c.parentMap()
@@ -39,14 +39,22 @@ public enum MermaidClass {
         let owners = c.compartmentOwners(parents: parents)
         var names: [NodeID: String] = [:]
         var used = Set<String>()
+        // Every name is unique: a class whose name is taken, or isn't an identifier, gets `C`
+        // and its id, with a number when a class is called that too.
+        let literal = Set(tops.compactMap { identifier(c.nodes[$0]?.text ?? "")?.name })
         for top in tops {
             let text = c.nodes[top]?.text ?? ""
-            if let n = identifier(text), !used.contains(n.name) {
-                names[top] = n.name
-                used.insert(n.name)
-            } else {
-                names[top] = "C\(top.rawValue)"
+            var name = identifier(text)?.name ?? ""
+            if name.isEmpty || used.contains(name) {
+                name = "C\(top.rawValue)"
+                var n = 2
+                while used.contains(name) || literal.contains(name) {
+                    name = "C\(top.rawValue)_\(n)"
+                    n += 1
+                }
             }
+            names[top] = name
+            used.insert(name)
         }
         for top in tops {
             guard let node = c.nodes[top], let name = names[top] else { continue }
@@ -137,7 +145,7 @@ public enum MermaidClass {
         let name = /[A-Za-z_][\w]*/
         // An arrow has a line in it (`-` or `.`), so `Dog : +bark()` isn't `D o g`.
         let relation =
-            /^(?<a>[A-Za-z_]\w*)\s*(?:"(?<ca>[^"]*)"\s*)?(?<arrow>[<>|*o()]*[\-.][<>|*o.\-()]*)\s*(?:"(?<cb>[^"]*)"\s*)?(?<b>[A-Za-z_]\w*)\s*(?::\s*(?<label>.*))?$/
+            /^(?<a>[A-Za-z_]\w*)\s*(?:"(?<ca>[^"]*)"\s*)?(?<arrow>[<>|*o()]*[\-.](?:[<>|*.\-()]|o(?!\w))*)\s*(?:"(?<cb>[^"]*)"\s*)?(?<b>[A-Za-z_]\w*)\s*(?::\s*(?<label>.*))?$/
 
         for raw in lines {
             var l = raw.trimmed
@@ -208,7 +216,7 @@ public enum MermaidClass {
                     continue
                 }
                 if arrow == "--" || arrow == ".." {
-                    report.skip("Plain links (kept as an association or a dependency)")
+                    report.approximate("Plain links (kept as an association or a dependency)")
                 }
                 let (a, b) = (String(m.a), String(m.b))
                 declare(a)

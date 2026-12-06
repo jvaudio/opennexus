@@ -205,8 +205,9 @@ public enum SceneDecor: Equatable {
     /// An activation bar on a lifeline.
     case activation(node: NodeID, y0: CGFloat, y1: CGFloat, color: RGBA)
     /// A box drawn in compartments (a UML class, OPN-138): the node's frame, filled and
-    /// outlined in the node's own colours, with a line across it at each offset from its top.
-    case compartments(node: NodeID, dividers: [CGFloat], fill: RGBA?, stroke: RGBA?, width: CGFloat)
+    /// outlined in the node's own colours and border pattern (`dash`, nil for a solid line),
+    /// with a line across it at each offset from its top.
+    case compartments(node: NodeID, dividers: [CGFloat], fill: RGBA?, stroke: RGBA?, width: CGFloat, dash: [CGFloat]?)
 }
 
 public struct SceneEdge: Equatable {
@@ -559,7 +560,7 @@ public struct SceneBuilder {
         // boxes' fill and border, drawn by their decor instead of the topic (OPN-138).
         let compartmentOwners = technical ? canvas.compartmentOwners(parents: parents) : [:]
         let boxTops = Set(technical ? canvas.compartmentTops : [])
-        var boxPaint: [NodeID: (fill: RGBA?, stroke: RGBA?, width: CGFloat)] = [:]
+        var boxPaint: [NodeID: (fill: RGBA?, stroke: RGBA?, width: CGFloat, dash: [CGFloat]?)] = [:]
         // The data flow rules' code runs where a type's own package names it.
         let isDFD = DiagramDescriptor[diagramType].ruleSource?.rules?.provider == DFDRules.id
         // A kit type draws its flows as its package's edge kind says.
@@ -668,9 +669,11 @@ public struct SceneBuilder {
                 }
                 // A box's fill and border are its decor's, under its members' rows.
                 if boxTops.contains(id) {
+                    let width = CGFloat(appearance.borderWidth)
                     boxPaint[id] = (
                         appearance.fill.representative,
-                        appearance.border == .none ? nil : appearance.borderColor, CGFloat(appearance.borderWidth)
+                        appearance.border == .none ? nil : appearance.borderColor, width,
+                        DecorRenderer.dash(appearance.border, width: width)
                     )
                     appearance.fill = .none
                     appearance.border = .none
@@ -946,7 +949,8 @@ public struct SceneBuilder {
                 guard let dividers = t.compartments[top], let paint = boxPaint[top] else { continue }
                 scene.decor.append(
                     .compartments(
-                        node: top, dividers: dividers, fill: paint.fill, stroke: paint.stroke, width: paint.width))
+                        node: top, dividers: dividers, fill: paint.fill, stroke: paint.stroke, width: paint.width,
+                        dash: paint.dash))
             }
             techResult = t
         } else {
@@ -1273,8 +1277,13 @@ public struct SceneBuilder {
             s.rect(of: $0.relationship.from) != nil && s.rect(of: $0.relationship.to) != nil
         }
         scene.callouts = scene.callouts.filter { keep.contains($0.callout.host) && keep.contains($0.callout.topic) }
-        // Structure decor (timeline spines, lanes) belongs to the whole map.
-        if !keep.contains(root) { scene.decor = [] }
+        // Structure decor (timeline spines, lanes) belongs to the whole map; a class's box
+        // belongs to its class, and stays with it.
+        if !keep.contains(root) {
+            scene.decor = scene.decor.filter {
+                if case .compartments(let node, _, _, _, _, _) = $0 { keep.contains(node) } else { false }
+            }
+        }
     }
 
     /// Ghost suggestions styled dashed teal (artboard 28); the highlighted one is stronger

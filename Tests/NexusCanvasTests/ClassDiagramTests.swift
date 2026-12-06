@@ -144,7 +144,7 @@ import Testing
         // no tree edge from a class to its members, «interface» over the interface.
         let scene = h.controller.scene
         let boxes = scene.decor.compactMap { d -> (NodeID, [CGFloat])? in
-            if case .compartments(let n, let dividers, _, _, _) = d { return (n, dividers) }
+            if case .compartments(let n, let dividers, _, _, _, _) = d { return (n, dividers) }
             return nil
         }
         #expect(Set(boxes.map(\.0)) == Set(c.compartmentTops))
@@ -186,6 +186,108 @@ import Testing
         #expect(back.type == Self.type)
         #expect(ClassModel(back) == ClassModel(h.canvas))
         #expect(MermaidFormat.export(back) == text)
+    }
+
+    /// Tab while a member is being typed adds the next member to the class, as Tab does when
+    /// the member is only selected; Tab while naming the class adds its first (review of #71).
+    @Test func tabWhileTypingAMemberAddsTheNextMember() throws {
+        let h = CanvasHarness(model: .blank(type: Self.type, title: "Shop"), width: 1200, height: 800)
+        h.press("tab")
+        h.type("Order")
+        h.press("tab")
+        h.type("+id: int")
+        h.press("tab")
+        h.type("+total()")
+        h.press("return")
+        let order = try node(h, "Order")
+        #expect(h.canvas.nodes[order]?.children.map { h.text($0) } == ["+ id: int", "+total()"])
+        #expect(h.canvas.nodes[try node(h, "+ id: int")]?.children.isEmpty == true)
+    }
+
+    /// ↑ from a class's first member reaches the class, however wide a long method makes the
+    /// box; ↓ steps back down the rows (review of #71).
+    @Test func upFromTheFirstMemberReachesItsClassInAWideBox() throws {
+        let h = try build()
+        let vehicle = try node(h, "Vehicle")
+        h.controller.select(try node(h, "+move()"))
+        h.press("return")
+        h.type("+recalculateTheRouteAvoidingTollsAndFerries(origin: Point, destination: Point) Route")
+        h.press("return")
+        let speed = try node(h, "+ speed: int")
+        let box = try #require(h.controller.scene.nodes[vehicle]?.frame.rect)
+        let row = try #require(h.controller.scene.nodes[speed]?.frame.rect)
+        #expect(box.width > row.width * 2, "the long method widens the box well past the first row")
+        h.controller.select(speed)
+        h.press("up")
+        #expect(h.controller.selection.primary == vehicle)
+        h.press("down")
+        #expect(h.controller.selection.primary == speed)
+        h.press("down")
+        #expect(h.text(h.controller.selection.primary) == "+move()")
+    }
+
+    /// Changing a relationship's kind keeps the colour it was given (review of #71).
+    @Test func kindChangeKeepsTheRelationshipsColour() throws {
+        let h = try build()
+        let id = try #require(h.canvas.relationships.first { $0.kind == "composition" }?.id)
+        h.controller.perform("Colour") { $0.updateRelationship(id) { $0.color = "#D0021B" } }
+        h.controller.commitElementText(.relationship(id), "Dependency")
+        let r = try #require(h.canvas.relationships.first { $0.id == id })
+        #expect(r.kind == "dependency" && r.dash == "dashed")
+        #expect(r.color == "#D0021B")
+    }
+
+    /// A label that reads like a kind, committed unchanged, stays a label: the relationship
+    /// keeps its kind (review of #71).
+    @Test func unchangedLabelIsNotAKindCommand() throws {
+        let h = try build()
+        h.controller.select(try node(h, "Wheel"))
+        h.press("shift+cmd+l")
+        h.type("vehicle")
+        h.press("return")
+        h.type("*-- Inheritance")
+        h.press("return")
+        let r = try #require(h.canvas.relationships.last)
+        #expect(r.kind == "composition" && r.label == "Inheritance")
+        h.controller.beginEditingElement(.relationship(r.id))
+        #expect(h.controller.mode == .edit)
+        h.press("return")
+        let after = try #require(h.canvas.relationships.first { $0.id == r.id })
+        #expect(after.kind == "composition" && after.label == "Inheritance")
+        // A new kind typed over it still sets the kind.
+        h.controller.commitElementText(.relationship(r.id), "--|>")
+        #expect(h.canvas.relationships.first { $0.id == r.id }?.kind == "inheritance")
+    }
+
+    /// A class's box draws its border pattern, fades with its class, and stays with its class
+    /// in an export of part of the map (review of #71).
+    @Test func classBoxFollowsItsClass() throws {
+        let h = try build()
+        let car = try node(h, "Car")
+        h.controller.perform("Border") { e in
+            e.update(car) {
+                var st = $0.style ?? TopicStyle()
+                st.border = "dashed"
+                $0.style = st
+            }
+        }
+        func box(_ s: Scene, _ id: NodeID) -> SceneDecor? {
+            s.decor.first { if case .compartments(let n, _, _, _, _, _) = $0 { n == id } else { false } }
+        }
+        var scene = h.controller.scene
+        let carBox = try #require(box(scene, car))
+        let paint = DecorRenderer.paint(carBox, scene: scene)
+        #expect(paint.dash != nil && paint.stroke != nil, "dashed, as the class's border is")
+        #expect(DecorRenderer.paint(try #require(box(scene, try node(h, "Wheel"))), scene: scene).dash == nil)
+        #expect(paint.opacity == 1)
+        scene.nodes[car]?.opacity = 0.05
+        #expect(DecorRenderer.paint(carBox, scene: scene).opacity == 0.05, "a filtered class's box fades with it")
+        // Car and its members alone, without the diagram's title: Car's box stays, the
+        // others go with their classes.
+        let keep = Set(h.canvas.subtree(car))
+        SceneBuilder.isolate(keep, root: h.canvas.root, in: &scene)
+        #expect(box(scene, car) != nil)
+        #expect(scene.decor.count == 1)
     }
 
     /// A relationship's kind: its name (as shown or its id), or a Mermaid arrow, with a label

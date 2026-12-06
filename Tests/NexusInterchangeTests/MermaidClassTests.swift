@@ -15,6 +15,13 @@ import Testing
         return (try #require(imported.canvases.first), imported.report)
     }
 
+    /// A class diagram whose title is `title`.
+    func blank(_ title: String) -> Canvas {
+        var e = CanvasEditor(Canvas(id: "c1", title: title, type: Self.type))
+        e.update(e.canvas.root) { $0.text = title }
+        return e.canvas
+    }
+
     func id(_ c: Canvas, _ text: String) throws -> NodeID {
         try #require(c.nodes.first { $0.value.text == text }?.key, "no topic \(text)")
     }
@@ -195,5 +202,73 @@ import Testing
         // A label that isn't an identifier exports under a generated name with the label.
         let square = try id(c, "Square shape")
         #expect(MermaidFormat.export(c).contains("    class C\(square.rawValue)[\"Square shape\"]\n"))
+    }
+
+    /// An endpoint that starts with `o` isn't read as an aggregation's end (review of #71).
+    @Test func endpointsStartingWithOAreNames() throws {
+        let (c, _) = try load(
+            """
+            classDiagram
+                A -->order
+                Car --owner
+                Fish --o Pond
+                Lake --oPond
+            """)
+        #expect(
+            rels(c) == [
+                "A association order []", "Car association owner []", "Pond aggregation Fish []",
+                "Lake association oPond []",
+            ])
+    }
+
+    /// Plain links are kept, as the nearest kind: approximated, not "not converted"
+    /// (review of #71). Arrows a class diagram doesn't have are still not converted.
+    @Test func plainLinksAreApproximations() throws {
+        let (_, report) = try load(
+            """
+            classDiagram
+                Dog -- Cat
+                Cat .. Mouse
+                Dog <|--|> Cat
+            """)
+        #expect(report.approximated.map(\.0) == ["Plain links (kept as an association or a dependency)"])
+        #expect(report.approximated.first?.1 == 2)
+        #expect(report.skipped.map(\.0) == ["Two-way relationships and arrows a class diagram doesn’t have"])
+    }
+
+    /// A title YAML would misread is quoted, and quoted titles read back without their quotes
+    /// (review of #71). A plain title stays plain.
+    @Test func titlesAreYAMLScalars() throws {
+        for title in ["Orders: pending", "Vehicles #1", "\"Quoted\" \\ slash", "- list", "Plain title"] {
+            let canvas = blank(title)
+            let out = MermaidFormat.export(canvas)
+            let back = try load(out).0
+            #expect(back.nodes[back.root]?.text == title, "\(title) → \(out)")
+        }
+        #expect(MermaidFormat.export(blank("Plain title")).hasPrefix("---\ntitle: Plain title\n"))
+        #expect(MermaidFormat.export(blank("Orders: pending")).hasPrefix("---\ntitle: \"Orders: pending\"\n"))
+        for (written, title) in [
+            ("\"Shapes\"", "Shapes"), ("'It''s'", "It's"), ("\"Tab\\there\"", "Tab\there"), ("Plain", "Plain"),
+        ] {
+            let back = try load("---\ntitle: \(written)\n---\nclassDiagram\n    class A\n").0
+            #expect(back.nodes[back.root]?.text == title, "\(written)")
+        }
+    }
+
+    /// A class that falls back to `C` and its id never takes another class's name, whichever
+    /// comes first; each comes back as its own class (review of #71).
+    @Test func fallbackNamesNeverCollide() throws {
+        var c = blank("Names")
+        var e = CanvasEditor(c)
+        let spaced = try e.addChild(of: c.root, text: "Order Item")
+        _ = try e.addChild(of: c.root, text: "C\(spaced.rawValue)")
+        _ = try e.addChild(of: c.root, text: "Order Item")
+        c = e.canvas
+        let out = MermaidFormat.export(c)
+        let back = try load(out).0
+        #expect(
+            back.compartmentTops.map { back.nodes[$0]?.text ?? "" } == [
+                "Order Item", "C\(spaced.rawValue)", "Order Item",
+            ], "\(out)")
     }
 }

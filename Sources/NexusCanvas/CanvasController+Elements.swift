@@ -160,7 +160,9 @@ extension CanvasController {
             perform(Loc.t("Label")) { $0.update(child) { $0.edgeLabel = text.isEmpty ? nil : text } }
         case .relationship(let id):
             // A class diagram's relationship: its kind's name or arrow sets the kind (OPN-138).
-            if let found = Self.relationshipKind(text, among: relationshipKinds) {
+            // Its label committed unchanged is a label, even when it reads like a kind.
+            let unchanged = canvas.relationships.first { $0.id == id }?.label == text
+            if !unchanged, let found = Self.relationshipKind(text, among: relationshipKinds) {
                 setRelationshipKind(id, found.kind, label: found.label)
             } else {
                 perform(Loc.t("Label")) { $0.updateRelationship(id) { $0.label = text } }

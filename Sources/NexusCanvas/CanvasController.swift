@@ -549,10 +549,19 @@ public final class CanvasController {
     func navigate(_ dir: NavigationDirection, extend: Bool) {
         var centers = scene.nodes.mapValues(\.frame.center)
         // A topic drawn as a box of compartments (a class) is reached at its header, above
-        // its members, rather than at the middle of the box (OPN-138).
-        for case .compartments(let id, let dividers, _, _, _) in scene.decor {
+        // its members, rather than at the middle of the box (OPN-138). Its members are
+        // reached at the box's middle too, so ↑ ↓ step through the rows whatever their widths.
+        var boxes: [NodeID: CGRect] = [:]
+        for case .compartments(let id, let dividers, _, _, _, _) in scene.decor {
             guard let f = scene.nodes[id]?.frame.rect, let header = dividers.first else { continue }
             centers[id] = CGPoint(x: f.midX, y: f.minY + header / 2)
+            boxes[id] = f
+        }
+        if !boxes.isEmpty {
+            for (member, owner) in canvas.compartmentOwners() {
+                guard let box = boxes[owner], let c = centers[member] else { continue }
+                centers[member] = CGPoint(x: box.midX, y: c.y)
+            }
         }
         guard let next = SpatialNavigation.next(from: selection.primary, direction: dir, centers: centers) else {
             return

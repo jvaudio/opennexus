@@ -425,11 +425,17 @@ extension CanvasController {
             addMessage(from: id, after: nil)
             return true
         }
-        if chrome.members, c.compartmentOwners()[id] != nil {
-            addSibling(before: false)
-            return true
+        return addNextMember()
+    }
+
+    /// Tab on a member of a box of compartments (a class's attribute or method): the next
+    /// member, a sibling row in the same class, not a member of the member. False elsewhere.
+    func addNextMember() -> Bool {
+        guard DiagramChrome.of(canvas.type).members, canvas.compartmentOwners()[selection.primary] != nil else {
+            return false
         }
-        return false
+        addSibling(before: false)
+        return true
     }
 
     /// ⌥↑ / ⌥↓: move a step to the lane above or below (swimlanes). In a swimlane whose
@@ -546,13 +552,13 @@ extension CanvasController {
         "o--": "aggregation", "*--": "composition",
     ]
 
-    /// Makes relationship `id` of `kind`: its line, dash, width, ends and label style.
+    /// Makes relationship `id` of `kind`: its line, dash, width, ends and label style. Its
+    /// colour stays as it is (a new relationship's is set when it's drawn).
     func setRelationshipKind(_ id: String, _ kind: DiagramTypePackage.EdgeKind, label: String?) {
         perform(Loc.t("Relationship Kind")) { e in
             e.updateRelationship(id) {
                 kind.apply(to: &$0)
                 $0.kind = kind.id
-                $0.color = "theme"
                 if let label { $0.label = label }
             }
         }

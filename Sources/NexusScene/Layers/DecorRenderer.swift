@@ -126,6 +126,16 @@ package final class DecorRenderer {
         s.lineDashPattern = p.dash?.map { NSNumber(value: Double($0)) }
         s.lineCap = .round
         s.lineJoin = .round
+        s.opacity = Float(p.opacity)
+    }
+
+    /// The dash pattern a topic's border draws with (as `NodeLayer` strokes it): nil when solid.
+    package static func dash(_ border: NodeAppearance.BorderPattern, width: CGFloat) -> [CGFloat]? {
+        switch border {
+        case .dashed: [width * 3, width * 2]
+        case .dotted: [0.01, width * 2.2]
+        default: nil
+        }
     }
 
     /// How a piece of decor is painted (the SVG export draws it the same way).
@@ -136,6 +146,8 @@ package final class DecorRenderer {
         package var dash: [CGFloat]?
         /// The fill of `accentPath` (a tree-table row's branch stripe).
         package var accent: RGBA?
+        /// A class box's, its class's: dimmed with it by a filter.
+        package var opacity: Double = 1
     }
 
     /// `paint(_:theme:)` with the scene's edges: a brace is a trunk its children share,
@@ -146,6 +158,7 @@ package final class DecorRenderer {
         if case .brace(let parent, _, _, _) = d {
             p.stroke = trunkColor(parent, family: "brace", scene: scene, incoming: incoming)
         }
+        if case .compartments(let node, _, _, _, _, _) = d { p.opacity = scene.nodes[node]?.opacity ?? 1 }
         return p
     }
 
@@ -168,8 +181,8 @@ package final class DecorRenderer {
             return Paint(fill: color.alpha(0.14), stroke: color, width: 1.2)
         case .band:
             return Paint()
-        case .compartments(_, _, let fill, let stroke, let width):
-            return Paint(fill: fill, stroke: stroke, width: width)
+        case .compartments(_, _, let fill, let stroke, let width, let dash):
+            return Paint(fill: fill, stroke: stroke, width: width, dash: dash)
         }
     }
 
@@ -210,7 +223,7 @@ package final class DecorRenderer {
             return CGPath(rect: CGRect(x: f.midX - w / 2, y: y0, width: w, height: y1 - y0), transform: nil)
         case .band:
             return nil
-        case .compartments(let node, let dividers, _, _, _):
+        case .compartments(let node, let dividers, _, _, _, _):
             guard let f = frame(node) else { return nil }
             let m = CGMutablePath()
             m.addPath(CGPath(roundedRect: f, cornerWidth: 4, cornerHeight: 4, transform: nil))
