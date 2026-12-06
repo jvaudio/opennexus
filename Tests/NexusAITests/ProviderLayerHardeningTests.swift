@@ -104,6 +104,20 @@ private func query(_ url: URL) -> [String: String] {
         #expect(try await q.listModels() == ["claude-a", "claude-b", "claude-c"])
     }
 
+    /// A page that answers 200 but can't be read fails the whole list, rather than the pages
+    /// before it being reported as all the models there are; so does an unreadable first page.
+    @Test func anUnreadablePageFailsTheList() async {
+        for junk in ["not json", "[1, 2]", "", #"{"data": "#] {
+            let (p, t) = anthropic([page(["claude-a"], more: true), .init(text: junk)])
+            await #expect(throws: ProviderError.self, "page 2: \(junk)") { try await p.listModels() }
+            #expect(t.requests.count == 2)
+            let (first, _) = anthropic([.init(text: junk)])
+            await #expect(throws: ProviderError.self, "page 1: \(junk)") { try await first.listModels() }
+        }
+        let (empty, _) = anthropic([page([], more: false)])
+        await #expect(throws: Never.self) { _ = try await empty.listModels() }
+    }
+
     /// An error on a later page is the provider's error, as on the first.
     @Test func aLaterPagesErrorIsPassedOn() async {
         let denied = RecordedTransport.Response(
@@ -315,13 +329,93 @@ private func query(_ url: URL) -> [String: String] {
         return (e?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
     }
 
-    /// Code with its comments taken out (`//` at a line's start or after a space, and
-    /// `/* … */`), keeping `//` inside a string such as `"https://…"`.
+    /// Code with its comments taken out, read as Swift reads it: `//` to the end of the line
+    /// and `/* … */` (nested) are comments only outside a string literal, so a `//` or `/*`
+    /// in `"…"`, `"""…"""` or a raw `#"…"#` hides nothing; a string's own text is kept, and
+    /// so is the code in its interpolations (`\(…)`, `\#(…)`), where strings and comments
+    /// are read again. A comment leaves its line breaks, so line numbers stay right. Not read
+    /// as such: regex literals (`/…/`, `#/…/#`), which no source here uses near this type.
     static func code(_ text: String) -> String {
-        let noBlocks = text.replacingOccurrences(of: #"/\*[\s\S]*?\*/"#, with: " ", options: .regularExpression)
-        return noBlocks.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-            line.replacingOccurrences(of: #"(^|\s)//.*$"#, with: "", options: .regularExpression)
-        }.joined(separator: "\n")
+        enum Frame {
+            case string(hashes: Int, multiline: Bool)
+            case interpolation(depth: Int)
+        }
+        let s = Array(text.unicodeScalars)
+        var out = String.UnicodeScalarView()
+        var stack: [Frame] = []
+        var i = 0
+        func at(_ k: Int, _ literal: String) -> Bool {
+            var j = k
+            for c in literal.unicodeScalars {
+                guard j < s.count, s[j] == c else { return false }
+                j += 1
+            }
+            return true
+        }
+        func take(_ n: Int) {
+            out.append(contentsOf: s[i..<min(i + n, s.count)])
+            i += n
+        }
+        while i < s.count {
+            if case .string(let hashes, let multiline)? = stack.last {
+                let close = (multiline ? "\"\"\"" : "\"") + String(repeating: "#", count: hashes)
+                let escape = "\\" + String(repeating: "#", count: hashes)
+                if at(i, close) {
+                    take(close.unicodeScalars.count)
+                    stack.removeLast()
+                } else if at(i, escape) {
+                    let n = escape.unicodeScalars.count
+                    let opens = i + n < s.count && s[i + n] == "("
+                    take(n + 1)
+                    if opens { stack.append(.interpolation(depth: 0)) }
+                } else {
+                    take(1)
+                }
+                continue
+            }
+            if at(i, "//") {
+                while i < s.count, s[i] != "\n" { i += 1 }
+                continue
+            }
+            if at(i, "/*") {
+                var depth = 0
+                repeat {
+                    if at(i, "/*") {
+                        depth += 1
+                        i += 2
+                    } else if at(i, "*/") {
+                        depth -= 1
+                        i += 2
+                    } else {
+                        if s[i] == "\n" { out.append("\n") }
+                        i += 1
+                    }
+                } while depth > 0 && i < s.count
+                out.append(" ")
+                continue
+            }
+            var hashes = 0
+            while i + hashes < s.count, s[i + hashes] == "#" { hashes += 1 }
+            if i + hashes < s.count, s[i + hashes] == "\"" {
+                let multiline = at(i + hashes, "\"\"\"")
+                take(hashes + (multiline ? 3 : 1))
+                stack.append(.string(hashes: hashes, multiline: multiline))
+                continue
+            }
+            if hashes > 0 {
+                take(hashes)
+                continue
+            }
+            if case .interpolation(let depth)? = stack.last {
+                if s[i] == "(" {
+                    stack[stack.count - 1] = .interpolation(depth: depth + 1)
+                } else if s[i] == ")" {
+                    if depth == 0 { stack.removeLast() } else { stack[stack.count - 1] = .interpolation(depth: depth - 1) }
+                }
+            }
+            take(1)
+        }
+        return String(out)
     }
 
     /// Every way to reach `ProviderNetwork`'s initialiser in source text: the type followed
@@ -394,6 +488,13 @@ private func query(_ url: URL) -> [String: String] {
             "let make: (any ProviderTransport, @escaping @Sendable () -> Bool) -> ProviderNetwork = ProviderNetwork.init",
             "let n = ProviderNetwork(`gating`: t) { true }",
             "let u = \"https://x\"; let n = ProviderNetwork (gating: t) { true }",
+            "let note = \" // \"; let n = ProviderNetwork(gating: t) { true }",
+            "let note = \" /* \"; let n = ProviderNetwork(gating: t) { true } // \" */ \"",
+            "let q = \"\\\" // \"; let n = ProviderNetwork(gating: t) { true }",
+            "let r = #\" \" // \"#; let n = ProviderNetwork(gating: t) { true }",
+            "let m = \"\"\"\n // \"\n \"\"\"; let n = ProviderNetwork(gating: t) { true }",
+            "let i = \"\\(\" // \")\"; let n = ProviderNetwork(gating: t) { true }",
+            "let i = \"\\(f(\")\")) // \"; let n = ProviderNetwork(gating: t) { true }",
             "let n = NexusAI.ProviderNetwork . init(gating: t, remoteAllowed: { true })",
             "/* x */ let n: ProviderNetwork = .init(gating: t) { true }",
         ]
@@ -401,6 +502,8 @@ private func query(_ url: URL) -> [String: String] {
         let fine = [
             "func f(_ n: ProviderNetwork) -> ProviderNetwork? { n }", "let ns: [ProviderNetwork] = []",
             "// ProviderNetwork(gating: t)", "/// `ProviderNetwork(gating:`",
+            "let u = \"https://x\" // ProviderNetwork(gating: t)", "/* a /* nested */ ProviderNetwork(gating: t) */",
+            "/* \" */ let s = 1 // ProviderNetwork(gating: t)",
         ]
         for f in fine { #expect(Self.hits(Self.code(f)).isEmpty, "\(f)") }
     }

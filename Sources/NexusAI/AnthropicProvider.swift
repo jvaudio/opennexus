@@ -88,7 +88,8 @@ struct AnthropicProvider: ModelProvider, ModelLister {
     /// `after_id` set to its `last_id`, as a query value only. Checked Dec 5, 2026:
     /// https://platform.claude.com/docs/en/api/models/list
     /// A list that doesn't end (`has_more` without a new `last_id` of at most
-    /// `maxCursorBytes`, or more than `maxModelPages`) fails rather than loops; an id listed
+    /// `maxCursorBytes`, or more than `maxModelPages`) fails rather than loops; so does a
+    /// page, the first or a later one, that isn't a JSON object with a `data` list; an id listed
     /// twice is kept once; and all its pages together are held to the
     /// one answer's limit (`ProviderHTTP.maxResponseBytes`).
     public func listModels() async throws -> [String] {
@@ -113,13 +114,18 @@ struct AnthropicProvider: ModelProvider, ModelLister {
                 guard (200..<300).contains(r.status) else {
                     throw Self.failure(status: r.status, headers: r.headers, body: r.body)
                 }
-                let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]
-                for id in (o?["data"] as? [[String: Any]] ?? []).compactMap({ $0["id"] as? String })
-                where seen.insert(id).inserted {
+                // A page that can't be read fails the list: the pages before it aren't all
+                // the models there are.
+                guard let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any],
+                    let data = o["data"] as? [[String: Any]]
+                else {
+                    throw ProviderError.malformedStream("unreadable model list")
+                }
+                for id in data.compactMap({ $0["id"] as? String }) where seen.insert(id).inserted {
                     ids.append(id)
                 }
-                guard o?["has_more"] as? Bool == true else { return ids }
-                guard let next = o?["last_id"] as? String, !next.isEmpty, next.utf8.count <= Self.maxCursorBytes,
+                guard o["has_more"] as? Bool == true else { return ids }
+                guard let next = o["last_id"] as? String, !next.isEmpty, next.utf8.count <= Self.maxCursorBytes,
                     cursors.insert(next).inserted
                 else {
                     throw ProviderError.malformedStream("the model list didn’t end")
