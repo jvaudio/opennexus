@@ -61,28 +61,49 @@ struct KitInventory: Equatable {
 
     // MARK: Reading and writing
 
+    /// Why the file doesn't read: a list missing, or holding something other than strings.
+    struct Unreadable: Error, Equatable { var field: String }
+
+    /// The file's lists. Throws `Unreadable` when any is missing or isn't what it should be,
+    /// so neither the pins nor the writer take a damaged file for an empty kit.
     static func read(_ data: Data) throws -> KitInventory {
-        guard let o = try CanonicalJSON.parse(data).objectValue else { throw CocoaError(.fileReadCorruptFile) }
-        func strings(_ v: JSONValue?) -> [String] {
-            guard case .array(let a)? = v else { return [] }
-            return a.compactMap { if case .string(let s) = $0 { s } else { nil } }
+        guard let o = try CanonicalJSON.parse(data).objectValue else { throw Unreadable(field: "the file") }
+        func string(_ v: JSONValue?, _ field: String) throws -> String {
+            guard case .string(let s)? = v else { throw Unreadable(field: field) }
+            return s
         }
-        func string(_ v: JSONValue?) -> String { strings(.array([v ?? .null])).first ?? "" }
-        var rows: [Row] = []
-        if case .array(let a)? = o["colorModeRows"] {
-            for case .object(let r) in a {
-                rows.append(
-                    Row(
-                        key: string(r["key"]), label: string(r["label"]), types: strings(r["types"]),
-                        modes: strings(r["modes"])))
-            }
+        func strings(_ v: JSONValue?, _ field: String) throws -> [String] {
+            guard case .array(let a)? = v else { throw Unreadable(field: field) }
+            return try a.map { try string($0, field) }
         }
-        var modes: [String: String] = [:]
-        if case .object(let m)? = o["colorModes"] { for (k, v) in m { modes[k] = string(v) } }
-        return KitInventory(
-            types: strings(o["types"]), starters: strings(o["starters"]), guides: strings(o["guides"]),
-            convertMore: strings(o["convertMore"]), homeCards: strings(o["homeCards"]), colorModeRows: rows,
+        guard case .array(let a)? = o["colorModeRows"] else { throw Unreadable(field: "colorModeRows") }
+        let rows = try a.map { v in
+            guard case .object(let r) = v else { throw Unreadable(field: "colorModeRows") }
+            return Row(
+                key: try string(r["key"], "colorModeRows.key"), label: try string(r["label"], "colorModeRows.label"),
+                types: try strings(r["types"], "colorModeRows.types"),
+                modes: try strings(r["modes"], "colorModeRows.modes"))
+        }
+        guard case .object(let m)? = o["colorModes"] else { throw Unreadable(field: "colorModes") }
+        let modes = try m.mapValues { try string($0, "colorModes") }
+        func strings(_ field: String) throws -> [String] { try strings(o[field], field) }
+        return try KitInventory(
+            types: strings("types"), starters: strings("starters"), guides: strings("guides"),
+            convertMore: strings("convertMore"), homeCards: strings("homeCards"), colorModeRows: rows,
             colorModes: modes)
+    }
+
+    /// Why the writer won't write: entries the file lists that the packages no longer hold.
+    struct Refusal: Error, Equatable { var removed: [String] }
+
+    /// The file the writer writes over `existing` (nil: no file yet). Without `replace`,
+    /// throws `Refusal` when an entry would go, and the read's error when the file there
+    /// doesn't read (a merge conflict, say): only `--remove` writes over that.
+    static func update(_ existing: Data?, to new: KitInventory, replace: Bool) throws -> Data {
+        guard !replace, let existing else { return CanonicalJSON.data(new.json) }
+        let removed = try read(existing).changes(to: new).removed
+        guard removed.isEmpty else { throw Refusal(removed: removed) }
+        return CanonicalJSON.data(new.json)
     }
 
     var json: JSONValue {
@@ -106,12 +127,19 @@ struct KitInventory: Equatable {
 
     // MARK: Comparing
 
-    /// The lists by name, each entry once, rows by key.
+    /// The lists by name, each entry once. A row is its key and label, then its types and
+    /// modes one entry each, so a type that joins a row is an addition to it.
     var lists: [(String, [String])] {
         [
             ("types", types), ("starters", starters), ("guides", guides), ("convertMore", convertMore),
             ("homeCards", homeCards),
-            ("colorModeRows", colorModeRows.map { "\($0.key) “\($0.label)” \($0.types) \($0.modes)" }),
+            (
+                "colorModeRows",
+                colorModeRows.flatMap { r in
+                    ["\(r.key) “\(r.label)”"] + r.types.map { "\(r.key) type \($0)" }
+                        + r.modes.map { "\(r.key) mode \($0)" }
+                }
+            ),
             ("colorModes", colorModes.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }),
         ]
     }
@@ -188,7 +216,7 @@ struct KitInventory: Equatable {
     /// catalog is the one other file it touches. The documented list: `0.6-type-kit.md`,
     /// "Adding a type".
     @Test func aSeventeenthTypeChangesOnlyTheDocumentedFiles() throws {
-        let p = try DiagramKit.load(folder: Self.fixtureURL)
+        let p = try Self.fixture()
         let before = KitInventory.checkedIn
         #expect(!before.types.contains(p.id) && before.types.count >= 16, "a type the kit doesn't have")
         try DiagramKit.withTypes([p]) {
@@ -278,15 +306,193 @@ struct KitInventory: Equatable {
     /// writes whatever the packages hold.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["NEXUS_WRITE_KIT_INVENTORY"] != nil))
     func writeKitInventory() throws {
-        let mode = ProcessInfo.processInfo.environment["NEXUS_WRITE_KIT_INVENTORY"]
-        let old = (try? KitInventory.read(Data(contentsOf: KitInventory.url))) ?? .empty
-        let new = KitInventory.live()
-        let removed = old.changes(to: new).removed
-        guard mode == "replace" || removed.isEmpty else {
+        let replace = ProcessInfo.processInfo.environment["NEXUS_WRITE_KIT_INVENTORY"] == "replace"
+        let url = KitInventory.url
+        let existing = FileManager.default.fileExists(atPath: url.path) ? try Data(contentsOf: url) : nil
+        do {
+            try KitInventory.update(existing, to: KitInventory.live(), replace: replace).write(to: url)
+        } catch let r as KitInventory.Refusal {
             Issue.record(
-                "Not written: \(removed) would go. If on purpose, run scripts/update-kit-inventory.sh --remove")
-            return
+                "Not written: \(r.removed) would go. If on purpose, run scripts/update-kit-inventory.sh --remove")
         }
-        try CanonicalJSON.data(new.json).write(to: KitInventory.url)
+    }
+
+    // MARK: The review's cases (CodeRabbit on pull request 75)
+
+    /// The fixture as the kit's next type, wherever the kit has got to: a copy whose order is
+    /// after the last type's, whose Convert tile is after the last "more" tile and whose
+    /// starters come after the last template, so a real seventeenth type never collides with
+    /// it. `id` renames it; `type` and `starter` change its files further.
+    static func fixture(
+        id: String = "fixtureOutline", type: (inout [String: JSONValue]) -> Void = { _ in },
+        starter: (String, inout [String: JSONValue]) -> Void = { _, _ in }
+    ) throws -> DiagramTypePackage {
+        let root = FileManager.default.temporaryDirectory.appending(path: "kit-fixture-\(UUID().uuidString)")
+        let folder = root.appending(path: id)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.copyItem(at: fixtureURL, to: folder)
+        func rewrite(_ path: String, _ change: (inout [String: JSONValue]) -> Void) throws {
+            let url = folder.appending(path: path)
+            var o = try #require(try CanonicalJSON.parse(Data(contentsOf: url)).objectValue)
+            change(&o)
+            try CanonicalJSON.data(.object(o)).write(to: url)
+        }
+        let types = DiagramDescriptor.all
+        let more = types.filter { $0.convert.tile == .more }.compactMap(\.convert.order).max() ?? 0
+        var order = StarterLibrary.templates.map(\.order).max() ?? 0
+        var starters: [String] = []
+        try rewrite("type.json") {
+            $0["id"] = .string(id)
+            $0["order"] = .number(Double((types.map(\.order).max() ?? 0) + 1))
+            $0["convert"] = .object(["tile": .string("more"), "order": .number(Double(more + 1))])
+            starters = ($0["starters"]?.arrayValue ?? []).compactMap { if case .string(let s) = $0 { s } else { nil } }
+            type(&$0)
+        }
+        try rewrite("guide.json") {
+            $0["id"] = .string(id)
+            $0["type"] = .string(id)
+        }
+        for path in starters {
+            order += 1
+            try rewrite(path) {
+                $0["type"] = .string(id)
+                $0["order"] = .number(Double(order))
+                if case .string(let s)? = $0["id"] { starter(s, &$0) }
+            }
+        }
+        return try DiagramKit.load(folder: folder)
+    }
+
+    /// The fixture's places come from the kit, not from literals: with a type at the order,
+    /// Convert tile and starter orders after the last, it still joins after it.
+    @Test func theFixtureFollowsTheKitAsItGrows() throws {
+        let next = try Self.fixture(id: "fixtureNext") {
+            $0["name"] = .string("Fixture Next")
+        } starter: { s, o in
+            o["id"] = .string("next" + s)
+        }
+        try DiagramKit.withTypes([next]) {
+            let p = try Self.fixture()
+            #expect(p.order == next.order + 1 && p.convert.order == (next.convert.order ?? 0) + 1)
+            try DiagramKit.withTypes([p]) {
+                #expect(DiagramDescriptor.all.last?.type == p.type)
+                #expect(StarterLibrary.templates.suffix(3).map(\.id) == p.starters.map(\.id))
+            }
+        }
+    }
+
+    /// A type that joins a colour-mode row another type started adds itself to the row: an
+    /// addition, which the add-only writer accepts.
+    @Test func aTypeJoiningAColourModeRowIsAnAddition() throws {
+        let p = try Self.fixture {
+            $0["colorModeRow"] = .object(["label": .string("DFD · Architecture"), "modes": .array([.string("branch")])])
+        }
+        try DiagramKit.withTypes([p]) {
+            let after = KitInventory.live()
+            let (removed, added) = KitInventory.checkedIn.changes(to: after)
+            #expect(removed.isEmpty, "\(removed)")
+            #expect(added.contains("colorModeRows: dfd type fixtureOutline"), "\(added)")
+            let written = try KitInventory.update(
+                CanonicalJSON.data(KitInventory.checkedIn.json), to: after, replace: false)
+            #expect(written == CanonicalJSON.data(after.json))
+            KitChromeTests.interfaceMatches(after)
+        }
+        var a = KitInventory.checkedIn
+        a.colorModeRows[1].types.removeLast()
+        #expect(KitInventory.checkedIn.changes(to: a).removed == ["colorModeRows: dfd type architecture"])
+    }
+
+    /// A row whose first type names no colour mode shows the row's first mode as written,
+    /// and the inventory check expects that.
+    @Test func aRowWithoutItsTypesModeShowsItsFirstMode() throws {
+        let p = try Self.fixture {
+            $0["colorModeRow"] = .object([
+                "label": .string("Fixture outlines"), "modes": .array([.string("type"), .string("branch")]),
+            ])
+        }
+        try DiagramKit.withTypes([p]) {
+            let row = try #require(ThemeBuilder.colorModeRows().first { $0.key == p.id })
+            #expect(ThemeBuilder.shownMode(row, in: [:]) == "type")
+            KitChromeTests.interfaceMatches(KitInventory.live())
+        }
+    }
+
+    /// A starter id the kit already lists, built in or added, is refused when the package
+    /// is added, naming it.
+    @Test func anAddedStarterCantTakeAnID() throws {
+        let builtIn = try #require(StarterLibrary.templates.first?.id)
+        let taken = try Self.fixture { _ in
+        } starter: { s, o in
+            if s == "fixtureGardenPlan" { o["id"] = .string(builtIn) }
+        }
+        #expect(throws: DiagramKitError.self) { try DiagramKit.withTypes([taken]) {} }
+        let p = try Self.fixture()
+        let twin = try Self.fixture(id: "fixtureTwin") {
+            $0["order"] = .number(Double(p.order + 1))
+            $0["convert"] = nil
+        }
+        let attempts: [() throws -> Void] = [
+            { try DiagramKit.withTypes([p, twin]) {} },
+            { try DiagramKit.withTypes([p]) { try DiagramKit.withTypes([twin]) {} } },
+        ]
+        for attempt in attempts {
+            do {
+                try attempt()
+                Issue.record("a twin's starters were added")
+            } catch let e as DiagramKitError {
+                #expect(
+                    e.package == "fixtureTwin" && e.problems.contains { $0.contains("“fixtureReadingList”") }, "\(e)")
+            }
+        }
+        #expect(throws: Never.self) { try DiagramKit.withTypes([p]) {} }
+    }
+
+    /// An added starter that doesn't read is left out on its own, and named; the package's
+    /// other starters and the built-ins stay listed.
+    @Test func anUnreadableAddedStarterIsLeftOutAlone() throws {
+        let p = try Self.fixture { _ in
+        } starter: { s, o in
+            if s == "fixtureGardenPlan" { o["shelf"] = .string("nowhere") }
+        }
+        try DiagramKit.withTypes([p]) {
+            let ids = StarterLibrary.templates.map(\.id)
+            #expect(ids == StarterLibrary.builtInTemplates.map(\.id) + ["fixtureReadingList", "fixtureTripNotes"])
+            #expect(StarterLibrary.unreadAddedStarters.map(\.0) == ["fixtureGardenPlan"])
+        }
+        #expect(StarterLibrary.unreadAddedStarters.isEmpty)
+    }
+
+    /// The inventory reads only when every list is there and holds only strings.
+    @Test func theInventoryReadsOnlyWhenWhole() throws {
+        let good = CanonicalJSON.data(KitInventory.checkedIn.json)
+        #expect(try KitInventory.read(good) == KitInventory.checkedIn)
+        var o = try #require(try CanonicalJSON.parse(good).objectValue)
+        let bad: [(String, JSONValue?)] = [
+            ("starters", .null), ("starters", .array([.string("a"), .number(1)])), ("guides", nil),
+            ("colorModes", .object(["a": .number(1)])), ("colorModeRows", .array([.object(["key": .string("k")])])),
+        ]
+        for (key, value) in bad {
+            let keep = o[key]
+            o[key] = value
+            #expect(throws: (any Error).self, "\(key)") { try KitInventory.read(CanonicalJSON.data(.object(o))) }
+            o[key] = keep
+        }
+    }
+
+    /// The writer: a file that doesn't read stops add mode; a missing file, or `--remove`,
+    /// writes what the packages hold; an entry that would go is refused by name.
+    @Test func theWriterStopsWhenTheFileDoesntRead() throws {
+        let now = KitInventory.checkedIn
+        let written = CanonicalJSON.data(now.json)
+        let conflicted = Data("<<<<<<< ours\n".utf8) + written
+        #expect(throws: (any Error).self) { try KitInventory.update(conflicted, to: now, replace: false) }
+        #expect(try KitInventory.update(conflicted, to: now, replace: true) == written)
+        #expect(try KitInventory.update(nil, to: now, replace: false) == written)
+        var less = now
+        less.starters.removeFirst()
+        #expect(throws: KitInventory.Refusal(removed: ["starters: \(now.starters[0])"])) {
+            try KitInventory.update(written, to: less, replace: false)
+        }
     }
 }

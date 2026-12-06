@@ -128,7 +128,10 @@ import Testing
         #expect(error?.problems == twice)
         let dfd = try #require(DiagramKit.package("dfd"))
         let clash = #expect(throws: DiagramKitError.self) { try DiagramKit.withTypes([dfd]) {} }
-        #expect(clash?.problems == ["its id “dfd” is already “Data Flow”’s", "its order 12 is “dfd”’s"])
+        // …and its starters' ids, which the built-in dfd lists already (pull request 75's review).
+        let starters = dfd.starters.map { "its starter id “\($0.id)” is already listed" }
+        #expect(!starters.isEmpty)
+        #expect(clash?.problems == ["its id “dfd” is already “Data Flow”’s", "its order 12 is “dfd”’s"] + starters)
     }
 
     /// The code a package names by id is the code there is: the scene's drawings, the

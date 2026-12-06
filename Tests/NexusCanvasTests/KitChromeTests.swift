@@ -169,8 +169,15 @@ import Testing
             KitInventory.Row(key: $0.key, label: $0.label, types: $0.types, modes: $0.modes.sorted())
         }
         #expect(rows == kit.colorModeRows)
+        // Each row shows its first type's own mode; a type without one, the row's first mode
+        // as its package writes them (the inventory keeps them sorted, as the picker lists them).
         let shown = ThemeBuilder.colorModeRows().map { "\($0.key)=\(ThemeBuilder.shownMode($0, in: [:]))" }
-        #expect(shown == kit.colorModeRows.map { "\($0.key)=\(kit.colorModes[$0.key] ?? "")" }, "the type's own mode")
+        let expected = kit.colorModeRows.map { r in
+            let written = DiagramDescriptor[DiagramType(rawValue: r.key)].colorModeRow?.modes ?? []
+            return
+                "\(r.key)=\(kit.colorModes[r.key].flatMap { r.modes.contains($0) ? $0 : nil } ?? written.first ?? "")"
+        }
+        #expect(shown == expected, "the type's own mode, else the row's first")
     }
 
     /// A recent's detail line (HomeView.swift:83) for a two-canvas document of every type,

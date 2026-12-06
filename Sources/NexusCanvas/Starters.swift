@@ -390,9 +390,25 @@ public enum StarterLibrary {
     public static var templates: [Starter] {
         let added = DiagramKit.addedPackages
         guard !added.isEmpty else { return builtInTemplates }
-        return (builtInTemplates + ((try? load(added)) ?? [])).sorted { $0.order < $1.order }
+        return (builtInTemplates + readAdded(added).starters).sorted { $0.order < $1.order }
     }
     static let builtInTemplates: [Starter] = (try? load()) ?? []
+    /// The added types' starters that don't read, by id, with why: each is left out of
+    /// `templates` on its own, and the rest stay listed.
+    public static var unreadAddedStarters: [(String, String)] {
+        let added = DiagramKit.addedPackages
+        return added.isEmpty ? [] : readAdded(added).unread
+    }
+
+    /// The added packages' starters, each read on its own.
+    static func readAdded(_ packages: [DiagramTypePackage]) -> (starters: [Starter], unread: [(String, String)]) {
+        var starters: [Starter] = []
+        var unread: [(String, String)] = []
+        for f in packages.flatMap(\.starters) {
+            do { starters.append(try Starter(json: f.data)) } catch { unread.append((f.id, "\(error)")) }
+        }
+        return (starters, unread)
+    }
     /// One Blank starter per built-in diagram type, in order (`DiagramDescriptor.builtIn`,
     /// so types a `withTypes` call adds never stay in it).
     public static let blanks: [Starter] = DiagramDescriptor.builtIn.map(Starter.blank)
