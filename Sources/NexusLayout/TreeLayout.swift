@@ -68,8 +68,9 @@ public struct LayoutResult: Sendable, Equatable {
     /// Boxes drawn behind topics (matrix cells, tree-table cells), relative to each node.
     public var cells: [NodeID: LayoutCell] = [:]
 
+    /// Every frame, the same in any dictionary order (`BoundingBox`, OPN-328).
     public var bounds: CGRect {
-        frames.values.reduce(CGRect.null) { $0.union($1.rect) }
+        CGRect.enclosing(frames.values.lazy.map(\.rect))
     }
 }
 
