@@ -161,7 +161,7 @@ public struct Canvas: Hashable, Sendable {
     public var title: String
     public var type: DiagramType
     public var layout: CanvasLayout
-    public var style: CanvasStyle
+    @OutOfLine public var style: CanvasStyle
     public var root: NodeID
     public var nodes: [NodeID: Node]
     public var floating: [NodeID] = []
@@ -172,17 +172,17 @@ public struct Canvas: Hashable, Sendable {
     /// Zones in z-order (back to front).
     public var zones: [Zone] = []
     /// Technical-diagram state: lanes, DFD levels, ignored rule checks.
-    public var diagram = DiagramData()
+    @OutOfLine public var diagram = DiagramData()
     /// Saved filters (filter bar › Save as …).
     public var filters: [NodeFilter] = []
     /// Present mode deck settings.
-    public var presentation = PresentationSettings()
+    @OutOfLine public var presentation = PresentationSettings()
     /// Guide steps skipped (M41).
     public var guide = GuideSettings()
     /// The work calendar the Gantt and task durations use (M11).
     public var schedule = WorkSchedule()
     /// The marker and label legend (M14); nil when the canvas has never had one.
-    public var legend: Legend?
+    @OutOfLineOptional public var legend: Legend?
     public var extra: [String: JSONValue] = [:]
 
     /// Next sequence number for new node ids. Not stored; derived on load.
