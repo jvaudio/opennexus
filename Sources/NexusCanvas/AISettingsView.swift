@@ -36,8 +36,9 @@ struct AISettingsPane: View {
             // are under Providers (OPN-124).
             modelRow(
                 selected: false, title: Loc.t("Local model via MLX / Core AI"), badge: nil,
-                detail:
-                    "Bring an open-weights model. Stored in ~/Library/Application Support/OpenNexus/Models. Arrives in a later release.",
+                detail: Loc.t(
+                    "Bring an open-weights model. Stored in ~/Library/Application Support/OpenNexus/Models. Arrives in a later release."
+                ),
                 status: nil
             ) {
                 HStack(spacing: 10) {
@@ -95,7 +96,7 @@ struct AISettingsPane: View {
             Circle().fill(status.canRun ? Color.green : .orange).frame(width: 7, height: 7)
             Text(
                 status.canRun
-                    ? "ready"
+                    ? Loc.t("ready")
                     : status == .off
                         ? Loc.t("Apple Intelligence off")
                         : status == .downloading ? Loc.t("downloading") : Loc.t("unavailable")
