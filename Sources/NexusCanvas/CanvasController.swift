@@ -441,9 +441,29 @@ public final class CanvasController {
 
     /// A document-level edit as this window's (`DocumentStore.commitDocument`): the edit, or
     /// nil when it was turned away, so the caller neither switches canvas nor reports success.
+    /// One that would bring a canvas whose type didn't load into an editable document (Merge,
+    /// Paste Canvas, a Map of Content when the mind map's package failed) is turned away too
+    /// (OPN-297): the document would be read-only, never saved, and with no step to undo.
+    /// Changes from disk don't come through here, and still apply.
     @discardableResult
     func commitDocument(_ actionName: String, focus: CanvasID, _ body: (inout DocumentModel) -> Void) -> Patch? {
-        store.acting(as: self) { store.commitDocument(actionName, focus: focus, body) }
+        let editable = store.readOnlyMessage == nil
+        var brought = false
+        let patch = store.acting(as: self) {
+            store.commitDocument(actionName, focus: focus) { d in
+                let before = d
+                body(&d)
+                if editable, !DiagramKit.unloadedTypes(in: d).isEmpty {
+                    brought = true
+                    d = before
+                }
+            }
+        }
+        guard !brought else {
+            showToast(Loc.t("That would bring a diagram type that didn’t load · nothing changes"))
+            return nil
+        }
+        return patch
     }
 
     /// Runs an edit against the current canvas and commits it as one undo step.

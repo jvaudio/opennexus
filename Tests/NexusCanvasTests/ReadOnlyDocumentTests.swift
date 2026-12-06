@@ -567,3 +567,37 @@ extension UnloadedTypeDocumentTests {
         }
     }
 }
+
+/// OPN-297's fourth review: an edit in a window doesn't bring a canvas whose type didn't load
+/// into an editable document, which would make it read-only, unsaved and with no undo.
+extension UnloadedTypeDocumentTests {
+    /// Merge Documents and Paste Canvas with a flowchart, whose package failed, into a
+    /// document that has none: refused, the document stays editable and as it was, and the
+    /// Merge sheet keeps what was chosen.
+    @Test func anEditDoesntBringATypeThatDidntLoad() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let doc = launchPlanDocument()
+        let flow = try planWithAFlowchart().canvases["c2"]!
+        try DiagramKit.withFailures(errors) {
+            let store = DocumentStore(model: doc)
+            let c = CanvasController(store: store, canvasID: "c1")
+            c.host = MemoryCanvasHost()
+            let refused = "That would bring a diagram type that didn’t load · nothing changes"
+
+            let source = MergeSource(name: "Flow.nexus", kind: "OpenNexus", detail: "", canvases: [flow], assets: [:])
+            c.mergeState = MergeState(intoThisCanvas: false, mapOfContent: true, sources: [source])
+            c.applyMerge()
+            #expect(c.toast?.text == refused, "\(String(describing: c.toast?.text))")
+            #expect(c.mergeState?.sources.map(\.name) == ["Flow.nexus"], "the sheet closed")
+
+            c.pasteboard.setData(CanonicalJSON.data(flow.json), forType: .nexusCanvas)
+            c.pasteCanvas()
+            #expect(c.toast?.text == refused, "\(String(describing: c.toast?.text))")
+
+            #expect(store.readOnlyMessage == nil, "the document was made read-only")
+            #expect(store.model == doc)
+            #expect(c.canvasID == "c1")
+        }
+    }
+}

@@ -12957,6 +12957,10 @@
       "comment" : "Text with values filled in (Tour.swift)",
       "extractionState" : "migrated"
     },
+    "That would bring a diagram type that didn’t load · nothing changes" : {
+      "comment" : "UI text (CanvasController.swift)",
+      "extractionState" : "migrated"
+    },
     "The %@ has a diagram type that didn’t load · it stays as it is" : {
       "comment" : "Text with values filled in (CanvasController+Sync.swift)",
       "extractionState" : "migrated"
