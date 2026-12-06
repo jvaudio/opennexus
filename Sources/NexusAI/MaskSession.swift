@@ -37,6 +37,8 @@ public struct MaskSession: Sendable {
     /// One-word names that are also common words, lower-cased: masked only where a text uses
     /// them as a name (OPN-316).
     private var words: Set<String> = []
+    /// Lower-cased texts another kind also hit: never added to `words`, whatever is scanned later.
+    private var neverJudged: Set<String> = []
     private var counts: [String: Int] = [:]
     /// Every hit's text but `words`, longest first, as one pattern (names whole words, any case).
     private var matcher = ""
@@ -93,7 +95,10 @@ public struct MaskSession: Sendable {
     private mutating func assign(_ text: String, kind: Masker.Kind) -> Bool {
         // Text another kind also hits (a custom pattern) is masked in every copy, never judged
         // by use, whichever came first.
-        if kind != .names { words.remove(text.lowercased()) }
+        if kind != .names {
+            neverJudged.insert(text.lowercased())
+            words.remove(text.lowercased())
+        }
         if exact[text] != nil || (kind == .names && names[text.lowercased()] != nil) { return false }
         let word = Self.words[kind] ?? "PRIVATE"
         let n = (counts[word] ?? 0) + 1
@@ -103,7 +108,9 @@ public struct MaskSession: Sendable {
         exact[text] = "[\(key)]"
         if kind == .names {
             names[text.lowercased()] = "[\(key)]"
-            if NameUse.isCommonWord(text) { words.insert(text.lowercased()) }
+            if !neverJudged.contains(text.lowercased()), NameUse.isCommonWord(text) {
+                words.insert(text.lowercased())
+            }
         }
         return true
     }

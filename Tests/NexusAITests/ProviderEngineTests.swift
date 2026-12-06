@@ -593,6 +593,23 @@ final class PlainRemote: ModelProvider, @unchecked Sendable {
             ])
     }
 
+    /// The same holds whatever order the texts are scanned in: a name hit after a custom hit
+    /// for the same word, in another case, doesn't make the word judged by use again.
+    @Test func aCustomHitKeepsEveryCopyMaskedInEitherScanOrder() {
+        var options = Masker.Options()
+        options.custom = [#"(?<=codename: )\w+"#]
+        let custom = "codename: grace"
+        let name = "Grace said yes."
+        let ordinary = "Grace the launch with your presence."
+        for texts in [[custom, name, ordinary], [name, custom, ordinary]] {
+            let session = MaskSession(options: options, texts: texts)
+            let masked = texts.map { session.mask($0) }
+            #expect(
+                !masked.contains { $0.localizedCaseInsensitiveContains("grace") },
+                "scanned as \(texts): \(masked)")
+        }
+    }
+
     /// A name that isn't a common word keeps D548: every copy, in any case, as a whole word,
     /// including short texts the tagger misses.
     @Test func otherNamesAreStillMaskedInAnyCase() {
