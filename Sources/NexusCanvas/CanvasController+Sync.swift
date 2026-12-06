@@ -288,7 +288,13 @@ extension CanvasController {
         }
     }
 
+    /// A revision with a canvas whose type didn't load isn't restored (OPN-297): the document
+    /// would be read-only, never saved, and with no step to undo.
     public func applyRevision(_ m: DocumentModel, from head: HeadRecord) {
+        guard DiagramKit.unloadedTypes(in: m).isEmpty || store.readOnlyMessage != nil else {
+            showToast(Loc.t("This version has a diagram type that didn’t load · nothing is restored"))
+            return
+        }
         let restored = commitDocument(Loc.t("Restore Revision"), focus: m.canvasOrder.first ?? canvasID) { d in
             d.canvases = m.canvases
             d.canvasOrder = m.canvasOrder

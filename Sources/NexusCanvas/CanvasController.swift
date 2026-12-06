@@ -464,9 +464,14 @@ public final class CanvasController {
                 let applied = commitOwn(patch)
                 committingOwnPatch = false
                 // Turned away (read-only, view only): the caller mustn't go on as if it applied,
-                // editing or selecting a topic that isn't there.
+                // editing or selecting a topic that isn't there. The canvas is drawn again from
+                // the document, not from what was typed or dragged before the edit was turned away.
                 guard applied else {
                     selection = before
+                    if refresh {
+                        rebuildScene()
+                        onSceneChange?(true)
+                    }
                     return nil
                 }
             }

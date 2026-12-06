@@ -140,7 +140,8 @@ public enum ConflictCopies {
     /// the one before and never saved. Nor is a version that brings a canvas whose type didn't
     /// load merged, which would make the document read-only: it stays iCloud's, and `unloaded`
     /// hears of it. Nor is one whose merge did so (node ids renamed in a merge can change a
-    /// canvas's type) resolved, or any after it, which would be read over it.
+    /// canvas's type) resolved, or any after it, which would be read over it, or any before
+    /// it: what they brought is never saved either.
     @MainActor
     public static func mergeVersions(
         of url: URL, into store: DocumentStore, base: DocumentModel, versions: any ConflictVersions = ICloudVersions(),
@@ -148,7 +149,7 @@ public enum ConflictCopies {
     ) -> [String] {
         guard store.readOnlyMessage == nil else { return [] }
         var conflicts: [String] = []
-        var merged: [URL] = []
+        var merged: [ConflictCopy] = []
         var stopped = false
         for v in versions.unresolved(url) where v.isVersion {
             if stopped {
@@ -168,9 +169,13 @@ public enum ConflictCopies {
                 unloaded(v)
                 continue
             }
-            merged.append(v.url)
+            merged.append(v)
         }
-        if !merged.isEmpty { versions.resolve(url, versions: merged) }
+        if stopped {
+            merged.forEach(unloaded)
+        } else if !merged.isEmpty {
+            versions.resolve(url, versions: merged.map(\.url))
+        }
         return conflicts
     }
 

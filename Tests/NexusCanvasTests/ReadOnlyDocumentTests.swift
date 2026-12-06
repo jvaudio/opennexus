@@ -470,3 +470,100 @@ extension UnloadedTypeDocumentTests {
         }
     }
 }
+
+/// OPN-297's third review: a refused text edit leaves the canvas drawn as the document has
+/// it, a refused merge keeps its sheet, a revision that would make the document read-only
+/// isn't restored, and no iCloud version is resolved once a merge made the document read-only.
+extension UnloadedTypeDocumentTests {
+    /// Typing into a topic of a read-only document and committing: the canvas draws the
+    /// topic's own text again, not what was typed.
+    @Test func aRefusedTextEditLeavesTheCanvasAsTheDocumentHasIt() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let doc = try planWithAFlowchart()
+        try DiagramKit.withFailures(errors) {
+            let c = CanvasController(store: DocumentStore(model: doc), canvasID: "c1")
+            let topic = c.canvas.root
+            let text = try #require(c.canvas.nodes[topic]?.text)
+            let frame = try #require(c.scene.nodes[topic]?.frame)
+            c.beginEditing(topic)
+            c.editorTextDidChange("A much longer topic text than the one this topic has")
+            #expect(c.scene.nodes[topic]?.displayText != text)
+            c.commitEdit()
+            #expect(c.toast?.text == "Read only: your changes aren’t kept")
+            #expect(c.canvas.nodes[topic]?.text == text)
+            #expect(c.scene.nodes[topic]?.displayText == text, "the canvas draws the text turned away")
+            #expect(c.scene.nodes[topic]?.frame == frame)
+        }
+    }
+
+    /// Merge… in a read-only document: refused, the sheet stays open with what was chosen.
+    @Test func aRefusedMergeKeepsItsSheet() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let doc = try planWithAFlowchart()
+        try DiagramKit.withFailures(errors) {
+            let c = CanvasController(store: DocumentStore(model: doc), canvasID: "c1")
+            let source = MergeSource(
+                name: "Other.nexus", kind: "OpenNexus", detail: "", canvases: [launchPlanDocument().canvases["c1"]!],
+                assets: [:])
+            for into in [false, true] {
+                c.mergeState = MergeState(intoThisCanvas: into, mapOfContent: !into, sources: [source])
+                c.applyMerge()
+                #expect(c.toast?.text == "Read only: your changes aren’t kept")
+                #expect(c.mergeState?.sources.map(\.name) == ["Other.nexus"], "the sheet closed (into: \(into))")
+            }
+        }
+    }
+
+    /// Restoring a revision that has a canvas whose type didn't load: it isn't restored (the
+    /// document would be read-only, never saved, with no undo), and nothing promises ⌘Z.
+    @Test func aRevisionThatBringsATypeThatDidntLoadIsntRestored() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let doc = launchPlanDocument()
+        let revision = try planWithAFlowchart()
+        try DiagramKit.withFailures(errors) {
+            let store = DocumentStore(model: doc)
+            let c = CanvasController(store: store, canvasID: "c1")
+            let head = HeadRecord(
+                revision: "r1", parents: [], device: "Mac", date: Date(), path: "Plan.nexus", files: [:])
+            c.applyRevision(revision, from: head)
+            #expect(store.readOnlyMessage == nil, "restoring made the document read-only")
+            #expect(store.model == doc)
+            #expect(c.toast?.text == "This version has a diagram type that didn’t load · nothing is restored")
+        }
+    }
+
+    /// A version merged cleanly before one whose merge made the document read-only isn't
+    /// resolved either: what it brought is never saved.
+    @Test func noICloudVersionIsResolvedOnceAMergeMadeTheDocumentReadOnly() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try broken("mindmap")
+        let flow = try planWithAFlowchart().canvases["c2"]!
+        var base = DocumentModel(canvases: [flow], theme: launchPlanDocument().theme)
+        base.canvasOrder = [flow.id]
+        var mine = base
+        mine.canvases[flow.id] = try adding("type", text: "Mine", to: flow)
+        var earlier = base
+        earlier.canvases[flow.id]?.title = "Earlier"
+        var theirs = base
+        theirs.canvases[flow.id] = try adding("type", text: "Theirs", to: flow)
+        let url = root.appending(path: "Plan.nexus")
+        let v0 = ConflictCopy(url: root.appending(path: "v0"), source: "iCloud Drive", isVersion: true)
+        let v1 = ConflictCopy(url: root.appending(path: "v1"), source: "iCloud Drive", isVersion: true)
+        let versions = RecordingVersions([v0, v1])
+        try DiagramKit.withFailures(errors) {
+            let store = DocumentStore(model: mine)
+            var kept: [URL] = []
+            _ = ConflictCopies.mergeVersions(
+                of: url, into: store, base: base, versions: versions,
+                read: { u in u == v0.url ? earlier : theirs },
+                unloaded: { kept.append($0.url) })
+            #expect(store.model.canvases[flow.id]?.title == "Earlier", "the first version wasn't merged")
+            #expect(store.readOnlyMessage != nil)
+            #expect(versions.resolved.isEmpty, "resolved, though its merge is never saved: \(versions.resolved)")
+            #expect(Set(kept) == [v0.url, v1.url], "\(kept)")
+        }
+    }
+}

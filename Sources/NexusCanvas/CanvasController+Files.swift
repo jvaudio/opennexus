@@ -1116,7 +1116,8 @@ extension CanvasController {
     /// Merge · one undo.
     public func applyMerge() {
         guard let m = mergeState, !m.sources.isEmpty, !m.reading else { return }
-        mergeState = nil
+        // The sheet closes only once the merge applied: turned away (read-only), it keeps
+        // what was chosen.
         if m.intoThisCanvas {
             let target = canvas.root
             let incoming = m.sources.flatMap(\.canvases)
@@ -1135,6 +1136,7 @@ extension CanvasController {
                 return out
             }
             guard grafted != nil else { return }
+            mergeState = nil
             showToast(
                 Loc.n(
                     "Merged %lld document into this canvas", "Merged %lld documents into this canvas",
@@ -1162,6 +1164,7 @@ extension CanvasController {
             }
         }
         guard merged != nil else { return }
+        mergeState = nil
         if focus != canvasID { switchCanvas(to: focus) }
         showToast(Loc.n("Merged %lld document · one undo", "Merged %lld documents · one undo", m.sources.count))
     }

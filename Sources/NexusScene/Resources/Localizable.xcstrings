@@ -13293,6 +13293,10 @@
       "comment" : "UI text (FormatPanel.swift)",
       "extractionState" : "migrated"
     },
+    "This version has a diagram type that didn’t load · nothing is restored" : {
+      "comment" : "UI text (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
     "This zone" : {
       "comment" : "UI text (FileViews.swift)",
       "extractionState" : "migrated"
