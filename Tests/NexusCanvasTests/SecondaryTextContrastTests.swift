@@ -93,15 +93,14 @@ import Testing
                     Self.log("\(mode) ratio \(fgName) on \(bgName): \(Self.ratio(f, b))")
                 }
                 // What `.chromeSecondary` draws: the style filling a square on the background.
-                let ground = Self.drawn(Rectangle().fill(swiftUI), name, dark: dark)
-                let ink = Self.drawn(Swatch(ground: swiftUI), name, dark: dark)
-                if let ground, let ink {
-                    Self.log("\(mode) drawn \(bgName): \(Self.text(ground))")
-                    Self.log("\(mode) drawn chromeSecondary on \(bgName): \(Self.text(ink))")
-                    Self.log("\(mode) ratio drawn chromeSecondary on \(bgName): \(Self.ratio(ink, ground))")
-                } else {
-                    Self.log("\(mode) drawn \(bgName): not drawn")
-                }
+                // Both must be drawn: a missing value is a failed measurement, not a pass.
+                let ground = try #require(
+                    Self.drawn(Rectangle().fill(swiftUI), name, dark: dark), "\(bgName) drawn in \(mode)")
+                let ink = try #require(
+                    Self.drawn(Swatch(ground: swiftUI), name, dark: dark), "chromeSecondary on \(bgName) in \(mode)")
+                Self.log("\(mode) drawn \(bgName): \(Self.text(ground))")
+                Self.log("\(mode) drawn chromeSecondary on \(bgName): \(Self.text(ink))")
+                Self.log("\(mode) ratio drawn chromeSecondary on \(bgName): \(Self.ratio(ink, ground))")
             }
         }
         // The appearances really differ, so the dark lines are Dark Mode's.
