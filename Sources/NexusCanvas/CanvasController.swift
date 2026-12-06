@@ -433,13 +433,16 @@ public final class CanvasController {
 
     /// Commits an edit as this window's (`DocumentStore.acting(as:)`): turned away because the
     /// document is read-only, it's this window that says so.
-    func commitOwn(_ patch: Patch) {
+    /// Returns whether it applied.
+    @discardableResult
+    func commitOwn(_ patch: Patch) -> Bool {
         store.acting(as: self) { store.commit(patch) }
     }
 
-    /// A document-level edit as this window's (`DocumentStore.commitDocument`).
+    /// A document-level edit as this window's (`DocumentStore.commitDocument`): the edit, or
+    /// nil when it was turned away, so the caller neither switches canvas nor reports success.
     @discardableResult
-    func commitDocument(_ actionName: String, focus: CanvasID, _ body: (inout DocumentModel) -> Void) -> Patch {
+    func commitDocument(_ actionName: String, focus: CanvasID, _ body: (inout DocumentModel) -> Void) -> Patch? {
         store.acting(as: self) { store.commitDocument(actionName, focus: focus, body) }
     }
 
@@ -454,11 +457,18 @@ public final class CanvasController {
             let result = try body(&editor)
             let after = selectionAfter?(result) ?? selection
             let patch = editor.patch(actionName: actionName, selectionBefore: selection, selectionAfter: after)
+            let before = selection
             selection = after
             if !patch.isEmpty {
                 committingOwnPatch = true
-                commitOwn(patch)
+                let applied = commitOwn(patch)
                 committingOwnPatch = false
+                // Turned away (read-only, view only): the caller mustn't go on as if it applied,
+                // editing or selecting a topic that isn't there.
+                guard applied else {
+                    selection = before
+                    return nil
+                }
             }
             if refresh {
                 rebuildScene()
@@ -510,9 +520,11 @@ public final class CanvasController {
                 }
             }
         }
-        guard whole || patch.canvasID == canvasID || (remote && patch.canvases[canvasID] != nil), !committingOwnPatch
+        // A change to the canvas shown redraws it, whichever canvas the change is focused on (a
+        // merge from disk focuses the first).
+        guard whole || patch.canvasID == canvasID || patch.canvases[canvasID] != nil, !committingOwnPatch
         else { return }
-        if !remote, let s = patch.selectionAfter {
+        if !remote, patch.canvasID == canvasID, let s = patch.selectionAfter {
             let c = canvas
             let valid = s.nodes.filter { c.nodes[$0] != nil }
             if c.nodes[s.primary] != nil {
@@ -534,7 +546,8 @@ public final class CanvasController {
         }
         rebuildScene()
         onSceneChange?(true)
-        if !remote { onReveal?(selection.primary) }
+        // The camera follows only the window the change is focused on.
+        if !remote, whole || patch.canvasID == canvasID { onReveal?(selection.primary) }
     }
 
     func rebuildScene() {

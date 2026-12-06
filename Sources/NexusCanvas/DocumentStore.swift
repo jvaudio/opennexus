@@ -9,6 +9,9 @@ import Observation
 @MainActor
 public protocol UndoRegistrar: AnyObject {
     func register(_ patch: Patch, store: DocumentStore)
+    /// Drops every undo and redo step on `store`: it became read-only (OPN-297), and undoing
+    /// would take back what made it so and let a save write over the file.
+    func forgetSteps(of store: DocumentStore)
 }
 
 /// A live session bound to a document (M46): every local commit goes to it, so it can send
@@ -142,17 +145,31 @@ public final class DocumentStore {
     }
 
     /// Applies a new edit and registers it for undo. Turned away while the document is
-    /// read-only (`unloadedTypes`).
-    public func commit(_ patch: Patch) {
-        guard !patch.isEmpty else { return }
-        if let why = readOnlyMessage { return refuseReadOnly(why) }
-        if let c = collab, !c.allowsEdits { return c.refused(patch) }
+    /// read-only (`unloadedTypes`), or view only in a live session. Returns whether it applied
+    /// (an empty edit counts as applied). An edit that makes the document read-only (a change
+    /// on disk bringing a type that didn't load) applies, and every undo step goes with it.
+    @discardableResult
+    public func commit(_ patch: Patch) -> Bool {
+        guard !patch.isEmpty else { return true }
+        if let why = readOnlyMessage {
+            refuseReadOnly(why)
+            return false
+        }
+        if let c = collab, !c.allowsEdits {
+            c.refused(patch)
+            return false
+        }
         model.apply(patch)
         revision += 1
         collab?.committed(patch, store: self)
-        undoRegistrar?.register(patch, store: self)
+        if readOnlyMessage == nil {
+            undoRegistrar?.register(patch, store: self)
+        } else {
+            undoRegistrar?.forgetSteps(of: self)
+        }
         notify(patch, .done)
         step(.done)
+        return true
     }
 
     /// Someone else's edit in a live session (M46): applied and drawn, never undone here.
@@ -189,6 +206,8 @@ public final class DocumentStore {
         model.aiLocalOnly = kept
         self.model = model
         revision += 1
+        // Read whole as read-only (OPN-297): no step before it may be undone over it.
+        if readOnlyMessage != nil { undoRegistrar?.forgetSteps(of: self) }
         notifyReplaced()
         step(nil)
         if lockKept { onEditedOutsideUndo?() }
@@ -267,15 +286,15 @@ public final class DocumentStore {
 
     /// A document-level edit (canvases added, removed or replaced, tab order) as one undo
     /// step. `focus` is the canvas to show afterwards. Assets the edit adds are kept even if
-    /// it's undone (they're content-addressed and harmless).
+    /// it's undone (they're content-addressed and harmless). Returns the edit, or nil when it
+    /// was turned away (`commit`).
     @discardableResult
-    public func commitDocument(_ actionName: String, focus: CanvasID, _ body: (inout DocumentModel) -> Void) -> Patch {
+    public func commitDocument(_ actionName: String, focus: CanvasID, _ body: (inout DocumentModel) -> Void) -> Patch? {
         var after = model
         body(&after)
         let patch = model.canvasSetPatch(to: after, focus: focus, actionName: actionName)
         for (k, v) in after.assets where model.assets[k] == nil { model.assets[k] = v }
-        commit(patch)
-        return patch
+        return commit(patch) ? patch : nil
     }
 
     /// The file changed on disk (an agent, the CLI, Git): merges it with this copy as one
@@ -366,6 +385,10 @@ public final class StackUndoRegistrar: UndoRegistrar {
 
     public func register(_ patch: Patch, store: DocumentStore) {
         stack.record(patch)
+    }
+
+    public func forgetSteps(of store: DocumentStore) {
+        stack = UndoStack()
     }
 
     @discardableResult

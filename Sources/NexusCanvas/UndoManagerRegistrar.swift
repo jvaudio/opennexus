@@ -22,6 +22,11 @@ public final class UndoManagerRegistrar: UndoRegistrar {
         um.setActionName(Loc.t(patch.actionName))
     }
 
+    /// Every step on the store goes, so Undo and Redo are disabled.
+    public func forgetSteps(of store: DocumentStore) {
+        undoManager()?.removeAllActions(withTarget: store)
+    }
+
     /// In a live session (M46) undo is selective: the session puts back only what still
     /// holds this person's own change, never someone else's later one. Each registration
     /// here is one of the session's undo steps, so the two stacks stay in step.

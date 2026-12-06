@@ -261,7 +261,7 @@ extension CanvasController {
         let current = canvas
         let pristine = current.type == .mindmap && current.nodes.count == 1 && current.zones.isEmpty
         var target = canvasID
-        commitDocument(Loc.t("Image to Map"), focus: canvasID) { d in
+        let added = commitDocument(Loc.t("Image to Map"), focus: canvasID) { d in
             var rest = im.canvases
             if pristine {
                 first.id = current.id
@@ -273,6 +273,7 @@ extension CanvasController {
             let added = d.add(rest, assets: im.assets, after: d.canvasOrder.firstIndex(of: current.id))
             if !pristine { target = added[0] }
         }
+        guard added != nil else { return }
         if target != canvasID { switchCanvas(to: target) }
         selection = Selection(canvas.root)
         refreshView(frame: Array(canvas.nodes.keys))

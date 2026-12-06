@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import NexusFormat
+import NexusSync
 import Testing
 
 @testable import NexusCanvas
@@ -279,6 +280,193 @@ extension UnloadedTypeDocumentTests {
         #expect(store.passwordRefusal == nil)
         DiagramKit.withFailures(errors) {
             #expect(store.passwordRefusal == "This document is read only: its password stays as it is")
+        }
+    }
+}
+
+/// OPN-297's second review: a refused edit stops its caller, a merge redraws every window
+/// showing a canvas it changed, a document a merge made read-only can't be undone back to
+/// editable, and an iCloud version is resolved only if its merge left the document editable.
+extension UnloadedTypeDocumentTests {
+    /// A built-in package, copied and broken, as `loadAll` reports it.
+    func broken(_ id: String) throws -> [DiagramKitError] {
+        let types = root.appending(path: "Types-\(id)")
+        try FileManager.default.createDirectory(at: types, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: try #require(DiagramKit.builtInFolder).appending(path: id), to: types.appending(path: id))
+        try Data("{ \"format\": 1, \"id\": ".utf8).write(to: types.appending(path: "\(id)/type.json"))
+        return DiagramKit.loadAll(in: types).errors
+    }
+
+    /// `c` with a new child of its root, under the node id `id`.
+    func adding(_ id: NodeID, text: String, to c: Canvas) throws -> Canvas {
+        var c = c
+        var undo = UndoStack()
+        var added = NodeID("")
+        try c.edit("Add", undo: &undo) { e in added = try e.addChild(of: e.canvas.root, text: text) }
+        let node = c.nodes.removeValue(forKey: added)
+        c.nodes[id] = node
+        let children = c.nodes[c.root]!.children.map { $0 == added ? id : $0 }
+        c.nodes[c.root]?.children = children
+        return c
+    }
+
+    /// Adding a topic to a read-only document starts no edit on a topic that isn't there, and
+    /// the selection stays where it was.
+    @Test func aRefusedEditStartsNoEdit() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let doc = try planWithAFlowchart()
+        try DiagramKit.withFailures(errors) {
+            let controller = CanvasController(store: DocumentStore(model: doc), canvasID: "c1")
+            let before = controller.selection
+            controller.addChild()
+            #expect(controller.selection == before, "the selection is a topic that isn't there")
+            #expect(controller.edit == nil, "an edit started on a topic that isn't there")
+            #expect(controller.mode == .select)
+            #expect(controller.toast?.text == "Read only: your changes aren’t kept")
+        }
+    }
+
+    /// Document-level edits refused in a read-only document report no success, switch no
+    /// canvas and start no edit: only the refusal is said.
+    @Test func refusedDocumentEditsReportNoSuccess() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let doc = try planWithAFlowchart()
+        try DiagramKit.withFailures(errors) {
+            let store = DocumentStore(model: doc)
+            let c = CanvasController(store: store, canvasID: "c1")
+            c.host = MemoryCanvasHost()
+            let refused = "Read only: your changes aren’t kept"
+
+            #expect(c.addCanvas(from: StarterLibrary.blanks[0]) == nil)
+            #expect(c.edit == nil, "an edit started after the refusal")
+
+            c.makeMaskedCopy([])
+            #expect(c.toast?.text == refused, "\(String(describing: c.toast?.text))")
+
+            let source = MergeSource(
+                name: "Other.nexus", kind: "OpenNexus", detail: "", canvases: [launchPlanDocument().canvases["c1"]!],
+                assets: [:])
+            c.mergeState = MergeState(intoThisCanvas: false, mapOfContent: true, sources: [source])
+            c.applyMerge()
+            #expect(c.toast?.text == refused, "\(String(describing: c.toast?.text))")
+            c.mergeState = MergeState(intoThisCanvas: true, mapOfContent: false, sources: [source])
+            c.applyMerge()
+            #expect(c.toast?.text == refused, "\(String(describing: c.toast?.text))")
+
+            let head = HeadRecord(
+                revision: "r1", parents: [], device: "Mac", date: Date(), path: "Plan.nexus", files: [:])
+            c.applyRevision(launchPlanDocument(), from: head)
+            #expect(c.toast?.text == refused, "\(String(describing: c.toast?.text))")
+
+            #expect(store.model == doc)
+            #expect(c.canvasID == "c1")
+        }
+    }
+
+    /// A merge from disk that changes a canvas other than its focus redraws the window
+    /// showing it.
+    @Test func aMergeRedrawsEveryWindowShowingACanvasItChanged() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let doc = try planWithAFlowchart()
+        let store = DocumentStore(model: doc)
+        let flow = CanvasController(store: store, canvasID: "c2")
+        var revealed: [NodeID] = []
+        flow.onReveal = { revealed.append($0) }
+        #expect(flow.scene.nodes.count == 3)
+        var disk = doc
+        var undo = UndoStack()
+        try disk.canvases["c2"]!.edit("Steps", undo: &undo) { e in try e.addChild(of: e.canvas.root, text: "Test") }
+        store.mergeExternal(disk, base: doc, focus: "c1")
+        #expect(store.model.canvases["c2"]?.nodes.count == 4)
+        #expect(flow.scene.nodes.count == 4, "the window showing the second tab shows what it showed")
+        #expect(revealed.isEmpty, "the camera moved in a window the change isn't focused on: \(revealed)")
+    }
+
+    /// A change on disk that brings a type that didn't load makes the document read-only; undo
+    /// can't take it back out and make the document editable (and saved over the file) again.
+    @Test func undoCantMakeADocumentAMergeMadeReadOnlyEditable() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let mine = launchPlanDocument()
+        let disk = try planWithAFlowchart()
+        try DiagramKit.withFailures(errors) {
+            // The app's documents' undo (UIDocument's and NSDocument's undo manager).
+            let store = DocumentStore(model: mine)
+            let um = UndoManager()
+            let registrar = UndoManagerRegistrar { um }
+            store.undoRegistrar = registrar
+            store.mergeExternal(disk, base: mine, focus: "c1")
+            #expect(store.readOnlyMessage != nil)
+            #expect(!um.canUndo, "the merge can be undone")
+            if um.canUndo { um.undo() }
+            #expect(store.readOnlyMessage != nil, "undo made the document editable")
+            #expect(store.model.canvases["c2"] != nil)
+
+            // A headless one.
+            let other = DocumentStore(model: mine)
+            let stack = StackUndoRegistrar()
+            other.undoRegistrar = stack
+            other.mergeExternal(disk, base: mine, focus: "c1")
+            #expect(!stack.undo(other), "the merge was undone")
+            #expect(other.readOnlyMessage != nil)
+
+            // Read whole as read-only (a refresh from disk): no earlier step can be undone
+            // over it either.
+            let third = DocumentStore(model: mine)
+            let um3 = UndoManager()
+            um3.groupsByEvent = false
+            let registrar3 = UndoManagerRegistrar { um3 }
+            third.undoRegistrar = registrar3
+            let c = CanvasController(store: third, canvasID: "c1")
+            um3.beginUndoGrouping()
+            c.addChild()
+            c.commitEdit()
+            um3.endUndoGrouping()
+            #expect(um3.canUndo)
+            third.replace(with: disk)
+            #expect(third.readOnlyMessage != nil)
+            #expect(!um3.canUndo, "an earlier step can be undone over the read-only document")
+            withExtendedLifetime(registrar3) {}
+        }
+    }
+
+    /// A version whose merge (not the version itself) brings a type that didn't load: node
+    /// ids that collide are renamed, and the canvas's own "type" key with them, so the
+    /// flowchart reads as a mind map, whose package failed here. It stays unresolved, and so
+    /// does every version after it.
+    @Test func anICloudVersionWhoseMergeMakesTheDocumentReadOnlyStaysUnresolved() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try broken("mindmap")
+        let flow = try planWithAFlowchart().canvases["c2"]!
+        var base = DocumentModel(canvases: [flow], theme: launchPlanDocument().theme)
+        base.canvasOrder = [flow.id]
+        var mine = base
+        mine.canvases[flow.id] = try adding("type", text: "Mine", to: flow)
+        var theirs = base
+        theirs.canvases[flow.id] = try adding("type", text: "Theirs", to: flow)
+        var later = base
+        later.canvases[flow.id]?.title = "Later"
+        let url = root.appending(path: "Plan.nexus")
+        let v1 = ConflictCopy(url: root.appending(path: "v1"), source: "iCloud Drive", isVersion: true)
+        let v2 = ConflictCopy(url: root.appending(path: "v2"), source: "iCloud Drive", isVersion: true)
+        let versions = RecordingVersions([v1, v2])
+        try DiagramKit.withFailures(errors) {
+            let store = DocumentStore(model: mine)
+            #expect(store.readOnlyMessage == nil)
+            var kept: [URL] = []
+            _ = ConflictCopies.mergeVersions(
+                of: url, into: store, base: base, versions: versions,
+                read: { u in u == v1.url ? theirs : later },
+                unloaded: { kept.append($0.url) })
+            // The first version's merge made it read-only: nothing is resolved, the second
+            // version isn't read over the first, and both are said to stay.
+            #expect(versions.resolved.isEmpty, "resolved, though their merge can't be saved: \(versions.resolved)")
+            #expect(kept == [v1.url, v2.url], "\(kept)")
+            #expect(store.readOnlyMessage != nil)
+            #expect(store.model.canvases[flow.id]?.title != "Later", "the second version was read over the first")
         }
     }
 }

@@ -99,7 +99,13 @@ extension CanvasController {
             return showToast(Loc.t("These choices bring a diagram type that didn’t load · nothing is resolved"))
         }
         if s.choices.values.contains(where: { $0 != .mine }) {
-            _ = store.mergeExternal(resolved, base: s.merged, focus: canvasID, actionName: Loc.t("Resolve Conflicts"))
+            _ = store.acting(as: self) {
+                store.mergeExternal(resolved, base: s.merged, focus: canvasID, actionName: Loc.t("Resolve Conflicts"))
+            }
+            // A merge that left the document read-only can't be saved: nothing is resolved.
+            if store.readOnlyMessage != nil {
+                return showToast(Loc.t("These choices bring a diagram type that didn’t load · nothing is resolved"))
+            }
             showToast(Loc.t("Resolved · ⌘Z undoes"))
         }
         finishResolve(s)
@@ -179,11 +185,16 @@ extension CanvasController {
                 unloaded.append(copy)
                 continue
             }
-            let patch = commitDocument(Loc.t("Merge Conflicting Copy"), focus: canvasID) { d in
+            let committed = commitDocument(Loc.t("Merge Conflicting Copy"), focus: canvasID) { d in
                 d.canvases = m.model.canvases
                 d.canvasOrder = m.model.canvasOrder
                 d.theme = m.model.theme
                 for (k, v) in m.model.assets where d.assets[k] == nil { d.assets[k] = v }
+            }
+            // Turned away (the refusal is said): not merged, it stays where it is.
+            guard let patch = committed else {
+                unloaded.append(copy)
+                continue
             }
             // From here on, whether this merge is still applied (undone, redone, or read over).
             book.steps[copy.url] = MergeStep(noStep: patch.isEmpty)
@@ -278,12 +289,13 @@ extension CanvasController {
     }
 
     public func applyRevision(_ m: DocumentModel, from head: HeadRecord) {
-        commitDocument(Loc.t("Restore Revision"), focus: m.canvasOrder.first ?? canvasID) { d in
+        let restored = commitDocument(Loc.t("Restore Revision"), focus: m.canvasOrder.first ?? canvasID) { d in
             d.canvases = m.canvases
             d.canvasOrder = m.canvasOrder
             d.theme = m.theme
             for (k, v) in m.assets where d.assets[k] == nil { d.assets[k] = v }
         }
+        guard restored != nil else { return }
         showToast(
             Loc.f(
                 "Restored the version from %@ · ⌘Z undoes", head.date.formatted(date: .abbreviated, time: .shortened)))

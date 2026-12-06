@@ -122,7 +122,8 @@ import Testing
         let h = CanvasHarness()
         h.controller.prefs = .isolated()
         let before = h.store.model.canvasOrder
-        let id = h.controller.addCanvas(from: try #require(StarterLibrary.starter("blank.dfd")))
+        let dfd = try #require(StarterLibrary.starter("blank.dfd"))
+        let id = try #require(h.controller.addCanvas(from: dfd))
         let c = try #require(h.store.model.canvases[id])
         #expect(h.store.model.canvasOrder == before + [id] && h.controller.canvasID == id)
         #expect(c.type == .dfd && c.nodes[c.root]?.text == "Context" && c.title == "Map 2")
@@ -132,7 +133,7 @@ import Testing
         #expect(h.store.model.canvasOrder == before, "one undo step")
 
         let oauth = try #require(StarterLibrary.starter("oauth"))
-        let t = h.controller.addCanvas(from: oauth)
+        let t = try #require(h.controller.addCanvas(from: oauth))
         let made = try #require(h.store.model.canvases[t])
         let built = oauth.canvas(id: t)
         #expect(made.title == "OAuth handshake" && made.nodes.count == built.nodes.count)
@@ -148,7 +149,7 @@ import Testing
         prefs.set("editing.newCanvasLayout", "free")
         prefs.set("appearance.theme", "graphite")
         h.controller.prefs = prefs
-        let id = h.controller.addCanvas(from: StarterLibrary.blanks[0])
+        let id = try #require(h.controller.addCanvas(from: StarterLibrary.blanks[0]))
         let c = try #require(h.store.model.canvases[id])
         #expect(c.layout.mode == .free && c.style.theme == "graphite" && c.type == .mindmap)
     }
@@ -533,7 +534,7 @@ import Testing
         let h = CanvasHarness()
         h.controller.prefs = .isolated()
         let before = h.store.model.canvasOrder
-        let id = h.controller.addCanvas(from: s)
+        let id = try #require(h.controller.addCanvas(from: s))
         #expect(h.store.model.canvasOrder == before + [id] && h.controller.canvasID == id)
         var made = try #require(h.store.model.canvases[id])
         made.id = src.canvas.id
