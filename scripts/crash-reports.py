@@ -74,20 +74,22 @@ def reports_since(since):
     first = time.time()
     deadline = first + 40
     while True:
-        found, writing = [], False
+        found, writing = {}, False
         for d in REPORT_DIRS:
             for p in glob.glob(os.path.join(d, "*.ips")) + glob.glob(os.path.join(d, ".*.ips")):
                 try:
-                    if os.path.getmtime(p) < since:
-                        continue
+                    mtime = os.path.getmtime(p)
                 except OSError:
+                    continue
+                if mtime < since:
                     continue
                 if os.path.basename(p).startswith("."):
                     writing = True
                 else:
-                    found.append(p)
+                    found[p] = mtime
         if (not writing and time.time() - first >= 10) or time.time() > deadline:
-            return sorted(set(found), key=os.path.getmtime)
+            # The times read above: a report can move to Retired or go before a second look.
+            return sorted(found, key=found.get)
         time.sleep(2)
 
 
@@ -164,7 +166,10 @@ def unified_log(since_text, keep):
             capture_output=True, text=True, timeout=600,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
-        return [f"  (log show failed: {e})"]
+        return [f"  (log show failed: {private(str(e))})"]
+    if r.returncode != 0:
+        err = " ".join(r.stderr.split())[:300]
+        return [f"  (log show failed, exit {r.returncode}: {private(err) or 'no message'})"]
     if keep:
         with open(os.path.join(keep, "unified-log.txt"), "w") as f:
             f.write(r.stdout)
@@ -206,7 +211,8 @@ def main():
         try:
             head, body = read_report(path)
         except (OSError, ValueError) as e:
-            print(f"  {os.path.basename(path)}: unreadable ({e})")
+            # Not named: until it is read, the report could be any app's.
+            print(f"  a report could not be read ({private(str(e))})")
             continue
         bug = str(head.get("bug_type") or body.get("bug_type"))
         if bug == "309" and is_test_process(body.get("procName", "")):
