@@ -368,7 +368,12 @@ final class NexusDocument: FileBaseDocument {
         lastActivity = Date()
     }
 
-    func setPassword(_ password: String, hint: String?, remember: Bool) {
+    /// Refused, with nothing changed (the Keychain, the key), while the document is read-only
+    /// (OPN-297): no save would write the file with the new password. Returns whether it
+    /// applied.
+    @discardableResult
+    func setPassword(_ password: String, hint: String?, remember: Bool) -> Bool {
+        guard store.passwordRefusal == nil else { return false }
         if let old = cryptoKey { Keychain.delete(account: old.info.keychainAccount) }
         let key = PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: hint))
         cryptoKey = key
@@ -377,12 +382,17 @@ final class NexusDocument: FileBaseDocument {
         }
         updateChangeCount(.changeDone)
         autosave(withImplicitCancellability: false) { _ in }
+        return true
     }
 
-    func removePassword() {
+    /// Refused like `setPassword`; returns whether it applied.
+    @discardableResult
+    func removePassword() -> Bool {
+        guard store.passwordRefusal == nil else { return false }
         if let old = cryptoKey { Keychain.delete(account: old.info.keychainAccount) }
         cryptoKey = nil
         updateChangeCount(.changeDone)
+        return true
     }
 
     // MARK: Recovery snapshots

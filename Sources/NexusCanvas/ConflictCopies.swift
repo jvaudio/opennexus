@@ -135,12 +135,15 @@ public enum ConflictCopies {
     /// at `url` that `read` can read is merged into `store` three ways against `base`, both
     /// sides of a clash kept (this copy's in place, the version's beside it). Only those are
     /// resolved, against a fresh list (`ConflictVersions.resolve`), so a version that can't be
-    /// read, or that arrives meanwhile, stays offered (OPN-302). Returns the clashes.
+    /// read, or that arrives meanwhile, stays offered (OPN-302). Returns the clashes. A
+    /// read-only document (OPN-297) takes none, so none is resolved: each would be read over
+    /// the one before and never saved.
     @MainActor
     public static func mergeVersions(
         of url: URL, into store: DocumentStore, base: DocumentModel, versions: any ConflictVersions = ICloudVersions(),
         read: (URL) -> DocumentModel?
     ) -> [String] {
+        guard store.readOnlyMessage == nil else { return [] }
         var conflicts: [String] = []
         var merged: [URL] = []
         for v in versions.unresolved(url) where v.isVersion {

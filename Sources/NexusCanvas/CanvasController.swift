@@ -385,8 +385,8 @@ public final class CanvasController {
         rebuildScene()
         store.addObserver(self) { [weak self] patch in self?.storeDidApply(patch) }
         // An edit turned away because the document is read-only (OPN-297): the notice says
-        // why; the toast says it happened.
-        store.onReadOnly = { [weak self] _ in self?.showToast(Loc.t("Read only: your changes aren’t kept")) }
+        // why; the toast, in the window whose edit it was, says it happened.
+        store.observeReadOnly(self) { [weak self] _ in self?.showToast(Loc.t("Read only: your changes aren’t kept")) }
         observePreferences()
     }
 
@@ -431,6 +431,18 @@ public final class CanvasController {
         onReveal?(selection.primary)
     }
 
+    /// Commits an edit as this window's (`DocumentStore.acting(as:)`): turned away because the
+    /// document is read-only, it's this window that says so.
+    func commitOwn(_ patch: Patch) {
+        store.acting(as: self) { store.commit(patch) }
+    }
+
+    /// A document-level edit as this window's (`DocumentStore.commitDocument`).
+    @discardableResult
+    func commitDocument(_ actionName: String, focus: CanvasID, _ body: (inout DocumentModel) -> Void) -> Patch {
+        store.acting(as: self) { store.commitDocument(actionName, focus: focus, body) }
+    }
+
     /// Runs an edit against the current canvas and commits it as one undo step.
     @discardableResult
     func perform<T>(
@@ -445,7 +457,7 @@ public final class CanvasController {
             selection = after
             if !patch.isEmpty {
                 committingOwnPatch = true
-                store.commit(patch)
+                commitOwn(patch)
                 committingOwnPatch = false
             }
             if refresh {
@@ -470,6 +482,18 @@ public final class CanvasController {
         // that exists, preferring the one the change is about.
         // Someone else's edit in a live session (M46) never moves this person to its canvas.
         let remote = store.applyingRemote
+        // Read whole (opening, Revert To Saved, a read-only document's change on disk): every
+        // window redraws, whichever tab it shows; one whose tab is gone shows the first.
+        let whole = store.replacingWhole
+        if whole, store.canvas(canvasID) == nil, let first = store.model.canvasOrder.first {
+            canvasID = first
+            selection = Selection(canvas.root)
+            edit = nil
+            mode = .select
+            rebuildScene()
+            onSceneChange?(false)
+            return
+        }
         if patch.changesCanvasSet {
             if store.canvas(canvasID) == nil
                 || (patch.canvases[patch.canvasID]?.after != nil && !committingOwnPatch && !remote)
@@ -486,7 +510,7 @@ public final class CanvasController {
                 }
             }
         }
-        guard patch.canvasID == canvasID || (remote && patch.canvases[canvasID] != nil), !committingOwnPatch
+        guard whole || patch.canvasID == canvasID || (remote && patch.canvases[canvasID] != nil), !committingOwnPatch
         else { return }
         if !remote, let s = patch.selectionAfter {
             let c = canvas

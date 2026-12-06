@@ -1141,7 +1141,7 @@ extension CanvasController {
             return
         }
         var focus = canvasID
-        store.commitDocument("Merge Documents", focus: canvasID) { d in
+        commitDocument("Merge Documents", focus: canvasID) { d in
             var added: [CanvasID] = []
             for s in m.sources { added += d.add(s.canvases, assets: s.assets) }
             if m.mapOfContent, !added.isEmpty {
@@ -1172,7 +1172,7 @@ extension CanvasController {
         guard let n = canvas.nodes[id] else { return }
         let src = canvas
         var target = CanvasID("")
-        store.commitDocument(Loc.t("New Canvas from Topic"), focus: canvasID) { d in
+        commitDocument(Loc.t("New Canvas from Topic"), focus: canvasID) { d in
             var c = Canvas(id: "tmp", title: n.text, type: src.type, rootText: n.text)
             c.style = src.style
             var undo = UndoStack()
@@ -1193,7 +1193,7 @@ extension CanvasController {
     public func duplicateCanvas() {
         let src = canvas
         var target = CanvasID("")
-        store.commitDocument("Duplicate Canvas", focus: canvasID) { d in
+        commitDocument("Duplicate Canvas", focus: canvasID) { d in
             var c = src
             c.title = (src.title.isEmpty ? src.nodes[src.root]?.text ?? "Map" : src.title) + " copy"
             target = d.add([c], after: d.canvasOrder.firstIndex(of: src.id))[0]
@@ -1216,7 +1216,7 @@ extension CanvasController {
         let next =
             order.firstIndex(of: id).flatMap { i in i + 1 < order.count ? order[i + 1] : i > 0 ? order[i - 1] : nil }
             ?? order.first!
-        store.commitDocument(Loc.t("Delete Canvas"), focus: next) { d in
+        commitDocument(Loc.t("Delete Canvas"), focus: next) { d in
             d.canvases[id] = nil
             d.canvasOrder.removeAll { $0 == id }
         }
@@ -1238,7 +1238,7 @@ extension CanvasController {
             let c = try? Canvas(json: v, path: "clipboard")
         else { return }
         var target = CanvasID("")
-        store.commitDocument(Loc.t("Paste Canvas"), focus: canvasID) { d in
+        commitDocument(Loc.t("Paste Canvas"), focus: canvasID) { d in
             target = d.add([c], after: d.canvasOrder.firstIndex(of: canvasID))[0]
         }
         switchCanvas(to: target)

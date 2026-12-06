@@ -91,9 +91,12 @@ import Testing
             plan.host = MemoryCanvasHost()
             #expect(!plan.scene.nodes.isEmpty)
 
-            // Edits are turned away, on either tab, and the person is told why.
+            // Edits are turned away, on either tab, and each tab's window says so (the notice
+            // says why). Nobody's edit (a capture) is told with the message.
+            final class Probe {}
+            let probe = Probe()
             var told: [String] = []
-            store.onReadOnly = { told.append($0) }
+            store.observeReadOnly(probe) { told.append($0) }
             let model = store.model
             plan.addChild()
             plan.editorTextDidChange("Not kept")
@@ -102,7 +105,16 @@ import Testing
             flow.addChild()
             flow.commitEdit()
             #expect(store.model == model, "an edit was applied")
-            #expect(!told.isEmpty && told.allSatisfy { $0 == message }, "\(told)")
+            #expect(plan.toast?.text == "Read only: your changes aren’t kept")
+            #expect(flow.toast?.text == "Read only: your changes aren’t kept")
+            #expect(told.isEmpty, "\(told)")
+            var unclaimed = Patch(canvasID: "c1")
+            unclaimed.metaAfter = store.model.canvases["c1"]
+            unclaimed.metaAfter?.title = "Captured"
+            unclaimed.metaBefore = store.model.canvases["c1"]
+            store.commit(unclaimed)
+            #expect(store.model == model, "an edit was applied")
+            #expect(told == [message], "\(told)")
             #expect(!doc.isDocumentEdited)
 
             // ⌘S is refused with the message; an autosave (in place, as the app's) and the

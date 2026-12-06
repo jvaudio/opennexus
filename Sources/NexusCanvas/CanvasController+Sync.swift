@@ -88,6 +88,8 @@ extension CanvasController {
             // Nothing can be merged here, so nothing is resolved away either (OPN-63).
             return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
         }
+        // Nor in a read-only document (OPN-297): nothing would be saved.
+        if store.readOnlyMessage != nil { return showToast(Self.readOnlyCopies) }
         let resolved = DocumentMerge(
             base: s.base, current: s.mine, disk: s.theirs, choices: s.choices, copySuffix: s.copySuffix
         ).model
@@ -147,6 +149,8 @@ extension CanvasController {
         if let s = collabSession, !s.canEdit {
             return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
         }
+        // Nor can a read-only document (OPN-297): its edits are turned away and it's never saved.
+        if store.readOnlyMessage != nil { return showToast(Self.readOnlyCopies) }
         conflictCopies = []
         let book = store.mergedCopyBook ?? MergedCopyBook(store: store, prefs: prefs)
         store.mergedCopyBook = book
@@ -163,7 +167,7 @@ extension CanvasController {
             copy.digest = copy.isVersion ? nil : ConflictCopies.digest(copy.url)
             let mine = store.model
             let m = DocumentMerge(base: nil, current: mine, disk: theirs, copySuffix: copy.label)
-            let patch = store.commitDocument(Loc.t("Merge Conflicting Copy"), focus: canvasID) { d in
+            let patch = commitDocument(Loc.t("Merge Conflicting Copy"), focus: canvasID) { d in
                 d.canvases = m.model.canvases
                 d.canvasOrder = m.model.canvasOrder
                 d.theme = m.model.theme
@@ -196,6 +200,10 @@ extension CanvasController {
             resolveState = queue.removeFirst()
             resolveQueue = queue
         }
+    }
+
+    static var readOnlyCopies: String {
+        Loc.t("This document is read only: the conflicting copies stay as they are")
     }
 
     func copiesDone(_ copies: [ConflictCopy]) {
@@ -254,7 +262,7 @@ extension CanvasController {
     }
 
     public func applyRevision(_ m: DocumentModel, from head: HeadRecord) {
-        store.commitDocument(Loc.t("Restore Revision"), focus: m.canvasOrder.first ?? canvasID) { d in
+        commitDocument(Loc.t("Restore Revision"), focus: m.canvasOrder.first ?? canvasID) { d in
             d.canvases = m.canvases
             d.canvasOrder = m.canvasOrder
             d.theme = m.theme

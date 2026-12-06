@@ -59,6 +59,9 @@ public final class DocumentStore {
     /// (OPN-325). One per document, whichever window merges (OPN-338), and it lives as long as
     /// the store, so a save that ends after the window went away still counts (round 3, i2).
     @ObservationIgnored var mergedCopyBook: MergedCopyBook?
+    /// True while observers hear that the whole model was replaced (`replace(with:)`,
+    /// `seal(showing:)`): every view redraws, whichever canvas it shows.
+    @ObservationIgnored public private(set) var replacingWhole = false
     /// True while observers hear about someone else's edit: views follow it without
     /// moving this person's canvas, selection or camera.
     @ObservationIgnored public private(set) var applyingRemote = false
@@ -105,18 +108,44 @@ public final class DocumentStore {
                 names)
     }
 
-    /// Told, with `readOnlyMessage`, when an edit is turned away because the document is
-    /// read-only.
-    @ObservationIgnored public var onReadOnly: ((String) -> Void)?
+    /// Why Set Password… and Remove Password change nothing while the document is read-only:
+    /// no save would write the file with the new password, so the Keychain and the key stay
+    /// as they are. Nil while it isn't.
+    public var passwordRefusal: String? {
+        readOnlyMessage == nil ? nil : Loc.t("This document is read only: its password stays as it is")
+    }
+
+    /// Who is told, with `readOnlyMessage`, when an edit is turned away because the document
+    /// is read-only: each window's controller, by owner (`observeReadOnly`).
+    @ObservationIgnored private var readOnlyObservers: [ObjectIdentifier: (String) -> Void] = [:]
+    /// The owner whose edit is being committed (`acting(as:)`), if one said so.
+    @ObservationIgnored private var actor: ObjectIdentifier?
+
+    /// Hears each edit turned away because the document is read-only: the ones `owner` made
+    /// (`acting(as:)`), and those nobody claimed (a capture, a merge from outside a window).
+    public func observeReadOnly(_ owner: AnyObject, _ handler: @escaping (String) -> Void) {
+        readOnlyObservers[ObjectIdentifier(owner)] = handler
+    }
+
+    /// Runs `body` as `owner`'s: an edit in it turned away is told to `owner` alone, so the
+    /// toast is in the window whose edit it was, not every window on the document.
+    public func acting<T>(as owner: AnyObject, _ body: () throws -> T) rethrows -> T {
+        let outer = actor
+        actor = ObjectIdentifier(owner)
+        defer { actor = outer }
+        return try body()
+    }
+
+    private func refuseReadOnly(_ why: String) {
+        if let actor, let told = readOnlyObservers[actor] { return told(why) }
+        for told in readOnlyObservers.values { told(why) }
+    }
 
     /// Applies a new edit and registers it for undo. Turned away while the document is
     /// read-only (`unloadedTypes`).
     public func commit(_ patch: Patch) {
         guard !patch.isEmpty else { return }
-        if let why = readOnlyMessage {
-            onReadOnly?(why)
-            return
-        }
+        if let why = readOnlyMessage { return refuseReadOnly(why) }
         if let c = collab, !c.allowsEdits { return c.refused(patch) }
         model.apply(patch)
         revision += 1
@@ -160,7 +189,7 @@ public final class DocumentStore {
         model.aiLocalOnly = kept
         self.model = model
         revision += 1
-        for o in observers.values { o(Patch(canvasID: model.canvasOrder.first ?? "c1")) }
+        notifyReplaced()
         step(nil)
         if lockKept { onEditedOutsideUndo?() }
     }
@@ -172,7 +201,7 @@ public final class DocumentStore {
         ai.contentSealed()
         self.model = placeholder
         revision += 1
-        for o in observers.values { o(Patch(canvasID: placeholder.canvasOrder.first ?? "c1")) }
+        notifyReplaced()
         step(nil)
     }
 
@@ -313,6 +342,13 @@ public final class DocumentStore {
 
     public func removeObserver(_ owner: AnyObject) {
         observers[ObjectIdentifier(owner)] = nil
+        readOnlyObservers[ObjectIdentifier(owner)] = nil
+    }
+
+    private func notifyReplaced() {
+        replacingWhole = true
+        defer { replacingWhole = false }
+        for o in observers.values { o(Patch(canvasID: model.canvasOrder.first ?? "c1")) }
     }
 
     private func notify(_ patch: Patch, _ kind: ChangeKind) {

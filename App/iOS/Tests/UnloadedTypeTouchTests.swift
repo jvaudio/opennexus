@@ -53,6 +53,10 @@ extension HostedTests {
                 #expect(doc.store.model == opened)
                 doc.updateChangeCount(.done)
                 #expect(!doc.hasUnsavedChanges)
+                // The password stays as it is: nothing would write the file with a new one.
+                #expect(!doc.setPassword("new one", hint: nil, remember: false))
+                #expect(!doc.isEncrypted)
+                #expect(!doc.removePassword())
                 #expect(await doc.save(to: url, for: .forOverwriting) == false)
                 await doc.close()
             }

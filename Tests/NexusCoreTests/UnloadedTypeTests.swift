@@ -68,6 +68,20 @@ import Testing
         #expect(DiagramDescriptor[kanban].name == "kanban")
     }
 
+    /// A type that failed has no descriptor of its own, even where a call adds a package of
+    /// that id (`withTypes`): the failure is checked first.
+    @Test func aFailedTypeOutranksATypeAddedForACall() throws {
+        let (root, errors) = try Self.brokenFlowchart(manifest: "{ \"format\": 1, \"id\": ")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let good = DiagramKit.loadAll(in: try #require(DiagramKit.builtInFolder)).packages
+        let flowchart = try #require(good.first { $0.id == "flowchart" })
+        try DiagramKit.withFailures(errors) {
+            try DiagramKit.withTypes([flowchart]) {
+                #expect(DiagramDescriptor[.flowchart].kit == nil)
+            }
+        }
+    }
+
     /// The ids a build must load are the folders it ships, so a folder missing from a bundle
     /// is caught as a failure rather than reading its documents as mind maps.
     @Test func theBuiltInIDsAreTheShippedFolders() throws {

@@ -261,7 +261,7 @@ extension CanvasController {
         let current = canvas
         let pristine = current.type == .mindmap && current.nodes.count == 1 && current.zones.isEmpty
         var target = canvasID
-        store.commitDocument(Loc.t("Image to Map"), focus: canvasID) { d in
+        commitDocument(Loc.t("Image to Map"), focus: canvasID) { d in
             var rest = im.canvases
             if pristine {
                 first.id = current.id

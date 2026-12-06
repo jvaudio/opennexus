@@ -645,7 +645,7 @@ extension CanvasController {
         }
         // The level canvas and the process's link to it are one undo step.
         let here = canvasID
-        store.commitDocument(Loc.t("Drill Into Process"), focus: here) { d in
+        commitDocument(Loc.t("Drill Into Process"), focus: here) { d in
             d.canvases[level.id] = level
             d.canvasOrder.append(level.id)
             d.canvases[here]?.nodes[id]?.subCanvas = newID

@@ -169,9 +169,9 @@ public struct DiagramDescriptor: Sendable {
     /// needs some descriptor; its documents open read-only and its canvases aren't drawn
     /// (OPN-297).
     public static subscript(_ type: DiagramType) -> DiagramDescriptor {
-        if let added = DiagramKit.added, let d = added.byType[type] { return d }
-        let loaded = DiagramKit.failed?[type] == nil ? byType[type] : nil
-        return loaded
+        let failed = DiagramKit.failed?[type] != nil
+        if !failed, let added = DiagramKit.added, let d = added.byType[type] { return d }
+        return (failed ? nil : byType[type])
             ?? DiagramDescriptor(
                 type: type, name: type.rawValue, summary: "", category: .thinking, aliases: [],
                 structure: .mindmapBalanced, rootText: "Central Topic", tint: teal)

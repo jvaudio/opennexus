@@ -13189,6 +13189,18 @@
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
+    "This document is read only: its password stays as it is" : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document is read only: the conflicting copies stay as they are" : {
+      "comment" : "UI text (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document is read only: the conflicting versions stay as they are" : {
+      "comment" : "UI text (TouchDocument.swift)",
+      "extractionState" : "migrated"
+    },
     "This document isn’t in a sync library" : {
       "comment" : "UI text (CanvasController+Sync.swift)",
       "extractionState" : "migrated"

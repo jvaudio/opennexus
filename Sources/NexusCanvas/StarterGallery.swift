@@ -327,7 +327,7 @@ extension CanvasController {
     public func addCanvas(from starter: Starter) -> CanvasID {
         var id = store.model.makeCanvasID()
         let prefs = prefs
-        store.commitDocument(Loc.t("New Canvas"), focus: id) { d in
+        commitDocument(Loc.t("New Canvas"), focus: id) { d in
             var c: Canvas
             if starter.isBlank {
                 c = Canvas(

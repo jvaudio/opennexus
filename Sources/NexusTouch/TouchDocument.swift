@@ -114,10 +114,13 @@ public final class TouchDocument: UIDocument {
     }
 
     /// A read-only document (OPN-297) is never marked edited, so autosave and closing write
-    /// nothing. The app and UIKit mark it on the main thread; a call from elsewhere passes.
+    /// nothing. Clearing the mark goes through. The app and UIKit mark it on the main thread; a
+    /// call from elsewhere passes.
     public nonisolated override func updateChangeCount(_ change: UIDocument.ChangeKind) {
         nonisolated(unsafe) let me = self
-        if Thread.isMainThread, MainActor.assumeIsolated({ me.store.readOnlyMessage != nil }) { return }
+        if change != .cleared, Thread.isMainThread, MainActor.assumeIsolated({ me.store.readOnlyMessage != nil }) {
+            return
+        }
         super.updateChangeCount(change)
     }
 
@@ -227,7 +230,11 @@ public final class TouchDocument: UIDocument {
     /// Document passwords in the Keychain (this app only), as on the Mac.
     static let passwords = KeychainSecrets(service: "org.opennexus.document-password")
 
-    public func setPassword(_ password: String, hint: String?, remember: Bool) {
+    /// Refused, with nothing changed, while the document is read-only (`passwordRefusal`):
+    /// returns whether it applied.
+    @discardableResult
+    public func setPassword(_ password: String, hint: String?, remember: Bool) -> Bool {
+        guard store.passwordRefusal == nil else { return false }
         if let old = cryptoKey { Self.passwords.deleteSecret(old.info.keychainAccount) }
         let key = PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: hint))
         cryptoKey = key
@@ -236,12 +243,17 @@ public final class TouchDocument: UIDocument {
         }
         updateChangeCount(.done)
         autosave { _ in }
+        return true
     }
 
-    public func removePassword() {
+    /// Refused like `setPassword`; returns whether it applied.
+    @discardableResult
+    public func removePassword() -> Bool {
+        guard store.passwordRefusal == nil else { return false }
         if let old = cryptoKey { Self.passwords.deleteSecret(old.info.keychainAccount) }
         cryptoKey = nil
         updateChangeCount(.done)
+        return true
     }
 
     // MARK: Recovery snapshots
@@ -349,6 +361,11 @@ public final class TouchDocument: UIDocument {
         // A view-only session copy can't take them (D377): they stay iCloud's (OPN-63).
         if let s = store.collab as? CollabSession, !s.canEdit {
             onNotice?(Loc.t("This session is view only: the conflicting versions stay as they are"))
+            return
+        }
+        // Nor can a read-only document (OPN-297): it's never saved.
+        if store.readOnlyMessage != nil {
+            onNotice?(Loc.t("This document is read only: the conflicting versions stay as they are"))
             return
         }
         // Shared with the tests: only versions read and merged are resolved, and they're

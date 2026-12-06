@@ -277,9 +277,10 @@ open class FileBaseDocument: NSDocument {
     }
 
     /// A read-only document (OPN-297) is never marked edited, so nothing waits to be saved and
-    /// closing it asks nothing.
+    /// closing it asks nothing. Clearing the mark goes through (Revert To Saved, a document
+    /// that became read-only while edited).
     open override func updateChangeCount(_ change: NSDocument.ChangeType) {
-        guard store.readOnlyMessage == nil else { return }
+        guard store.readOnlyMessage == nil || change == .changeCleared else { return }
         super.updateChangeCount(change)
     }
 

@@ -191,7 +191,7 @@ extension CanvasController {
         p.themeBefore = store.model.theme
         p.themeAfter = lib.json
         guard p.themeBefore != p.themeAfter else { return }
-        store.commit(p)
+        commitOwn(p)
     }
 
     /// Saves the current look (theme + node style + palette) as a custom theme and switches to it.
