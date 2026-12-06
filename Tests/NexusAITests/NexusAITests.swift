@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import FoundationModels
 import Testing
 
 @testable import NexusAI
@@ -165,6 +166,39 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
             let e = UnavailableEngine(.off)
             await #expect(throws: (any Error).self) { try await e.draft(AIRequest(action: .explain, prompt: "q")) }
         }
+    }
+}
+
+/// OPN-313: ideas become ghosts in order, each as soon as the stream shows it finished, without
+/// waiting for the next idea to start. Snapshots are fed as the engine reads them from
+/// Foundation Models (each idea's text so far, and whether that string is complete).
+@Suite struct IdeaStreamTests {
+    @Test func aFinishedIdeaIsEmittedBeforeTheNextStarts() {
+        var s = IdeaStream()
+        // Seen on macOS 27: the first block of the ideas response often holds exactly one idea.
+        #expect(s.ready([("Supply chain disruption", true)]) == ["Supply chain disruption"])
+        #expect(s.ready([("Supply chain disruption", true), ("Regul", false)]) == [])
+        #expect(s.ready([("Supply chain disruption", true), ("Regulatory delay", true)]) == ["Regulatory delay"])
+        #expect(s.finish(["Supply chain disruption", "Regulatory delay", "User attrition"]) == ["User attrition"])
+    }
+
+    @Test func anUnfinishedIdeaWaitsForItsEndOrTheNextOne() {
+        var s = IdeaStream()
+        #expect(s.ready([("Technical bug", false)]) == [])
+        // The next idea has started, so the one before it is final (the rule D81 described).
+        #expect(s.ready([("Technical bug outbreak", false), ("Infra", false)]) == ["Technical bug outbreak"])
+        #expect(s.ready([("Technical bug outbreak", true), ("Infrastructure strain", false)]) == [])
+        #expect(s.finish(["Technical bug outbreak", "Infrastructure strain"]) == ["Infrastructure strain"])
+        #expect(s.finish(["Technical bug outbreak", "Infrastructure strain"]) == [])
+    }
+
+    @Test func readsEachIdeaAndWhetherItIsFinished() throws {
+        let raw = GeneratedContent(properties: ["ideas": ["Supply chain disruption", "Regulatory delay"]])
+        let items = IdeaStream.items(raw)
+        #expect(items.map { $0.text } == ["Supply chain disruption", "Regulatory delay"])
+        #expect(items.allSatisfy { $0.complete })
+        let other = GeneratedContent(properties: ["other": "x"])
+        #expect(IdeaStream.items(other).isEmpty)
     }
 }
 
