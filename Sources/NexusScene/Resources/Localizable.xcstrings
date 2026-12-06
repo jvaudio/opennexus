@@ -3193,6 +3193,10 @@
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
     },
+    "An iCloud version has a diagram type that didn’t load · it stays as it is" : {
+      "comment" : "UI text (TouchDocument.swift)",
+      "extractionState" : "migrated"
+    },
     "An indented hierarchy, like folders in a file tree" : {
       "comment" : "Diagram type summary (starter picker)",
       "extractionState" : "migrated"
@@ -12953,6 +12957,10 @@
       "comment" : "Text with values filled in (Tour.swift)",
       "extractionState" : "migrated"
     },
+    "The %@ has a diagram type that didn’t load · it stays as it is" : {
+      "comment" : "Text with values filled in (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
     "The canvas “%@”" : {
       "comment" : "Text with values filled in (SyncViews.swift)",
       "extractionState" : "migrated"
@@ -13127,6 +13135,10 @@
     },
     "Then ⌘C, ⌘X or ⌘D takes them all" : {
       "comment" : "Command note (palette subtitle)",
+      "extractionState" : "migrated"
+    },
+    "These choices bring a diagram type that didn’t load · nothing is resolved" : {
+      "comment" : "UI text (CanvasController+Sync.swift)",
       "extractionState" : "migrated"
     },
     "Thesis, arguments, evidence" : {

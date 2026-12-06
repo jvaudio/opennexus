@@ -234,13 +234,11 @@ public final class TouchDocument: UIDocument {
     /// returns whether it applied.
     @discardableResult
     public func setPassword(_ password: String, hint: String?, remember: Bool) -> Bool {
-        guard store.passwordRefusal == nil else { return false }
-        if let old = cryptoKey { Self.passwords.deleteSecret(old.info.keychainAccount) }
-        let key = PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: hint))
-        cryptoKey = key
-        if remember && prefs.bool("files.keychain") {
-            Self.passwords.setSecret(Data(password.utf8), key.info.keychainAccount)
-        }
+        guard
+            DocumentPassword.set(
+                password, hint: hint, remember: remember, key: &cryptoKey, store: store, keychain: Self.passwords,
+                prefs: prefs)
+        else { return false }
         updateChangeCount(.done)
         autosave { _ in }
         return true
@@ -249,9 +247,7 @@ public final class TouchDocument: UIDocument {
     /// Refused like `setPassword`; returns whether it applied.
     @discardableResult
     public func removePassword() -> Bool {
-        guard store.passwordRefusal == nil else { return false }
-        if let old = cryptoKey { Self.passwords.deleteSecret(old.info.keychainAccount) }
-        cryptoKey = nil
+        guard DocumentPassword.remove(key: &cryptoKey, store: store, keychain: Self.passwords) else { return false }
         updateChangeCount(.done)
         return true
     }
@@ -370,15 +366,22 @@ public final class TouchDocument: UIDocument {
         }
         // Shared with the tests: only versions read and merged are resolved, and they're
         // removed only when a fresh list has nothing else (OPN-302).
-        let conflicts = ConflictCopies.mergeVersions(of: fileURL, into: store, base: diskBase ?? store.model) { u in
-            let contents: Any? = isJSON ? try? Data(contentsOf: u) : try? FileWrapper(url: u, options: [.immediate])
-            guard let contents,
-                case .open(let m)? = try? Self.read(contents, name: fileURL.lastPathComponent, key: cryptoKey)
-            else { return nil }
-            return m
-        }
+        var unloaded = false
+        let conflicts = ConflictCopies.mergeVersions(
+            of: fileURL, into: store, base: diskBase ?? store.model,
+            read: { u in
+                let contents: Any? = isJSON ? try? Data(contentsOf: u) : try? FileWrapper(url: u, options: [.immediate])
+                guard let contents,
+                    case .open(let m)? = try? Self.read(contents, name: fileURL.lastPathComponent, key: cryptoKey)
+                else { return nil }
+                return m
+            }, unloaded: { _ in unloaded = true })
         updateChangeCount(.done)
         onMerged?(conflicts)
+        // One that would make the document read-only stays iCloud's (OPN-297).
+        if unloaded {
+            onNotice?(Loc.t("An iCloud version has a diagram type that didn’t load · it stays as it is"))
+        }
     }
 
     /// Saving or reading failed (the screen shows it).

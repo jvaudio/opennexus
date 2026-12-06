@@ -84,6 +84,125 @@ extension UnloadedTypeDocumentTests {
         }
     }
 
+    /// A copy that would make an editable document read-only (it brings a canvas whose type
+    /// didn't load) isn't merged: the document stays editable and the copy stays offered,
+    /// neither resolved nor moved to the Trash.
+    @Test func aCopyThatBringsATypeThatDidntLoadIsntMerged() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let mine = launchPlanDocument()
+        let theirs = try planWithAFlowchart()
+        try DiagramKit.withFailures(errors) {
+            let store = DocumentStore(model: mine)
+            #expect(store.readOnlyMessage == nil)
+            let controller = CanvasController(store: store, canvasID: "c1")
+            let copy = ConflictCopy(url: root.appending(path: "Plan (Dropbox copy).nexus"), source: "Dropbox")
+            controller.readCopy = { _ in theirs }
+            var finished: [[ConflictCopy]] = []
+            controller.onConflictCopiesMerged = { finished.append($0) }
+            controller.conflictCopies = [copy]
+            controller.mergeConflictCopies()
+            #expect(store.model == mine, "the copy was merged")
+            #expect(store.readOnlyMessage == nil, "the merge made the document read-only")
+            #expect(finished.allSatisfy { $0.isEmpty }, "the copy was finished (resolved or trashed): \(finished)")
+            #expect(controller.conflictCopies == [copy], "the copy is no longer offered")
+            #expect(
+                controller.toast?.text == "The Dropbox copy has a diagram type that didn’t load · it stays as it is")
+        }
+    }
+
+    /// Choices that would bring such a canvas into an editable document resolve nothing: the
+    /// sheet stays for other choices.
+    @Test func choicesThatBringATypeThatDidntLoadResolveNothing() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let mine = renamedCopy(launchPlanDocument(), "My plan")
+        let theirs = renamedCopy(try planWithAFlowchart(), "Their plan")
+        try DiagramKit.withFailures(errors) {
+            let store = DocumentStore(model: mine)
+            let controller = CanvasController(store: store, canvasID: "c1")
+            var finished: [[ConflictCopy]] = []
+            controller.onConflictCopiesMerged = { finished.append($0) }
+            let copy = ConflictCopy(url: root.appending(path: "Plan (Dropbox copy).nexus"), source: "Dropbox")
+            let clashes = DocumentMerge(base: nil, current: mine, disk: theirs).clashes
+            #expect(!clashes.isEmpty)
+            controller.resolveState = ResolveState(
+                title: copy.label, base: nil, mine: mine, theirs: theirs, merged: mine, clashes: clashes,
+                copySuffix: copy.label, origin: .copies([copy]))
+            controller.chooseAll(.theirs)
+            controller.applyResolution()
+            #expect(store.model == mine, "the choices were applied")
+            #expect(store.readOnlyMessage == nil, "the resolution made the document read-only")
+            #expect(finished.isEmpty, "copies finished (resolved or trashed) unmerged: \(finished)")
+            #expect(controller.resolveState != nil, "the sheet closed")
+            #expect(
+                controller.toast?.text == "These choices bring a diagram type that didn’t load · nothing is resolved")
+        }
+    }
+
+    /// An iCloud version that would make an editable document read-only isn't merged or
+    /// resolved; the versions after it still are.
+    @Test func anICloudVersionThatBringsATypeThatDidntLoadStaysUnresolved() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let mine = launchPlanDocument()
+        let flowing = try planWithAFlowchart()
+        let url = root.appending(path: "Plan.nexus")
+        let v1 = ConflictCopy(url: root.appending(path: "v1"), source: "iCloud Drive", isVersion: true)
+        let v2 = ConflictCopy(url: root.appending(path: "v2"), source: "iCloud Drive", isVersion: true)
+        let versions = RecordingVersions([v1, v2])
+        try DiagramKit.withFailures(errors) {
+            let store = DocumentStore(model: mine)
+            var kept: [URL] = []
+            _ = ConflictCopies.mergeVersions(
+                of: url, into: store, base: mine, versions: versions,
+                read: { u in u == v1.url ? flowing : renamedCopy(mine, "Their plan") },
+                unloaded: { kept.append($0.url) })
+            #expect(store.readOnlyMessage == nil, "a version made the document read-only")
+            #expect(store.model.canvases["c2"] == nil, "the version's flowchart was merged")
+            #expect(versions.resolved == [v2.url], "\(versions.resolved)")
+            #expect(kept == [v1.url])
+        }
+    }
+
+    /// An encrypted read-only document: Set Password… and Remove Password, as the Mac's and the
+    /// iPad's documents do them (`DocumentPassword`), leave its key and the password saved in
+    /// the Keychain as they were.
+    @Test func anEncryptedReadOnlyDocumentKeepsItsKeyAndSavedPassword() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let suite = "read-only-password-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = Preferences(defaults: defaults)
+        prefs.set("files.keychain", true)
+        let keychain = MemorySecrets()
+        let store = DocumentStore(model: try planWithAFlowchart())
+        var key: PackageCrypto.Key?
+        #expect(
+            DocumentPassword.set(
+                "old one", hint: "hint", remember: true, key: &key, store: store, keychain: keychain, prefs: prefs))
+        let account = try #require(key?.info.keychainAccount)
+        #expect(keychain.secret(account) == Data("old one".utf8))
+        try DiagramKit.withFailures(errors) {
+            #expect(store.passwordRefusal != nil)
+            #expect(
+                !DocumentPassword.set(
+                    "new one", hint: nil, remember: true, key: &key, store: store, keychain: keychain, prefs: prefs))
+            #expect(key?.info.keychainAccount == account, "the key changed")
+            #expect(key?.info.hint == "hint")
+            #expect(keychain.accounts == [account] && keychain.secret(account) == Data("old one".utf8))
+            #expect(!DocumentPassword.remove(key: &key, store: store, keychain: keychain))
+            #expect(key?.info.keychainAccount == account, "the key was removed")
+            #expect(keychain.accounts == [account] && keychain.secret(account) == Data("old one".utf8))
+            // The key still opens what it sealed.
+            let sealed = try PackageCrypto.encrypt(["content.json": Data("{}".utf8)], with: try #require(key))
+            let opened = try PackageCrypto.decrypt(
+                sealed, with: PackageCrypto.derive(password: "old one", info: try #require(key).info))
+            #expect(opened["content.json"] == Data("{}".utf8))
+        }
+    }
+
     /// The edit's own window says it was turned away, whichever window was made last (Move
     /// Canvas to New Window makes a second controller on the same store).
     @Test func theWindowWhoseEditWasTurnedAwaySaysSo() throws {

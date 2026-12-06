@@ -93,6 +93,11 @@ extension CanvasController {
         let resolved = DocumentMerge(
             base: s.base, current: s.mine, disk: s.theirs, choices: s.choices, copySuffix: s.copySuffix
         ).model
+        // Choices that bring a canvas whose type didn't load would make the document
+        // read-only, never to be saved: nothing is resolved, and the sheet stays for others.
+        if !DiagramKit.unloadedTypes(in: resolved).isEmpty {
+            return showToast(Loc.t("These choices bring a diagram type that didn’t load · nothing is resolved"))
+        }
         if s.choices.values.contains(where: { $0 != .mine }) {
             _ = store.mergeExternal(resolved, base: s.merged, focus: canvasID, actionName: Loc.t("Resolve Conflicts"))
             showToast(Loc.t("Resolved · ⌘Z undoes"))
@@ -157,6 +162,7 @@ extension CanvasController {
         var queue: [ResolveState] = []
         var merged: [ConflictCopy] = []
         var unread: [ConflictCopy] = []
+        var unloaded: [ConflictCopy] = []
         for copy in copies {
             guard let theirs = try? readCopy(copy) else {
                 // Encrypted, still downloading, damaged: left where it is, still offered.
@@ -167,6 +173,12 @@ extension CanvasController {
             copy.digest = copy.isVersion ? nil : ConflictCopies.digest(copy.url)
             let mine = store.model
             let m = DocumentMerge(base: nil, current: mine, disk: theirs, copySuffix: copy.label)
+            // A copy that brings a canvas whose type didn't load would make the document
+            // read-only, never to be saved (OPN-297): not merged, it stays where it is.
+            guard DiagramKit.unloadedTypes(in: m.model).isEmpty else {
+                unloaded.append(copy)
+                continue
+            }
             let patch = commitDocument(Loc.t("Merge Conflicting Copy"), focus: canvasID) { d in
                 d.canvases = m.model.canvases
                 d.canvasOrder = m.model.canvasOrder
@@ -185,13 +197,17 @@ extension CanvasController {
         }
         // Finishing resolves or trashes only the copies read and merged (OPN-63).
         for i in queue.indices { queue[i].origin = .copies(merged) }
-        conflictCopies = unread
+        conflictCopies = unread + unloaded
         if !unread.isEmpty {
             let names = unread.map(\.label).joined(separator: ", ")
             showToast(Loc.f("Couldn’t read the %@ · it stays as it is", names))
         }
+        if !unloaded.isEmpty {
+            let names = unloaded.map(\.label).joined(separator: ", ")
+            showToast(Loc.f("The %@ has a diagram type that didn’t load · it stays as it is", names))
+        }
         if queue.isEmpty {
-            if unread.isEmpty {
+            if unread.isEmpty && unloaded.isEmpty {
                 showToast(Loc.n("Merged %lld copy · ⌘Z undoes", "Merged %lld copies · ⌘Z undoes", merged.count))
             }
             // After the toast: finishing says so if a copy couldn't be moved to the Trash.

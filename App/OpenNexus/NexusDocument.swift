@@ -373,13 +373,11 @@ final class NexusDocument: FileBaseDocument {
     /// applied.
     @discardableResult
     func setPassword(_ password: String, hint: String?, remember: Bool) -> Bool {
-        guard store.passwordRefusal == nil else { return false }
-        if let old = cryptoKey { Keychain.delete(account: old.info.keychainAccount) }
-        let key = PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: hint))
-        cryptoKey = key
-        if remember && prefs.bool("files.keychain") {
-            Keychain.setPassword(password, account: key.info.keychainAccount)
-        }
+        guard
+            DocumentPassword.set(
+                password, hint: hint, remember: remember, key: &cryptoKey, store: store, keychain: Keychain.secrets,
+                prefs: prefs)
+        else { return false }
         updateChangeCount(.changeDone)
         autosave(withImplicitCancellability: false) { _ in }
         return true
@@ -388,9 +386,7 @@ final class NexusDocument: FileBaseDocument {
     /// Refused like `setPassword`; returns whether it applied.
     @discardableResult
     func removePassword() -> Bool {
-        guard store.passwordRefusal == nil else { return false }
-        if let old = cryptoKey { Keychain.delete(account: old.info.keychainAccount) }
-        cryptoKey = nil
+        guard DocumentPassword.remove(key: &cryptoKey, store: store, keychain: Keychain.secrets) else { return false }
         updateChangeCount(.changeDone)
         return true
     }
@@ -496,6 +492,8 @@ final class NexusDocument: FileBaseDocument {
 /// Document passwords in the login Keychain (generic passwords, this app only).
 enum Keychain {
     nonisolated static let service = "org.opennexus.document-password"
+    /// The same items, as `DocumentPassword` sets and deletes them.
+    nonisolated static let secrets = KeychainSecrets(service: service, label: "OpenNexus document password")
 
     nonisolated static func setPassword(_ password: String, account: String) {
         delete(account: account)
