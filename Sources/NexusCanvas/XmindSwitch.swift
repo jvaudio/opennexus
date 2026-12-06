@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// import report (OPN-56), and first run tells Xmind users what carries over (OPN-57).
 @MainActor
 public enum XmindSwitch {
-    /// File › Open Xmind File… and Home's Xmind entry.
+    /// File › Open Xmind File… and Home's Xmind entry, on the Mac and the iPad (OPN-292).
     public static let command: CommandID = .openXmind
 
     /// What the Xmind picker shows: .xmind files only (Xmind 2020 or later, and XMind 8).
@@ -18,11 +18,14 @@ public enum XmindSwitch {
     public static var pickerMessage: String { Loc.t("Choose an .xmind file from Xmind 2020 or later, or XMind 8.") }
 
     /// Reads each chosen file: a new document per file (`into`), or why it couldn't be read.
+    /// The iPad's picker hands over security-scoped URLs: each is read inside its access.
     public static func open(
         _ urls: [URL], timeZone: TimeZone = .current, into opened: (Imported) -> Void,
         failed: (String, any Error) -> Void
     ) {
         for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
                 guard url.pathExtension.lowercased() == "xmind" else {
                     throw ImportError.unrecognised(url.lastPathComponent)
