@@ -51,6 +51,18 @@ def private(text):
     return re.sub(r"/Users/[^/\s]+", "/Users/…", text)
 
 
+def error_text(e):
+    """What went wrong, without the file it went wrong on: an OSError's text names its path,
+    and a report's file name names its app."""
+    if isinstance(e, OSError):
+        return f"{type(e).__name__}: {e.strerror or e.errno}"
+    if isinstance(e, json.JSONDecodeError):
+        return f"{type(e).__name__}: {e.msg}, line {e.lineno} column {e.colno}"
+    if isinstance(e, subprocess.TimeoutExpired):
+        return f"{type(e).__name__}: no answer after {e.timeout:.0f} s"
+    return type(e).__name__
+
+
 def is_test_process(name):
     return any(name == p or name.startswith(p + "-") for p in TEST_PROCESSES)
 
@@ -166,7 +178,7 @@ def unified_log(since_text, keep):
             capture_output=True, text=True, timeout=600,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
-        return [f"  (log show failed: {private(str(e))})"]
+        return [f"  (log show failed: {error_text(e)})"]
     if r.returncode != 0:
         err = " ".join(r.stderr.split())[:300]
         return [f"  (log show failed, exit {r.returncode}: {private(err) or 'no message'})"]
@@ -212,7 +224,7 @@ def main():
             head, body = read_report(path)
         except (OSError, ValueError) as e:
             # Not named: until it is read, the report could be any app's.
-            print(f"  a report could not be read ({private(str(e))})")
+            print(f"  a report could not be read ({error_text(e)})")
             continue
         bug = str(head.get("bug_type") or body.get("bug_type"))
         if bug == "309" and is_test_process(body.get("procName", "")):
