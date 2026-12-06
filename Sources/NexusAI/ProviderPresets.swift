@@ -136,11 +136,11 @@ public struct ProviderConfig: Codable, Equatable, Sendable, Identifiable {
     /// The Keychain account for this provider's API key.
     public var keyAccount: String { "ai.\(id.rawValue)" }
 
-    public var url: URL? {
-        let trimmed = baseURL.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
-        return URL(string: trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed)
-    }
+    /// The base address requests are built on (`ProviderAddress.base`): scheme and host in
+    /// lower case, no trailing slash. Nil when it is empty, or refused because it holds
+    /// credentials, a query or fragment, a dot segment, or anything that could send a request
+    /// to another host than the one it shows (OPN-318). A provider without one sends nothing.
+    public var url: URL? { ProviderAddress.base(baseURL) }
 
     public var locality: ProviderLocality {
         url.map { HostAllowList.isLoopback($0) ? .loopback : .remote } ?? .remote
@@ -241,11 +241,14 @@ extension ModelLister {
 enum ProviderHTTP {
     /// The request after the checks every provider makes: the URL is allowed, a key is there
     /// when the provider needs one, a model is chosen.
+    /// The address is the configuration's base with `path` and `query` built on it
+    /// (`ProviderAddress.join`), never joined as text: its host is the configuration's host.
     static func checked(
-        _ config: ProviderConfig, path: String, allowList: HostAllowList, key: String?
+        _ config: ProviderConfig, path: String, query: [(String, String)] = [], allowList: HostAllowList,
+        key: String?
     ) throws -> (url: URL, host: String) {
-        guard let base = config.url, let url = URL(string: base.absoluteString + path),
-            let host = HostAllowList.host(url)
+        guard let base = config.url, let url = try? ProviderAddress.join(base, path: path, query: query),
+            let host = HostAllowList.host(url), host == config.host
         else { throw ProviderError.badRequest("the provider’s address isn’t valid") }
         guard allowList.permits(url, for: config) else {
             throw ProviderError.hostNotAllowed(host)

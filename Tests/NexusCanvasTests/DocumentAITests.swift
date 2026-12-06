@@ -36,7 +36,7 @@ import Testing
         let t = RecordedTransport(responses)
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "gpt-test", enabled: true)
         store.ai.router.choose(
-            config, allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: { "sk-test-doc" },
+            config, allowList: HostAllowList(), network: ProviderNetwork(gating: t) { true }, key: { "sk-test-doc" },
             policy: .consented(to: config))
         return t
     }
@@ -101,7 +101,7 @@ import Testing
         // One's provider can't be put on two's router.
         let made = one.ai.router.provider
         #expect(made != nil)
-        let elsewhere = ProviderNetwork(RecordedTransport([])) { true }
+        let elsewhere = ProviderNetwork(gating: RecordedTransport([])) { true }
         if let made {
             #expect(throws: ProviderError.wrongDocument) {
                 try two.ai.router.choose(external: made, host: nil, network: elsewhere, policy: .consented(to: nil))

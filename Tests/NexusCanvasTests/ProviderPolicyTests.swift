@@ -50,7 +50,7 @@ extension ProviderSettingsTests {
         #expect(settings.recordConsent(for: "openai"))
         let config = try #require(settings.config("openai"))
         let recorder = BodyRecorder(transport)
-        let network = ProviderNetwork(recorder, remoteAllowed: Self.switches(prefs))
+        let network = ProviderNetwork(gating: recorder, remoteAllowed: Self.switches(prefs))
         let made = ProviderFactory.make(
             config, allowList: HostAllowList(), network: network, key: settings.keys.reader(for: config), lock: lock,
             policy: .settings(for: "openai", prefs: prefs))

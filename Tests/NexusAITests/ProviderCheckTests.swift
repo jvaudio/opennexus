@@ -18,7 +18,7 @@ import Testing
     ) async -> (ProviderCheck.Outcome, RecordedTransport) {
         let t = RecordedTransport(responses)
         let o = await ProviderCheck.run(
-            config, allowList: HostAllowList(), network: ProviderNetwork(t) { networkOn }, key: { key })
+            config, allowList: HostAllowList(), network: ProviderNetwork(gating: t) { networkOn }, key: { key })
         return (o, t)
     }
 
@@ -65,7 +65,11 @@ import Testing
         let (a, at) = await Self.check(Self.config(.anthropic), [.init(text: Self.models)])
         #expect(a == .works(models: ["model-b", "model-a"]))
         let ar = try #require(at.requests.first)
-        #expect(ar.url.absoluteString == "https://api.anthropic.com/v1/models" && ar.headers["x-api-key"] == Self.key)
+        // Anthropic's list comes a page at a time; this one has no `has_more`, so one request.
+        #expect(at.requests.count == 1)
+        #expect(
+            ar.url.absoluteString == "https://api.anthropic.com/v1/models?limit=1000"
+                && ar.headers["x-api-key"] == Self.key)
         for (preset, url) in [
             (ProviderPreset.deepSeek, "https://api.deepseek.com/models"),
             (.kimi, "https://api.moonshot.ai/v1/models"), (.lmStudio, "http://localhost:1234/v1/models"),
@@ -114,7 +118,7 @@ import Testing
     @Test func noAnswerTimesOut() async {
         let silent = SilentTransport()
         let o = await ProviderCheck.run(
-            Self.config(.kimi), allowList: HostAllowList(), network: ProviderNetwork(silent) { true },
+            Self.config(.kimi), allowList: HostAllowList(), network: ProviderNetwork(gating: silent) { true },
             key: { Self.key }, timeout: .milliseconds(200))
         #expect(o == .timedOut)
         #expect(silent.count == 1)
@@ -174,7 +178,7 @@ import Testing
             .init(status: 400, text: #"{"error":{"message":"Key \#(sent) can't list models"}}"#)
         ])
         let o = await ProviderCheck.run(
-            Self.config(.openAI), allowList: HostAllowList(), network: ProviderNetwork(t) { true }, key: key)
+            Self.config(.openAI), allowList: HostAllowList(), network: ProviderNetwork(gating: t) { true }, key: key)
         #expect(t.requests.first?.headers["Authorization"] == "Bearer \(sent)")
         #expect(o == .failed(.badRequest("Key [key] can't list models")))
         #expect(!"\(o)".contains(sent) && !"\(o)".contains("SENT"), "\(o)")
