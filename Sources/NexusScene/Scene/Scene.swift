@@ -1198,9 +1198,11 @@ public struct SceneBuilder {
         flaggedFlows.formUnion(scene.refusals.map(\.flow))
         if !flaggedFlows.isEmpty {
             // Off a technical canvas a tree edge is a branch line, not a flow: red and dashed.
+            // A tapered branch is filled and can't be dashed, so a refused one isn't tapered.
             for i in scene.edges.indices where flaggedFlows.contains(FlowGraph.treeFlowID(scene.edges[i].child)) {
                 scene.edges[i].line.color = env.theme.critical
                 scene.edges[i].line.dash = "dashed"
+                scene.edges[i].line.taper = false
             }
             for i in scene.relationships.indices where flaggedFlows.contains(scene.relationships[i].relationship.id) {
                 scene.relationships[i].flagged = true

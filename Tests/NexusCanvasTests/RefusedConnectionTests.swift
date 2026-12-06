@@ -98,6 +98,16 @@ import Testing
             let edge = try #require(scene.edges.first { $0.child == freelance })
             #expect(edge.line.color == Self.env.theme.critical && edge.line.dash == "dashed")
             #expect(scene.edges.filter { $0.child != freelance }.allSatisfy { $0.line.dash != "dashed" })
+
+            // Under a tapered theme a branch is filled, not stroked, so it can't be dashed (the
+            // renderer and the SVG export drop the dash): the refused one isn't tapered.
+            var theme = Self.env.theme
+            theme.lineTaper = true
+            let tapered = SceneBuilder(measurer: NodeMeasurer())
+                .build(c, env: StyleEnvironment(theme: theme, canvasStyle: CanvasStyle()))
+            let refusedBranch = try #require(tapered.edges.first { $0.child == freelance })
+            #expect(!refusedBranch.line.taper && refusedBranch.line.dash == "dashed")
+            #expect(tapered.edges.filter { $0.child != freelance }.allSatisfy { $0.line.taper })
         }
     }
 
