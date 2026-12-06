@@ -104,6 +104,33 @@ import Testing
         #expect(r.text.hasSuffix("2 approximated\n~ Marker “flag-purple” → blue flag ×2\n"))
     }
 
+    // MARK: OPN-292 · Open an Xmind file on the iPad
+
+    /// OPN-292: on the iPad, Open Xmind File… is one of the document screen's commands, as it
+    /// is one of the Mac window's: the palette offers it in a document and sends it to the
+    /// screen, which opens the picker, and so does a menu's item. A controller with no screen
+    /// to send it to doesn't offer it.
+    @Test func theIPadsDocumentScreenRunsOpenXmind() throws {
+        #expect(TouchCommands.window.contains(.openXmind))
+        #expect(TouchCommands.window.allSatisfy { CommandRegistry.standard[$0] != nil })
+
+        let h = CanvasHarness(model: launchPlanDocument())
+        h.controller.openPalette()
+        h.controller.palette?.query = "Open Xmind"
+        #expect(!h.controller.paletteRows.contains { $0.id == CommandID.openXmind.rawValue }, "no screen to run it")
+
+        var sent: [CommandID] = []
+        h.controller.externalCommands = TouchCommands.window
+        h.controller.onExternalCommand = { sent.append($0) }
+        h.controller.openPalette()
+        h.controller.palette?.query = "Open Xmind"
+        let row = try #require(h.controller.paletteRows.first { $0.id == CommandID.openXmind.rawValue })
+        h.controller.runPaletteRow(row)
+        #expect(sent == [.openXmind] && h.controller.palette == nil)
+        #expect(h.controller.runMenuAction(.command(.openXmind)))
+        #expect(sent == [.openXmind, .openXmind])
+    }
+
     // MARK: OPN-57 · First-run note for Xmind users
 
     /// OPN-113: the note's keys come from the registry and are ones that follow Xmind.
