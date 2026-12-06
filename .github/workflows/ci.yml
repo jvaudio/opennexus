@@ -86,6 +86,19 @@ jobs:
           npx playwright install chromium webkit
           npm run check
 
+      - name: Keep the web tests' results when they fail
+        # Playwright writes each failed test's error context (and a trace, where one is
+        # kept) under web/test-results, and the next checkout would discard them. The
+        # WebKit picker tests fail now and then with the Mac awake (OPN-308, OPN-340), and
+        # the log alone has not said why.
+        if: ${{ !cancelled() && steps.web.conclusion == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-test-results
+          path: web/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Build app
         id: app
         # Still runs when only the web step failed: a web test failure must not hide
