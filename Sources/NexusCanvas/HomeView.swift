@@ -47,7 +47,7 @@ public final class HomeModel {
     public var onImport: () -> Void = {}
     /// Home's Xmind entry (OPN-56): a picker that shows only .xmind files; what it reads opens
     /// as a new map with its import report. Home shows the entry where the app sets this: the
-    /// Mac and the iPad (OPN-292), at regular width.
+    /// Mac, and the iPad and the iPhone (OPN-292), where it sits under the greeting at compact width.
     public var onOpenXmind: (() -> Void)?
     /// Files dropped on Home: maps open or import; pictures become maps.
     public var onDropFiles: ([URL]) -> Void = { _ in }
@@ -411,27 +411,45 @@ public struct HomeView: View {
 
     // MARK: Main column
 
-    var header: some View {
-        HStack {
-            Text(model.section == "recents" ? Loc.t("Recents") : greeting)
-                .font(.chrome(27, weight: .bold))
-            Spacer()
-            // The iPad's search field is the navigation bar's (`.searchable`, D404).
-            #if os(macOS)
-            TextField("Search maps and nodes", text: $model.query).textFieldStyle(.roundedBorder).controlSize(.large)
-                .font(.chrome(13))
-                .frame(width: 300)
-                .accessibilityLabel("Search maps and nodes")
-            #endif
-            // Not at compact width (the iPhone, a narrow iPad window): the row has no room for a
-            // second button beside the greeting there (OPN-292).
-            if let openXmind = model.onOpenXmind, !compact {
-                Button("Open Xmind File…") { openXmind() }.controlSize(.large)
-                    .help("Opens an .xmind file as a new map, with a report of what converted")
-                    .accessibilityIdentifier("home.openXmind")
+    @ViewBuilder var header: some View {
+        if compact {
+            // At compact width (the iPhone, a narrow iPad window) the greeting and both buttons
+            // don't fit on one line: the buttons go under it (OPN-292).
+            VStack(alignment: .leading, spacing: 8) {
+                headerTitle
+                HStack(spacing: 20) { headerButtons }
             }
-            Button("Import…") { model.onImport() }.controlSize(.large)
+        } else {
+            HStack {
+                headerTitle
+                Spacer()
+                // The iPad's search field is the navigation bar's (`.searchable`, D404).
+                #if os(macOS)
+                TextField("Search maps and nodes", text: $model.query).textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .font(.chrome(13))
+                    .frame(width: 300)
+                    .accessibilityLabel("Search maps and nodes")
+                #endif
+                headerButtons
+            }
         }
+    }
+
+    var headerTitle: some View {
+        Text(model.section == "recents" ? Loc.t("Recents") : greeting)
+            .font(.chrome(27, weight: .bold))
+    }
+
+    /// Open Xmind File…, where the app sets `onOpenXmind` (the Mac, OPN-56; the iPad and the
+    /// iPhone, OPN-292), and Import….
+    @ViewBuilder var headerButtons: some View {
+        if let openXmind = model.onOpenXmind {
+            Button("Open Xmind File…") { openXmind() }.controlSize(.large)
+                .help("Opens an .xmind file as a new map, with a report of what converted")
+                .accessibilityIdentifier("home.openXmind")
+        }
+        Button("Import…") { model.onImport() }.controlSize(.large)
     }
 
     var newRow: some View {
