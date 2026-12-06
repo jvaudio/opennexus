@@ -71,6 +71,11 @@ public struct MaskSession: Sendable {
         wordMatcher = words.sorted { $0.count > $1.count }.map(Self.wholeWord).joined(separator: "|")
     }
 
+    /// Whether `inner` lies inside `outer` and is shorter.
+    static func surrounds(_ outer: NSRange, _ inner: NSRange) -> Bool {
+        inner.length < outer.length && NSIntersectionRange(outer, inner).length == inner.length
+    }
+
     /// `text` as a whole word, in any case.
     static func wholeWord(_ text: String) -> String {
         #"(?<![\p{L}\p{N}])(?i:"# + NSRegularExpression.escapedPattern(for: text) + #")(?![\p{L}\p{N}])"#
@@ -144,13 +149,22 @@ public struct MaskSession: Sendable {
             }
         }
         if !wordMatcher.isEmpty, let re = try? NSRegularExpression(pattern: wordMatcher) {
+            // A copy an edit already covers, or crosses, keeps that edit. A copy with a shorter
+            // hit inside it ("ace" in "Grace") is masked whole, in place of that hit, even where
+            // it reads as the ordinary word: otherwise the rest of the name ("Gr") would go out.
             let copies = re.matches(in: s, range: all).map(\.range).filter { r in
-                r.length > 0 && !edits.contains { NSIntersectionRange($0.range, r).length > 0 }
+                r.length > 0
+                    && !edits.contains { NSIntersectionRange($0.range, r).length > 0 && !Self.surrounds(r, $0.range) }
             }
             if !copies.isEmpty {
                 let use = NameUse(s)
-                for r in copies where use.isName(r) {
-                    if let mark = names[ns.substring(with: r).lowercased()] { edits.append((r, mark)) }
+                for r in copies {
+                    let inside = edits.contains { Self.surrounds(r, $0.range) }
+                    guard inside || use.isName(r), let mark = names[ns.substring(with: r).lowercased()] else {
+                        continue
+                    }
+                    edits.removeAll { Self.surrounds(r, $0.range) }
+                    edits.append((r, mark))
                 }
             }
         }

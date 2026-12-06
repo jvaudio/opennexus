@@ -610,6 +610,20 @@ final class PlainRemote: ModelProvider, @unchecked Sendable {
         }
     }
 
+    /// A custom hit inside a common-word name ("ace" in "Grace") doesn't leave the rest of the
+    /// name ("Gr") going out: the whole word is masked, even where it reads as the ordinary
+    /// word, and the custom hit on its own is still masked.
+    @Test func aCustomHitInsideACommonWordNameMasksTheWholeName() {
+        var options = Masker.Options()
+        options.custom = [#"(?<=code: )ace"#]
+        let texts = ["Grace said yes.", "code: ace", "Grace", "Grace the launch with your presence."]
+        let session = MaskSession(options: options, texts: texts)
+        #expect(
+            texts.map { session.mask($0) } == [
+                "[NAME_1] said yes.", "code: [PRIVATE_1]", "[NAME_1]", "[NAME_1] the launch with your presence.",
+            ])
+    }
+
     /// A name that isn't a common word keeps D548: every copy, in any case, as a whole word,
     /// including short texts the tagger misses.
     @Test func otherNamesAreStillMaskedInAnyCase() {
