@@ -224,7 +224,7 @@ enum Portable {
     // MARK: Regular expressions
 
     /// `NSRegularExpression` on Swift's own regexes: matched scalar by scalar, with simple
-    /// word boundaries and `$` before a final line break, as ICU matches. Known differences
+    /// word boundaries and ICU's line anchors (`icuAnchors`). Known differences
     /// are in `PortableTests.wordClassesAreAKnownDifference`.
     struct Pattern {
         let regex: Regex<AnyRegexOutput>
@@ -259,17 +259,54 @@ enum Portable {
         }
     }
 
-    /// ICU's `$` also matches before a line break that ends the text; Swift's only at the
-    /// end. Each `$` outside a character class or a `\\Q…\\E` quote becomes a lookahead for
-    /// that.
+    /// ICU's line anchors, which Swift's don't match: a line ends before CR LF, CR, LF, VT,
+    /// FF, NEL, LS or PS, and never between the CR and LF of a pair. ICU's `$` also matches
+    /// before such a break that ends the text; in multiline mode (`(?m)`) `$` matches before
+    /// any, and `^` after any but one that ends the text. Each anchor outside a character
+    /// class, a `\\Q…\\E` quote or a comment becomes a group that says so: `\\y`, a grapheme
+    /// boundary, is how a position between CR and LF is refused without lookbehind, which
+    /// Swift's regexes don't have. Multiline mode is followed through `(?m)`, `(?-m)` and
+    /// `(?m:…)` to the end of the group it's set in, and free spacing (`(?x)`) likewise, for
+    /// its `#` comments.
     static func icuAnchors(_ pattern: String) -> String {
+        let breaks = "[\\n\\x0B\\f\\r\\u{85}\\u{2028}\\u{2029}]"
+        let dollar = "(?:\\y(?=(?:\\r\\n|\(breaks))?\\z))"
+        let lineDollar = "(?:\\y(?=\(breaks)|\\z))"
+        let lineCaret = "(?:\\A|\\y^(?!\\z))"
+
         let p = Array(pattern.unicodeScalars)
         var out = String.UnicodeScalarView()
+        // Multiline and free spacing, for each group open at this point, innermost last.
+        var modes: [(multiline: Bool, spaced: Bool)] = [(false, false)]
         var i = 0
         var classDepth = 0
         var quoted = false
+
+        /// The flags of `(?flags)` or `(?flags:` at `i` (which is at the `(`): the modes they
+        /// make, whether they open a group, and where they end. Nil for any other group.
+        func flags(at i: Int) -> (modes: (multiline: Bool, spaced: Bool), opens: Bool, end: Int)? {
+            guard i + 2 < p.count, p[i + 1] == "?" else { return nil }
+            var m = modes[modes.count - 1]
+            var on = true
+            var j = i + 2
+            while j < p.count {
+                switch p[j] {
+                case "-": on = false
+                case "m": m.multiline = on
+                case "x": m.spaced = on
+                case ")": return (m, false, j)
+                case ":": return (m, true, j)
+                default:
+                    guard p[j].properties.isAlphabetic, p[j].isASCII else { return nil }
+                }
+                j += 1
+            }
+            return nil
+        }
+
         while i < p.count {
             let c = p[i]
+            let mode = modes[modes.count - 1]
             if quoted {
                 if c == "\\", i + 1 < p.count, p[i + 1] == "E" { quoted = false }
             } else if c == "\\", i + 1 < p.count {
@@ -282,12 +319,41 @@ enum Portable {
                 classDepth += 1
             } else if c == "]", classDepth > 0 {
                 classDepth -= 1
-            } else if c == "$", classDepth == 0 {
-                out.append(contentsOf: "(?=(?:\\r\\n|[\\n\\r\\u{85}\\u{2028}\\u{2029}])?\\z)".unicodeScalars)
+            } else if classDepth > 0 {
+                // Inside a class, everything else is a member.
+            } else if c == "#", mode.spaced {
+                // A comment, to the end of the line.
+                while i < p.count, p[i] != "\n" {
+                    out.append(p[i])
+                    i += 1
+                }
+                continue
+            } else if c == "(", i + 2 < p.count, p[i + 1] == "?", p[i + 2] == "#" {
+                // A comment, to the next `)`.
+                while i < p.count, p[i] != ")" {
+                    out.append(p[i])
+                    i += 1
+                }
+            } else if c == "(" {
+                if let f = flags(at: i) {
+                    if f.opens { modes.append(f.modes) } else { modes[modes.count - 1] = f.modes }
+                    out.append(contentsOf: p[i...f.end])
+                    i = f.end + 1
+                    continue
+                }
+                modes.append(mode)
+            } else if c == ")" {
+                if modes.count > 1 { modes.removeLast() }
+            } else if c == "$" {
+                out.append(contentsOf: (mode.multiline ? lineDollar : dollar).unicodeScalars)
+                i += 1
+                continue
+            } else if c == "^", mode.multiline {
+                out.append(contentsOf: lineCaret.unicodeScalars)
                 i += 1
                 continue
             }
-            out.append(c)
+            if i < p.count { out.append(p[i]) }
             i += 1
         }
         return String(out)
@@ -428,23 +494,40 @@ enum Portable {
 
     /// What a directory enumerator meets under `folder`, depth first in name order: each
     /// item, whether it's a regular file and, for one, its size. Symbolic links are listed,
-    /// not followed.
-    static func items(under folder: URL) -> [(url: URL, isRegularFile: Bool, size: Int)] {
-        var out: [(url: URL, isRegularFile: Bool, size: Int)] = []
-        let fm = FileManager.default
-        func walk(_ dir: URL) {
-            guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
-            for name in names.sorted() {
-                let url = dir.appendingPathComponent(name)
-                let attributes = (try? fm.attributesOfItem(atPath: url.path)) ?? [:]
+    /// not followed. Lazy, as the enumerator is: a folder is read only when the walk gets to
+    /// it, so a caller that stops early (`readFiles` at a limit) reads no further.
+    static func items(under folder: URL) -> Walk { Walk(folder) }
+
+    struct Walk: Sequence, IteratorProtocol {
+        typealias Element = (url: URL, isRegularFile: Bool, size: Int)
+
+        /// The folders being walked, outermost first: each with its names, in order, and how
+        /// many of them have been given.
+        private var stack: [(folder: URL, names: [String], next: Int)] = []
+
+        init(_ folder: URL) { enter(folder) }
+
+        private mutating func enter(_ folder: URL) {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            stack.append((folder, names.sorted(), 0))
+        }
+
+        mutating func next() -> Element? {
+            while let top = stack.last {
+                guard top.next < top.names.count else {
+                    stack.removeLast()
+                    continue
+                }
+                stack[stack.count - 1].next += 1
+                let url = top.folder.appendingPathComponent(top.names[top.next])
+                let attributes = (try? FileManager.default.attributesOfItem(atPath: url.path)) ?? [:]
                 let type = attributes[.type] as? FileAttributeType
                 let isFile = type == .typeRegular
-                out.append((url, isFile, isFile ? (attributes[.size] as? Int) ?? 0 : 0))
-                if type == .typeDirectory { walk(url) }
+                if type == .typeDirectory { enter(url) }
+                return (url, isFile, isFile ? (attributes[.size] as? Int) ?? 0 : 0)
             }
+            return nil
         }
-        walk(folder)
-        return out
     }
 
     /// The folders directly in `folder`. A symbolic link to a folder isn't one, as a URL's

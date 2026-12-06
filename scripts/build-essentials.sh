@@ -13,7 +13,9 @@
 # - if a NexusCore file imports anything but FoundationEssentials outside the Apple branch
 #   of `#if canImport(FoundationEssentials) … #else … #endif`;
 # - if NexusCore doesn't compile against FoundationEssentials;
-# - if the compiler loaded Foundation itself, which on a Mac it could find in the SDK.
+# - if the compiler loaded Foundation itself, which on a Mac it could find in the SDK;
+# - if EssentialsCheck, run from the same debug build, finds a stand-in or a bundle-less
+#   path wrong (or an assertion stops it).
 set -euo pipefail
 
 ROOT=${0:A:h:h}
@@ -57,6 +59,11 @@ if (( ${#lists} == 0 )); then
 fi
 if grep -h -E '"moduleName" *: *"(Foundation|CoreFoundation)"' $lists; then
     print -u2 "build-essentials: NexusCore loaded full Foundation (above)"
+    exit 1
+fi
+# What only this build compiles, run: the stand-ins and the paths without a resource bundle.
+if ! swift run --package-path scripts/essentials --scratch-path "$scratch" -q EssentialsCheck; then
+    print -u2 "build-essentials: EssentialsCheck failed (above)"
     exit 1
 fi
 print "build-essentials: NexusCore builds against FoundationEssentials alone"

@@ -176,10 +176,18 @@ private let tricky = [
 
     /// Patterns without `\\w` or `\\b`: NexusCore's own (the mention pattern, the type
     /// package checks) and the shapes people search with.
-    static let patterns = [
-        "a", "a+", "a*", "(a)(b)?", "\\d{2,}", "colou?r", "^T", "x$", ".", "\\s+", "(?:ab)+", "[^a-z ]", "é",
-        "\\p{L}+", "a|b", "\\.", "@([\\p{L}\\p{N}][\\p{L}\\p{N} _·&-]*)", "^[a-z][A-Za-z0-9]*$",
-        "^[0-9]+\\.[0-9]+\\.[0-9]+$", "^#[0-9A-Fa-f]{6}$", "^[A-Za-z]+\\.[A-Za-z]+$", "[A-Z][a-z]+",
+    static let patterns =
+        [
+            "a", "a+", "a*", "(a)(b)?", "\\d{2,}", "colou?r", "^T", "x$", ".", "\\s+", "(?:ab)+", "[^a-z ]", "é",
+            "\\p{L}+", "a|b", "\\.", "@([\\p{L}\\p{N}][\\p{L}\\p{N} _·&-]*)", "^[a-z][A-Za-z0-9]*$",
+            "^[0-9]+\\.[0-9]+\\.[0-9]+$", "^#[0-9A-Fa-f]{6}$", "^[A-Za-z]+\\.[A-Za-z]+$", "[A-Z][a-z]+",
+        ] + anchorPatterns
+
+    /// Line anchors, in and out of multiline mode, scoped, quoted, in classes and comments.
+    static let anchorPatterns = [
+        "$", "^", "^$", "x$", "\\r$", "\\r?$", "[\\s\\S]$", ".$", "\\n^", "(?m)$", "(?m)^", "(?m)^$", "(?m)^x$",
+        "(?m)\\r$", "(?m)[\\s\\S]$", "(?m)^.", "(?m)\\n^", "(?m:x$)|y$", "(?m)(?-m:x$)", "(?m)(?:x$)", "(x(?m))$",
+        "(?m)(a|x)$", "(?im)^X$", "[$^]", "\\$", "\\Q$\\E", "(?#$)x$", "(?x) x $ # cost $5\n", "(?m)(?x) ^ x # ^\n $",
     ]
 
     /// Patterns with `\\w` or `\\b`, held to ICU on Latin text (`latin`).
@@ -196,7 +204,14 @@ private let tricky = [
             "Hello World", "Café au lait", "naïve résumé", "ID n12 and n2", "a\r\nb", "🇫🇷 flag 👍🏽 ok",
             "ÉCOLE école", "x\n", "Tx", "ab abab ba", "ask @Churn risks and @Q3 plan·b", "dfd", "flowChart2",
             "1.2.3", "1.2.3\n", "#A0b1C2", "mind.map", "word world sword", "x@y and me@here", "", "aaa",
-        ] + corpus(tricky + ["wor", "ab", "T", "x", "@", "12"], count: 150, seed: 7)
+        ] + corpus(tricky + ["wor", "ab", "T", "x", "@", "12"], count: 150, seed: 7) + lines
+
+    /// Text of every line break ICU knows, alone and in pairs, for the anchors.
+    static let lines =
+        ["\n", "\r\n", "x\r\n", "x\r", "\r\r\n", "x\u{0B}", "x\u{0C}y\u{0C}"]
+        + corpus(
+            ["x", "y", "a", "\r", "\n", "\r\n", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}", "$"], count: 150,
+            seed: 11)
 
     private static func ranges(_ m: NSTextCheckingResult) -> [Int] {
         (0..<m.numberOfRanges).flatMap { [m.range(at: $0).location, m.range(at: $0).length] }
@@ -226,6 +241,25 @@ private let tricky = [
             let ours = try Portable.Pattern(p).matches(in: s)
             #expect(icu.map(Self.ranges) != ours.map { $0.flatMap { [$0.location, $0.length] } }, "/\(p)/ on \(s)")
         }
+    }
+
+    /// The cases the anchors' rewrite was fixed for, by name: `$` isn't between the CR and LF
+    /// of a pair, so `\\r$` finds nothing in "x\\r\\n" and replacing it changes nothing;
+    /// multiline `$` and `^` work at every line, in a scope or not; and a final VT or FF
+    /// is a line break.
+    @Test func anchorsAreICUs() throws {
+        for (p, s, expected) in [
+            ("\\r$", "x\r\n", [[Int]]()), ("\\r?$", "x\r\n", [[1, 0], [3, 0]]), ("(?m)^x$", "x\ny", [[0, 1]]),
+            ("(?m:x$)", "x\ny", [[0, 1]]), ("(?m)(?-m:x$)", "x\ny", []), ("(?m)\\r$", "x\r\ny", []),
+            ("(?m)^", "a\r\nb\n", [[0, 0], [3, 0]]), ("$", "x\u{0C}", [[1, 0], [2, 0]]),
+        ] {
+            let icu = try NSRegularExpression(pattern: p)
+                .matches(in: s, range: NSRange(location: 0, length: s.utf16.count)).map(Self.ranges)
+            let ours = try Portable.Pattern(p).matches(in: s).map { $0.flatMap { [$0.location, $0.length] } }
+            #expect(icu == expected, "ICU: /\(p)/ on \(s.debugDescription)")
+            #expect(ours == expected, "/\(p)/ on \(s.debugDescription)")
+        }
+        #expect(try Portable.Pattern("\\r$").replacingMatches(in: "x\r\n", template: "") == "x\r\n")
     }
 
     private static func compare(_ patterns: [String], on subjects: [String], caseInsensitive: Bool) throws {
@@ -399,6 +433,24 @@ private let tricky = [
                     ((try? fm.contentsOfDirectory(at: pkg, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
                         .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
                         .map(\.lastPathComponent)))
+    }
+
+    /// The walk reads a folder only when it gets there, as the enumerator does, so
+    /// `readFiles` stops at a limit without walking the rest: a folder removed after the
+    /// first item is given is never read.
+    @Test func theWalkReadsAsItGoes() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("portable-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root.appendingPathComponent("z"), withIntermediateDirectories: true)
+        for f in ["a.json", "z/1.json", "z/2.json"] { try Data("{}".utf8).write(to: root.appendingPathComponent(f)) }
+
+        var walk = Portable.items(under: root)
+        #expect(walk.next()?.url.lastPathComponent == "a.json")
+        try fm.removeItem(at: root.appendingPathComponent("z"))
+        let rest = Array(IteratorSequence(walk)).map(\.url.lastPathComponent)
+        #expect(rest == ["z"])
+        #expect(Array(Portable.items(under: root)).map(\.url.lastPathComponent) == ["a.json"])
     }
 
     /// The built-in types read the same through the path walk as through the bundle's

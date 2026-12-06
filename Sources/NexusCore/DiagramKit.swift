@@ -129,7 +129,12 @@ public enum DiagramKit {
     static let loadedBuiltIns: (packages: [DiagramTypePackage], errors: [DiagramKitError]) = {
         guard let folder = builtInFolder else {
             let missing = [DiagramKitError(package: "Types", problems: ["NexusCore’s bundle has no Types folder"])]
+            #if canImport(FoundationEssentials)
+            // Expected: no resource bundle without Foundation, so no built-ins until the web
+            // host hands the packages over (OPN-154). Said in builtInErrors, not stopped on.
+            #else
             report(missing)
+            #endif
             return ([], missing)
         }
         let loaded = loadAll(in: folder)
@@ -281,8 +286,9 @@ public enum DiagramKit {
         let name = folder.lastPathComponent
         let base = folder.resolvingSymlinksInPath().path
         #if canImport(FoundationEssentials)
-        // No URL resource values in FoundationEssentials: the same walk by path (OPN-151).
-        let items = Portable.items(under: folder).lazy
+        // No URL resource values in FoundationEssentials: the same walk by path (OPN-151),
+        // reading each folder only as it gets there, so a limit stops it as the enumerator's.
+        let items = Portable.items(under: folder)
         #else
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
         guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys))

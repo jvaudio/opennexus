@@ -13,7 +13,8 @@ let package = Package(
     platforms: [.macOS("26")],
     dependencies: [
         // The swift-6.4.2-RELEASE tag.
-        .package(url: "https://github.com/swiftlang/swift-foundation", revision: "e4049b2d77e2d5d70c4cfcc99fd5eca32e1bcb06")
+        .package(
+            url: "https://github.com/swiftlang/swift-foundation", revision: "e4049b2d77e2d5d70c4cfcc99fd5eca32e1bcb06")
     ],
     targets: [
         .target(
@@ -21,6 +22,11 @@ let package = Package(
             dependencies: [.product(name: "FoundationEssentials", package: "swift-foundation")],
             exclude: ["Types"],
             swiftSettings: [.enableUpcomingFeature("ExistentialAny")]
-        )
+        ),
+        // Runs the stand-ins and the bundle-less paths, which only this build compiles.
+        .executableTarget(
+            name: "EssentialsCheck",
+            dependencies: ["NexusCore", .product(name: "FoundationEssentials", package: "swift-foundation")]
+        ),
     ]
 )
