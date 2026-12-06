@@ -1192,11 +1192,16 @@ public struct SceneBuilder {
                 }
             }
         }
-        if technical {
-            scene.refusals = ConnectionRules.check(canvas, types: nodeTypes)
-            flaggedFlows.formUnion(scene.refusals.map(\.flow))
-        }
+        // Every type: a hierarchy type's package can list kinds and refuse connections too. Its
+        // topics' kinds aren't in `nodeTypes`, so the check infers them.
+        scene.refusals = ConnectionRules.check(canvas, types: technical ? nodeTypes : nil)
+        flaggedFlows.formUnion(scene.refusals.map(\.flow))
         if !flaggedFlows.isEmpty {
+            // Off a technical canvas a tree edge is a branch line, not a flow: red and dashed.
+            for i in scene.edges.indices where flaggedFlows.contains(FlowGraph.treeFlowID(scene.edges[i].child)) {
+                scene.edges[i].line.color = env.theme.critical
+                scene.edges[i].line.dash = "dashed"
+            }
             for i in scene.relationships.indices where flaggedFlows.contains(scene.relationships[i].relationship.id) {
                 scene.relationships[i].flagged = true
                 scene.relationships[i].color = env.theme.critical

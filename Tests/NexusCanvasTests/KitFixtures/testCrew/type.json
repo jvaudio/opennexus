@@ -1,0 +1,80 @@
+{
+  "aliases": [
+    "crew",
+    "crew chart"
+  ],
+  "category": "planning",
+  "connections": [
+    {
+      "allowed": false,
+      "from": "contractor",
+      "to": "contractor",
+      "why": "Contractors don’t manage contractors."
+    }
+  ],
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "id": "testCrew",
+  "inference": {
+    "byText": [
+      {
+        "kind": "contractor",
+        "words": [
+          "contractor"
+        ]
+      }
+    ],
+    "otherwise": "lead"
+  },
+  "layout": {
+    "structure": "org.down"
+  },
+  "name": "Crew Chart",
+  "nodeKinds": [
+    {
+      "caption": "LEAD",
+      "category": "Crew",
+      "id": "lead",
+      "look": "entity",
+      "name": "Lead",
+      "shape": "rectangle",
+      "slug": "lead",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 2,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "shape": "rectangle"
+      }
+    },
+    {
+      "caption": "CONTRACTOR",
+      "category": "Crew",
+      "id": "contractor",
+      "look": "entity",
+      "name": "Contractor",
+      "shape": "rectangle",
+      "slug": "contractor",
+      "style": {
+        "border": "dashed",
+        "borderColor": "ink",
+        "borderWidth": 1,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "shape": "rectangle"
+      }
+    }
+  ],
+  "order": 91,
+  "root": {
+    "text": "Crew"
+  },
+  "summary": "Who manages whom on a crew, top down",
+  "technical": false,
+  "thumbnail": "org",
+  "tint": "#0F9F9A",
+  "version": "0.1.0"
+}

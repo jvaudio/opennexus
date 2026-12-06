@@ -65,6 +65,42 @@ import Testing
         }
     }
 
+    /// A hierarchy type (`KitFixtures/testCrew`, not technical) whose package still lists
+    /// kinds and refuses contractor to contractor. Its tree edges are branch lines, not flows.
+    static let crewFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appending(path: "KitFixtures/testCrew")
+
+    @Test func aHierarchyTypesRefusedConnectionsAreFlagged() throws {
+        let p = try DiagramKit.load(folder: Self.crewFixture)
+        #expect(!p.technical && p.rules == nil)
+        try DiagramKit.withTypes([p]) {
+            let c = TechSamples.canvas("Crew", type: p.type, root: "Crew") { e, root in
+                let lead = try TechSamples.add(&e, root, "Studio lead")
+                let agency = try TechSamples.add(&e, lead, "Agency contractor")
+                try TechSamples.add(&e, agency, "Freelance contractor")
+                let copy = try TechSamples.add(&e, root, "Copy contractor")
+                TechSamples.link(&e, copy, agency, "")
+                TechSamples.link(&e, lead, copy, "")
+            }
+            let byText = Dictionary(uniqueKeysWithValues: c.nodes.map { ($0.value.text, $0.key) })
+            let refusedLink = try #require(c.relationships.first).id
+            let freelance = try #require(byText["Freelance contractor"])
+            let refused: Set = [refusedLink, FlowGraph.treeFlowID(freelance)]
+
+            let scene = SceneBuilder(measurer: NodeMeasurer()).build(c, env: Self.env)
+            #expect(Set(scene.refusals.map(\.flow)) == refused)
+            #expect(scene.refusals.allSatisfy { $0.why == "Contractors don’t manage contractors." })
+            // The refused relationship is flagged as on a technical type; the allowed one isn't.
+            let flagged = scene.relationships.filter(\.flagged)
+            #expect(flagged.map(\.relationship.id) == [refusedLink])
+            #expect(flagged.allSatisfy { $0.color == Self.env.theme.critical && $0.relationship.dash == "dashed" })
+            // The refused tree edge is a branch line here: red and dashed, the others not.
+            let edge = try #require(scene.edges.first { $0.child == freelance })
+            #expect(edge.line.color == Self.env.theme.critical && edge.line.dash == "dashed")
+            #expect(scene.edges.filter { $0.child != freelance }.allSatisfy { $0.line.dash != "dashed" })
+        }
+    }
+
     /// The data flow rules report refused connections themselves (with their fixes), so the
     /// generic check leaves the DFD and the threat model alone: each flow is flagged once.
     @Test func theDataFlowDiagramIsFlaggedOnce() throws {
