@@ -20,6 +20,8 @@ public final class TouchScene {
     /// The document pickers and Settings, shown by the window.
     public var opening = false
     public var importing = false
+    /// Open Xmind File…'s picker, which shows only .xmind files (OPN-292).
+    public var openingXmind = false
     public var settings = false
     /// Image to map's progress while it runs.
     public var importProgress: ImageImportProgress?
@@ -48,6 +50,7 @@ public final class TouchScene {
         }
         home.onOpen = { [weak self] url in self?.open(url) }
         home.onImport = { [weak self] in self?.importing = true }
+        home.onOpenXmind = { [weak self] in self?.openingXmind = true }
         home.onDropFiles = { [weak self] urls in
             for url in urls {
                 if ["nexus", "nexusjson"].contains(url.pathExtension.lowercased()) {
@@ -152,6 +155,20 @@ public final class TouchScene {
         }
     }
 
+    /// Open Xmind File…, from Home or a document (OPN-292): the picked .xmind file opens as a
+    /// new document on its first canvas with its import report, as the Mac's does (OPN-56).
+    public func openXmind(_ url: URL) {
+        let opened: (Imported) -> Void = { [weak self] imported in
+            self?.newDocument(imported.document, named: imported.report.source, fresh: false) { m in
+                m.controller.presentImport(imported)
+            }
+        }
+        let failed: (String, any Error) -> Void = { [weak self] name, error in
+            self?.error = Loc.f("Couldn’t import “%@”", name) + "\n" + String(describing: error)
+        }
+        XmindSwitch.open([url], into: opened, failed: failed)
+    }
+
     /// Joins a live session from its invite (M46).
     public func join(_ link: String) {
         library.join(link) { [weak self] doc in
@@ -172,6 +189,7 @@ public final class TouchScene {
             self.reloadHome()
         }
         m.onImport = { [weak self] in self?.importing = true }
+        m.onOpenXmind = { [weak self] in self?.openingXmind = true }
         m.onJoin = { [weak self] link in self?.join(link) }
         document = m
         onDocumentOpened(m)
@@ -241,7 +259,8 @@ public final class TouchScene {
     }
 }
 
-/// An iPad window's root: Home with Open…, Import… and Settings, or the open document.
+/// An iPad window's root: Home with Open…, Open Xmind File…, Import… and Settings, or the
+/// open document.
 public struct TouchSceneView: View {
     @Bindable var scene: TouchScene
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -297,6 +316,11 @@ public struct TouchSceneView: View {
         }
         .fileImporter(isPresented: $scene.importing, allowedContentTypes: TouchLibrary.importTypes) { result in
             if case .success(let url) = result { scene.importFile(url) }
+        }
+        .fileImporter(
+            isPresented: $scene.openingXmind, allowedContentTypes: XmindSwitch.contentTypes
+        ) { result in
+            if case .success(let url) = result { scene.openXmind(url) }
         }
         .fullScreenCover(isPresented: $scene.settings) {
             SettingsSheet(request: .init(pane: "general"), library: scene.library) { scene.settings = false }

@@ -397,6 +397,10 @@
       "comment" : "A kind of relationship (Class Diagram), picked after Connect",
       "extractionState" : "migrated"
     },
+    "Bring an open-weights model. Stored in ~/Library/Application Support/OpenNexus/Models. Arrives in a later release." : {
+      "comment" : "UI text (AISettingsView.swift)",
+      "extractionState" : "migrated"
+    },
     "During a live session, AI requests for this document use only on-device models" : {
       "comment" : "UI text (CanvasController+AI.swift)",
       "extractionState" : "migrated"
@@ -435,6 +439,10 @@
     },
     "Relationships join classes, not their members." : {
       "comment" : "Why a flow isn’t allowed (Class Diagram)",
+      "extractionState" : "migrated"
+    },
+    "ready" : {
+      "comment" : "UI text (AISettingsView.swift)",
       "extractionState" : "migrated"
     },
     "That looks like an API key, so it wasn’t kept as the model. Paste keys in the key field." : {
@@ -11881,10 +11889,6 @@
       "comment" : "Starter kicker, small capitals over its name",
       "extractionState" : "migrated"
     },
-    "Sequence and flowchart" : {
-      "comment" : "Command note (palette subtitle)",
-      "extractionState" : "migrated"
-    },
     "Server" : {
       "comment" : "Node type (Architecture)",
       "extractionState" : "migrated"
@@ -13027,6 +13031,10 @@
     },
     "The destination didn’t say where it stored the link." : {
       "comment" : "UI text (Sharing.swift)",
+      "extractionState" : "migrated"
+    },
+    "The diagram type’s flavour, as Export writes it" : {
+      "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
     },
     "The due date is before the start" : {

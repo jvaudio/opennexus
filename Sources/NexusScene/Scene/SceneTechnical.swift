@@ -190,7 +190,7 @@ extension SceneBuilder {
         }
         // The title sits above the diagram's top-left corner.
         if titleRoot, let s = sizes[canvas.root] {
-            let b = out.frames.values.reduce(CGRect.null) { $0.union($1.rect) }
+            let b = CGRect.enclosing(out.frames.values.map(\.rect))
             let origin = b.isNull ? CGPoint.zero : CGPoint(x: b.minX, y: b.minY - 56)
             out.frames[canvas.root] = NodeFrame(
                 center: CGPoint(x: origin.x + s.width / 2, y: origin.y - s.height / 2), size: s, side: .right,

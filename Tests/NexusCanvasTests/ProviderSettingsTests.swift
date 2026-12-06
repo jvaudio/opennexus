@@ -164,7 +164,7 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
         let on = PlatformNetwork.aiNetworkOn(prefs.defaults)
         let settings = ProviderSettings(
             prefs: prefs, keys: ProviderKeys(store: secrets), device: device,
-            network: { ProviderNetwork(transport, remoteAllowed: on) })
+            network: { ProviderNetwork(gating: transport, remoteAllowed: on) })
         return (settings, transport)
     }
 
@@ -317,7 +317,7 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
         let transport = HeldTransport()
         let settings = ProviderSettings(
             prefs: prefs, keys: ProviderKeys(store: MemorySecrets()), device: .mac,
-            network: { ProviderNetwork(transport) { true } })
+            network: { ProviderNetwork(gating: transport) { true } })
         return (settings, transport)
     }
 
@@ -529,7 +529,7 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
             let on = PlatformNetwork.aiNetworkOn(prefs.defaults)
             let providers = ProviderSettings(
                 prefs: prefs, keys: ProviderKeys(store: MemorySecrets()), device: .mac,
-                network: { ProviderNetwork(recorded, remoteAllowed: on) })
+                network: { ProviderNetwork(gating: recorded, remoteAllowed: on) })
             providers.setEnabled(bits & (1 << switches.count) != 0, for: "ollama")
             await providers.test("ollama")
             let local = !recorded.requests.isEmpty
@@ -584,7 +584,7 @@ final class HeldTransport: ProviderTransport, @unchecked Sendable {
         let transport = ServiceProviderTransport()
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "gpt-a", enabled: true)
         let made = ProviderFactory.make(
-            config, allowList: HostAllowList(), network: ProviderNetwork(transport) { true }, key: { Self.key },
+            config, allowList: HostAllowList(), network: ProviderNetwork(gating: transport) { true }, key: { Self.key },
             lock: DocumentLock(false), policy: .consented(to: config))
         let provider = try #require(made)
         var failure: (any Error)?

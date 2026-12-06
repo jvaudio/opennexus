@@ -618,9 +618,10 @@ extension CanvasController {
     }
 
     public func copyMermaid() {
-        // The type's Mermaid flavour picks the writer: sequence, else a flowchart.
-        let sequence = DiagramDescriptor[canvas.type].export.mermaid == "sequence"
-        let text = sequence ? Mermaid.sequence(canvas) : Mermaid.flowchart(canvas)
+        // The text Export › Mermaid would write as the sheet opens (OPN-299): the type's
+        // flavour unless Settings or the last export chose one, through the same
+        // `exportText`, so Copy and Export can't drift apart.
+        guard let text = exportText(ExportState.remembered(.mermaid, prefs: prefs)) else { return }
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         showToast(Loc.t("Copied as Mermaid"))

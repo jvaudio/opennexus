@@ -43,9 +43,10 @@ public struct DocumentModel: Equatable, Sendable {
     /// `"ai": {"localOnly": true}`, absent when false; other keys in `ai` are kept.
     ///
     /// It lives in the manifest's kept keys (`manifestExtra["ai"]`), not in a stored field of
-    /// its own: a stored `Bool` here made the NexusCoreTests process end with a bus error
-    /// (SIGBUS) in `ElementTests.boundaryAndSummaryRelationshipEnds`, a test that never makes a
-    /// `DocumentModel`, while `next/0.6` passes (review of PR 41; the cause isn't found yet).
+    /// its own. That began as a workaround (PR 41): a stored `Bool` here made NexusCoreTests
+    /// end with SIGBUS. The cause was the document merge overflowing a 512 KB concurrency
+    /// thread's stack in debug builds, fixed in OPN-339 (`OutOfLine`); stored fields can be
+    /// added again.
     public var aiLocalOnly: Bool {
         // Fails closed: anything but an absent key, null or false reads as locked, whoever
         // wrote it (the package reader writes it back as `true`).

@@ -268,6 +268,146 @@ import Testing
         #expect(Self.literals().contains { $0.0 == "Canvas" && $0.1 == "FormatPanelMap.swift" })
     }
 
+    /// Settings › AI's own views (its model rows and the Providers card) and the messages the
+    /// Providers rows show (OPN-329). The catalog check above sees only literals in calls that
+    /// look themselves up; these files also hand plain `String`s to `Text`, which shows them as
+    /// given, so here every literal must be a catalog key or one of `aiPaneNonText`.
+    static let aiPaneFiles = ["AISettingsView.swift", "ProvidersCard.swift", "ProviderSettings.swift"]
+
+    /// The literals in those files that are never shown as interface text, with what they are.
+    static let aiPaneNonText: [String: String] = [
+        "org.opennexus.ai": "the Keychain service the keys are saved under",
+        "OpenNexus AI provider key": "the Keychain item's label, shown in Keychain Access, not in the app",
+        "ai.providerConfigs": "a Preferences key",
+        "network.enabled": "a Preferences key",
+        "network.ai": "a Preferences key",
+        "largecircle.fill.circle": "an SF Symbol",
+        "circle": "an SF Symbol",
+    ]
+
+    /// The literals in `code` with letters outside their interpolations that aren't catalog
+    /// keys: not the text of a `Loc.t`, `Loc.f` or `Loc.n` call or of a SwiftUI call that looks
+    /// itself up (`uiLiteral`), not an accessibility identifier and not in `nonText`.
+    static func textLiterals(in code: String, nonText: [String: String] = [:]) -> [String] {
+        var keys = Set<String.Index>()
+        for m in code.matches(of: uiLiteral) { keys.insert(m.output.1.startIndex) }
+        for m in code.matches(of: /(?:Loc|CoreText)\.[tf]\(\s*"((?:[^"\\]|\\.)*)"/) {
+            keys.insert(m.output.1.startIndex)
+        }
+        for m in code.matches(of: /(?:Loc|CoreText)\.n\(\s*"((?:[^"\\]|\\.)*)",\s*"((?:[^"\\]|\\.)*)"/) {
+            keys.insert(m.output.1.startIndex)
+            keys.insert(m.output.2.startIndex)
+        }
+        for m in code.matches(of: /\.accessibilityIdentifier\(\s*"((?:[^"\\]|\\.)*)"/) {
+            keys.insert(m.output.1.startIndex)
+        }
+        return stringLiterals(in: code).filter { s in
+            !keys.contains(s.startIndex) && outsideInterpolations(s).contains(where: \.isLetter)
+                && nonText[unescape(s)] == nil
+        }
+        .map { "\"\($0)\"" }
+    }
+
+    /// Every string literal in `code` (its text between the quotes), those inside another's
+    /// interpolation too, skipping comments. Enough of Swift's syntax for the chrome: plain,
+    /// multi-line and `#"…"#` literals.
+    static func stringLiterals(in code: String) -> [Substring] {
+        var out: [Substring] = []
+        var i = code.startIndex
+        func at(_ s: String) -> Bool { code[i...].hasPrefix(s) }
+        func skip(_ n: Int = 1) { i = code.index(i, offsetBy: n, limitedBy: code.endIndex) ?? code.endIndex }
+        /// Code up to the `)` that closes an interpolation (`inner`), or to the end.
+        func scanCode(inner: Bool) {
+            var depth = 0
+            while i < code.endIndex {
+                if at("//") {
+                    while i < code.endIndex, code[i] != "\n" { skip() }
+                } else if at("/*") {
+                    skip(2)
+                    while i < code.endIndex, !at("*/") { skip() }
+                    skip(2)
+                } else if at("\"") || at("#\"") {
+                    scanLiteral()
+                } else if code[i] == "(" {
+                    depth += 1
+                    skip()
+                } else if code[i] == ")" {
+                    skip()
+                    if inner, depth == 0 { return }
+                    depth -= 1
+                } else {
+                    skip()
+                }
+            }
+        }
+        func scanLiteral() {
+            let raw = at("#")
+            if raw { skip() }
+            let quote = at("\"\"\"") ? "\"\"\"" : "\""
+            skip(quote.count)
+            let close = raw ? quote + "#" : quote
+            let start = i
+            while i < code.endIndex, !at(close) {
+                if raw ? at("\\#(") : at("\\(") {
+                    skip(raw ? 3 : 2)
+                    scanCode(inner: true)
+                } else if !raw, code[i] == "\\" {
+                    skip(2)
+                } else {
+                    skip()
+                }
+            }
+            out.append(code[start..<i])
+            skip(close.count)
+        }
+        scanCode(inner: false)
+        return out
+    }
+
+    /// OPN-329: a literal the AI pane would show as given fails here.
+    @Test func theAIPaneShowsOnlyCatalogText() {
+        let files = Self.sources().filter { Self.aiPaneFiles.contains($0.name) }
+        #expect(Set(files.map(\.name)) == Set(Self.aiPaneFiles), "a file was renamed or moved: update aiPaneFiles")
+        var found: [String] = []
+        for (name, text) in files {
+            for s in Self.textLiterals(in: text, nonText: Self.aiPaneNonText) { found.append("\(name): \(s)") }
+        }
+        #expect(
+            found.isEmpty,
+            "pass interface text through Loc.t / Loc.f / Loc.n, or add a literal that isn't text to aiPaneNonText: \(found.prefix(5))"
+        )
+    }
+
+    @Test func theAIPaneCheckFindsTextShownAsGiven() {
+        let shownAsGiven = """
+            modelRow(title: "Local model", detail: "Bring a model.")
+            Text(ok ? "ready" : Loc.t("unavailable"))
+            Text("\\(n) \\(n == 1 ? "model" : "models")")
+            let tip = #"Paste a "key""#
+            let long = \"""
+                Several lines
+                \"""
+            """
+        #expect(
+            Self.textLiterals(in: shownAsGiven) == [
+                #""Local model""#, #""Bring a model.""#, #""ready""#, #""model""#, #""models""#,
+                #""Paste a "key"""#, "\"\n    Several lines\n    \"",
+            ])
+        let keys = """
+            Text(Loc.t("Saved in the Keychain"))  // "a comment"
+            /* "a block comment" */
+            Loc.f("Use %@", name)
+            Loc.n("%lld model", "%lld models", n)
+            Button("Save Key") {}
+            Toggle("", isOn: $on)
+            Text("\\(count)")
+            Loc.f("%@ lists %@ models.", name, "\\(count)")
+            .accessibilityIdentifier("settings.provider.\\(id.rawValue).model")
+            Image(systemName: "circle")
+            """
+        #expect(Self.textLiterals(in: keys, nonText: ["circle": "an SF Symbol"]).isEmpty)
+    }
+
     /// "Slide \(i) of \(n)" → "Slide  of ". An interpolation cut short by a nested
     /// literal drops the rest.
     static func outsideInterpolations(_ s: Substring) -> String {
