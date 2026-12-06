@@ -410,7 +410,11 @@ private func query(_ url: URL) -> [String: String] {
                 if s[i] == "(" {
                     stack[stack.count - 1] = .interpolation(depth: depth + 1)
                 } else if s[i] == ")" {
-                    if depth == 0 { stack.removeLast() } else { stack[stack.count - 1] = .interpolation(depth: depth - 1) }
+                    if depth == 0 {
+                        stack.removeLast()
+                    } else {
+                        stack[stack.count - 1] = .interpolation(depth: depth - 1)
+                    }
                 }
             }
             take(1)
