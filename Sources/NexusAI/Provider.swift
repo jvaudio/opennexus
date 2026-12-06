@@ -157,16 +157,22 @@ public struct ModelRequest: Equatable, Sendable {
     public var toolChoice: ToolChoice
     /// The longest answer, in tokens.
     public var maxTokens: Int
+    /// The answer's text is to be one JSON object (a structured answer from a model without
+    /// tools, or one that ignores them): the guard restores it whole, at the end, string by
+    /// string inside the object, so an original with a quote keeps it valid (OPN-317). Sent to
+    /// no provider.
+    public var expectsJSON: Bool
 
     public init(
         system: String, messages: [ModelMessage], tools: [ToolSpec] = [], toolChoice: ToolChoice = .auto,
-        maxTokens: Int = 4096
+        maxTokens: Int = 4096, expectsJSON: Bool = false
     ) {
         self.system = system
         self.messages = messages
         self.tools = tools
         self.toolChoice = toolChoice
         self.maxTokens = maxTokens
+        self.expectsJSON = expectsJSON
     }
 }
 
