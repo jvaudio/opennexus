@@ -1,7 +1,7 @@
 // Runs what only a FoundationEssentials build compiles (OPN-151): the stand-ins in
 // FoundationShims.swift, which the Mac's tests can't reach, and the paths that differ
 // without a resource bundle. A debug build, so assertions are on. `scripts/build-essentials.sh`
-// runs it after the build; it prints each failure and stops with an error if any.
+// runs it after the build; it stops with an error naming each failure, if any.
 import FoundationEssentials
 import NexusCore
 
@@ -32,9 +32,39 @@ let replaced = try? NSRegularExpression(pattern: "\\r$").stringByReplacingMatche
     in: "x\r\n", range: NSRange(location: 0, length: 3), withTemplate: "")
 check(replaced == "x\r\n", "replacing \\r$ in x CR LF: \(String(describing: replaced))")
 
+// A package's size limits through the path walk: FoundationEssentials alone gives a file's
+// size as a UInt, not the NSNumber full Foundation gives.
+/// The problems `DiagramKit.load(folder:)` throws for a package of files of these sizes.
+func loadProblems(_ sizes: [Int]) -> [String] {
+    let fm = FileManager.default
+    let folder = fm.temporaryDirectory.appendingPathComponent("essentials-check-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: folder) }
+    do {
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (i, size) in sizes.enumerated() {
+            try Data(count: size).write(to: folder.appendingPathComponent("f\(i).bin"))
+        }
+        _ = try DiagramKit.load(folder: folder)
+        return []
+    } catch let e as DiagramKitError {
+        return e.problems
+    } catch {
+        return ["\(error)"]
+    }
+}
+let tooBig = loadProblems([DiagramKit.maxFileBytes + 1])
+check(
+    tooBig.first?.contains("a file may be \(DiagramKit.maxFileBytes) at most") == true,
+    "a file over the limit: \(tooBig)")
+let tooMuch = loadProblems(
+    Array(repeating: DiagramKit.maxFileBytes, count: DiagramKit.maxTotalBytes / DiagramKit.maxFileBytes + 1))
+check(
+    tooMuch.first?.contains("more than \(DiagramKit.maxTotalBytes) bytes") == true, "files over the total: \(tooMuch)")
+
 if failures.isEmpty {
     print("essentials-check: passed")
 } else {
-    for f in failures { print("essentials-check: \(f)") }
-    fatalError("essentials-check: \(failures.count) failed")
+    // In the stop's own message: standard output is buffered in a pipe, and fatalError doesn't
+    // flush it.
+    fatalError("essentials-check: \(failures.count) failed:\n" + failures.joined(separator: "\n"))
 }

@@ -453,6 +453,26 @@ private let tricky = [
         #expect(Array(Portable.items(under: root)).map(\.url.lastPathComponent) == ["a.json"])
     }
 
+    /// A file's size reads the same whether it comes as Foundation's `NSNumber` or as the
+    /// `UInt` FoundationEssentials alone gives, which the Mac's walk never sees. A size that
+    /// can't be read or doesn't fit is too big for any limit, not empty.
+    @Test func fileSizesAreConverted() throws {
+        #expect(Portable.fileSize(NSNumber(value: 2_000_000)) == 2_000_000)
+        #expect(Portable.fileSize(UInt(2_000_000)) == 2_000_000)
+        #expect(Portable.fileSize(2_000_000) == 2_000_000)
+        #expect(Portable.fileSize(Int64(2_000_000)) == 2_000_000)
+        #expect(Portable.fileSize(UInt64(2_000_000)) == 2_000_000)
+        #expect(Portable.fileSize(UInt.max) == Int.max)
+        #expect(Portable.fileSize(nil) == Int.max)
+        #expect(Portable.fileSize("2000000") == Int.max)
+
+        let fm = FileManager.default
+        let file = fm.temporaryDirectory.appendingPathComponent("portable-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: file) }
+        try Data(count: 1234).write(to: file)
+        #expect(Portable.fileSize(try fm.attributesOfItem(atPath: file.path)[.size]) == 1234)
+    }
+
     /// The built-in types read the same through the path walk as through the bundle's
     /// enumerator.
     @Test func builtInTypesReadTheSame() throws {

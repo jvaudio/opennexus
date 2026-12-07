@@ -524,9 +524,23 @@ enum Portable {
                 let type = attributes[.type] as? FileAttributeType
                 let isFile = type == .typeRegular
                 if type == .typeDirectory { enter(url) }
-                return (url, isFile, isFile ? (attributes[.size] as? Int) ?? 0 : 0)
+                return (url, isFile, isFile ? Portable.fileSize(attributes[.size]) : 0)
             }
             return nil
+        }
+    }
+
+    /// A regular file's `.size` attribute as an `Int`. Full Foundation gives an `NSNumber`;
+    /// FoundationEssentials alone gives the `UInt` it names, which `as? Int` doesn't take.
+    /// A size that can't be read, or doesn't fit in an `Int`, is `Int.max`, so a limit
+    /// refuses the file rather than taking it for empty.
+    static func fileSize(_ value: Any?) -> Int {
+        switch value {
+        case let n as Int: n
+        case let n as UInt: Int(exactly: n) ?? .max
+        case let n as Int64: Int(exactly: n) ?? .max
+        case let n as UInt64: Int(exactly: n) ?? .max
+        default: .max
         }
     }
 
