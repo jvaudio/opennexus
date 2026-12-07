@@ -601,3 +601,32 @@ extension UnloadedTypeDocumentTests {
         }
     }
 }
+
+/// OPN-297's fifth review: an edit to a canvas doesn't turn it into a type that didn't load.
+extension UnloadedTypeDocumentTests {
+    /// With the mind map's and the whiteboard's packages failed, Structure › Mind Map on a
+    /// logic chart's root would make the canvas a mind map (`hierarchyType` falls back to it):
+    /// refused, the canvas stays a logic chart, and the document stays editable.
+    @Test func aCanvasIsntTurnedIntoATypeThatDidntLoad() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try broken("mindmap") + broken("whiteboard")
+        var doc = launchPlanDocument()
+        doc.canvases["c1"]?.type = .logic
+        doc.canvases["c1"]?.layout.structure = .logicRight
+        try DiagramKit.withFailures(errors) {
+            let store = DocumentStore(model: doc)
+            #expect(store.readOnlyMessage == nil)
+            let c = CanvasController(store: store, canvasID: "c1")
+            c.select(c.canvas.root)
+            c.setStructure(.mindmapBalanced)
+            #expect(c.toast?.text == "That would bring a diagram type that didn’t load · nothing changes")
+            #expect(store.readOnlyMessage == nil, "the document was made read-only")
+            #expect(store.model.canvases["c1"]?.type == .logic)
+            #expect(store.model == doc)
+
+            // An edit that keeps a loaded type still applies.
+            c.setStructure(.logicLeft)
+            #expect(store.model.canvases["c1"]?.layout.structure == .logicLeft)
+        }
+    }
+}

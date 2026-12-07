@@ -434,9 +434,27 @@ public final class CanvasController {
     /// Commits an edit as this window's (`DocumentStore.acting(as:)`): turned away because the
     /// document is read-only, it's this window that says so.
     /// Returns whether it applied.
+    /// One that would turn a canvas of an editable document into a type that didn't load
+    /// (Structure › Mind Map when the mind map's package failed) is turned away too (OPN-297).
     @discardableResult
     func commitOwn(_ patch: Patch) -> Bool {
-        store.acting(as: self) { store.commit(patch) }
+        if store.readOnlyMessage == nil, Self.bringsUnloadedType(patch) {
+            showToast(Self.bringsUnloadedTypeRefusal)
+            return false
+        }
+        return store.acting(as: self) { store.commit(patch) }
+    }
+
+    /// Whether `patch` leaves a canvas whose type didn't load. In an editable document no
+    /// canvas has one, so any is one the patch brings.
+    static func bringsUnloadedType(_ patch: Patch) -> Bool {
+        var types = patch.canvases.values.compactMap { $0.after?.type }
+        if let t = patch.metaAfter?.type { types.append(t) }
+        return types.contains { DiagramKit.failure($0) != nil }
+    }
+
+    static var bringsUnloadedTypeRefusal: String {
+        Loc.t("That would bring a diagram type that didn’t load · nothing changes")
     }
 
     /// A document-level edit as this window's (`DocumentStore.commitDocument`): the edit, or
@@ -460,7 +478,7 @@ public final class CanvasController {
             }
         }
         guard !brought else {
-            showToast(Loc.t("That would bring a diagram type that didn’t load · nothing changes"))
+            showToast(Self.bringsUnloadedTypeRefusal)
             return nil
         }
         return patch
