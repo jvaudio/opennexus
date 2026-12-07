@@ -259,6 +259,60 @@ import Testing
         #expect(h.canvas.relationships.first { $0.id == r.id }?.kind == "inheritance")
     }
 
+    /// A kind picked from the suggestions is applied even when its name is the label already
+    /// (review of #71). As when it's typed, a kind's name alone leaves the label as it was.
+    @Test func pickedKindAppliesEvenWhenItIsTheLabel() throws {
+        let h = try build()
+        let id = try #require(h.canvas.relationships.first { $0.kind == "composition" }?.id)
+        h.controller.perform("Label") { $0.updateRelationship(id) { $0.label = Loc.t("Inheritance") } }
+        h.controller.beginEditingElement(.relationship(id))
+        #expect(h.controller.protocolSuggestions == [Loc.t("Inheritance")])
+        h.press("down")
+        h.press("return")
+        let r = try #require(h.canvas.relationships.first { $0.id == id })
+        #expect(r.kind == "inheritance" && r.label == Loc.t("Inheritance"), "a kind's name sets the kind only")
+    }
+
+    /// All six kinds can be seen while choosing one: five on show, and the list follows ↓ to
+    /// the sixth (review of #71).
+    @Test func everyKindSuggestionCanBeSeen() throws {
+        let h = try build()
+        let id = try #require(h.canvas.relationships.first { $0.label.isEmpty }?.id)
+        h.controller.beginEditingElement(.relationship(id))
+        let all = h.controller.protocolSuggestions
+        #expect(all.count == 6)
+        #expect(h.controller.visibleSuggestions.map(\.index) == [0, 1, 2, 3, 4])
+        for _ in 0..<6 { h.press("down") }
+        #expect(h.controller.suggestionIndex == 5)
+        #expect(h.controller.visibleSuggestions.map(\.index) == [1, 2, 3, 4, 5])
+        #expect(h.controller.visibleSuggestions.last?.text == all[5])
+        h.press("up")
+        h.press("up")
+        h.press("up")
+        h.press("up")
+        h.press("up")
+        #expect(h.controller.visibleSuggestions.map(\.index) == [0, 1, 2, 3, 4])
+    }
+
+    /// Reset Style keeps a relationship's kind, with its kind's look (review of #71).
+    @Test func resetStyleKeepsTheKind() throws {
+        let h = try build()
+        let id = try #require(h.canvas.relationships.first { $0.kind == "composition" }?.id)
+        let before = try #require(h.canvas.relationships.first { $0.id == id })
+        h.controller.perform("Style") {
+            $0.updateRelationship(id) {
+                $0.ends = ["none", "none"]
+                $0.dash = "dotted"
+                $0.color = "#D0021B"
+            }
+        }
+        h.controller.resetElementStyle(.relationship(id))
+        let r = try #require(h.canvas.relationships.first { $0.id == id })
+        #expect(r.kind == "composition")
+        #expect(r.ends == before.ends && r.dash == before.dash && r.line == before.line)
+        #expect(r.color != "#D0021B")
+    }
+
     /// A class's box draws its border pattern, fades with its class, and stays with its class
     /// in an export of part of the map (review of #71).
     @Test func classBoxFollowsItsClass() throws {

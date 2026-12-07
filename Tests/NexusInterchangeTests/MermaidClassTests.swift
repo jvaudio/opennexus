@@ -249,10 +249,55 @@ import Testing
         #expect(MermaidFormat.export(blank("Orders: pending")).hasPrefix("---\ntitle: \"Orders: pending\"\n"))
         for (written, title) in [
             ("\"Shapes\"", "Shapes"), ("'It''s'", "It's"), ("\"Tab\\there\"", "Tab\there"), ("Plain", "Plain"),
+            ("\"\\u0053hapes\"", "Shapes"), ("\"\\x41\\U0001F600\\/\"", "A😀/"), ("\"a\\qb\"", "a\\qb"),
+            ("Shapes # draft", "Shapes"),
         ] {
             let back = try load("---\ntitle: \(written)\n---\nclassDiagram\n    class A\n").0
             #expect(back.nodes[back.root]?.text == title, "\(written)")
         }
+    }
+
+    /// A title YAML would read as null, a boolean, a number or a date is quoted, so it stays
+    /// a string in any YAML reader, Mermaid's included (review of #71).
+    @Test func titlesThatReadAsOtherTypesAreQuoted() throws {
+        for title in [
+            "null", "Null", "~", "true", "False", "yes", "No", "on", "OFF", "y", "123", "-4", "+5", "1.5e3",
+            "0x1F", "0o17", ".5", ".inf", "-.Inf", ".NaN", "2024-01-01", "12:30", "2024 roadmap",
+        ] {
+            let out = MermaidFormat.export(blank(title))
+            #expect(out.hasPrefix("---\ntitle: \"\(title)\"\n"), "\(title) → \(out)")
+            let back = try load(out).0
+            #expect(back.nodes[back.root]?.text == title, "\(title)")
+        }
+        for title in ["nullable", "Truth", "Yesterday", "Shapes 2", "Version-1", "inf"] {
+            #expect(MermaidFormat.export(blank(title)).hasPrefix("---\ntitle: \(title)\n"), "\(title)")
+        }
+    }
+
+    /// A title's line breaks and control characters survive export and import, escaped in
+    /// double quotes on one line (review of #71).
+    @Test func titleLineBreaksRoundTrip() throws {
+        let out = MermaidFormat.export(blank("First\nSecond\u{2028}Third\u{07}"))
+        #expect(out.hasPrefix("---\ntitle: \"First\\nSecond\\u2028Third\\u0007\"\n---\n"), "\(out)")
+        let back = try load(out).0
+        #expect(back.nodes[back.root]?.text == "First\nSecond\u{2028}Third\u{07}")
+        let read = try load("---\ntitle: \"First\\nSecond\"\n---\nclassDiagram\n    class A\n").0
+        #expect(MermaidFormat.export(read).hasPrefix("---\ntitle: \"First\\nSecond\"\n"))
+    }
+
+    /// A co-editing replica's id (`n12-k3x9qa`) makes a fallback name with `_`, which reads
+    /// back whole: the hyphen would end the name (review of #71).
+    @Test func fallbackNamesAreIdentifiers() throws {
+        var c = blank("Names")
+        c.idSuffix = "-k3x9qa"
+        var e = CanvasEditor(c)
+        let a = try e.addChild(of: e.canvas.root, text: "Order Item")
+        let b = try e.addChild(of: e.canvas.root, text: "Line Item")
+        #expect(a.rawValue.contains("-") && b.rawValue.contains("-"))
+        let out = MermaidFormat.export(e.canvas)
+        #expect(!out.contains("class C\(a.rawValue)"), "\(out)")
+        let back = try load(out).0
+        #expect(back.compartmentTops.map { back.nodes[$0]?.text ?? "" } == ["Order Item", "Line Item"], "\(out)")
     }
 
     /// A class that falls back to `C` and its id never takes another class's name, whichever

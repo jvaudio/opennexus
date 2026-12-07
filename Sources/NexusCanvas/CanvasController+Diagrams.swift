@@ -494,6 +494,16 @@ extension CanvasController {
         return q.isEmpty ? all : all.filter { $0.lowercased().hasPrefix(q) || $0.lowercased().contains(q) }
     }
 
+    /// The suggestions on show, five at most, with their places in `protocolSuggestions`:
+    /// the window moves with ↑ ↓ so the highlighted one stays in view (a class diagram has
+    /// six relationship kinds).
+    public var visibleSuggestions: [(index: Int, text: String)] {
+        let list = protocolSuggestions
+        let size = 5
+        let start = max(0, min((suggestionIndex ?? 0) - size + 1, list.count - size))
+        return (start..<min(list.count, start + size)).map { ($0, list[$0]) }
+    }
+
     /// ↑ ↓ ↩ over the protocol suggestions; returns true when handled.
     public func handleSuggestionKey(_ chord: KeyChord) -> Bool {
         let list = protocolSuggestions
@@ -510,6 +520,8 @@ extension CanvasController {
             guard let i = suggestionIndex, i < list.count else { return false }
             suggestionIndex = nil
             edit?.text = list[i]
+            suggestionPicked = true
+            defer { suggestionPicked = false }
             commitEdit()
             return true
         default:

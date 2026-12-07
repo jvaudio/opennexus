@@ -309,6 +309,8 @@ public final class CanvasController {
 
     /// The highlighted protocol suggestion while an architecture label is edited.
     public internal(set) var suggestionIndex: Int?
+    /// True while a suggestion picked with ↩ commits: its text is meant, even unchanged.
+    @ObservationIgnored var suggestionPicked = false
     /// Bumped when a conversion starts, so the view uses the 600 ms morph.
     public internal(set) var morphSerial = 0
     /// Adds a canvas to the document (the window wires this to an undoable insert).

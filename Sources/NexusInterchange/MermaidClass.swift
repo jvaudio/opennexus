@@ -31,7 +31,7 @@ public enum MermaidClass {
     public static func export(_ c: Canvas) -> String {
         var out = ""
         if let title = c.nodes[c.root]?.text, !title.isEmpty {
-            out += "---\ntitle: \(MermaidFormat.yamlScalar(oneLine(title)))\n---\n"
+            out += "---\ntitle: \(MermaidFormat.yamlScalar(title))\n---\n"
         }
         out += "classDiagram\n"
         let parents = c.parentMap()
@@ -40,16 +40,18 @@ public enum MermaidClass {
         var names: [NodeID: String] = [:]
         var used = Set<String>()
         // Every name is unique: a class whose name is taken, or isn't an identifier, gets `C`
-        // and its id, with a number when a class is called that too.
+        // and its id, with a number when a class is called that too. The id's other
+        // characters become `_`: a co-editing replica's `n12-k3x9qa` would read as `Cn12`.
         let literal = Set(tops.compactMap { identifier(c.nodes[$0]?.text ?? "")?.name })
         for top in tops {
             let text = c.nodes[top]?.text ?? ""
             var name = identifier(text)?.name ?? ""
             if name.isEmpty || used.contains(name) {
-                name = "C\(top.rawValue)"
+                let safe = String(top.rawValue.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "_" })
+                name = "C\(safe)"
                 var n = 2
                 while used.contains(name) || literal.contains(name) {
-                    name = "C\(top.rawValue)_\(n)"
+                    name = "C\(safe)_\(n)"
                     n += 1
                 }
             }

@@ -72,38 +72,86 @@ public enum MermaidFormat {
 
     // MARK: Front matter
 
-    /// `s` as a YAML front-matter value: as written when YAML reads it back the same, else
-    /// in double quotes with `\` and `"` escaped (`Orders: pending`, `Vehicles #1`).
+    /// `s` as a YAML front-matter value: as written when YAML reads it back as the same
+    /// string, else in double quotes with `\`, `"`, line breaks and other control characters
+    /// escaped. Quoted: titles YAML would cut short or misread (`Orders: pending`,
+    /// `Vehicles #1`, a line break) and titles it would read as something other than a
+    /// string (`null`, `true`, `yes`, `123`, `1.5e3`, `.inf`).
     static func yamlScalar(_ s: String) -> String {
         let indicators = Set("-?:,[]{}#&*!|>'\"%@`")
         let plain =
             !s.isEmpty && s.trimmed == s && !indicators.contains(s.first!) && !s.contains(": ")
             && !s.contains(" #") && !s.hasSuffix(":") && !s.contains("\"") && !s.contains("\\")
+            && !s.unicodeScalars.contains(where: escaped) && !readsAsNonString(s)
         if plain { return s }
-        return "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        var out = "\""
+        for u in s.unicodeScalars {
+            switch u {
+            case "\\": out += "\\\\"
+            case "\"": out += "\\\""
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            case _ where escaped(u): out += "\\u" + String(format: "%04X", u.value)
+            default: out.unicodeScalars.append(u)
+            }
+        }
+        return out + "\""
     }
 
-    /// A YAML scalar's text: double quotes with their escapes decoded, single quotes with
-    /// `''` for a quote, anything else as written.
+    /// Control characters and the line and paragraph separators YAML 1.1 breaks lines at.
+    private static func escaped(_ u: Unicode.Scalar) -> Bool {
+        u.properties.generalCategory == .control || u == "\u{2028}" || u == "\u{2029}"
+    }
+
+    /// Whether a plain YAML scalar `s` could resolve to null, a boolean, a number or a date
+    /// under YAML 1.1 or 1.2. Errs towards yes: a quoted title still reads back the same.
+    static func readsAsNonString(_ s: String) -> Bool {
+        let keywords: Set<String> = ["~", "null", "true", "false", "yes", "no", "on", "off", "y", "n"]
+        if keywords.contains(s.lowercased()) { return true }
+        // Numbers (decimal, hex, octal, binary, sexagesimal, `.inf`, `.nan`) and dates all
+        // start with a digit, or with a sign or a point before one.
+        var rest = Substring(s)
+        if let f = rest.first, "+-".contains(f) { rest = rest.dropFirst() }
+        if let f = rest.first, f == "." { rest = rest.dropFirst() }
+        if let f = rest.first, f.isASCII, f.isNumber { return true }
+        return [".inf", ".nan"].contains(s.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "+-")))
+    }
+
+    /// A YAML scalar's text: double quotes with their escapes decoded (YAML 1.2's set,
+    /// `\u0053` included), single quotes with `''` for a quote, anything else as written up
+    /// to a ` #` comment.
     static func yamlValue(_ s: String) -> String {
         if s.count >= 2, s.hasPrefix("'"), s.hasSuffix("'") {
             return String(s.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'")
         }
-        guard s.count >= 2, s.hasPrefix("\""), s.hasSuffix("\"") else { return s }
+        guard s.count >= 2, s.hasPrefix("\""), s.hasSuffix("\"") else {
+            guard let comment = s.range(of: " #") else { return s }
+            return String(s[..<comment.lowerBound]).trimmed
+        }
+        let simple: [Character: String] = [
+            "0": "\0", "a": "\u{07}", "b": "\u{08}", "t": "\t", "\t": "\t", "n": "\n", "v": "\u{0B}",
+            "f": "\u{0C}", "r": "\r", "e": "\u{1B}", " ": " ", "\"": "\"", "/": "/", "\\": "\\",
+            "N": "\u{85}", "_": "\u{A0}", "L": "\u{2028}", "P": "\u{2029}",
+        ]
+        let hexDigits: [Character: Int] = ["x": 2, "u": 4, "U": 8]
         var out = ""
-        var escaped = false
-        for ch in s.dropFirst().dropLast() {
-            if escaped {
-                switch ch {
-                case "n": out.append("\n")
-                case "t": out.append("\t")
-                default: out.append(ch)
-                }
-                escaped = false
-            } else if ch == "\\" {
-                escaped = true
-            } else {
+        var chars = Array(s.dropFirst().dropLast())[...]
+        while let ch = chars.popFirst() {
+            guard ch == "\\", let e = chars.popFirst() else {
                 out.append(ch)
+                continue
+            }
+            if let text = simple[e] {
+                out += text
+            } else if let n = hexDigits[e], chars.count >= n,
+                let code = UInt32(String(chars.prefix(n)), radix: 16), let scalar = Unicode.Scalar(code)
+            {
+                out.unicodeScalars.append(scalar)
+                chars = chars.dropFirst(n)
+            } else {
+                // Not an escape YAML defines: keep it as written rather than lose the `\`.
+                out += "\\" + String(e)
             }
         }
         return out
