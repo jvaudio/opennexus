@@ -630,3 +630,33 @@ extension UnloadedTypeDocumentTests {
         }
     }
 }
+
+/// OPN-297's sixth review: a topic being edited stops being edited once its canvas is one whose
+/// type didn't load.
+extension UnloadedTypeDocumentTests {
+    /// A reload from disk turns the canvas being edited into a flowchart, whose package failed,
+    /// and keeps the topic: the editor closes, since only the paper is drawn and typing would go
+    /// nowhere.
+    @Test func anEditEndsWhenItsCanvasBecomesATypeThatDidntLoad() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let doc = launchPlanDocument()
+        let store = DocumentStore(model: doc)
+        let c = CanvasController(store: store, canvasID: "c1")
+        var reported: [EditSession?] = []
+        c.onEditChange = { reported.append($0) }
+        let topic = try #require(c.canvas.nodes[c.canvas.root]?.children.first)
+        c.beginEditing(topic)
+        #expect(c.edit?.node == topic)
+        try DiagramKit.withFailures(errors) {
+            var disk = doc
+            disk.canvases["c1"]?.type = .flowchart
+            store.replace(with: disk)
+            #expect(store.readOnlyMessage != nil)
+            #expect(c.canvas.nodes[topic] != nil, "the topic is still there")
+            #expect(c.edit == nil, "the editor stays open over the paper")
+            #expect(c.mode == .select)
+            #expect(reported.count == 2 && reported.last! == nil)
+        }
+    }
+}

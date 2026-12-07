@@ -582,7 +582,9 @@ public final class CanvasController {
             let zones = Set(canvas.zones.map(\.id))
             zoneGroup.removeAll { !zones.contains($0) }
         }
-        if let e = edit, canvas.nodes[e.node] == nil {
+        // An edit also ends on a canvas whose type didn't load: only its paper is drawn, and
+        // the read-only document would refuse what's typed (OPN-297).
+        if let e = edit, canvas.nodes[e.node] == nil || canvasTypeDidntLoad {
             edit = nil
             mode = .select
             onEditChange?(nil)
