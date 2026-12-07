@@ -397,10 +397,23 @@ struct KitInventory: Equatable {
                 CanonicalJSON.data(KitInventory.checkedIn.json), to: after, replace: false)
             #expect(written == CanonicalJSON.data(after.json))
             KitChromeTests.interfaceMatches(after)
+            // With the fixture in the row it reads dfd, architecture, fixtureOutline: taking
+            // architecture out is still read as that one removal.
+            let b = try Self.removing("architecture", fromRow: "dfd", of: after)
+            #expect(after.changes(to: b).removed == ["colorModeRows: dfd type architecture"])
         }
-        var a = KitInventory.checkedIn
-        a.colorModeRows[1].types.removeLast()
+        let a = try Self.removing("architecture", fromRow: "dfd", of: KitInventory.checkedIn)
         #expect(KitInventory.checkedIn.changes(to: a).removed == ["colorModeRows: dfd type architecture"])
+    }
+
+    /// The inventory with `type` taken out of the colour-mode row keyed `key`, found by name
+    /// rather than position, so rows and members other types add later don't move it.
+    static func removing(_ type: String, fromRow key: String, of inventory: KitInventory) throws -> KitInventory {
+        var result = inventory
+        let row = try #require(result.colorModeRows.firstIndex { $0.key == key })
+        let member = try #require(result.colorModeRows[row].types.firstIndex(of: type))
+        result.colorModeRows[row].types.remove(at: member)
+        return result
     }
 
     /// A row whose first type names no colour mode shows the row's first mode as written,
