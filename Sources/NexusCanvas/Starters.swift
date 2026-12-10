@@ -385,12 +385,34 @@ public enum StarterCollection: String, CaseIterable, Sendable {
 /// The built-in starters: the templates, read from `Starters/`, and a Blank starter per
 /// diagram type.
 public enum StarterLibrary {
-    /// The built-in templates, in shelf order.
-    public static let templates: [Starter] = (try? load()) ?? []
+    /// The built-in templates, in shelf order; inside `DiagramKit.withTypes`, with the added
+    /// types' in theirs (OPN-330).
+    public static var templates: [Starter] {
+        let added = DiagramKit.addedPackages
+        guard !added.isEmpty else { return builtInTemplates }
+        return (builtInTemplates + readAdded(added).starters).sorted { $0.order < $1.order }
+    }
+    static let builtInTemplates: [Starter] = (try? load()) ?? []
+    /// The added types' starters that don't read, by id, with why: each is left out of
+    /// `templates` on its own, and the rest stay listed.
+    public static var unreadAddedStarters: [(String, String)] {
+        let added = DiagramKit.addedPackages
+        return added.isEmpty ? [] : readAdded(added).unread
+    }
+
+    /// The added packages' starters, each read on its own.
+    static func readAdded(_ packages: [DiagramTypePackage]) -> (starters: [Starter], unread: [(String, String)]) {
+        var starters: [Starter] = []
+        var unread: [(String, String)] = []
+        for f in packages.flatMap(\.starters) {
+            do { starters.append(try Starter(json: f.data)) } catch { unread.append((f.id, "\(error)")) }
+        }
+        return (starters, unread)
+    }
     /// One Blank starter per built-in diagram type, in order (`DiagramDescriptor.builtIn`,
     /// so types a `withTypes` call adds never stay in it).
     public static let blanks: [Starter] = DiagramDescriptor.builtIn.map(Starter.blank)
-    public static var all: [Starter] { blanks + templates }
+    public static var all: [Starter] { typeBlanks + templates }
 
     /// The Blank starter of every type the picker lists (`DiagramDescriptor.all`): `blanks`,
     /// and inside `DiagramKit.withTypes` the added types' too (OPN-136), in type order.
@@ -410,8 +432,8 @@ public enum StarterLibrary {
     /// Every starter the kit's packages carry (OPN-135, OPN-136), in order. Throws on the
     /// first that doesn't read, so a broken built-in fails the tests instead of vanishing from
     /// Home.
-    static func load() throws -> [Starter] {
-        try DiagramKit.builtIns.flatMap(\.starters).map { try Starter(json: $0.data) }.sorted { $0.order < $1.order }
+    static func load(_ packages: [DiagramTypePackage] = DiagramKit.builtIns) throws -> [Starter] {
+        try packages.flatMap(\.starters).map { try Starter(json: $0.data) }.sorted { $0.order < $1.order }
     }
 
     /// The tour's starting document for a role (lesson 1 names the root).

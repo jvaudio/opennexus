@@ -1,0 +1,31 @@
+{
+  "aliases": [
+    "fixture garden",
+    "fixture beds"
+  ],
+  "category": "thinking",
+  "collection": "personal",
+  "id": "fixtureGardenPlan",
+  "kicker": "FIXTURE PLAN",
+  "name": "Fixture garden plan",
+  "note": "A test fixture: one heading per bed, with what grows there and the jobs it needs.",
+  "order": 102,
+  "outline": [
+    "Fixture garden plan",
+    "  Front bed",
+    "    Lavender",
+    "    Tulip bulbs",
+    "  Back bed",
+    "    Runner beans",
+    "    Courgettes",
+    "  Herb box",
+    "    Basil",
+    "    Chives",
+    "  Jobs",
+    "    Mulch in spring",
+    "    Fix the gate"
+  ],
+  "summary": "Beds, seeds and jobs",
+  "title": "Fixture garden plan",
+  "type": "fixtureOutline"
+}

@@ -50,9 +50,8 @@ import Testing
     /// Every built-in reads, matches the published schema and is written canonically.
     @Test func builtInsReadMatchTheSchemaAndAreCanonical() throws {
         let starters = try StarterLibrary.load()
-        #expect(starters.count == 100)
-        #expect(Set(starters.map(\.id)).count == starters.count, "ids are unique")
-        #expect(starters.map(\.order) == Array(1...100), "orders run 1…100")
+        #expect(starters.map(\.id) == StarterLibrary.templates.map(\.id), "every one reads")
+        Self.startersMatch(.checkedIn)
         let schemaData = try Data(contentsOf: Self.schemaURL)
         #expect(CanonicalJSON.data(try CanonicalJSON.parse(schemaData)) == schemaData, "the schema is canonical")
         let validator = SchemaValidator(schema: try CanonicalJSON.parse(schemaData))
@@ -68,6 +67,15 @@ import Testing
             #expect(CanonicalJSON.data(json) == data, "\(url.lastPathComponent) is canonical")
             #expect(json["id"] == .string(url.deletingPathExtension().lastPathComponent), "file named after its id")
         }
+    }
+
+    /// The templates are the kit inventory's, in order (OPN-330), with unique ids and
+    /// orders that run from 1 without a gap: the picker and Home sort by them.
+    static func startersMatch(_ kit: KitInventory) {
+        let starters = StarterLibrary.templates
+        #expect(starters.map(\.id) == kit.starters)
+        #expect(Set(starters.map(\.id)).count == starters.count, "ids are unique")
+        #expect(starters.map(\.order) == Array(1...max(1, starters.count)), "orders run 1…\(starters.count)")
     }
 
     /// The schema refuses what the loader would misread.

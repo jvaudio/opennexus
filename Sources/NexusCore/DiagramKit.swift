@@ -101,12 +101,14 @@ public enum DiagramKit {
     /// other tasks and threads keep the built-ins, so nothing outside the call changes. For
     /// proving a type needs only its package, and for trying a pack before it's installed;
     /// the 0.9 registry merges installed packs at launch instead. Throws a `DiagramKitError`
-    /// for a package that takes a type's id or order, or doesn't fit (`problems`). Nested,
-    /// it adds to the outer call's types. Lists built once for the process (`builtIn`) never
-    /// see them.
+    /// for a package that takes a type's id or order or a starter id the kit lists, or
+    /// doesn't fit (`problems`). Nested, it adds to the outer call's types. Lists built once
+    /// for the process (`builtIn`) never see them.
     public static func withTypes<T>(_ packages: [DiagramTypePackage], _ body: () throws -> T) throws -> T {
         var descriptors = DiagramDescriptor.all
         var added = Array((Self.added?.byType ?? [:]).values)
+        // Starter ids are the picker's and `nexus new --starter`'s: one starter each.
+        var starterIDs = Set((builtIns + addedPackages).flatMap(\.starters).map(\.id))
         for p in packages {
             var found = problems(p)
             if let other = descriptors.first(where: { $0.type == p.type }) {
@@ -116,15 +118,26 @@ public enum DiagramKit {
                 found.append("its order \(p.order) is “\(other.type.rawValue)”’s")
             }
             found += placeProblems(p, beside: descriptors)
+            for s in p.starters where starterIDs.contains(s.id) {
+                found.append("its starter id “\(s.id)” is already listed")
+            }
             guard found.isEmpty else { throw DiagramKitError(package: p.id, problems: found) }
             let d = DiagramDescriptor(package: p)
             descriptors.append(d)
             added.append(d)
+            starterIDs.formUnion(p.starters.map(\.id))
         }
         let scope = AddedTypes(
             all: descriptors.sorted { $0.order < $1.order },
             byType: Dictionary(added.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first }))
         return try $added.withValue(scope) { try body() }
+    }
+
+    /// The packages the running `withTypes` calls added, in type order; empty outside them.
+    /// Their starters and guides are listed beside the built-ins' while they run (OPN-330).
+    public static var addedPackages: [DiagramTypePackage] {
+        guard let a = added else { return [] }
+        return a.all.compactMap { a.byType[$0.type]?.kit }
     }
 
     /// The built-in packages that loaded, in folder order.

@@ -1,0 +1,32 @@
+{
+  "example": [
+    "Reading list",
+    "  Novels",
+    "    The first one",
+    "  Essays",
+    "    The second one"
+  ],
+  "id": "fixtureOutline",
+  "steps": [
+    {
+      "id": "root",
+      "match": {
+        "depth": 0,
+        "named": true
+      },
+      "tip": "Name the outline. {topic.edit} edits the selected topic.",
+      "title": "Name the fixture outline"
+    },
+    {
+      "id": "main",
+      "match": {
+        "depth": 1,
+        "named": true
+      },
+      "min": 2,
+      "tip": "Press {topic.addChild} to add a heading under the title.",
+      "title": "Add two fixture headings"
+    }
+  ],
+  "type": "fixtureOutline"
+}
