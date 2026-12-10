@@ -15,8 +15,9 @@ extension Canvas {
         var f = Canvas(id: id, title: title, type: type, rootText: "")
         f.layout = layout
         f.style = style
-        var keep = Set<NodeID>()
-        for r in roots { keep.formUnion(subtree(r)) }
+        // A summary over copied siblings comes with its own topic (which isn't their child),
+        // and a callout on a copied topic comes with its bubble (D229).
+        let keep = Set(travelling(roots.flatMap { subtree($0) }))
         for k in keep { f.nodes[k] = nodes[k] }
         for r in roots where r != root {
             f.nodes[r]?.kind = nodes[r]?.kind == .floating ? .topic : (nodes[r]?.kind ?? .topic)
@@ -28,14 +29,8 @@ extension Canvas {
         f.nodes[placeholder] = Node(text: "", kind: .root, children: roots)
         if keep.contains(root) { f.nodes[root]?.kind = .topic }
         f.boundaries = boundaries.filter { !$0.nodes.isEmpty && Set($0.nodes).isSubset(of: keep) }
-        // A summary over copied siblings comes with its own topic (which isn't their child).
-        f.summaries = summaries.filter { keep.contains($0.parent) && keep.contains($0.from) && keep.contains($0.to) }
-        for s in f.summaries { for d in subtree(s.topic) { f.nodes[d] = nodes[d] } }
-        // A callout on a copied topic comes with its bubble, and so does one on a copied
-        // bubble or summary topic (D229).
-        let hosted = callouts(on: Set(f.nodes.keys))
-        f.callouts = callouts.filter { hosted.contains($0.id) }
-        for k in f.callouts { for d in subtree(k.topic) { f.nodes[d] = nodes[d] } }
+        f.summaries = summaries.filter { [$0.parent, $0.from, $0.to, $0.topic].allSatisfy(keep.contains) }
+        f.callouts = callouts.filter { keep.contains($0.host) && keep.contains($0.topic) }
         // Relationships whose ends all travel: topics (bubbles and summary topics too),
         // boundaries and summaries (D181).
         f.relationships = relationships.filter { r in
@@ -47,17 +42,32 @@ extension Canvas {
         return f
     }
 
-    /// The ids of the callouts hosted by `topics` or, in turn, by those callouts' bubbles.
-    func callouts(on topics: Set<NodeID>) -> Set<String> {
-        var inside = topics
-        var out = Set<String>()
+    /// `nodes` and everything that travels with them, `nodes` first and then in the order
+    /// found: the branch of each summary whose parent and span travel and of each callout
+    /// whose host travels (D229). It goes on until nothing more joins, so a summary or callout
+    /// on a bubble or on a summary topic comes too, whatever order the canvas lists them in.
+    /// Every copy path maps exactly these nodes, so `copyElements` never meets a summary or
+    /// callout whose topic stayed behind.
+    func travelling(_ nodes: [NodeID]) -> [NodeID] {
+        var out: [NodeID] = []
+        var inside = Set<NodeID>()
+        func add(_ ids: [NodeID]) -> Bool {
+            var grew = false
+            for d in ids where inside.insert(d).inserted {
+                out.append(d)
+                grew = true
+            }
+            return grew
+        }
+        _ = add(nodes)
         var grew = true
         while grew {
             grew = false
-            for k in callouts where !out.contains(k.id) && inside.contains(k.host) {
-                out.insert(k.id)
-                inside.formUnion(subtree(k.topic))
-                grew = true
+            for s in summaries where [s.parent, s.from, s.to].allSatisfy(inside.contains) {
+                if add(subtree(s.topic)) { grew = true }
+            }
+            for k in callouts where inside.contains(k.host) {
+                if add(subtree(k.topic)) { grew = true }
             }
         }
         return out
@@ -103,18 +113,13 @@ extension CanvasEditor {
     ) throws -> NodeID {
         guard self[parent] != nil, src.nodes[top] != nil else { throw TreeOperationRefusal.missingNode }
         var map: [NodeID: NodeID] = [:]
-        let ids = src.subtree(top)
-        for id in ids { map[id] = makeNodeID() }
-        for s in src.summaries where map[s.parent] != nil && map[s.from] != nil && map[s.to] != nil {
-            map[s.topic] = map[s.topic] ?? makeNodeID()
-        }
-        mapCallouts(of: src, &map)
+        for id in src.travelling(src.subtree(top)) { map[id] = makeNodeID() }
         insertCopies(of: src, map, sameCanvas: sameCanvas) { old, n in
             guard old == top else { return }
             n.kind = .topic
             n.position = nil
         }
-        let newTop = map[top]!
+        guard let newTop = map[top] else { throw TreeOperationRefusal.missingNode }
         update(parent) {
             $0.folded = false
             if let index, index <= $0.children.count {
@@ -139,11 +144,7 @@ extension CanvasEditor {
         guard !f.zones.isEmpty else { return [] }
         let tops = f.zones.flatMap(\.members).filter { f.nodes[$0] != nil }
         var map: [NodeID: NodeID] = [:]
-        for t in tops { for id in f.subtree(t) { map[id] = makeNodeID() } }
-        for s in f.summaries where map[s.parent] != nil && map[s.from] != nil && map[s.to] != nil {
-            map[s.topic] = map[s.topic] ?? makeNodeID()
-        }
-        mapCallouts(of: f, &map)
+        for id in f.travelling(tops.flatMap { f.subtree($0) }) { map[id] = makeNodeID() }
         let topSet = Set(tops)
         insertCopies(of: f, map, sameCanvas: sameCanvas) { old, n in
             guard topSet.contains(old) else { return }
@@ -172,15 +173,6 @@ extension CanvasEditor {
     public mutating func pasteZones(_ f: Canvas, at origin: CanvasPoint, sameCanvas: Bool) -> [String] {
         guard let x = f.zones.map(\.origin.x).min(), let y = f.zones.map(\.origin.y).min() else { return [] }
         return pasteZones(f, by: origin.x - x, origin.y - y, sameCanvas: sameCanvas)
-    }
-
-    /// Gives the bubbles of the callouts on copied topics (and on copied bubbles) new ids
-    /// too, so `copyElements` copies those callouts (D229).
-    private mutating func mapCallouts(of src: Canvas, _ map: inout [NodeID: NodeID]) {
-        let hosted = src.callouts(on: Set(map.keys))
-        for k in src.callouts where hosted.contains(k.id) {
-            for d in src.subtree(k.topic) where map[d] == nil { map[d] = makeNodeID() }
-        }
     }
 
     /// Inserts copies of `src`'s nodes under their new ids in `map`, with children, topic
@@ -221,15 +213,16 @@ extension CanvasEditor {
         sameCanvas: Bool
     ) {
         let bounds = src.boundaries.filter { !$0.nodes.isEmpty && $0.nodes.allSatisfy { map[$0] != nil } }
-        let sums = src.summaries.filter { map[$0.parent] != nil && map[$0.from] != nil && map[$0.to] != nil }
+        let sums = src.summaries.filter { [$0.parent, $0.from, $0.to, $0.topic].allSatisfy { map[$0] != nil } }
         let calls = src.callouts.filter { map[$0.host] != nil && map[$0.topic] != nil }
         guard !rels.isEmpty || !bounds.isEmpty || !sums.isEmpty || !calls.isEmpty else { return }
         updateMeta { c in
             for k in calls {
+                guard let host = map[k.host], let topic = map[k.topic] else { continue }
                 var x = k
                 x.id = Self.fresh("k", c.callouts.map(\.id), c.idSuffix)
-                x.host = map[k.host]!
-                x.topic = map[k.topic]!
+                x.host = host
+                x.topic = topic
                 c.callouts.append(x)
             }
             // New ids by end kind, so an end of any kind can follow its element.
@@ -242,12 +235,14 @@ extension CanvasEditor {
                 c.boundaries.append(x)
             }
             for s in sums {
+                guard let parent = map[s.parent], let from = map[s.from], let to = map[s.to], let topic = map[s.topic]
+                else { continue }
                 var x = s
                 x.id = Self.fresh("s", c.summaries.map(\.id), c.idSuffix)
-                x.parent = map[s.parent]!
-                x.from = map[s.from]!
-                x.to = map[s.to]!
-                x.topic = map[s.topic]!
+                x.parent = parent
+                x.from = from
+                x.to = to
+                x.topic = topic
                 elements["summary", default: [:]][s.id] = x.id
                 c.summaries.append(x)
             }
