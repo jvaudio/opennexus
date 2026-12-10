@@ -5,7 +5,8 @@ import NexusCore
 /// published `nexus.schema.json` uses: `type`, `properties`, `required`,
 /// `additionalProperties`, `patternProperties`, `items`, `enum`, `const`,
 /// `minimum`, `maximum`, `minLength`, `minItems`, `maxItems`, `minProperties`, `pattern`, `uniqueItems`,
-/// `$ref` (local), `anyOf`, `oneOf` and `allOf`; and `viewer.schema.json` (M43).
+/// `$ref` (local), `anyOf`, `oneOf`, `allOf`, `not` and `if`/`then`/`else`; and
+/// `viewer.schema.json` (M43).
 public struct SchemaValidator: Sendable {
     public struct Issue: Equatable, Sendable, CustomStringConvertible {
         public var path: String
@@ -150,6 +151,18 @@ public struct SchemaValidator: Sendable {
                 return tmp.isEmpty
             }
             if !ok { issues.append(Issue(path: path, message: "does not match any allowed shape")) }
+        }
+        if let not = s["not"] {
+            var tmp: [Issue] = []
+            check(v, not, path: path, &tmp)
+            if tmp.isEmpty { issues.append(Issue(path: path, message: "matches a shape that isn’t allowed")) }
+        }
+        // `if`/`then`/`else`: the package schema's rules between keys (a technical type's
+        // edge kinds, OPN-327).
+        if let cond = s["if"] {
+            var tmp: [Issue] = []
+            check(v, cond, path: path, &tmp)
+            if let branch = tmp.isEmpty ? s["then"] : s["else"] { check(v, branch, path: path, &issues) }
         }
         if let one = s["oneOf"]?.arrayValue {
             let n = one.filter { sub in

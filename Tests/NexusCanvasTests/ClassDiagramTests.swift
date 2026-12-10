@@ -24,6 +24,17 @@ import Testing
         return DiagramCatalog.effectiveType(try node(h, text), in: c, parents: c.parentMap())
     }
 
+    /// The type's answers, from its package: they were a row of `DescriptorTests`' table until
+    /// OPN-330 kept that table to the sixteen code-era types.
+    @Test func theTypeAnswersAsItsPackageSays() {
+        let t = Self.type
+        #expect(t.defaultStructure == .graphRight)
+        #expect(t.displayName == "Class Diagram")
+        #expect(DiagramDescriptor[t].rootText == "Classes")
+        #expect((0...2).map { defaultTopicText(type: t, depth: $0) } == ["attribute", "Class", "attribute"])
+        #expect(DiagramCatalog.isTechnical(t) && !DiagramCatalog.asksForNodeTypes(t) && DiagramCatalog.rootIsTitle(t))
+    }
+
     /// Tab, Return, `/` and Connect mode: three classes and an interface with their attributes
     /// and methods, then an inheritance, a realization and a composition from Car.
     func build() throws -> CanvasHarness {

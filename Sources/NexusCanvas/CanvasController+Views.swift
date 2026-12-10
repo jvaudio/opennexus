@@ -728,7 +728,7 @@ extension CanvasController {
                 var e = CanvasEditor(c)
                 _ = TextSearch.replace(mine, query: q, with: r, o, in: &e)
                 let patch = e.patch(actionName: Loc.t("Replace"))
-                if !patch.isEmpty { store.commit(patch) }
+                if !patch.isEmpty { commitOwn(patch) }
             }
         }
         updateSearch()

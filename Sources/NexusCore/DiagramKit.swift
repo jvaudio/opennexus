@@ -11,6 +11,10 @@ public protocol DiagramRuleProvider {
     /// The node kinds its code names (a fix inserts one, a check or a number looks for one). A
     /// package naming it must have each among the kinds its rules see (`DiagramKit.problems`).
     static var kinds: [NodeType] { get }
+    /// The check through which it reports the connections the package refuses, or nil. When a
+    /// type's rules name a provider that has one, the connection table is that provider's
+    /// business and `ConnectionRules.check` leaves the type alone, so nothing is flagged twice.
+    static var refusalCheck: String? { get }
 }
 
 /// A package that can't be used, and every reason why.
@@ -55,8 +59,14 @@ public enum DiagramKit {
     /// The drawings whose code draws a type's tree edges as flows (`TechDrawing.flow`): what
     /// can't be one edge kind, such as the flowchart's decision branches leaving sideways and
     /// the swimlane's hand-off labels. A technical type naming one may leave out `edgeKinds`
-    /// (OPN-136 stage C). NexusScene's, held to `SceneBuilder.drawings` by a test.
+    /// by saying `drawingDrawsFlows` (OPN-136 stage C, OPN-327). NexusScene's, held to
+    /// `SceneBuilder.drawings` by a test.
     public static let flowDrawingIDs = ["architecture", "flowchart", "swimlane", "threatModel"]
+
+    /// `flowDrawingIDs` as a loader message lists them: “a, b, c or d”.
+    static var flowDrawingList: String {
+        flowDrawingIDs.dropLast().joined(separator: ", ") + " or " + (flowDrawingIDs.last ?? "")
+    }
 
     /// The theme's colour modes a package's `colorMode` can name.
     public static let colorModes = ["branch", "type", "risk"]
@@ -93,12 +103,14 @@ public enum DiagramKit {
     /// other tasks and threads keep the built-ins, so nothing outside the call changes. For
     /// proving a type needs only its package, and for trying a pack before it's installed;
     /// the 0.9 registry merges installed packs at launch instead. Throws a `DiagramKitError`
-    /// for a package that takes a type's id or order, or doesn't fit (`problems`). Nested,
-    /// it adds to the outer call's types. Lists built once for the process (`builtIn`) never
-    /// see them.
+    /// for a package that takes a type's id or order or a starter id the kit lists, or
+    /// doesn't fit (`problems`). Nested, it adds to the outer call's types. Lists built once
+    /// for the process (`builtIn`) never see them.
     public static func withTypes<T>(_ packages: [DiagramTypePackage], _ body: () throws -> T) throws -> T {
         var descriptors = DiagramDescriptor.all
         var added = Array((Self.added?.byType ?? [:]).values)
+        // Starter ids are the picker's and `nexus new --starter`'s: one starter each.
+        var starterIDs = Set((builtIns + addedPackages).flatMap(\.starters).map(\.id))
         for p in packages {
             var found = problems(p)
             if let other = descriptors.first(where: { $0.type == p.type }) {
@@ -108,15 +120,26 @@ public enum DiagramKit {
                 found.append("its order \(p.order) is “\(other.type.rawValue)”’s")
             }
             found += placeProblems(p, beside: descriptors)
+            for s in p.starters where starterIDs.contains(s.id) {
+                found.append("its starter id “\(s.id)” is already listed")
+            }
             guard found.isEmpty else { throw DiagramKitError(package: p.id, problems: found) }
             let d = DiagramDescriptor(package: p)
             descriptors.append(d)
             added.append(d)
+            starterIDs.formUnion(p.starters.map(\.id))
         }
         let scope = AddedTypes(
             all: descriptors.sorted { $0.order < $1.order },
             byType: Dictionary(added.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first }))
         return try $added.withValue(scope) { try body() }
+    }
+
+    /// The packages the running `withTypes` calls added, in type order; empty outside them.
+    /// Their starters and guides are listed beside the built-ins' while they run (OPN-330).
+    public static var addedPackages: [DiagramTypePackage] {
+        guard let a = added else { return [] }
+        return a.all.compactMap { a.byType[$0.type]?.kit }
     }
 
     /// The built-in packages that loaded, in folder order.
@@ -130,10 +153,79 @@ public enum DiagramKit {
             report(missing)
             return ([], missing)
         }
-        let loaded = loadAll(in: folder)
+        var loaded = loadAll(in: folder)
+        loaded.errors += missingBuiltIns(loaded: loaded.packages, errors: loaded.errors)
         report(loaded.errors)
         return loaded
     }()
+
+    // MARK: Types that didn't load (OPN-297)
+
+    /// The types the app ships, one package each in `Types/` (a test holds this to the
+    /// folders). One that doesn't load is a broken build: its documents open read-only with a
+    /// message naming it, never drawn as another type. A type no build ships (from a newer
+    /// file) isn't among them and still reads as a mind map (D6).
+    public static let builtInIDs: [DiagramType] = [
+        .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .flowchart, .swimlane,
+        .dfd, .threatModel, .architecture, .sequence, .whiteboard,
+        DiagramType(rawValue: "classDiagram"),  // OPN-138: a package with no code-era case
+    ]
+
+    /// An error for each of `expecting` that neither loaded nor failed with an error of its
+    /// own: its folder isn't in the bundle. Without this a missing folder would be silent.
+    static func missingBuiltIns(
+        loaded: [DiagramTypePackage], errors: [DiagramKitError], expecting: [DiagramType] = builtInIDs
+    ) -> [DiagramKitError] {
+        let named = Set(loaded.map(\.id) + errors.map(\.package))
+        return expecting.filter { !named.contains($0.rawValue) }.map {
+            DiagramKitError(package: $0.rawValue, problems: ["its package is missing"])
+        }
+    }
+
+    /// Why `type` didn't load: a type the app ships with no descriptor, because its package
+    /// is broken, missing or refused its place. Nil for a type that loaded, and for one no
+    /// build ships.
+    public static func failure(_ type: DiagramType) -> DiagramKitError? {
+        if let failed, let e = failed[type] { return e }
+        guard builtInIDs.contains(type), DiagramDescriptor.byType[type] == nil else { return nil }
+        let errors = builtInErrors + DiagramDescriptor.placedBuiltIns.errors
+        return errors.first { $0.package == type.rawValue }
+            ?? errors.first { $0.package == "Types" }
+            ?? DiagramKitError(package: type.rawValue, problems: ["its package didn’t load"])
+    }
+
+    /// The types of `doc`'s canvases that didn't load, once each, in tab order (canvases not
+    /// in the order last). A document with any is read-only.
+    public static func unloadedTypes(in doc: DocumentModel) -> [DiagramType] {
+        let ordered = doc.canvasOrder.compactMap { doc.canvases[$0] }
+        let rest = doc.canvases.values.filter { !doc.canvasOrder.contains($0.id) }.sorted { $0.id < $1.id }
+        var out: [DiagramType] = []
+        for c in ordered + rest where !out.contains(c.type) && failure(c.type) != nil { out.append(c.type) }
+        return out
+    }
+
+    /// Set only inside `withFailures`, for the task that called it.
+    @TaskLocal static var failed: [DiagramType: DiagramKitError]? = nil
+
+    /// Runs `body` as a build in which each of `errors`' packages (by folder name, the type's
+    /// id) didn't load: `failure` answers with its error, and the type is in no list and has
+    /// no descriptor of its own, as in a release build where it failed. Only `body`'s task
+    /// sees it. For testing what a broken package does without breaking the build's own.
+    public static func withFailures<T>(_ errors: [DiagramKitError], _ body: () throws -> T) rethrows -> T {
+        try $failed.withValue(failures(errors)) { try body() }
+    }
+
+    nonisolated(nonsending) public static func withFailures<T>(
+        _ errors: [DiagramKitError], _ body: nonisolated(nonsending) () async throws -> T
+    ) async rethrows -> T {
+        try await $failed.withValue(failures(errors), operation: body)
+    }
+
+    static func failures(_ errors: [DiagramKitError]) -> [DiagramType: DiagramKitError] {
+        var out = failed ?? [:]
+        for e in errors { out[DiagramType(rawValue: e.package)] = e }
+        return out
+    }
 
     /// `Bundle.module` traps when NexusCore's resource bundle is missing altogether, so a
     /// nil here only means a bundle that came without its `Types` folder.
@@ -344,12 +436,23 @@ public enum DiagramKit {
         let kinds = Set(p.nodeKinds.map(\.id))
         if p.technical {
             need(!p.nodeKinds.isEmpty, "a technical type needs node kinds")
-            // Not when its drawing draws its flows, or when it is laid out as lifelines: a
-            // lifeline layout draws no tree edges, its messages are relationships.
+            // Not when the package says its drawing draws its flows (`drawingDrawsFlows`), or
+            // when it is laid out as lifelines: a lifeline layout draws no tree edges, its
+            // messages are relationships. Naming a flow drawing alone isn't enough (OPN-327): a
+            // pack may name one only for its decorations.
             need(
-                !p.edgeKinds.isEmpty || p.drawing.map(flowDrawingIDs.contains) == true
+                !p.edgeKinds.isEmpty || p.drawingDrawsFlows
                     || p.layout.structure.family == DiagramDescriptor.lifelineFamily,
                 "a technical type needs an edge kind for its flows")
+        }
+        if p.drawingDrawsFlows {
+            need(p.technical, "only a technical type’s drawing draws its flows")
+            need(
+                p.drawing.map(flowDrawingIDs.contains) == true,
+                "drawingDrawsFlows needs a drawing that draws flows (\(flowDrawingList))")
+            // The first edge kind draws tree edges when there is one, so the drawing's flow
+            // code would never run.
+            need(p.edgeKinds.isEmpty, "a type whose drawing draws its flows has no edge kinds")
         }
         need(kinds.count == p.nodeKinds.count, "node kind ids repeat")
         need(Set(p.nodeKinds.map(\.slug)).count == p.nodeKinds.count, "node kind slugs repeat")
@@ -410,6 +513,23 @@ public enum DiagramKit {
                 need(
                     seen.contains(k),
                     "rule provider “\(r.provider)” checks “\(k.rawValue)”, which isn’t among the kinds its rules see")
+            }
+            // Refused connections are flagged only between kinds the rules see, so one naming
+            // another kind could never be (OPN-327): the threat model without `entity` there
+            // would let every entity–store flow pass unchecked. A kind the type doesn't have is
+            // reported as a connection's, above.
+            var unseen: [NodeType] = []
+            for c in p.connections where !c.allowed {
+                for k in [c.from, c.to].compactMap({ $0 })
+                where kinds.contains(k) && !seen.contains(k) && !unseen.contains(k) {
+                    unseen.append(k)
+                }
+            }
+            for k in unseen {
+                need(
+                    false,
+                    "a refused connection names “\(k.rawValue)”, which isn’t among the kinds the rules see, so it would never be flagged"
+                )
             }
         }
 

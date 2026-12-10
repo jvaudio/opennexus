@@ -446,29 +446,81 @@ import Testing
         }
     }
 
-    /// Keeps existing translations; adds new strings; drops ones no longer used.
+    /// Adds the strings the catalog lacks, with their comments (and English plural forms),
+    /// at the top of its `strings`, and leaves every other byte as it is: existing entries,
+    /// their translations and order, and the entries it doesn't scan (OPN-330: a new diagram
+    /// type's strings go in without rewriting the file). A string no longer used is removed
+    /// by hand.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["NEXUS_WRITE_CATALOG"] != nil))
     func writeStringCatalog() throws {
-        let old = (try? JSONSerialization.jsonObject(with: Data(contentsOf: Self.catalogURL)) as? [String: Any]) ?? [:]
-        let oldStrings = old["strings"] as? [String: [String: Any]] ?? [:]
-        var strings: [String: Any] = [:]
+        let text = try String(contentsOf: Self.catalogURL, encoding: .utf8)
+        try Self.adding(Self.missingEntries(known: Self.catalogKeys()), to: text).write(
+            to: Self.catalogURL, atomically: true, encoding: .utf8)
+    }
+
+    /// The catalog entries for every scanned string not in `known`, by key.
+    static func missingEntries(known: Set<String>) -> [String: [String: Any]] {
         let plurals = Dictionary(
-            Self.formatKeys().compactMap { k in k.one.map { (k.key, $0) } }, uniquingKeysWith: { a, _ in a })
-        for (key, comment) in Self.sourceStrings() {
-            var entry = oldStrings[key] ?? [:]
-            entry["comment"] = comment
-            entry["extractionState"] = "migrated"  // data-driven: no generated Swift symbols
+            formatKeys().compactMap { k in k.one.map { (k.key, $0) } }, uniquingKeysWith: { a, _ in a })
+        var out: [String: [String: Any]] = [:]
+        for (key, comment) in sourceStrings() where !known.contains(key) {
+            var entry: [String: Any] = ["comment": comment, "extractionState": "migrated"]  // no Swift symbols
             if let one = plurals[key] {
-                var localizations = entry["localizations"] as? [String: Any] ?? [:]
                 func unit(_ v: String) -> [String: Any] { ["stringUnit": ["state": "translated", "value": v]] }
-                localizations["en"] = ["variations": ["plural": ["one": unit(one), "other": unit(key)]]]
-                entry["localizations"] = localizations
+                entry["localizations"] = ["en": ["variations": ["plural": ["one": unit(one), "other": unit(key)]]]]
             }
-            strings[key] = entry
+            out[key] = entry
         }
-        let catalog: [String: Any] = ["sourceLanguage": "en", "strings": strings, "version": "1.0"]
-        let data = try JSONSerialization.data(withJSONObject: catalog, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: Self.catalogURL)
+        return out
+    }
+
+    /// `text`, a catalog as Xcode writes it, with `entries` inserted at the top of its
+    /// `strings` in Xcode's layout (`"key" : value`, two-space indents, `/` as `\/`).
+    static func adding(_ entries: [String: [String: Any]], to text: String) throws -> String {
+        guard !entries.isEmpty else { return text }
+        let opening = "  \"strings\" : {\n"
+        guard let at = text.range(of: opening) else { throw CocoaError(.fileReadCorruptFile) }
+        let empty = text[at.upperBound...].drop { $0 == " " }.hasPrefix("}")
+        var lines: [String] = []
+        for key in entries.keys.sorted() {
+            let object = try JSONSerialization.data(
+                withJSONObject: [key: entries[key]!], options: [.prettyPrinted, .sortedKeys])
+            // `{ "key" : {…} }`: the inner lines, two spaces deeper.
+            let inner = String(decoding: object, as: UTF8.self).split(separator: "\n").dropFirst().dropLast()
+            lines.append(inner.map { "  " + $0 }.joined(separator: "\n"))
+        }
+        let block = lines.joined(separator: ",\n") + (empty ? "\n" : ",\n")
+        return text.replacingCharacters(in: at.upperBound..<at.upperBound, with: block)
+    }
+
+    /// The writer adds at the top, in Xcode's layout, and keeps the rest byte for byte.
+    @Test func catalogWriterOnlyAdds() throws {
+        let text = """
+            {
+              "sourceLanguage" : "en",
+              "strings" : {
+                "Zebra" : {
+                  "comment" : "Kept as it was",
+                  "extractionState" : "manual"
+                }
+              },
+              "version" : "1.0"
+            }
+            """
+        let out = try Self.adding(
+            ["A/B": ["comment": "New", "extractionState": "migrated"], "Apple": ["comment": "New"]], to: text)
+        #expect(out.hasPrefix("{\n  \"sourceLanguage\" : \"en\",\n  \"strings\" : {\n    \"A\\/B\" : {\n"))
+        #expect(out.hasSuffix(text.components(separatedBy: "  \"strings\" : {\n")[1]))
+        let json = try JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any]
+        let strings = json?["strings"] as? [String: [String: String]]
+        #expect(strings?.keys.sorted() == ["A/B", "Apple", "Zebra"] && strings?["Apple"]?["comment"] == "New")
+        #expect(try Self.adding([:], to: text) == text)
+        let none = text.replacingOccurrences(
+            of:
+                "\"Zebra\" : {\n      \"comment\" : \"Kept as it was\",\n      \"extractionState\" : \"manual\"\n    }\n",
+            with: "")
+        let one = try Self.adding(["A": ["comment": "New"]], to: none)
+        #expect((try JSONSerialization.jsonObject(with: Data(one.utf8)) as? [String: Any])?["strings"] != nil)
     }
 
     nonisolated static var dir: URL? {

@@ -132,19 +132,36 @@ public struct DiagramDescriptor: Sendable {
 
     /// Every type, by `order`: the kit's packages, and inside `DiagramKit.withTypes` the
     /// packages it adds.
-    public static var all: [DiagramDescriptor] { DiagramKit.added?.all ?? builtIn }
+    public static var all: [DiagramDescriptor] {
+        let all = DiagramKit.added?.all ?? builtIn
+        guard let failed = DiagramKit.failed else { return all }
+        return all.filter { failed[$0.type] == nil }
+    }
 
     /// The built-in types: the kit's packages, by `order`; never the types `withTypes` adds.
     /// Lists kept for the life of the process (the blank starters, the agent's tool schemas)
     /// read this, so a scope can't leave its types in them.
-    public static let builtIn: [DiagramDescriptor] = {
+    public static let builtIn: [DiagramDescriptor] = placedBuiltIns.packages.map(DiagramDescriptor.init(package:))
+        .sorted { $0.order < $1.order }
+
+    /// The built-in packages that took their interface places, and why any didn't.
+    static let placedBuiltIns: (packages: [DiagramTypePackage], errors: [DiagramKitError]) = {
         let placed = DiagramKit.place(DiagramKit.builtIns)
         DiagramKit.report(placed.errors)
-        return placed.packages.map(DiagramDescriptor.init(package:)).sorted { $0.order < $1.order }
+        return placed
     }()
 
-    /// Each built-in type's default colour mode, by id: the theme's `colorModes` start from it.
-    public static let colorModes = defaultColorModes(of: builtIn)
+    /// Each type's default colour mode, by id, as its package names it: the built-ins', and
+    /// inside `DiagramKit.withTypes` the types it adds (OPN-321). `Theme.colorMode(for:)` falls
+    /// back to it for a type the theme names no mode for.
+    public static var colorModes: [String: String] {
+        guard let added = DiagramKit.added else { return builtInColorModes }
+        return defaultColorModes(of: added.all)
+    }
+
+    /// The built-in types' default colour modes, by id: what every theme stores in its
+    /// `colorModes`. Built once, so a theme first made inside a scope stores no added type's.
+    public static let builtInColorModes = defaultColorModes(of: builtIn)
 
     /// The colour modes `descriptors` name. The data flow diagram's stays "type" when its
     /// package didn't load, as the theme's table always had it.
@@ -160,9 +177,13 @@ public struct DiagramDescriptor: Sendable {
         builtIn.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first })
 
     /// A type's descriptor. A type from a newer file reads as a mind map named after its id.
+    /// So does a built-in whose package didn't load (`DiagramKit.failure`), for code that
+    /// needs some descriptor; its documents open read-only and its canvases aren't drawn
+    /// (OPN-297).
     public static subscript(_ type: DiagramType) -> DiagramDescriptor {
-        if let added = DiagramKit.added, let d = added.byType[type] { return d }
-        return byType[type]
+        let failed = DiagramKit.failed?[type] != nil
+        if !failed, let added = DiagramKit.added, let d = added.byType[type] { return d }
+        return (failed ? nil : byType[type])
             ?? DiagramDescriptor(
                 type: type, name: type.rawValue, summary: "", category: .thinking, aliases: [],
                 structure: .mindmapBalanced, rootText: "Central Topic", tint: teal)

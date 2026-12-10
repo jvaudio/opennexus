@@ -251,6 +251,12 @@ open class FileBaseDocument: NSDocument {
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
         completionHandler: @escaping ((any Error)?) -> Void
     ) {
+        // A document of a type that didn't load writes nothing (OPN-297): a save the person
+        // asked for is refused with the reason, an autosave ends having written nothing.
+        if let why = store.readOnlyMessage {
+            let autosave = saveOperation == .autosaveInPlaceOperation || saveOperation == .autosaveElsewhereOperation
+            return completionHandler(autosave ? nil : Self.readOnlyError(why))
+        }
         // A live session learns what the document's own file holds (OPN-63): only saves that
         // write it count, not a copy saved or autosaved elsewhere.
         let inPlace =
@@ -268,6 +274,19 @@ open class FileBaseDocument: NSDocument {
             self.fileBase.finished(save, ok: error == nil, store: self.store, url: url)
             completionHandler(error)
         }
+    }
+
+    /// A read-only document (OPN-297) is never marked edited, so nothing waits to be saved and
+    /// closing it asks nothing. Clearing the mark goes through (Revert To Saved, a document
+    /// that became read-only while edited).
+    open override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        guard store.readOnlyMessage == nil || change == .changeCleared else { return }
+        super.updateChangeCount(change)
+    }
+
+    /// Why a save the person asked for wrote nothing: the document is read-only.
+    static func readOnlyError(_ why: String) -> NSError {
+        NSError(domain: "com.opennexus.document", code: 297, userInfo: [NSLocalizedDescriptionKey: why])
     }
 
     /// Never written off the main thread: the base's bookkeeping in `write` needs the main actor.

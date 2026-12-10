@@ -322,12 +322,12 @@ extension Role {
 extension CanvasController {
     /// A new canvas (tab) in this document from a starter (M40): one undo step, then a
     /// caret on its root. A Blank starter takes the new-document settings and default look,
-    /// as ⌘T always did; a template is built as written.
+    /// as ⌘T always did; a template is built as written. Nil when the edit was turned away.
     @discardableResult
-    public func addCanvas(from starter: Starter) -> CanvasID {
+    public func addCanvas(from starter: Starter) -> CanvasID? {
         var id = store.model.makeCanvasID()
         let prefs = prefs
-        store.commitDocument(Loc.t("New Canvas"), focus: id) { d in
+        let added = commitDocument(Loc.t("New Canvas"), focus: id) { d in
             var c: Canvas
             if starter.isBlank {
                 c = Canvas(
@@ -344,6 +344,7 @@ extension CanvasController {
             d.canvases[id] = c
             d.canvasOrder.append(id)
         }
+        guard added != nil else { return nil }
         StarterHistory(prefs.defaults).note(starter.id)
         switchCanvas(to: id)
         if starter.isBlank { beginEditing(replacingWith: "") } else { beginEditing(selectAll: true) }

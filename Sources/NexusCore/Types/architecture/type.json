@@ -26,6 +26,7 @@
     ]
   },
   "drawing": "architecture",
+  "drawingDrawsFlows": true,
   "export": {
     "mermaid": "flowchart",
     "plantuml": "component"

@@ -8,8 +8,14 @@ import NexusScene
 /// The built-in guides (M41), checked against `schema/guide.schema.json`, one per diagram
 /// type that has one: each in its type's package (`DiagramTypePackage.guide`, OPN-135, OPN-136).
 public enum GuideLibrary {
-    /// Mind map, flowchart, data flow, architecture and threat model, so far.
-    public static let all: [Guide] = (try? load()) ?? []
+    /// Mind map, flowchart, data flow, architecture and threat model, so far, by id; inside
+    /// `DiagramKit.withTypes`, with the added types' (OPN-330).
+    public static var all: [Guide] {
+        let added = DiagramKit.addedPackages.compactMap(\.guide)
+        guard !added.isEmpty else { return builtIn }
+        return (builtIn + added).sorted { $0.id < $1.id }
+    }
+    static let builtIn: [Guide] = (try? load()) ?? []
 
     public static func guide(for type: DiagramType) -> Guide? { all.first { $0.type == type } }
 

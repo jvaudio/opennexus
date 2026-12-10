@@ -55,15 +55,15 @@ import Testing
             .whiteboard, .mindmapBalanced, "Whiteboard", "Central Topic", ["Main Topic", "Main Topic", "Subtopic"],
             false, false, false
         ),
-        // The class diagram (OPN-138), the first type added after these answers were pinned.
-        (
-            DiagramType(rawValue: "classDiagram"), .graphRight, "Class Diagram", "Classes",
-            ["attribute", "Class", "attribute"], true, false, true
-        ),
     ]
 
+    /// The sixteen types the switches knew keep their answers and their order; a type added
+    /// since has its package's answers, and its place in `all` is the kit inventory's
+    /// (OPN-330).
     @Test func everyTypeKeepsItsAnswers() {
-        #expect(DiagramDescriptor.all.map(\.type) == Self.before.map(\.0), "one descriptor per type, in order")
+        let known = Set(Self.before.map(\.0))
+        #expect(DiagramDescriptor.all.map(\.type).filter(known.contains) == Self.before.map(\.0), "in order")
+        #expect(DiagramDescriptor.all.map(\.type.rawValue) == KitInventoryFile.list("types"), "one per type")
         for (t, structure, name, root, topics, technical, asks, title) in Self.before {
             #expect(t.defaultStructure == structure, "\(t.rawValue)")
             #expect(t.displayName == name, "\(t.rawValue)")

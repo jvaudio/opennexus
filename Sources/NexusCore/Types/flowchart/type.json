@@ -16,11 +16,30 @@
     ]
   },
   "drawing": "flowchart",
+  "drawingDrawsFlows": true,
   "export": {
     "mermaid": "flowchart"
   },
   "format": 1,
   "guide": "guide.json",
+  "hints": [
+    {
+      "command": "topic.addChild",
+      "label": "next step"
+    },
+    {
+      "command": "topic.addSiblingAfter",
+      "label": "parallel step"
+    },
+    {
+      "command": "insert.slash",
+      "label": "shape"
+    },
+    {
+      "command": "element.connect",
+      "label": "connect"
+    }
+  ],
   "home": {
     "order": 2
   },

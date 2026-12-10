@@ -1,0 +1,31 @@
+{
+  "aliases": [
+    "fixture trip",
+    "fixture travel"
+  ],
+  "category": "thinking",
+  "collection": "planning",
+  "id": "fixtureTripNotes",
+  "kicker": "FIXTURE NOTES",
+  "name": "Fixture trip notes",
+  "note": "A test fixture: a heading per day of the trip, with where you stay and what to book.",
+  "order": 103,
+  "outline": [
+    "Fixture trip notes",
+    "  Day one",
+    "    Morning train",
+    "    Old town walk",
+    "  Day two",
+    "    Lake ferry",
+    "    Hill cabin",
+    "  Day three",
+    "    Market lunch",
+    "    Night bus",
+    "  Bookings",
+    "    Cabin deposit",
+    "    Ferry seats"
+  ],
+  "summary": "Days, stays and tickets",
+  "title": "Fixture trip notes",
+  "type": "fixtureOutline"
+}

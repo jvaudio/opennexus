@@ -44,22 +44,16 @@ import Testing
     // MARK: The format
 
     /// The built-ins load, each with every part a registered type needs, and they are the
-    /// types the descriptors take from the kit.
+    /// types the descriptors take from the kit: the kit inventory's (OPN-330), so a package
+    /// that stops loading fails here by name.
     @Test func builtInsLoadWithEveryRequiredPart() throws {
         #expect(DiagramKit.builtInErrors.isEmpty, "\(DiagramKit.builtInErrors)")
-        #expect(
-            DiagramKit.builtIns.map(\.id) == [
-                "architecture", "brace", "classDiagram", "dfd", "fishbone", "flowchart", "logic", "matrix", "mindmap",
-                "org", "sequence", "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
-            ])
+        let types = KitInventoryFile.list("types")
+        #expect(types.count >= 16, "Tests/kit-inventory.json reads")
+        #expect(DiagramKit.builtIns.map(\.id) == types.sorted(), "folder order")
         #expect(try Self.refusal() == "", "the data flow package as shipped")
         let kitTypes = DiagramDescriptor.all.filter { $0.kit != nil }
-        #expect(
-            kitTypes.map(\.type) == [
-                .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .flowchart,
-                .swimlane, .dfd, .threatModel, .architecture, .sequence, .whiteboard,
-                DiagramType(rawValue: "classDiagram"),
-            ])
+        #expect(kitTypes.map(\.type.rawValue) == types)
         for d in kitTypes {
             let p = try #require(d.kit)
             #expect(DiagramKit.problems(p).isEmpty, "\(p.id): \(DiagramKit.problems(p))")

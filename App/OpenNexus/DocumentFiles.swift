@@ -27,7 +27,11 @@ extension DocumentWindowController {
         case .inspector: toggleFormatPanel()
         case .importFile: (NSApp.delegate as? AppDelegate)?.importDocument(nil)
         case .openXmind: (NSApp.delegate as? AppDelegate)?.openXmindFile(nil)
-        case .setPassword: controller.documentEncrypted = document_.cryptoKey != nil; controller.passwordSheet = true
+        case .setPassword:
+            // A read-only document's password can't change (OPN-297): said before the sheet.
+            if let why = document_.store.passwordRefusal { return controller.showToast(why) }
+            controller.documentEncrypted = document_.cryptoKey != nil
+            controller.passwordSheet = true
         case .recoverySnapshots: controller.snapshots = document_.snapshots
         case .renameCanvas: renameCanvas()
         case .moveCanvasToWindow: openCanvasInNewWindow()
@@ -116,12 +120,18 @@ extension DocumentWindowController {
         controller.onSaveDocument = { [weak self] doc, name in self?.saveDocument(doc, name: name) }
         controller.onChooseMergeFiles = { [weak self] in self?.chooseMergeFiles() }
         controller.onSetPassword = { [weak self] pw, hint, remember in
-            self?.document_.setPassword(pw, hint: hint, remember: remember)
-            self?.controller.showToast(Loc.t("Encrypted · recovery snapshots use the same key"))
+            guard let self else { return }
+            guard self.document_.setPassword(pw, hint: hint, remember: remember) else {
+                return self.controller.showToast(self.document_.store.passwordRefusal ?? "")
+            }
+            self.controller.showToast(Loc.t("Encrypted · recovery snapshots use the same key"))
         }
         controller.onRemovePassword = { [weak self] in
-            self?.document_.removePassword()
-            self?.controller.showToast(Loc.t("Password removed"))
+            guard let self else { return }
+            guard self.document_.removePassword() else {
+                return self.controller.showToast(self.document_.store.passwordRefusal ?? "")
+            }
+            self.controller.showToast(Loc.t("Password removed"))
         }
         controller.onConflictCopiesMerged = { [weak self] copies in
             guard let self, let url = self.document_.fileURL else { return }

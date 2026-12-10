@@ -722,11 +722,13 @@ extension CanvasController {
         }
         // The level canvas and the process's link to it are one undo step.
         let here = canvasID
-        store.commitDocument(Loc.t("Drill Into Process"), focus: here) { d in
+        let added = commitDocument(Loc.t("Drill Into Process"), focus: here) { d in
             d.canvases[level.id] = level
             d.canvasOrder.append(level.id)
             d.canvases[here]?.nodes[id]?.subCanvas = newID
         }
+        // Turned away: handled (the refusal is said), with no level to climb into.
+        guard added != nil else { return true }
         switchCanvas(to: newID)
         showToast(Loc.f("Level %@ · ⌘[ climbs back", prefix))
         return true

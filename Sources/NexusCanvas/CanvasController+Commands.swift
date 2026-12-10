@@ -231,7 +231,7 @@ extension CanvasController {
     @discardableResult
     public func perform(_ id: CommandID) -> Bool {
         if id == .convert, let t = tour, t.convertForTour() { return true }
-        let ran = performCommand(id)
+        let ran = store.acting(as: self) { performCommand(id) }
         if ran {
             tour?.didRun(id)
             tour?.didChange()

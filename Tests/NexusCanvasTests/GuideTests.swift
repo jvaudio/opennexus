@@ -20,7 +20,8 @@ import Testing
     /// The first wave reads, matches the schema, is canonical, and quotes real commands.
     @Test func builtInGuidesReadAndQuoteRealCommands() throws {
         let guides = try GuideLibrary.load()
-        #expect(guides.map(\.type) == [.architecture, .dfd, .flowchart, .mindmap, .threatModel])
+        #expect(guides.map(\.id) == GuideLibrary.all.map(\.id), "every one reads")
+        Self.guidesMatch(.checkedIn)
         let schemaData = try Data(contentsOf: Self.schemaURL)
         #expect(CanonicalJSON.data(try CanonicalJSON.parse(schemaData)) == schemaData, "the schema is canonical")
         let validator = SchemaValidator(schema: try CanonicalJSON.parse(schemaData))
@@ -34,8 +35,19 @@ import Testing
             #expect(CanonicalJSON.data(json) == data, "\(p.id)/guide.json is canonical")
             #expect(json["id"] == .string(p.id))
         }
+        #expect(!validator.validate(["id": "x", "type": "mindmap", "steps": []]).isEmpty, "steps can't be empty")
+        #expect(
+            !validator.validate([
+                "id": "x", "type": "mindmap", "steps": [["id": "a", "match": ["colour": "red"], "title": "A"]],
+            ]).isEmpty, "unknown match keys are typos")
+    }
+
+    /// The guides are the kit inventory's types' (OPN-330), with unique step ids, and quote
+    /// real commands.
+    static func guidesMatch(_ kit: KitInventory) {
+        #expect(GuideLibrary.all.map(\.type.rawValue) == kit.guides)
         let registry = CommandRegistry.standard
-        for g in guides {
+        for g in GuideLibrary.all {
             #expect(Set(g.steps.map(\.id)).count == g.steps.count, "\(g.id): step ids are unique")
             for s in g.steps {
                 for part in GuideTip.parts(s.tip, key: { _ in "K" }, title: { _ in nil }) {
@@ -47,11 +59,6 @@ import Testing
                 for id in ids { #expect(registry[CommandID(rawValue: String(id))] != nil, "\(g.id).\(s.id): \(id)") }
             }
         }
-        #expect(!validator.validate(["id": "x", "type": "mindmap", "steps": []]).isEmpty, "steps can't be empty")
-        #expect(
-            !validator.validate([
-                "id": "x", "type": "mindmap", "steps": [["id": "a", "match": ["colour": "red"], "title": "A"]],
-            ]).isEmpty, "unknown match keys are typos")
     }
 
     /// Each guide starts at its first step on its type's Blank canvas. The DFD template has

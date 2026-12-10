@@ -396,6 +396,16 @@ final class Session {
 
 @MainActor
 @Suite(.serialized) struct CLITests {
+    /// What `nexus starters` lists of the built-ins: a blank per type and every template, as
+    /// the kit inventory (`Tests/kit-inventory.json`, OPN-330) holds them. 0 when it doesn't read.
+    nonisolated static let kitListed: Int = {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "kit-inventory.json")
+        let json = (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        let o = json as? [String: Any]
+        return ((o?["types"] as? [String])?.count ?? 0) + ((o?["starters"] as? [String])?.count ?? 0)
+    }()
+
     final class Capture {
         var out = Data()
         var err = ""
@@ -471,7 +481,7 @@ final class Session {
         #expect(run(["new", "X", "--starter", "dfd", "--type", "dfd"], in: box.root).0 == 64)
         let (s6, list, _, _) = run(["starters"], in: box.root)
         let rows = list.split(separator: "\n")
-        #expect(s6 == 0 && rows.count == 117, "17 blank starters and 100 templates")
+        #expect(s6 == 0 && rows.count == Self.kitListed, "a blank starter per type and every template")
         #expect(rows.first?.hasPrefix("blank.mindmap") == true && rows.contains { $0.hasPrefix("threat ") })
         // import
         try "# Trip\n## Packing\n- Passport\n- Charger\n## Trains\n".write(
@@ -501,7 +511,8 @@ final class Session {
         #expect(run(["starter", "install", "ski.nexusstarter", "--replace"], in: box.root, env: env).0 == 0)
         let (_, list, _, _) = run(["starters"], in: box.root, env: env)
         let rows = list.split(separator: "\n")
-        #expect(rows.count == 119 && rows[117].hasPrefix("ski-week ") && rows[118].hasPrefix("ski-week-2 "))
+        let n = Self.kitListed
+        #expect(rows.count == n + 2 && rows[n].hasPrefix("ski-week ") && rows[n + 1].hasPrefix("ski-week-2 "))
         // A pack, and a file that isn't a starter.
         try StarterFile.pack([s, try #require(StarterLibrary.starter("swot"))]).write(
             to: box.root.appending(path: "two.nexusstarters"))

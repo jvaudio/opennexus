@@ -1,0 +1,34 @@
+{
+  "aliases": [
+    "fixture outline",
+    "indented outline"
+  ],
+  "category": "thinking",
+  "convert": {
+    "order": 8,
+    "tile": "more"
+  },
+  "export": {
+    "mermaid": "mindmap"
+  },
+  "format": 1,
+  "guide": "guide.json",
+  "id": "fixtureOutline",
+  "layout": {
+    "structure": "tree.indented"
+  },
+  "name": "Fixture Outline",
+  "order": 17,
+  "root": {
+    "text": "Outline"
+  },
+  "starters": [
+    "starters/fixtureReadingList.json",
+    "starters/fixtureGardenPlan.json",
+    "starters/fixtureTripNotes.json"
+  ],
+  "summary": "A test fixture: an indented outline with no code of its own",
+  "thumbnail": "tree",
+  "tint": "#5B6B7A",
+  "version": "1.0.0"
+}

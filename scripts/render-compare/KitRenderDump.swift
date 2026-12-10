@@ -16,7 +16,8 @@ import Testing
 /// every technical document and every blank (OPN-135, widened to every type for OPN-136).
 /// `interface` writes what the interface lists for each type, which no drawing shows:
 /// Convert's tiles, Home's New cards and each type's card drawing, recents' detail lines,
-/// the slash menu, lane moves and the assistant's "convert into" words (OPN-136 stage B).
+/// the slash menu, lane moves and the assistant's "convert into" words (OPN-136 stage B), and
+/// the key hint bar in each mode, as written and pseudo-localised (OPN-326).
 @MainActor
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["OPENNEXUS_KIT_RENDER_DUMP"] != nil))
 struct KitRenderDump {
@@ -100,6 +101,17 @@ struct KitRenderDump {
             let home = HomeModel()
             home.load([url])
             lines.append("\(t.rawValue) recent: \(home.recents.map(\.detail))")
+            // The key hint bar in each mode, as written and pseudo-localised (OPN-326).
+            for mode in [CanvasMode.select, .edit, .connect] {
+                h.controller.mode = mode
+                let bar = CanvasStatusBar(controller: h.controller)
+                for pseudo in [false, true] {
+                    Loc.pseudo = pseudo
+                    let hints = bar.hints.map { "\($0.key)=\($0.label)" }
+                    lines.append("\(t.rawValue) hints \(mode)\(pseudo ? " pseudo" : ""): \(hints)")
+                }
+                Loc.pseudo = false
+            }
             let glyph = ImageRenderer(content: TypeGlyph(type: t, color: .black).frame(width: 64, height: 44))
             glyph.scale = 2
             if let img = glyph.cgImage { Self.write("glyph-\(t.rawValue).rgba", RenderDump.pixels(img)) }

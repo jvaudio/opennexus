@@ -122,21 +122,15 @@ import Testing
     /// Convert's tiles (+Diagrams.swift:237), Home's New cards (HomeView.swift:150), each
     /// type's card drawing (HomeView.swift:763), the colour-mode rows (ThemeSheets.swift:165,
     /// :213) and the starter picker's blanks: the lists the user sees, written out from the
-    /// code before stage B.
+    /// code before stage B. Since OPN-330 the lists a new type can join are the kit
+    /// inventory's (`interfaceMatches`), which held these values when it was written.
     @Test func interfaceListsAreAsBefore() {
+        // Literal: all eight are taken (`DiagramKit.maxFeaturedTiles`) and keys 1–8 choose
+        // them, so a change here is a user-visible change, not a new type.
         let featured: [DiagramType] = [.mindmap, .logic, .org, .timeline, .flowchart, .dfd, .architecture, .sequence]
-        // The class diagram (OPN-138) is the first type after stage B to take a tile.
-        let more: [DiagramType] = [
-            .brace, .tree, .fishbone, .matrix, .treeTable, .swimlane, .threatModel,
-            DiagramType(rawValue: "classDiagram"),
-        ]
         #expect(CanvasController.featuredTypes == featured)
-        #expect(CanvasController.moreTypes == more)
-        let cards = [
-            "mindmap=Mind Map", "flowchart=Flowchart", "dfd=Data Flow", "architecture=Architecture",
-            "threatModel=Threat Model", "sequence=Sequence", "whiteboard=Whiteboard",
-        ]
-        #expect(HomeView.newTypes.map { "\($0.0.rawValue)=\($0.1)" } == cards)
+        Self.interfaceMatches(.checkedIn)
+        #expect(HomeView.newTypes.allSatisfy { $0.1 == DiagramDescriptor[$0.0].name }, "cards show the type's name")
         for t in Self.types + [DiagramType(rawValue: "unknownType")] {
             let before: String =
                 switch t {
@@ -159,19 +153,31 @@ import Testing
                 }
             #expect(TypeGlyph.drawing(for: t) == before, "\(t.rawValue)")
         }
-        // Old rows: (label, key read, keys set, the options' keys).
-        let rows = ThemeBuilder.colorModeRows().map { "\($0.label)|\($0.key)|\($0.types)|\($0.modes.sorted())" }
-        let rowsBefore = [
-            "Mind maps|mindmap|[\"mindmap\"]|[\"branch\"]",
-            "DFD · Architecture|dfd|[\"dfd\", \"architecture\"]|[\"branch\", \"type\"]",
-            "Threat model|threatModel|[\"threatModel\"]|[\"risk\", \"type\"]",
-        ]
-        #expect(rows == rowsBefore)
         let titles = ["branch": "Colour by branch", "type": "Colour by node type", "risk": "Colour by risk"]
         #expect(ThemeBuilder.modeTitles == titles)
         #expect(StarterLibrary.typeBlanks.map(\.id) == StarterLibrary.blanks.map(\.id))
         let g = StarterGallery(purpose: .canvas, prefs: .isolated(), role: .security)
         #expect(g.starters(in: .blank).map(\.id) == StarterLibrary.blanks.map(\.id))
+    }
+
+    /// Convert's "more" tiles, Home's New cards and the theme's colour-mode rows are the kit
+    /// inventory's (OPN-330), in order: the lists a new type joins with its package.
+    static func interfaceMatches(_ kit: KitInventory) {
+        #expect(CanvasController.moreTypes.map(\.rawValue) == kit.convertMore)
+        #expect(HomeView.newTypes.map(\.0.rawValue) == kit.homeCards)
+        let rows = ThemeBuilder.colorModeRows().map {
+            KitInventory.Row(key: $0.key, label: $0.label, types: $0.types, modes: $0.modes.sorted())
+        }
+        #expect(rows == kit.colorModeRows)
+        // Each row shows its first type's own mode; a type without one, the row's first mode
+        // as its package writes them (the inventory keeps them sorted, as the picker lists them).
+        let shown = ThemeBuilder.colorModeRows().map { "\($0.key)=\(ThemeBuilder.shownMode($0, in: [:]))" }
+        let expected = kit.colorModeRows.map { r in
+            let written = DiagramDescriptor[DiagramType(rawValue: r.key)].colorModeRow?.modes ?? []
+            return
+                "\(r.key)=\(kit.colorModes[r.key].flatMap { r.modes.contains($0) ? $0 : nil } ?? written.first ?? "")"
+        }
+        #expect(shown == expected, "the type's own mode, else the row's first")
     }
 
     /// A recent's detail line (HomeView.swift:83) for a two-canvas document of every type,
@@ -355,6 +361,43 @@ import Testing
         }
     }
 
+    /// Every label the key hint bar shows, for every type and an unknown one, in each mode, is
+    /// looked up: it is a catalog key and comes out accented under pseudo-localisation, so no
+    /// label is a literal shown as written (OPN-326).
+    @Test func everyKeyHintLabelIsLookedUpInTheCatalog() throws {
+        let catalog = try LocalizationTests.catalogKeys()
+        for t in Self.types + [DiagramType(rawValue: "unknownType")] {
+            let c = NexusCore.Canvas(id: "c1", title: "", type: t, rootText: "x")
+            let h = CanvasHarness(model: DocumentModel(canvases: [c]))
+            for mode in [CanvasMode.select, .edit, .connect] {
+                h.controller.mode = mode
+                let bar = CanvasStatusBar(controller: h.controller)
+                let english = bar.hints.map(\.label)
+                Loc.pseudo = true
+                let shown = bar.hints.map(\.label)
+                Loc.pseudo = false
+                #expect(!english.isEmpty, "\(t.rawValue) \(mode)")
+                for (label, pseudo) in zip(english, shown) {
+                    #expect(catalog.contains(label), "\(t.rawValue) \(mode): “\(label)” isn’t in the catalog")
+                    #expect(
+                        pseudo == Loc.pseudolocalize(label),
+                        "\(t.rawValue) \(mode): “\(label)” isn’t looked up (shows “\(pseudo)”)")
+                }
+            }
+        }
+    }
+
+    /// The flowchart's and the swimlane's key hints are their packages' (OPN-326), worded and
+    /// keyed as the bar's own arm for them was.
+    @Test func flowchartAndSwimlaneHintsComeFromTheirPackages() throws {
+        for t in [DiagramType.flowchart, .swimlane] {
+            let hints = try #require(DiagramDescriptor[t].kit?.hints, "\(t.rawValue)")
+            #expect(
+                hints.map(\.command) == ["topic.addChild", "topic.addSiblingAfter", "insert.slash", "element.connect"])
+            #expect(hints.map(\.label) == ["next step", "parallel step", "shape", "connect"])
+        }
+    }
+
     /// The fixture's package with `change` made to its manifest.
     static func erd(_ change: (inout [String: JSONValue]) -> Void) throws -> DiagramTypePackage {
         let data = try Data(contentsOf: KitLookupTests.fixture.appending(path: "type.json"))
@@ -425,8 +468,7 @@ import Testing
     /// row's first mode, the same on every launch. A row with no modes, or one the app doesn't
     /// know, never loads (`interfaceKeysAreChecked`).
     @Test func colorModeRowsFallBackToTheTypesOwnMode() throws {
-        let built = ThemeBuilder.colorModeRows().map { "\($0.key)=\(ThemeBuilder.shownMode($0, in: [:]))" }
-        #expect(built == ["mindmap=branch", "dfd=type", "threatModel=risk"])
+        Self.interfaceMatches(.checkedIn)
         let row = try #require(ThemeBuilder.colorModeRows().first { $0.key == "dfd" })
         #expect(ThemeBuilder.shownMode(row, in: ["dfd": "branch"]) == "branch", "the theme's own wins")
         let plain = try Self.erd { $0["colorModeRow"] = ["label": "ERD", "modes": ["branch", "type"]] }

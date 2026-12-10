@@ -368,21 +368,27 @@ final class NexusDocument: FileBaseDocument {
         lastActivity = Date()
     }
 
-    func setPassword(_ password: String, hint: String?, remember: Bool) {
-        if let old = cryptoKey { Keychain.delete(account: old.info.keychainAccount) }
-        let key = PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: hint))
-        cryptoKey = key
-        if remember && prefs.bool("files.keychain") {
-            Keychain.setPassword(password, account: key.info.keychainAccount)
-        }
+    /// Refused, with nothing changed (the Keychain, the key), while the document is read-only
+    /// (OPN-297): no save would write the file with the new password. Returns whether it
+    /// applied.
+    @discardableResult
+    func setPassword(_ password: String, hint: String?, remember: Bool) -> Bool {
+        guard
+            DocumentPassword.set(
+                password, hint: hint, remember: remember, key: &cryptoKey, store: store, keychain: Keychain.secrets,
+                prefs: prefs)
+        else { return false }
         updateChangeCount(.changeDone)
         autosave(withImplicitCancellability: false) { _ in }
+        return true
     }
 
-    func removePassword() {
-        if let old = cryptoKey { Keychain.delete(account: old.info.keychainAccount) }
-        cryptoKey = nil
+    /// Refused like `setPassword`; returns whether it applied.
+    @discardableResult
+    func removePassword() -> Bool {
+        guard DocumentPassword.remove(key: &cryptoKey, store: store, keychain: Keychain.secrets) else { return false }
         updateChangeCount(.changeDone)
+        return true
     }
 
     // MARK: Recovery snapshots
@@ -486,6 +492,8 @@ final class NexusDocument: FileBaseDocument {
 /// Document passwords in the login Keychain (generic passwords, this app only).
 enum Keychain {
     nonisolated static let service = "org.opennexus.document-password"
+    /// The same items, as `DocumentPassword` sets and deletes them.
+    nonisolated static let secrets = KeychainSecrets(service: service, label: "OpenNexus document password")
 
     nonisolated static func setPassword(_ password: String, account: String) {
         delete(account: account)

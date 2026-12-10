@@ -9,6 +9,9 @@ import Observation
 @MainActor
 public protocol UndoRegistrar: AnyObject {
     func register(_ patch: Patch, store: DocumentStore)
+    /// Drops every undo and redo step on `store`: it became read-only (OPN-297), and undoing
+    /// would take back what made it so and let a save write over the file.
+    func forgetSteps(of store: DocumentStore)
 }
 
 /// A live session bound to a document (M46): every local commit goes to it, so it can send
@@ -59,6 +62,9 @@ public final class DocumentStore {
     /// (OPN-325). One per document, whichever window merges (OPN-338), and it lives as long as
     /// the store, so a save that ends after the window went away still counts (round 3, i2).
     @ObservationIgnored var mergedCopyBook: MergedCopyBook?
+    /// True while observers hear that the whole model was replaced (`replace(with:)`,
+    /// `seal(showing:)`): every view redraws, whichever canvas it shows.
+    @ObservationIgnored public private(set) var replacingWhole = false
     /// True while observers hear about someone else's edit: views follow it without
     /// moving this person's canvas, selection or camera.
     @ObservationIgnored public private(set) var applyingRemote = false
@@ -82,16 +88,88 @@ public final class DocumentStore {
 
     public func canvas(_ id: CanvasID) -> Canvas? { model.canvases[id] }
 
-    /// Applies a new edit and registers it for undo.
-    public func commit(_ patch: Patch) {
-        guard !patch.isEmpty else { return }
-        if let c = collab, !c.allowsEdits { return c.refused(patch) }
+    /// The diagram types of this document's canvases that didn't load: a built-in whose
+    /// package is broken or missing (OPN-297). While there's any, the document is read-only:
+    /// edits are turned away, their canvases aren't drawn, and no save writes the file
+    /// (`FileBaseDocument`, `TouchDocument`). Drawn as another type and saved, the document
+    /// would lose what only its own type knows.
+    public var unloadedTypes: [DiagramType] { DiagramKit.unloadedTypes(in: model) }
+
+    /// What the person is told while the document is read-only, naming each type by its id
+    /// (its name is in the package that didn't load); nil while it isn't.
+    public var readOnlyMessage: String? { Self.readOnlyMessage(unloadedTypes) }
+
+    static func readOnlyMessage(_ types: [DiagramType]) -> String? {
+        guard !types.isEmpty else { return nil }
+        let names = ListFormatter.localizedString(byJoining: types.map { "“\($0.rawValue)”" })
+        return types.count == 1
+            ? Loc.f(
+                "OpenNexus couldn’t load the %@ diagram type, so this document is open read-only and won’t be saved.",
+                names)
+            : Loc.f(
+                "OpenNexus couldn’t load the %@ diagram types, so this document is open read-only and won’t be saved.",
+                names)
+    }
+
+    /// Why Set Password… and Remove Password change nothing while the document is read-only:
+    /// no save would write the file with the new password, so the Keychain and the key stay
+    /// as they are. Nil while it isn't.
+    public var passwordRefusal: String? {
+        readOnlyMessage == nil ? nil : Loc.t("This document is read only: its password stays as it is")
+    }
+
+    /// Who is told, with `readOnlyMessage`, when an edit is turned away because the document
+    /// is read-only: each window's controller, by owner (`observeReadOnly`).
+    @ObservationIgnored private var readOnlyObservers: [ObjectIdentifier: (String) -> Void] = [:]
+    /// The owner whose edit is being committed (`acting(as:)`), if one said so.
+    @ObservationIgnored private var actor: ObjectIdentifier?
+
+    /// Hears each edit turned away because the document is read-only: the ones `owner` made
+    /// (`acting(as:)`), and those nobody claimed (a capture, a merge from outside a window).
+    public func observeReadOnly(_ owner: AnyObject, _ handler: @escaping (String) -> Void) {
+        readOnlyObservers[ObjectIdentifier(owner)] = handler
+    }
+
+    /// Runs `body` as `owner`'s: an edit in it turned away is told to `owner` alone, so the
+    /// toast is in the window whose edit it was, not every window on the document.
+    public func acting<T>(as owner: AnyObject, _ body: () throws -> T) rethrows -> T {
+        let outer = actor
+        actor = ObjectIdentifier(owner)
+        defer { actor = outer }
+        return try body()
+    }
+
+    private func refuseReadOnly(_ why: String) {
+        if let actor, let told = readOnlyObservers[actor] { return told(why) }
+        for told in readOnlyObservers.values { told(why) }
+    }
+
+    /// Applies a new edit and registers it for undo. Turned away while the document is
+    /// read-only (`unloadedTypes`), or view only in a live session. Returns whether it applied
+    /// (an empty edit counts as applied). An edit that makes the document read-only (a change
+    /// on disk bringing a type that didn't load) applies, and every undo step goes with it.
+    @discardableResult
+    public func commit(_ patch: Patch) -> Bool {
+        guard !patch.isEmpty else { return true }
+        if let why = readOnlyMessage {
+            refuseReadOnly(why)
+            return false
+        }
+        if let c = collab, !c.allowsEdits {
+            c.refused(patch)
+            return false
+        }
         model.apply(patch)
         revision += 1
         collab?.committed(patch, store: self)
-        undoRegistrar?.register(patch, store: self)
+        if readOnlyMessage == nil {
+            undoRegistrar?.register(patch, store: self)
+        } else {
+            undoRegistrar?.forgetSteps(of: self)
+        }
         notify(patch, .done)
         step(.done)
+        return true
     }
 
     /// Someone else's edit in a live session (M46): applied and drawn, never undone here.
@@ -128,7 +206,9 @@ public final class DocumentStore {
         model.aiLocalOnly = kept
         self.model = model
         revision += 1
-        for o in observers.values { o(Patch(canvasID: model.canvasOrder.first ?? "c1")) }
+        // Read whole as read-only (OPN-297): no step before it may be undone over it.
+        if readOnlyMessage != nil { undoRegistrar?.forgetSteps(of: self) }
+        notifyReplaced()
         step(nil)
         if lockKept { onEditedOutsideUndo?() }
     }
@@ -140,7 +220,7 @@ public final class DocumentStore {
         ai.contentSealed()
         self.model = placeholder
         revision += 1
-        for o in observers.values { o(Patch(canvasID: placeholder.canvasOrder.first ?? "c1")) }
+        notifyReplaced()
         step(nil)
     }
 
@@ -206,15 +286,15 @@ public final class DocumentStore {
 
     /// A document-level edit (canvases added, removed or replaced, tab order) as one undo
     /// step. `focus` is the canvas to show afterwards. Assets the edit adds are kept even if
-    /// it's undone (they're content-addressed and harmless).
+    /// it's undone (they're content-addressed and harmless). Returns the edit, or nil when it
+    /// was turned away (`commit`).
     @discardableResult
-    public func commitDocument(_ actionName: String, focus: CanvasID, _ body: (inout DocumentModel) -> Void) -> Patch {
+    public func commitDocument(_ actionName: String, focus: CanvasID, _ body: (inout DocumentModel) -> Void) -> Patch? {
         var after = model
         body(&after)
         let patch = model.canvasSetPatch(to: after, focus: focus, actionName: actionName)
         for (k, v) in after.assets where model.assets[k] == nil { model.assets[k] = v }
-        commit(patch)
-        return patch
+        return commit(patch) ? patch : nil
     }
 
     /// The file changed on disk (an agent, the CLI, Git): merges it with this copy as one
@@ -227,6 +307,11 @@ public final class DocumentStore {
         _ disk: DocumentModel, base: DocumentModel, focus: CanvasID, actionName: String = Loc.t("Change on Disk"),
         keepBoth: String? = nil
     ) -> [String] {
+        // A read-only document has no edits of its own to keep: it shows the file as it is.
+        if readOnlyMessage != nil {
+            replace(with: disk)
+            return []
+        }
         var merge = DocumentMerge(base: base, current: model, disk: disk)
         if let keepBoth, !merge.clashes.isEmpty {
             let choices = Dictionary(merge.clashes.map { ($0.id, MergeClash.Choice.both) }) { a, _ in a }
@@ -276,6 +361,13 @@ public final class DocumentStore {
 
     public func removeObserver(_ owner: AnyObject) {
         observers[ObjectIdentifier(owner)] = nil
+        readOnlyObservers[ObjectIdentifier(owner)] = nil
+    }
+
+    private func notifyReplaced() {
+        replacingWhole = true
+        defer { replacingWhole = false }
+        for o in observers.values { o(Patch(canvasID: model.canvasOrder.first ?? "c1")) }
     }
 
     private func notify(_ patch: Patch, _ kind: ChangeKind) {
@@ -293,6 +385,10 @@ public final class StackUndoRegistrar: UndoRegistrar {
 
     public func register(_ patch: Patch, store: DocumentStore) {
         stack.record(patch)
+    }
+
+    public func forgetSteps(of store: DocumentStore) {
+        stack = UndoStack()
     }
 
     @discardableResult

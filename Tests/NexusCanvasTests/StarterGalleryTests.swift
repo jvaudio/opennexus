@@ -25,19 +25,29 @@ import Testing
         StarterGallery(purpose: purpose, prefs: .isolated(), role: role, mine: mine)
     }
 
-    /// All 17 types and 100 templates are listed; each collection holds its own (five or
-    /// more), and every template is in exactly one.
+    /// Every type and template is listed; each collection holds its own (five or more), and
+    /// every template is in exactly one.
     @Test func listsEveryTypeAndTemplate() {
+        Self.countsMatch(.checkedIn)
         let g = gallery()
-        #expect(g.visible.count == 117)
         #expect(g.visible.first?.id == "blank.mindmap", "Blank first: what ⌘N makes")
         #expect(Set(g.visible.filter(\.isBlank).map(\.type)) == Set(DiagramDescriptor.all.map(\.type)))
-        let collections = StarterCollection.allCases.map { g.starters(in: .collection($0)).count }
-        #expect(collections.reduce(0, +) == 100 && !collections.contains { $0 < 5 })
-        #expect(g.starters(in: .blank).count == 17 && g.starters(in: .mine).isEmpty)
+        #expect(g.starters(in: .mine).isEmpty)
         #expect(
             g.sections == [.all, .forYou, .mine, .blank] + StarterCollection.allCases.map { .collection($0) },
             "Recent and Favourites appear once there are some")
+    }
+
+    /// The picker's counts, from the kit's inventory (OPN-330): a Blank per type and every
+    /// template, each template in one collection of five or more, and an empty search finds
+    /// them all.
+    static func countsMatch(_ kit: KitInventory) {
+        let g = StarterGallery(purpose: .canvas, prefs: .isolated(), role: .engineer, mine: none())
+        #expect(g.visible.count == kit.listed)
+        let collections = StarterCollection.allCases.map { g.starters(in: .collection($0)).count }
+        #expect(collections.reduce(0, +) == kit.starters.count && !collections.contains { $0 < 5 })
+        #expect(g.starters(in: .blank).map(\.type.rawValue) == kit.types)
+        #expect(StarterGallery.search("", in: StarterLibrary.all).count == kit.listed)
     }
 
     /// For You: the role's Home shelf, then the Blank starters of its kinds of work.
@@ -54,7 +64,7 @@ import Testing
     @Test func searchMatchesNamesAliasesAndCategories() {
         let all = StarterLibrary.all
         func ids(_ q: String) -> [String] { StarterGallery.search(q, in: all).map(\.id) }
-        #expect(ids("").count == 117)
+        #expect(ids("").count == KitInventory.checkedIn.listed)
         #expect(ids("threat").prefix(2) == ["blank.threatModel", "threat"], "names first")
         #expect(ids("ishikawa").first == "ishikawa", "names first")
         #expect(Set(ids("ishikawa")).isSuperset(of: ["blank.fishbone", "fishbone"]), "aliases match")
@@ -122,7 +132,8 @@ import Testing
         let h = CanvasHarness()
         h.controller.prefs = .isolated()
         let before = h.store.model.canvasOrder
-        let id = h.controller.addCanvas(from: try #require(StarterLibrary.starter("blank.dfd")))
+        let dfd = try #require(StarterLibrary.starter("blank.dfd"))
+        let id = try #require(h.controller.addCanvas(from: dfd))
         let c = try #require(h.store.model.canvases[id])
         #expect(h.store.model.canvasOrder == before + [id] && h.controller.canvasID == id)
         #expect(c.type == .dfd && c.nodes[c.root]?.text == "Context" && c.title == "Map 2")
@@ -132,7 +143,7 @@ import Testing
         #expect(h.store.model.canvasOrder == before, "one undo step")
 
         let oauth = try #require(StarterLibrary.starter("oauth"))
-        let t = h.controller.addCanvas(from: oauth)
+        let t = try #require(h.controller.addCanvas(from: oauth))
         let made = try #require(h.store.model.canvases[t])
         let built = oauth.canvas(id: t)
         #expect(made.title == "OAuth handshake" && made.nodes.count == built.nodes.count)
@@ -148,7 +159,7 @@ import Testing
         prefs.set("editing.newCanvasLayout", "free")
         prefs.set("appearance.theme", "graphite")
         h.controller.prefs = prefs
-        let id = h.controller.addCanvas(from: StarterLibrary.blanks[0])
+        let id = try #require(h.controller.addCanvas(from: StarterLibrary.blanks[0]))
         let c = try #require(h.store.model.canvases[id])
         #expect(c.layout.mode == .free && c.style.theme == "graphite" && c.type == .mindmap)
     }
@@ -156,7 +167,7 @@ import Testing
     /// Budgets: the picker lays out under 100 ms with 150 starters (thumbnails draw
     /// afterwards) and the canvas appears under 150 ms after ↩.
     @Test func pickerAndCreateAreFast() throws {
-        // 116 built-ins and 34 of the user's own.
+        // The built-ins (116 at OPN-330) and 34 of the user's own.
         let mine = MyStarters(folder: Self.folder())
         for (i, t) in StarterLibrary.templates.prefix(34).enumerated() {
             var s = t
@@ -164,7 +175,7 @@ import Testing
             s.name = "\(t.name) (mine)"
             try mine.install([s], clash: .keepBoth)
         }
-        #expect(gallery(mine: mine).visible.count == 151)
+        #expect(gallery(mine: mine).visible.count == KitInventory.checkedIn.listed + 34)
         func open() -> Double {
             let start = ContinuousClock.now
             let w = NSWindow(
@@ -487,7 +498,7 @@ import Testing
         #expect(s.id == "shop-swot" && s.mine)
         #expect(g.starters(in: .mine).map(\.id) == ["shop-swot"])
         #expect(g.starters(in: .collection(.business)).last?.id == "shop-swot")
-        #expect(g.starters(in: .all).count == 118)
+        #expect(g.starters(in: .all).count == KitInventory.checkedIn.listed + 1)
         #expect(StarterGallery.search("corner", in: g.starters(in: .all)).map(\.id) == ["shop-swot"])
 
         g.update(s) {
@@ -533,7 +544,7 @@ import Testing
         let h = CanvasHarness()
         h.controller.prefs = .isolated()
         let before = h.store.model.canvasOrder
-        let id = h.controller.addCanvas(from: s)
+        let id = try #require(h.controller.addCanvas(from: s))
         #expect(h.store.model.canvasOrder == before + [id] && h.controller.canvasID == id)
         var made = try #require(h.store.model.canvases[id])
         made.id = src.canvas.id
