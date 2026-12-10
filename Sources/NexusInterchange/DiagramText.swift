@@ -76,13 +76,24 @@ public enum MermaidFormat {
     /// string, else in double quotes with `\`, `"`, line breaks and other control characters
     /// escaped. Quoted: titles YAML would cut short or misread (`Orders: pending`,
     /// `Vehicles #1`, a line break) and titles it would read as something other than a
-    /// string (`null`, `true`, `yes`, `123`, `1.5e3`, `.inf`).
+    /// string (`null`, `true`, `yes`, `123`, `1.5e3`, `.inf`). YAML reads scalars, not
+    /// characters, so these are checked as scalars: `[` or `#` with a combining mark after it
+    /// is one Swift character but still YAML's indicator (review of #71). Errs towards
+    /// quoting: an indicator or a space with a mark on it is always quoted.
     static func yamlScalar(_ s: String) -> String {
-        let indicators = Set("-?:,[]{}#&*!|>'\"%@`")
+        let indicators = Set("-?:,[]{}#&*!|>'\"%@`".unicodeScalars)
+        let u = Array(s.unicodeScalars)
+        func follows(_ a: Unicode.Scalar, _ b: Unicode.Scalar) -> Bool {
+            zip(u, u.dropFirst()).contains { $0 == a && $1 == b }
+        }
+        let marked = s.contains { c in
+            let first = c.unicodeScalars.first!
+            return c.unicodeScalars.count > 1 && (indicators.contains(first) || first.properties.isWhitespace)
+        }
         let plain =
-            !s.isEmpty && s.trimmed == s && !indicators.contains(s.first!) && !s.contains(": ")
-            && !s.contains(" #") && !s.hasSuffix(":") && !s.contains("\"") && !s.contains("\\")
-            && !s.unicodeScalars.contains(where: escaped) && !readsAsNonString(s)
+            !u.isEmpty && s.trimmed == s && !indicators.contains(u[0]) && !follows(":", " ") && !follows(" ", "#")
+            && u.last != ":" && !u.contains("\"") && !u.contains("\\") && !u.contains(where: escaped) && !marked
+            && !readsAsNonString(s)
         if plain { return s }
         var out = "\""
         for u in s.unicodeScalars {

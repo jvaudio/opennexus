@@ -18,6 +18,10 @@ package final class DecorRenderer {
     /// A second fill over each piece of decor (a tree-table row's branch stripe), a
     /// sublayer of its shape.
     private var accents: [CAShapeLayer] = []
+    /// Under each piece of decor, its class box's gradient and shadow (`boxPath`): the shadow
+    /// cast by the box's outline alone, the gradient under the lines. Empty for other decor.
+    private var boxes: [CAShapeLayer] = []
+    private var boxGradients: [CAGradientLayer] = []
     private var trunkShapes: [CAShapeLayer] = []
     private var bandShapes: [CAShapeLayer] = []
     private var bandTitles: [TextLayer] = []
@@ -51,6 +55,17 @@ package final class DecorRenderer {
             accents.append(a)
         }
         while accents.count > shapes.count { accents.removeLast().removeFromSuperlayer() }
+        sync(&boxes, count: rest.count, in: layer)
+        while boxGradients.count < boxes.count {
+            let g = CAGradientLayer()
+            g.actions = NodeLayer.noActions
+            let mask = CAShapeLayer()
+            mask.actions = NodeLayer.noActions
+            g.mask = mask
+            boxes[boxGradients.count].addSublayer(g)
+            boxGradients.append(g)
+        }
+        while boxGradients.count > boxes.count { boxGradients.removeLast().removeFromSuperlayer() }
         sync(&trunkShapes, count: trunks.count, in: layer)
         sync(&bandShapes, count: bands.count, in: bandsLayer)
         while bandTitles.count < bands.count {
@@ -88,6 +103,7 @@ package final class DecorRenderer {
             let p = Self.paint(d, scene: scene, incoming: incoming)
             style(shapes[i], p)
             accents[i].fillColor = p.accent?.cgColor
+            styleBox(boxes[i], boxGradients[i], p)
         }
         for (i, t) in trunks.enumerated() {
             style(trunkShapes[i], t.paint)
@@ -103,6 +119,14 @@ package final class DecorRenderer {
         for (i, d) in rest.enumerated() where i < shapes.count {
             shapes[i].path = Self.path(d, frame: frame)
             accents[i].path = Self.accentPath(d, frame: frame)
+            if i < boxes.count {
+                let box = Self.boxPath(d, frame: frame)
+                boxes[i].shadowPath = box
+                let bounds = box?.boundingBoxOfPath ?? .zero
+                boxGradients[i].frame = bounds
+                var origin = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
+                (boxGradients[i].mask as? CAShapeLayer)?.path = box?.copy(using: &origin)
+            }
         }
         for (i, t) in trunks.enumerated() where i < trunkShapes.count {
             trunkShapes[i].path = Self.path(t, frame: frame)
@@ -117,6 +141,30 @@ package final class DecorRenderer {
             list.append(s)
         }
         while list.count > count { list.removeLast().removeFromSuperlayer() }
+    }
+
+    /// A class box's gradient and shadow, as a topic's are drawn (`NodeLayer`); a box layer
+    /// sits under its decor's lines (below every shape in the layer).
+    private func styleBox(_ b: CAShapeLayer, _ g: CAGradientLayer, _ p: Paint) {
+        b.zPosition = -1
+        b.fillColor = nil
+        b.opacity = Float(p.opacity)
+        if let sh = p.shadow {
+            b.shadowColor = sh.color.alpha(1).cgColor
+            b.shadowOpacity = Float(sh.color.a)
+            b.shadowOffset = .layerShadow(sh.dx, sh.dy)
+            b.shadowRadius = CGFloat(sh.radius)
+        } else {
+            b.shadowOpacity = 0
+        }
+        if let (top, bottom) = p.gradient.map({ ($0.1, $0.0) }) {
+            g.isHidden = false
+            g.colors = [top.cgColor, bottom.cgColor]
+            g.startPoint = CGPoint(x: 0.5, y: 0)
+            g.endPoint = CGPoint(x: 0.5, y: 1)
+        } else {
+            g.isHidden = true
+        }
     }
 
     private func style(_ s: CAShapeLayer, _ p: Paint) {
@@ -148,6 +196,11 @@ package final class DecorRenderer {
         package var accent: RGBA?
         /// A class box's, its class's: dimmed with it by a filter.
         package var opacity: Double = 1
+        /// A class box's gradient fill, as a topic's (`NodeAppearance.Fill.gradient`): painted
+        /// over `boxPath`, under the lines, in place of `fill`.
+        package var gradient: (RGBA, RGBA)?
+        /// A class box's shadow, cast by `boxPath` alone, not by its lines.
+        package var shadow: NodeAppearance.Shadow?
     }
 
     /// `paint(_:theme:)` with the scene's edges: a brace is a trunk its children share,
@@ -158,7 +211,7 @@ package final class DecorRenderer {
         if case .brace(let parent, _, _, _) = d {
             p.stroke = trunkColor(parent, family: "brace", scene: scene, incoming: incoming)
         }
-        if case .compartments(let node, _, _, _, _, _) = d { p.opacity = scene.nodes[node]?.opacity ?? 1 }
+        if case .compartments(let node, _, _, _, _, _, _) = d { p.opacity = scene.nodes[node]?.opacity ?? 1 }
         return p
     }
 
@@ -181,8 +234,14 @@ package final class DecorRenderer {
             return Paint(fill: color.alpha(0.14), stroke: color, width: 1.2)
         case .band:
             return Paint()
-        case .compartments(_, _, let fill, let stroke, let width, let dash):
-            return Paint(fill: fill, stroke: stroke, width: width, dash: dash)
+        case .compartments(_, _, let fill, let stroke, let width, let dash, let shadow):
+            var p = Paint(stroke: stroke, width: width, dash: dash, shadow: shadow)
+            switch fill {
+            case .none: break
+            case .solid(let c): p.fill = c
+            case .gradient(let c1, let c2): p.gradient = (c1, c2)
+            }
+            return p
         }
     }
 
@@ -223,7 +282,7 @@ package final class DecorRenderer {
             return CGPath(rect: CGRect(x: f.midX - w / 2, y: y0, width: w, height: y1 - y0), transform: nil)
         case .band:
             return nil
-        case .compartments(let node, let dividers, _, _, _, _):
+        case .compartments(let node, let dividers, _, _, _, _, _):
             guard let f = frame(node) else { return nil }
             let m = CGMutablePath()
             m.addPath(CGPath(roundedRect: f, cornerWidth: 4, cornerHeight: 4, transform: nil))
@@ -233,6 +292,13 @@ package final class DecorRenderer {
             }
             return m
         }
+    }
+
+    /// The outline a class box's gradient fills and its shadow is cast by, without the lines
+    /// across it. Nil for other decor.
+    package static func boxPath(_ d: SceneDecor, frame: (NodeID) -> CGRect?) -> CGPath? {
+        guard case .compartments(let node, _, _, _, _, _, _) = d, let f = frame(node) else { return nil }
+        return CGPath(roundedRect: f, cornerWidth: 4, cornerHeight: 4, transform: nil)
     }
 
     /// The second fill over a piece of decor, painted `Paint.accent`: a tree-table row's

@@ -126,11 +126,31 @@ public enum SVGExporter {
         }
         // Structure decor: cells, braces, lifelines, activation bars.
         let incoming = DecorRenderer.incomingColors(scene)
-        for item in scene.decor {
+        for (i, item) in scene.decor.enumerated() {
             if case .band = item { continue }
             guard let p = DecorRenderer.path(item, frame: frame) else { continue }
             let s = DecorRenderer.paint(item, scene: scene, incoming: incoming)
-            var attrs = s.fill.map { paint($0, "fill") } ?? "fill=\"none\""
+            // A class box with a gradient or a shadow: its outline filled first, casting the
+            // shadow (as a topic's does), then its lines over it unfilled.
+            var boxed = false
+            if s.gradient != nil || s.shadow != nil, let box = DecorRenderer.boxPath(item, frame: frame) {
+                var fill = s.fill.map { paint($0, "fill") }
+                if let (c1, c2) = s.gradient.map({ ($0.0, $0.1) }) {
+                    let gid = "\(o.idPrefix)d\(i)"
+                    w.line(
+                        "<defs><linearGradient id=\"\(gid)\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"\(hex(c2))\"/><stop offset=\"1\" stop-color=\"\(hex(c1))\"/></linearGradient></defs>"
+                    )
+                    fill = "fill=\"url(#\(gid))\""
+                }
+                // Unfilled, the outline casts the shadow.
+                let outline = s.stroke.map { " " + paint($0, "stroke") + " stroke-width=\"\(n(s.width))\"" } ?? ""
+                let shadow = s.shadow.map { " filter=\"url(#\(w.shadow($0)))\"" } ?? ""
+                w.line(
+                    "<path class=\"decor box\" d=\"\(d(box))\" \(fill ?? "fill=\"none\"" + outline)\(shadow)\(opacity(s.opacity))/>"
+                )
+                boxed = true
+            }
+            var attrs = boxed ? "fill=\"none\"" : s.fill.map { paint($0, "fill") } ?? "fill=\"none\""
             if let c = s.stroke { attrs += " " + paint(c, "stroke") + " stroke-width=\"\(n(s.width))\"" }
             if let dash = s.dash { attrs += " stroke-dasharray=\"\(dash.map { n($0) }.joined(separator: " "))\"" }
             w.line(

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import NexusTheme
 import Testing
 
 @testable import NexusCanvas
@@ -155,7 +156,7 @@ import Testing
         // no tree edge from a class to its members, «interface» over the interface.
         let scene = h.controller.scene
         let boxes = scene.decor.compactMap { d -> (NodeID, [CGFloat])? in
-            if case .compartments(let n, let dividers, _, _, _, _) = d { return (n, dividers) }
+            if case .compartments(let n, let dividers, _, _, _, _, _) = d { return (n, dividers) }
             return nil
         }
         #expect(Set(boxes.map(\.0)) == Set(c.compartmentTops))
@@ -284,6 +285,32 @@ import Testing
         #expect(r.kind == "inheritance" && r.label == Loc.t("Inheritance"), "a kind's name sets the kind only")
     }
 
+    /// A suggestion highlighted in an edit that ended (Esc) isn't picked by a later edit's ↩:
+    /// the label stays a label and the kind stays (review of #71). ↓ then ↩ in one edit still
+    /// picks.
+    @Test func aSuggestionDoesntOutliveItsEdit() throws {
+        let h = try build()
+        let id = try #require(h.canvas.relationships.first { $0.kind == "composition" }?.id)
+        h.controller.perform("Label") { $0.updateRelationship(id) { $0.label = Loc.t("Inheritance") } }
+        h.controller.beginEditingElement(.relationship(id))
+        h.press("down")
+        #expect(h.controller.suggestionIndex == 0)
+        h.press("esc")
+        #expect(h.controller.edit == nil)
+        #expect(h.controller.suggestionIndex == nil)
+        h.controller.beginEditingElement(.relationship(id))
+        #expect(h.controller.suggestionIndex == nil)
+        h.press("return")
+        var r = try #require(h.canvas.relationships.first { $0.id == id })
+        #expect(r.kind == "composition" && r.label == Loc.t("Inheritance"), "an unchanged label, not a pick")
+        // Within one edit, ↓ then ↩ still picks.
+        h.controller.beginEditingElement(.relationship(id))
+        h.press("down")
+        h.press("return")
+        r = try #require(h.canvas.relationships.first { $0.id == id })
+        #expect(r.kind == "inheritance")
+    }
+
     /// All six kinds can be seen while choosing one: five on show, and the list follows ↓ to
     /// the sixth (review of #71).
     @Test func everyKindSuggestionCanBeSeen() throws {
@@ -337,7 +364,7 @@ import Testing
             }
         }
         func box(_ s: Scene, _ id: NodeID) -> SceneDecor? {
-            s.decor.first { if case .compartments(let n, _, _, _, _, _) = $0 { n == id } else { false } }
+            s.decor.first { if case .compartments(let n, _, _, _, _, _, _) = $0 { n == id } else { false } }
         }
         var scene = h.controller.scene
         let carBox = try #require(box(scene, car))
@@ -353,6 +380,68 @@ import Testing
         SceneBuilder.isolate(keep, root: h.canvas.root, in: &scene)
         #expect(box(scene, car) != nil)
         #expect(scene.decor.count == 1)
+    }
+
+    /// A class's gradient fill and its shadow are its box's: the gradient fills the box under
+    /// its lines and the shadow is cast by its outline alone, on the canvas and in an SVG
+    /// export. A solid box with no shadow draws as before (review of #71).
+    @Test func classBoxDrawsItsGradientAndShadow() throws {
+        let h = try build()
+        let car = try node(h, "Car")
+        let wheel = try node(h, "Wheel")
+        func box(_ s: Scene, _ id: NodeID) throws -> SceneDecor {
+            try #require(
+                s.decor.first { if case .compartments(let n, _, _, _, _, _, _) = $0 { n == id } else { false } })
+        }
+        func svg() -> String { SVGExporter.export(h.controller.store.model, canvas: h.controller.canvasID, .init()) }
+        let plain = svg()
+        #expect(!plain.contains("decor box") && !plain.contains("linearGradient"))
+        let wheelBefore = try box(h.controller.scene, wheel)
+
+        h.controller.perform("Style") { e in
+            e.update(car) {
+                var st = $0.style ?? TopicStyle()
+                st.fill = "gradient"
+                st.shadow = "hard"
+                $0.style = st
+            }
+        }
+        let scene = h.controller.scene
+        guard case .compartments(_, _, let fill, _, _, _, let shadow) = try box(scene, car) else { return }
+        guard case .gradient = fill else { Issue.record("\(fill)"); return }
+        #expect(shadow != nil)
+        // The header topic draws neither: the box does.
+        #expect(
+            scene.nodes[car]?.appearance.fill == NodeAppearance.Fill.none && scene.nodes[car]?.appearance.shadow == nil)
+        let paint = DecorRenderer.paint(try box(scene, car), scene: scene)
+        #expect(paint.fill == nil && paint.gradient != nil && paint.shadow == shadow)
+        // Wheel, solid with no shadow, is as it was.
+        #expect(try box(scene, wheel) == wheelBefore)
+        let solid = DecorRenderer.paint(wheelBefore, scene: scene)
+        #expect(solid.fill != nil && solid.gradient == nil && solid.shadow == nil)
+
+        // On the canvas: one box layer casts a shadow, by the box's outline; one gradient fills it.
+        let renderer = DecorRenderer()
+        renderer.update(scene: scene) { scene.nodes[$0]?.frame.rect }
+        let carFrame = try #require(scene.nodes[car]?.frame.rect)
+        let shapes = renderer.layer.sublayers?.compactMap { $0 as? CAShapeLayer } ?? []
+        let casting = shapes.filter { $0.shadowOpacity > 0 }
+        #expect(casting.count == 1)
+        #expect(casting.first?.shadowPath?.boundingBoxOfPath == carFrame)
+        #expect(casting.first.map { $0.zPosition < 0 } == true, "under the lines")
+        let gradients = shapes.flatMap { $0.sublayers ?? [] }.compactMap { $0 as? CAGradientLayer }.filter {
+            !$0.isHidden
+        }
+        #expect(gradients.count == 1 && gradients.first?.frame == carFrame)
+        #expect(gradients.first?.colors?.count == 2)
+
+        // In an SVG: Car's box path with its gradient and shadow, its lines unfilled over it.
+        let out = svg()
+        #expect(try XMLDocument(data: Data(out.utf8)).rootElement() != nil)
+        let boxes = out.components(separatedBy: "\n").filter { $0.contains("class=\"decor box\"") }
+        #expect(boxes.count == 1)
+        #expect(boxes.first.map { $0.contains("fill=\"url(#") && $0.contains("filter=\"url(#") } == true, "\(boxes)")
+        #expect(out.contains("<linearGradient") && out.contains("<feDropShadow"))
     }
 
     /// A relationship's kind: its name (as shown or its id), or a Mermaid arrow, with a label

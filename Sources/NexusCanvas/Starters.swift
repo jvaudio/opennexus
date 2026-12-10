@@ -386,11 +386,15 @@ public enum StarterCollection: String, CaseIterable, Sendable {
 /// diagram type.
 public enum StarterLibrary {
     /// The built-in templates, in shelf order; inside `DiagramKit.withTypes`, with the added
-    /// types' in theirs (OPN-330).
+    /// types' in theirs (OPN-330). Inside `DiagramKit.withFailures`, without a failed type's,
+    /// as `withTypes` registers them: an added type may then take one's id, and `starter(_:)`
+    /// finds the added starter (review of #71).
     public static var templates: [Starter] {
         let added = DiagramKit.addedPackages
-        guard !added.isEmpty else { return builtInTemplates }
-        return (builtInTemplates + readAdded(added).starters).sorted { $0.order < $1.order }
+        let unloaded = DiagramKit.unloadedStarterIDs
+        guard !added.isEmpty || !unloaded.isEmpty else { return builtInTemplates }
+        let builtIn = unloaded.isEmpty ? builtInTemplates : builtInTemplates.filter { !unloaded.contains($0.id) }
+        return (builtIn + readAdded(added).starters).sorted { $0.order < $1.order }
     }
     static let builtInTemplates: [Starter] = (try? load()) ?? []
     /// The added types' starters that don't read, by id, with why: each is left out of

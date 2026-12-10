@@ -67,7 +67,14 @@ public final class CanvasController {
     /// Connect mode state (⇧⌘L).
     public internal(set) var connect: ConnectState?
     public internal(set) var edit: EditSession? {
-        didSet { if edit?.node != oldValue?.node { editingDidChange() } }
+        didSet {
+            if edit?.node != oldValue?.node { editingDidChange() }
+            // A highlighted suggestion is the edit's own: one left by an edit that ended
+            // (Esc) would be picked by a later edit's ↩ (review of #71).
+            if edit == nil || oldValue == nil || edit?.node != oldValue?.node || edit?.element != oldValue?.element {
+                suggestionIndex = nil
+            }
+        }
     }
     /// The slash menu (`/`), in Select mode or at the start of an empty topic.
     public internal(set) var slash: SlashState?
@@ -648,7 +655,7 @@ public final class CanvasController {
         // its members, rather than at the middle of the box (OPN-138). Its members are
         // reached at the box's middle too, so ↑ ↓ step through the rows whatever their widths.
         var boxes: [NodeID: CGRect] = [:]
-        for case .compartments(let id, let dividers, _, _, _, _) in scene.decor {
+        for case .compartments(let id, let dividers, _, _, _, _, _) in scene.decor {
             guard let f = scene.nodes[id]?.frame.rect, let header = dividers.first else { continue }
             centers[id] = CGPoint(x: f.midX, y: f.minY + header / 2)
             boxes[id] = f

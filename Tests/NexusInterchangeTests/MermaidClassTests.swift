@@ -307,6 +307,31 @@ import Testing
         #expect(MermaidFormat.yamlValue("'It''\(mark)s'") == "It'\(mark)s")
     }
 
+    /// A title is checked for YAML's indicators as scalars, not characters: `[`, `#`, `: `
+    /// and ` #` with a combining mark on them are one Swift character each but still YAML's,
+    /// so the title is quoted and comes back whole (review of #71).
+    @Test func indicatorsWithCombiningMarksAreQuoted() throws {
+        let mark = "\u{0301}"
+        for title in [
+            "[\(mark)Title",  // a flow sequence
+            "#\(mark)Title",  // a comment: the title would be lost
+            "a #\(mark)b",  // a comment after a space
+            "a: \(mark)b",  // a mapping
+            "a:\(mark) b",  // `:` with a mark on it: plain would do, but it's quoted all the same
+            "Title:\(mark)",  // ends in `:` with a mark on it
+            "-\(mark)1",  // a sequence entry
+            "#\u{FE0F}\u{20E3} Tags",  // the keycap emoji: `#` and two marks
+        ] {
+            let written = MermaidFormat.yamlScalar(title)
+            #expect(written.unicodeScalars.first == "\"", "\(title.debugDescription) is quoted: \(written)")
+            #expect(MermaidFormat.yamlValue(written) == title, "\(title.debugDescription) → \(written)")
+            let back = try load(MermaidFormat.export(blank(title))).0
+            #expect(back.nodes[back.root]?.text == title, "\(title.debugDescription) through a file")
+        }
+        // A mark elsewhere changes nothing.
+        #expect(MermaidFormat.yamlScalar("Caf\(mark)e") == "Caf\(mark)e")
+    }
+
     /// A co-editing replica's id (`n12-k3x9qa`) makes a fallback name with `_`, which reads
     /// back whole: the hyphen would end the name (review of #71).
     @Test func fallbackNamesAreIdentifiers() throws {

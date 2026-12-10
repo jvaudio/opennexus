@@ -110,9 +110,10 @@ public enum DiagramKit {
         var descriptors = DiagramDescriptor.all
         var added = Array((Self.added?.byType ?? [:]).values)
         // Starter ids are the picker's and `nexus new --starter`'s: one starter each. A built-in
-        // that failed (`withFailures`) lists none, as in a build where it didn't load.
-        let loaded = builtIns.filter { failed?[$0.type] == nil }
-        var starterIDs = Set((loaded + addedPackages).flatMap(\.starters).map(\.id))
+        // that failed (`withFailures`) lists none, as in a build where it didn't load, and
+        // `StarterLibrary` leaves them out the same way (`unloadedStarterIDs`).
+        var starterIDs = Set(builtIns.flatMap(\.starters).map(\.id)).subtracting(unloadedStarterIDs)
+            .union(addedPackages.flatMap(\.starters).map(\.id))
         for p in packages {
             var found = problems(p)
             if let other = descriptors.first(where: { $0.type == p.type }) {
@@ -204,6 +205,14 @@ public enum DiagramKit {
         var out: [DiagramType] = []
         for c in ordered + rest where !out.contains(c.type) && failure(c.type) != nil { out.append(c.type) }
         return out
+    }
+
+    /// Inside `withFailures`, the ids of the starters the failed built-ins carry: none is
+    /// listed, as in a build where its type didn't load, so an added type may use the id
+    /// (`withTypes`) and a lookup by id finds that one (`StarterLibrary`). Empty outside.
+    public static var unloadedStarterIDs: Set<String> {
+        guard let failed else { return [] }
+        return Set(builtIns.filter { failed[$0.type] != nil }.flatMap(\.starters).map(\.id))
     }
 
     /// Set only inside `withFailures`, for the task that called it.

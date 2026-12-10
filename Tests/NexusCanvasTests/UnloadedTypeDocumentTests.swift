@@ -150,6 +150,46 @@ import Testing
         #expect(store.model.canvases["c2"]?.nodes.count == 4)
     }
 
+    /// A failed type's starters aren't listed, as `withTypes` doesn't register them: a type
+    /// added for a call may take one's id, and a lookup by that id finds the added starter,
+    /// never the failed type's (review of #71).
+    @Test func aFailedTypesStarterIDsGoToATypeAddedForACall() throws {
+        let errors = try brokenFlowchart()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The test ERD package with one starter, under the flowchart's `apiFlow` id.
+        let folder = root.appending(path: "testErd")
+        try FileManager.default.copyItem(at: KitLookupTests.fixture, to: folder)
+        try FileManager.default.createDirectory(
+            at: folder.appending(path: "starters"), withIntermediateDirectories: true)
+        let starter: [String: Any] = [
+            "id": "apiFlow", "name": "Orders schema", "summary": "Customers and their orders", "kicker": "ERD",
+            "category": "software", "type": "testErd", "title": "Orders schema", "order": 2,
+            "outline": ["Customers", "  Orders"],
+        ]
+        try JSONSerialization.data(withJSONObject: starter).write(to: folder.appending(path: "starters/apiFlow.json"))
+        let manifest = folder.appending(path: "type.json")
+        var m = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+        m["starters"] = ["starters/apiFlow.json"]
+        try JSONSerialization.data(withJSONObject: m).write(to: manifest)
+        let erd = try DiagramKit.load(folder: folder)
+        #expect(erd.starters.map(\.id) == ["apiFlow"])
+
+        // In a good build the flowchart lists `apiFlow`, so the id is taken.
+        #expect(StarterLibrary.starter("apiFlow")?.type == .flowchart)
+        #expect(throws: DiagramKitError.self) { try DiagramKit.withTypes([erd]) {} }
+
+        try DiagramKit.withFailures(errors) {
+            #expect(!StarterLibrary.templates.contains { $0.type == .flowchart })
+            #expect(StarterLibrary.starter("apiFlow") == nil)
+            try DiagramKit.withTypes([erd]) {
+                #expect(StarterLibrary.unreadAddedStarters.isEmpty)
+                #expect(StarterLibrary.templates.filter { $0.id == "apiFlow" }.map(\.type) == [erd.type])
+                #expect(StarterLibrary.starter("apiFlow")?.type == erd.type)
+                #expect(StarterLibrary.starter("apiFlow")?.name == "Orders schema")
+            }
+        }
+    }
+
     /// The notice over the canvas, drawn offscreen (set NEXUS_SNAPSHOT_DIR to keep the PNG).
     @Test func theNoticeIsDrawnOverTheCanvas() async throws {
         let errors = try brokenFlowchart()
