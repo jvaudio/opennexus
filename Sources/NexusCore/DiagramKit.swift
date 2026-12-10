@@ -109,8 +109,10 @@ public enum DiagramKit {
     public static func withTypes<T>(_ packages: [DiagramTypePackage], _ body: () throws -> T) throws -> T {
         var descriptors = DiagramDescriptor.all
         var added = Array((Self.added?.byType ?? [:]).values)
-        // Starter ids are the picker's and `nexus new --starter`'s: one starter each.
-        var starterIDs = Set((builtIns + addedPackages).flatMap(\.starters).map(\.id))
+        // Starter ids are the picker's and `nexus new --starter`'s: one starter each. A built-in
+        // that failed (`withFailures`) lists none, as in a build where it didn't load.
+        let loaded = builtIns.filter { failed?[$0.type] == nil }
+        var starterIDs = Set((loaded + addedPackages).flatMap(\.starters).map(\.id))
         for p in packages {
             var found = problems(p)
             if let other = descriptors.first(where: { $0.type == p.type }) {
