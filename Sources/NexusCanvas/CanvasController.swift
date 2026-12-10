@@ -384,6 +384,9 @@ public final class CanvasController {
         rebuildLookup()
         rebuildScene()
         store.addObserver(self) { [weak self] patch in self?.storeDidApply(patch) }
+        // An edit turned away because the document is read-only (OPN-297): the notice says
+        // why; the toast, in the window whose edit it was, says it happened.
+        store.observeReadOnly(self) { [weak self] _ in self?.showToast(Loc.t("Read only: your changes aren’t kept")) }
         observePreferences()
     }
 
@@ -428,6 +431,59 @@ public final class CanvasController {
         onReveal?(selection.primary)
     }
 
+    /// Commits an edit as this window's (`DocumentStore.acting(as:)`): turned away because the
+    /// document is read-only, it's this window that says so.
+    /// Returns whether it applied.
+    /// One that would turn a canvas of an editable document into a type that didn't load
+    /// (Structure › Mind Map when the mind map's package failed) is turned away too (OPN-297).
+    @discardableResult
+    func commitOwn(_ patch: Patch) -> Bool {
+        if store.readOnlyMessage == nil, Self.bringsUnloadedType(patch) {
+            showToast(Self.bringsUnloadedTypeRefusal)
+            return false
+        }
+        return store.acting(as: self) { store.commit(patch) }
+    }
+
+    /// Whether `patch` leaves a canvas whose type didn't load. In an editable document no
+    /// canvas has one, so any is one the patch brings.
+    static func bringsUnloadedType(_ patch: Patch) -> Bool {
+        var types = patch.canvases.values.compactMap { $0.after?.type }
+        if let t = patch.metaAfter?.type { types.append(t) }
+        return types.contains { DiagramKit.failure($0) != nil }
+    }
+
+    static var bringsUnloadedTypeRefusal: String {
+        Loc.t("That would bring a diagram type that didn’t load · nothing changes")
+    }
+
+    /// A document-level edit as this window's (`DocumentStore.commitDocument`): the edit, or
+    /// nil when it was turned away, so the caller neither switches canvas nor reports success.
+    /// One that would bring a canvas whose type didn't load into an editable document (Merge,
+    /// Paste Canvas, a Map of Content when the mind map's package failed) is turned away too
+    /// (OPN-297): the document would be read-only, never saved, and with no step to undo.
+    /// Changes from disk don't come through here, and still apply.
+    @discardableResult
+    func commitDocument(_ actionName: String, focus: CanvasID, _ body: (inout DocumentModel) -> Void) -> Patch? {
+        let editable = store.readOnlyMessage == nil
+        var brought = false
+        let patch = store.acting(as: self) {
+            store.commitDocument(actionName, focus: focus) { d in
+                let before = d
+                body(&d)
+                if editable, !DiagramKit.unloadedTypes(in: d).isEmpty {
+                    brought = true
+                    d = before
+                }
+            }
+        }
+        guard !brought else {
+            showToast(Self.bringsUnloadedTypeRefusal)
+            return nil
+        }
+        return patch
+    }
+
     /// Runs an edit against the current canvas and commits it as one undo step.
     @discardableResult
     func perform<T>(
@@ -439,11 +495,23 @@ public final class CanvasController {
             let result = try body(&editor)
             let after = selectionAfter?(result) ?? selection
             let patch = editor.patch(actionName: actionName, selectionBefore: selection, selectionAfter: after)
+            let before = selection
             selection = after
             if !patch.isEmpty {
                 committingOwnPatch = true
-                store.commit(patch)
+                let applied = commitOwn(patch)
                 committingOwnPatch = false
+                // Turned away (read-only, view only): the caller mustn't go on as if it applied,
+                // editing or selecting a topic that isn't there. The canvas is drawn again from
+                // the document, not from what was typed or dragged before the edit was turned away.
+                guard applied else {
+                    selection = before
+                    if refresh {
+                        rebuildScene()
+                        onSceneChange?(true)
+                    }
+                    return nil
+                }
             }
             if refresh {
                 rebuildScene()
@@ -467,6 +535,18 @@ public final class CanvasController {
         // that exists, preferring the one the change is about.
         // Someone else's edit in a live session (M46) never moves this person to its canvas.
         let remote = store.applyingRemote
+        // Read whole (opening, Revert To Saved, a read-only document's change on disk): every
+        // window redraws, whichever tab it shows; one whose tab is gone shows the first.
+        let whole = store.replacingWhole
+        if whole, store.canvas(canvasID) == nil, let first = store.model.canvasOrder.first {
+            canvasID = first
+            selection = Selection(canvas.root)
+            edit = nil
+            mode = .select
+            rebuildScene()
+            onSceneChange?(false)
+            return
+        }
         if patch.changesCanvasSet {
             if store.canvas(canvasID) == nil
                 || (patch.canvases[patch.canvasID]?.after != nil && !committingOwnPatch && !remote)
@@ -483,9 +563,11 @@ public final class CanvasController {
                 }
             }
         }
-        guard patch.canvasID == canvasID || (remote && patch.canvases[canvasID] != nil), !committingOwnPatch
+        // A change to the canvas shown redraws it, whichever canvas the change is focused on (a
+        // merge from disk focuses the first).
+        guard whole || patch.canvasID == canvasID || patch.canvases[canvasID] != nil, !committingOwnPatch
         else { return }
-        if !remote, let s = patch.selectionAfter {
+        if !remote, patch.canvasID == canvasID, let s = patch.selectionAfter {
             let c = canvas
             let valid = s.nodes.filter { c.nodes[$0] != nil }
             if c.nodes[s.primary] != nil {
@@ -500,14 +582,17 @@ public final class CanvasController {
             let zones = Set(canvas.zones.map(\.id))
             zoneGroup.removeAll { !zones.contains($0) }
         }
-        if let e = edit, canvas.nodes[e.node] == nil {
+        // An edit also ends on a canvas whose type didn't load: only its paper is drawn, and
+        // the read-only document would refuse what's typed (OPN-297).
+        if let e = edit, canvas.nodes[e.node] == nil || canvasTypeDidntLoad {
             edit = nil
             mode = .select
             onEditChange?(nil)
         }
         rebuildScene()
         onSceneChange?(true)
-        if !remote { onReveal?(selection.primary) }
+        // The camera follows only the window the change is focused on.
+        if !remote, whole || patch.canvasID == canvasID { onReveal?(selection.primary) }
     }
 
     func rebuildScene() {
@@ -519,6 +604,15 @@ public final class CanvasController {
         }
         let s = signposter.beginInterval("scene")
         scene = builder.build(canvas, env: styleEnvironment, editing: state, view: currentViewState())
+        // A canvas whose type didn't load would be laid out as a mind map: only its paper is
+        // drawn, under the read-only notice (OPN-297).
+        if canvasTypeDidntLoad {
+            var empty = Scene()
+            empty.theme = scene.theme
+            empty.canvasColor = scene.canvasColor
+            empty.grid = scene.grid
+            scene = empty
+        }
         // A relationship label grows with the live text while it's edited.
         if let e = edit, case .relationship(let id) = e.element,
             let i = scene.relationships.firstIndex(where: { $0.relationship.id == id })

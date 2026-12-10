@@ -347,6 +347,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
             if id == .pasteCanvas { return controller.canPasteCanvas }
             if id == .setPassword {
                 item.title = document_.cryptoKey == nil ? Loc.t("Set Password…") : Loc.t("Change Password…")
+                // A read-only document's password can't change (OPN-297).
+                if document_.store.passwordRefusal != nil { return false }
             }
             return Self.windowCommands.contains(id)
         }

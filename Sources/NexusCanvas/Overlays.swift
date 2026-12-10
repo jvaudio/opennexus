@@ -216,7 +216,8 @@ public struct ToastView: View {
     public init(controller: CanvasController) { self.controller = controller }
 
     public var body: some View {
-        VStack {
+        VStack(spacing: 8) {
+            ReadOnlyNoticeView(controller: controller)
             if let t = controller.toast {
                 Text(t.text)
                     .font(.chrome(13))

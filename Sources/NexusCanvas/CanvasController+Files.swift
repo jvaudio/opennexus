@@ -1116,14 +1116,15 @@ extension CanvasController {
     /// Merge · one undo.
     public func applyMerge() {
         guard let m = mergeState, !m.sources.isEmpty, !m.reading else { return }
-        mergeState = nil
+        // The sheet closes only once the merge applied: turned away (read-only), it keeps
+        // what was chosen.
         if m.intoThisCanvas {
             let target = canvas.root
             let incoming = m.sources.flatMap(\.canvases)
             for s in m.sources {
                 for (k, v) in s.assets where store.model.assets[k] == nil { store.updateDocument { $0.assets[k] = v } }
             }
-            perform(
+            let grafted = perform(
                 Loc.t("Merge Documents"),
                 selectionAfter: { (ids: [NodeID]) in Selection(primary: ids.first ?? target, nodes: ids) }
             ) { e in
@@ -1134,6 +1135,8 @@ extension CanvasController {
                 }
                 return out
             }
+            guard grafted != nil else { return }
+            mergeState = nil
             showToast(
                 Loc.n(
                     "Merged %lld document into this canvas", "Merged %lld documents into this canvas",
@@ -1141,7 +1144,7 @@ extension CanvasController {
             return
         }
         var focus = canvasID
-        store.commitDocument("Merge Documents", focus: canvasID) { d in
+        let merged = commitDocument("Merge Documents", focus: canvasID) { d in
             var added: [CanvasID] = []
             for s in m.sources { added += d.add(s.canvases, assets: s.assets) }
             if m.mapOfContent, !added.isEmpty {
@@ -1160,6 +1163,8 @@ extension CanvasController {
                 focus = first
             }
         }
+        guard merged != nil else { return }
+        mergeState = nil
         if focus != canvasID { switchCanvas(to: focus) }
         showToast(Loc.n("Merged %lld document · one undo", "Merged %lld documents · one undo", m.sources.count))
     }
@@ -1172,7 +1177,7 @@ extension CanvasController {
         guard let n = canvas.nodes[id] else { return }
         let src = canvas
         var target = CanvasID("")
-        store.commitDocument(Loc.t("New Canvas from Topic"), focus: canvasID) { d in
+        let added = commitDocument(Loc.t("New Canvas from Topic"), focus: canvasID) { d in
             var c = Canvas(id: "tmp", title: n.text, type: src.type, rootText: n.text)
             c.style = src.style
             var undo = UndoStack()
@@ -1187,17 +1192,19 @@ extension CanvasController {
             let at = d.canvasOrder.firstIndex(of: src.id)
             target = d.add([c], after: at)[0]
         }
+        guard added != nil else { return }
         switchCanvas(to: target)
     }
 
     public func duplicateCanvas() {
         let src = canvas
         var target = CanvasID("")
-        store.commitDocument("Duplicate Canvas", focus: canvasID) { d in
+        let added = commitDocument("Duplicate Canvas", focus: canvasID) { d in
             var c = src
             c.title = (src.title.isEmpty ? src.nodes[src.root]?.text ?? "Map" : src.title) + " copy"
             target = d.add([c], after: d.canvasOrder.firstIndex(of: src.id))[0]
         }
+        guard added != nil else { return }
         switchCanvas(to: target)
     }
 
@@ -1216,7 +1223,7 @@ extension CanvasController {
         let next =
             order.firstIndex(of: id).flatMap { i in i + 1 < order.count ? order[i + 1] : i > 0 ? order[i - 1] : nil }
             ?? order.first!
-        store.commitDocument(Loc.t("Delete Canvas"), focus: next) { d in
+        commitDocument(Loc.t("Delete Canvas"), focus: next) { d in
             d.canvases[id] = nil
             d.canvasOrder.removeAll { $0 == id }
         }
@@ -1238,9 +1245,10 @@ extension CanvasController {
             let c = try? Canvas(json: v, path: "clipboard")
         else { return }
         var target = CanvasID("")
-        store.commitDocument(Loc.t("Paste Canvas"), focus: canvasID) { d in
+        let added = commitDocument(Loc.t("Paste Canvas"), focus: canvasID) { d in
             target = d.add([c], after: d.canvasOrder.firstIndex(of: canvasID))[0]
         }
+        guard added != nil else { return }
         switchCanvas(to: target)
     }
 

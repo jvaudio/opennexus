@@ -88,11 +88,24 @@ extension CanvasController {
             // Nothing can be merged here, so nothing is resolved away either (OPN-63).
             return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
         }
+        // Nor in a read-only document (OPN-297): nothing would be saved.
+        if store.readOnlyMessage != nil { return showToast(Self.readOnlyCopies) }
         let resolved = DocumentMerge(
             base: s.base, current: s.mine, disk: s.theirs, choices: s.choices, copySuffix: s.copySuffix
         ).model
+        // Choices that bring a canvas whose type didn't load would make the document
+        // read-only, never to be saved: nothing is resolved, and the sheet stays for others.
+        if !DiagramKit.unloadedTypes(in: resolved).isEmpty {
+            return showToast(Loc.t("These choices bring a diagram type that didn’t load · nothing is resolved"))
+        }
         if s.choices.values.contains(where: { $0 != .mine }) {
-            _ = store.mergeExternal(resolved, base: s.merged, focus: canvasID, actionName: Loc.t("Resolve Conflicts"))
+            _ = store.acting(as: self) {
+                store.mergeExternal(resolved, base: s.merged, focus: canvasID, actionName: Loc.t("Resolve Conflicts"))
+            }
+            // A merge that left the document read-only can't be saved: nothing is resolved.
+            if store.readOnlyMessage != nil {
+                return showToast(Loc.t("These choices bring a diagram type that didn’t load · nothing is resolved"))
+            }
             showToast(Loc.t("Resolved · ⌘Z undoes"))
         }
         finishResolve(s)
@@ -147,12 +160,15 @@ extension CanvasController {
         if let s = collabSession, !s.canEdit {
             return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
         }
+        // Nor can a read-only document (OPN-297): its edits are turned away and it's never saved.
+        if store.readOnlyMessage != nil { return showToast(Self.readOnlyCopies) }
         conflictCopies = []
         let book = store.mergedCopyBook ?? MergedCopyBook(store: store, prefs: prefs)
         store.mergedCopyBook = book
         var queue: [ResolveState] = []
         var merged: [ConflictCopy] = []
         var unread: [ConflictCopy] = []
+        var unloaded: [ConflictCopy] = []
         for copy in copies {
             guard let theirs = try? readCopy(copy) else {
                 // Encrypted, still downloading, damaged: left where it is, still offered.
@@ -163,11 +179,22 @@ extension CanvasController {
             copy.digest = copy.isVersion ? nil : ConflictCopies.digest(copy.url)
             let mine = store.model
             let m = DocumentMerge(base: nil, current: mine, disk: theirs, copySuffix: copy.label)
-            let patch = store.commitDocument(Loc.t("Merge Conflicting Copy"), focus: canvasID) { d in
+            // A copy that brings a canvas whose type didn't load would make the document
+            // read-only, never to be saved (OPN-297): not merged, it stays where it is.
+            guard DiagramKit.unloadedTypes(in: m.model).isEmpty else {
+                unloaded.append(copy)
+                continue
+            }
+            let committed = commitDocument(Loc.t("Merge Conflicting Copy"), focus: canvasID) { d in
                 d.canvases = m.model.canvases
                 d.canvasOrder = m.model.canvasOrder
                 d.theme = m.model.theme
                 for (k, v) in m.model.assets where d.assets[k] == nil { d.assets[k] = v }
+            }
+            // Turned away (the refusal is said): not merged, it stays where it is.
+            guard let patch = committed else {
+                unloaded.append(copy)
+                continue
             }
             // From here on, whether this merge is still applied (undone, redone, or read over).
             book.steps[copy.url] = MergeStep(noStep: patch.isEmpty)
@@ -181,13 +208,17 @@ extension CanvasController {
         }
         // Finishing resolves or trashes only the copies read and merged (OPN-63).
         for i in queue.indices { queue[i].origin = .copies(merged) }
-        conflictCopies = unread
+        conflictCopies = unread + unloaded
         if !unread.isEmpty {
             let names = unread.map(\.label).joined(separator: ", ")
             showToast(Loc.f("Couldn’t read the %@ · it stays as it is", names))
         }
+        if !unloaded.isEmpty {
+            let names = unloaded.map(\.label).joined(separator: ", ")
+            showToast(Loc.f("The %@ has a diagram type that didn’t load · it stays as it is", names))
+        }
         if queue.isEmpty {
-            if unread.isEmpty {
+            if unread.isEmpty && unloaded.isEmpty {
                 showToast(Loc.n("Merged %lld copy · ⌘Z undoes", "Merged %lld copies · ⌘Z undoes", merged.count))
             }
             // After the toast: finishing says so if a copy couldn't be moved to the Trash.
@@ -196,6 +227,10 @@ extension CanvasController {
             resolveState = queue.removeFirst()
             resolveQueue = queue
         }
+    }
+
+    static var readOnlyCopies: String {
+        Loc.t("This document is read only: the conflicting copies stay as they are")
     }
 
     func copiesDone(_ copies: [ConflictCopy]) {
@@ -253,13 +288,20 @@ extension CanvasController {
         }
     }
 
+    /// A revision with a canvas whose type didn't load isn't restored (OPN-297): the document
+    /// would be read-only, never saved, and with no step to undo.
     public func applyRevision(_ m: DocumentModel, from head: HeadRecord) {
-        store.commitDocument(Loc.t("Restore Revision"), focus: m.canvasOrder.first ?? canvasID) { d in
+        guard DiagramKit.unloadedTypes(in: m).isEmpty || store.readOnlyMessage != nil else {
+            showToast(Loc.t("This version has a diagram type that didn’t load · nothing is restored"))
+            return
+        }
+        let restored = commitDocument(Loc.t("Restore Revision"), focus: m.canvasOrder.first ?? canvasID) { d in
             d.canvases = m.canvases
             d.canvasOrder = m.canvasOrder
             d.theme = m.theme
             for (k, v) in m.assets where d.assets[k] == nil { d.assets[k] = v }
         }
+        guard restored != nil else { return }
         showToast(
             Loc.f(
                 "Restored the version from %@ · ⌘Z undoes", head.date.formatted(date: .abbreviated, time: .shortened)))

@@ -129,15 +129,23 @@ public struct DiagramDescriptor: Sendable {
 
     /// Every type, by `order`: the kit's packages, and inside `DiagramKit.withTypes` the
     /// packages it adds.
-    public static var all: [DiagramDescriptor] { DiagramKit.added?.all ?? builtIn }
+    public static var all: [DiagramDescriptor] {
+        let all = DiagramKit.added?.all ?? builtIn
+        guard let failed = DiagramKit.failed else { return all }
+        return all.filter { failed[$0.type] == nil }
+    }
 
     /// The built-in types: the kit's packages, by `order`; never the types `withTypes` adds.
     /// Lists kept for the life of the process (the blank starters, the agent's tool schemas)
     /// read this, so a scope can't leave its types in them.
-    public static let builtIn: [DiagramDescriptor] = {
+    public static let builtIn: [DiagramDescriptor] = placedBuiltIns.packages.map(DiagramDescriptor.init(package:))
+        .sorted { $0.order < $1.order }
+
+    /// The built-in packages that took their interface places, and why any didn't.
+    static let placedBuiltIns: (packages: [DiagramTypePackage], errors: [DiagramKitError]) = {
         let placed = DiagramKit.place(DiagramKit.builtIns)
         DiagramKit.report(placed.errors)
-        return placed.packages.map(DiagramDescriptor.init(package:)).sorted { $0.order < $1.order }
+        return placed
     }()
 
     /// Each type's default colour mode, by id, as its package names it: the built-ins', and
@@ -166,9 +174,13 @@ public struct DiagramDescriptor: Sendable {
         builtIn.map { ($0.type, $0) }, uniquingKeysWith: { first, _ in first })
 
     /// A type's descriptor. A type from a newer file reads as a mind map named after its id.
+    /// So does a built-in whose package didn't load (`DiagramKit.failure`), for code that
+    /// needs some descriptor; its documents open read-only and its canvases aren't drawn
+    /// (OPN-297).
     public static subscript(_ type: DiagramType) -> DiagramDescriptor {
-        if let added = DiagramKit.added, let d = added.byType[type] { return d }
-        return byType[type]
+        let failed = DiagramKit.failed?[type] != nil
+        if !failed, let added = DiagramKit.added, let d = added.byType[type] { return d }
+        return (failed ? nil : byType[type])
             ?? DiagramDescriptor(
                 type: type, name: type.rawValue, summary: "", category: .thinking, aliases: [],
                 structure: .mindmapBalanced, rootText: "Central Topic", tint: teal)

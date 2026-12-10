@@ -162,12 +162,18 @@ public final class TouchDocumentModel {
         controller.onSaveDocument = { [weak self] doc, name in self?.saveDocument(doc, name: name) }
         controller.onChooseMergeFiles = { [weak self] in self?.chooseMergeFiles() }
         controller.onSetPassword = { [weak self] pw, hint, remember in
-            self?.document.setPassword(pw, hint: hint, remember: remember)
-            self?.controller.showToast(Loc.t("Encrypted · recovery snapshots use the same key"))
+            guard let self else { return }
+            guard self.document.setPassword(pw, hint: hint, remember: remember) else {
+                return self.controller.showToast(self.document.store.passwordRefusal ?? "")
+            }
+            self.controller.showToast(Loc.t("Encrypted · recovery snapshots use the same key"))
         }
         controller.onRemovePassword = { [weak self] in
-            self?.document.removePassword()
-            self?.controller.showToast(Loc.t("Password removed"))
+            guard let self else { return }
+            guard self.document.removePassword() else {
+                return self.controller.showToast(self.document.store.passwordRefusal ?? "")
+            }
+            self.controller.showToast(Loc.t("Password removed"))
         }
         controller.onConflictCopiesMerged = { [weak self] copies in
             guard let self else { return }
@@ -367,6 +373,8 @@ public final class TouchDocumentModel {
         case .importFile: onImport()
         case .openXmind: onOpenXmind()
         case .setPassword:
+            // A read-only document's password can't change (OPN-297): said before the sheet.
+            if let why = document.store.passwordRefusal { return controller.showToast(why) }
             controller.documentEncrypted = document.isEncrypted
             controller.passwordSheet = true
         case .recoverySnapshots: controller.snapshots = document.snapshots

@@ -96,6 +96,12 @@ public final class TouchDocument: UIDocument {
         to url: URL, for saveOperation: UIDocument.SaveOperation, completionHandler: ((Bool) -> Void)? = nil
     ) {
         nonisolated(unsafe) let (me, done) = (self, completionHandler)
+        // A document of a type that didn't load writes nothing (OPN-297); it is never marked
+        // edited either (`updateChangeCount`), so only a save asked for in code gets here.
+        if MainActor.assumeIsolated({ me.store.readOnlyMessage != nil }) {
+            done?(false)
+            return
+        }
         // UIDocument makes this save's contents during `super.save`, on this queue (the main one).
         let save = MainActor.assumeIsolated { me.saves.begin() }
         super.save(to: url, for: saveOperation) { ok in
@@ -105,6 +111,17 @@ public final class TouchDocument: UIDocument {
             done?(ok)
         }
         MainActor.assumeIsolated { me.saves.called(save) }
+    }
+
+    /// A read-only document (OPN-297) is never marked edited, so autosave and closing write
+    /// nothing. Clearing the mark goes through. The app and UIKit mark it on the main thread; a
+    /// call from elsewhere passes.
+    public nonisolated override func updateChangeCount(_ change: UIDocument.ChangeKind) {
+        nonisolated(unsafe) let me = self
+        if change != .cleared, Thread.isMainThread, MainActor.assumeIsolated({ me.store.readOnlyMessage != nil }) {
+            return
+        }
+        super.updateChangeCount(change)
     }
 
     /// A stable id for this document's per-device chats (kept in the manifest).
@@ -213,21 +230,26 @@ public final class TouchDocument: UIDocument {
     /// Document passwords in the Keychain (this app only), as on the Mac.
     static let passwords = KeychainSecrets(service: "org.opennexus.document-password")
 
-    public func setPassword(_ password: String, hint: String?, remember: Bool) {
-        if let old = cryptoKey { Self.passwords.deleteSecret(old.info.keychainAccount) }
-        let key = PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: hint))
-        cryptoKey = key
-        if remember && prefs.bool("files.keychain") {
-            Self.passwords.setSecret(Data(password.utf8), key.info.keychainAccount)
-        }
+    /// Refused, with nothing changed, while the document is read-only (`passwordRefusal`):
+    /// returns whether it applied.
+    @discardableResult
+    public func setPassword(_ password: String, hint: String?, remember: Bool) -> Bool {
+        guard
+            DocumentPassword.set(
+                password, hint: hint, remember: remember, key: &cryptoKey, store: store, keychain: Self.passwords,
+                prefs: prefs)
+        else { return false }
         updateChangeCount(.done)
         autosave { _ in }
+        return true
     }
 
-    public func removePassword() {
-        if let old = cryptoKey { Self.passwords.deleteSecret(old.info.keychainAccount) }
-        cryptoKey = nil
+    /// Refused like `setPassword`; returns whether it applied.
+    @discardableResult
+    public func removePassword() -> Bool {
+        guard DocumentPassword.remove(key: &cryptoKey, store: store, keychain: Self.passwords) else { return false }
         updateChangeCount(.done)
+        return true
     }
 
     // MARK: Recovery snapshots
@@ -337,17 +359,29 @@ public final class TouchDocument: UIDocument {
             onNotice?(Loc.t("This session is view only: the conflicting versions stay as they are"))
             return
         }
+        // Nor can a read-only document (OPN-297): it's never saved.
+        if store.readOnlyMessage != nil {
+            onNotice?(Loc.t("This document is read only: the conflicting versions stay as they are"))
+            return
+        }
         // Shared with the tests: only versions read and merged are resolved, and they're
         // removed only when a fresh list has nothing else (OPN-302).
-        let conflicts = ConflictCopies.mergeVersions(of: fileURL, into: store, base: diskBase ?? store.model) { u in
-            let contents: Any? = isJSON ? try? Data(contentsOf: u) : try? FileWrapper(url: u, options: [.immediate])
-            guard let contents,
-                case .open(let m)? = try? Self.read(contents, name: fileURL.lastPathComponent, key: cryptoKey)
-            else { return nil }
-            return m
-        }
+        var unloaded = false
+        let conflicts = ConflictCopies.mergeVersions(
+            of: fileURL, into: store, base: diskBase ?? store.model,
+            read: { u in
+                let contents: Any? = isJSON ? try? Data(contentsOf: u) : try? FileWrapper(url: u, options: [.immediate])
+                guard let contents,
+                    case .open(let m)? = try? Self.read(contents, name: fileURL.lastPathComponent, key: cryptoKey)
+                else { return nil }
+                return m
+            }, unloaded: { _ in unloaded = true })
         updateChangeCount(.done)
         onMerged?(conflicts)
+        // One that would make the document read-only stays iCloud's (OPN-297).
+        if unloaded {
+            onNotice?(Loc.t("An iCloud version has a diagram type that didn’t load · it stays as it is"))
+        }
     }
 
     /// Saving or reading failed (the screen shows it).

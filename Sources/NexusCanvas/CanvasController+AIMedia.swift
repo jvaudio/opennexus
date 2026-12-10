@@ -39,7 +39,7 @@ extension CanvasController {
             let name = Locale.current.localizedString(forLanguageCode: target.languageCode?.identifier ?? "") ?? ""
             let copy = MapTranslator.translatedCopy(
                 c, options, translations: table, id: store.model.makeCanvasID(), language: name)
-            addCanvas(copy)
+            guard addCanvas(copy) else { return }
             showToast(Loc.f("Translated to %@ · new canvas", name))
         } catch {
             showToast(
@@ -50,13 +50,17 @@ extension CanvasController {
         }
     }
 
-    /// Adds a canvas after the current one, as one undo step, and shows it.
-    func addCanvas(_ c: Canvas, actionName: String = Loc.t("New Canvas")) {
+    /// Adds a canvas after the current one, as one undo step, and shows it. False when the
+    /// edit was turned away.
+    @discardableResult
+    func addCanvas(_ c: Canvas, actionName: String = Loc.t("New Canvas")) -> Bool {
         var target = c.id
-        store.commitDocument(actionName, focus: canvasID) { d in
+        let added = commitDocument(actionName, focus: canvasID) { d in
             target = d.add([c], after: d.canvasOrder.firstIndex(of: canvasID))[0]
         }
+        guard added != nil else { return false }
         switchCanvas(to: target)
+        return true
     }
 
     // MARK: Data masking
@@ -72,7 +76,7 @@ extension CanvasController {
     /// A masked copy for export, Present or sharing, from the hits you kept.
     public func makeMaskedCopy(_ hits: [Masker.Hit]) {
         let copy = Masker.maskedCopy(canvas, hits: hits, id: store.model.makeCanvasID(), options: maskOptions)
-        addCanvas(copy)
+        guard addCanvas(copy) else { return }
         showToast(Loc.n("Masked %lld item · new canvas", "Masked %lld items · new canvas", hits.count))
     }
 
