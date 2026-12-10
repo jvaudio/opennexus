@@ -285,6 +285,28 @@ import Testing
         #expect(MermaidFormat.export(read).hasPrefix("---\ntitle: \"First\\nSecond\"\n"))
     }
 
+    /// A combining mark right after a quote or an escape joins it into one Swift `Character`;
+    /// quotes and escapes are still read (review of #71).
+    @Test func combiningMarksAfterEscapesRoundTrip() throws {
+        let mark = "\u{0301}"
+        for title in [
+            "A\n\(mark)B",  // after `\n`
+            "Say \"\(mark)hi\" \\\(mark)x",  // after `\"` and `\\`
+            "Bell\u{07}\(mark)",  // after `\u0007`'s last digit
+            "\(mark): x",  // starts with a mark, quoted for `: `: after the opening `"`
+            "\(mark)\t\(mark)",  // after the opening `"` and after `\t`
+        ] {
+            let written = MermaidFormat.yamlScalar(title)
+            #expect(written.unicodeScalars.first == "\"", "\(title.debugDescription) is quoted")
+            #expect(MermaidFormat.yamlValue(written) == title, "\(title.debugDescription) → \(written)")
+            let back = try load(MermaidFormat.export(blank(title))).0
+            #expect(back.nodes[back.root]?.text == title, "\(title.debugDescription) through a file")
+        }
+        // Single quotes too: `'` and `''` before a mark.
+        #expect(MermaidFormat.yamlValue("'\(mark)x'") == "\(mark)x")
+        #expect(MermaidFormat.yamlValue("'It''\(mark)s'") == "It'\(mark)s")
+    }
+
     /// A co-editing replica's id (`n12-k3x9qa`) makes a fallback name with `_`, which reads
     /// back whole: the hyphen would end the name (review of #71).
     @Test func fallbackNamesAreIdentifiers() throws {

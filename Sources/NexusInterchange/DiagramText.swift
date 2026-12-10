@@ -120,41 +120,51 @@ public enum MermaidFormat {
 
     /// A YAML scalar's text: double quotes with their escapes decoded (YAML 1.2's set,
     /// `\u0053` included), single quotes with `''` for a quote, anything else as written up
-    /// to a ` #` comment.
+    /// to a ` #` comment. Quotes and escapes are read as Unicode scalars, not characters: a
+    /// combining mark after `"`, `\n` or `\u0007` joins the character before it (review of #71).
     static func yamlValue(_ s: String) -> String {
-        if s.count >= 2, s.hasPrefix("'"), s.hasSuffix("'") {
-            return String(s.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'")
+        let u = Array(s.unicodeScalars)
+        if u.count >= 2, u.first == "'", u.last == "'" {
+            var out = String.UnicodeScalarView()
+            var body = u[1..<(u.count - 1)]
+            while let c = body.popFirst() {
+                out.append(c)
+                if c == "'", body.first == "'" { body.removeFirst() }
+            }
+            return String(out)
         }
-        guard s.count >= 2, s.hasPrefix("\""), s.hasSuffix("\"") else {
+        guard u.count >= 2, u.first == "\"", u.last == "\"" else {
             guard let comment = s.range(of: " #") else { return s }
             return String(s[..<comment.lowerBound]).trimmed
         }
-        let simple: [Character: String] = [
+        let simple: [Unicode.Scalar: Unicode.Scalar] = [
             "0": "\0", "a": "\u{07}", "b": "\u{08}", "t": "\t", "\t": "\t", "n": "\n", "v": "\u{0B}",
             "f": "\u{0C}", "r": "\r", "e": "\u{1B}", " ": " ", "\"": "\"", "/": "/", "\\": "\\",
             "N": "\u{85}", "_": "\u{A0}", "L": "\u{2028}", "P": "\u{2029}",
         ]
-        let hexDigits: [Character: Int] = ["x": 2, "u": 4, "U": 8]
-        var out = ""
-        var chars = Array(s.dropFirst().dropLast())[...]
-        while let ch = chars.popFirst() {
-            guard ch == "\\", let e = chars.popFirst() else {
-                out.append(ch)
+        let hexDigits: [Unicode.Scalar: Int] = ["x": 2, "u": 4, "U": 8]
+        var out = String.UnicodeScalarView()
+        var body = u[1..<(u.count - 1)]
+        while let c = body.popFirst() {
+            guard c == "\\", let e = body.popFirst() else {
+                out.append(c)
                 continue
             }
-            if let text = simple[e] {
-                out += text
-            } else if let n = hexDigits[e], chars.count >= n,
-                let code = UInt32(String(chars.prefix(n)), radix: 16), let scalar = Unicode.Scalar(code)
+            if let decoded = simple[e] {
+                out.append(decoded)
+            } else if let n = hexDigits[e], body.count >= n,
+                let code = UInt32(String(String.UnicodeScalarView(body.prefix(n))), radix: 16),
+                let scalar = Unicode.Scalar(code)
             {
-                out.unicodeScalars.append(scalar)
-                chars = chars.dropFirst(n)
+                out.append(scalar)
+                body = body.dropFirst(n)
             } else {
                 // Not an escape YAML defines: keep it as written rather than lose the `\`.
-                out += "\\" + String(e)
+                out.append("\\")
+                out.append(e)
             }
         }
-        return out
+        return String(out)
     }
 
     // MARK: Import
