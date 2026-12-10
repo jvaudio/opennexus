@@ -120,18 +120,19 @@ public struct CanvasStatusBar: View {
         switch controller.mode {
         case .edit:
             [
-                Hint(key: key(.commitEdit), label: "commit"),
+                Hint(key: key(.commitEdit), label: Loc.t("commit")),
                 Hint(key: key(.commitAndAddChild), label: Loc.t("commit + child")),
                 Hint(key: key(.lineBreak), label: Loc.t("line break")),
             ]
         case .connect:
             [
                 Hint(key: "A S D", label: Loc.t("pick target")), Hint(key: "abc", label: Loc.t("filter by text")),
-                Hint(key: "↑↓", label: "move"), Hint(key: "↩", label: "connect"), Hint(key: "esc", label: "cancel"),
+                Hint(key: "↑↓", label: Loc.t("move")), Hint(key: "↩", label: Loc.t("connect")),
+                Hint(key: "esc", label: Loc.t("cancel")),
             ]
         case .select:
             selectHints + [
-                Hint(key: key(.undo), label: "undo"), Hint(key: Loc.t("hold ⌘"), label: Loc.t("all keys")),
+                Hint(key: key(.undo), label: Loc.t("undo")), Hint(key: Loc.t("hold ⌘"), label: Loc.t("all keys")),
             ]
         }
     }
@@ -146,14 +147,6 @@ public struct CanvasStatusBar: View {
         let child = key(.addChild)
         let sibling = key(.addSiblingAfter)
         switch controller.canvas.type {
-        // Still here for the flowchart and swimlane, though their packages have moved: their
-        // "connect" isn't looked up in the catalog, and a package's labels always are, so the
-        // pseudo-localised bar would change (docs/plans/0.6-kit-types-c2.md, Known gaps).
-        case .flowchart, .swimlane:
-            return [
-                Hint(key: child, label: Loc.t("next step")), Hint(key: sibling, label: Loc.t("parallel step")),
-                Hint(key: key(.slashMenu), label: Loc.t("shape")), Hint(key: key(.connect), label: "connect"),
-            ]
         // Still here for the architecture diagram and the sequence, though their packages have
         // moved: a ticket of its own moves every type's hints, and the sequence's "return
         // message" key (⌥↩) names no command, which a package's hint must
@@ -171,9 +164,9 @@ public struct CanvasStatusBar: View {
             ]
         default:
             return [
-                Hint(key: child, label: "child"), Hint(key: sibling, label: "sibling"),
-                Hint(key: key(.editKeepText), label: "edit"), Hint(key: key(.connect), label: "connect"),
-                Hint(key: key(.convert), label: "convert"), Hint(key: key(.aiGhosts), label: Loc.t("AI ideas")),
+                Hint(key: child, label: Loc.t("child")), Hint(key: sibling, label: Loc.t("sibling")),
+                Hint(key: key(.editKeepText), label: Loc.t("edit")), Hint(key: key(.connect), label: Loc.t("connect")),
+                Hint(key: key(.convert), label: Loc.t("convert")), Hint(key: key(.aiGhosts), label: Loc.t("AI ideas")),
             ]
         }
     }
