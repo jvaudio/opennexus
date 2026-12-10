@@ -140,8 +140,17 @@ public struct DiagramDescriptor: Sendable {
         return placed.packages.map(DiagramDescriptor.init(package:)).sorted { $0.order < $1.order }
     }()
 
-    /// Each built-in type's default colour mode, by id: the theme's `colorModes` start from it.
-    public static let colorModes = defaultColorModes(of: builtIn)
+    /// Each type's default colour mode, by id, as its package names it: the built-ins', and
+    /// inside `DiagramKit.withTypes` the types it adds (OPN-321). `Theme.colorMode(for:)` falls
+    /// back to it for a type the theme names no mode for.
+    public static var colorModes: [String: String] {
+        guard let added = DiagramKit.added else { return builtInColorModes }
+        return defaultColorModes(of: added.all)
+    }
+
+    /// The built-in types' default colour modes, by id: what every theme stores in its
+    /// `colorModes`. Built once, so a theme first made inside a scope stores no added type's.
+    public static let builtInColorModes = defaultColorModes(of: builtIn)
 
     /// The colour modes `descriptors` name. The data flow diagram's stays "type" when its
     /// package didn't load, as the theme's table always had it.

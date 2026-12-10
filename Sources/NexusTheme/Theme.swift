@@ -123,8 +123,16 @@ public struct Theme: Sendable, Identifiable, Equatable, Codable {
     /// The theme designed as this one's light or dark partner.
     public var counterpart: String?
     /// How each diagram family is coloured: by branch, by node type, or by risk. Starts from
-    /// each type's own (`DiagramDescriptor.colorModes`).
-    public var colorModes: [String: String] = DiagramDescriptor.colorModes
+    /// each built-in type's own (`DiagramDescriptor.builtInColorModes`); read a type's mode
+    /// with `colorMode(for:)`, which fills in the types this table doesn't name.
+    public var colorModes: [String: String] = DiagramDescriptor.builtInColorModes
+
+    /// The colour mode `type`'s canvases take in this theme (OPN-321): the theme's own when
+    /// it names one, so a theme saved in a document keeps its choice; else the mode the type's
+    /// package names, for a type added as a package as for a built-in. Nil when neither does.
+    public func colorMode(for type: DiagramType) -> String? {
+        colorModes[type.rawValue] ?? DiagramDescriptor.colorModes[type.rawValue]
+    }
 
     public func branchColor(index: Int, shift: Int = 0) -> RGBA {
         guard !palette.isEmpty else { return ring }
