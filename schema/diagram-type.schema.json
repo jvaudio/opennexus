@@ -185,14 +185,9 @@
     {
       "if": {
         "properties": {
-          "drawing": {
+          "drawingDrawsFlows": {
             "not": {
-              "enum": [
-                "architecture",
-                "flowchart",
-                "swimlane",
-                "threatModel"
-              ]
+              "const": true
             }
           },
           "layout": {
@@ -220,6 +215,40 @@
         },
         "required": [
           "edgeKinds"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "drawingDrawsFlows": {
+            "const": true
+          }
+        },
+        "required": [
+          "drawingDrawsFlows"
+        ]
+      },
+      "then": {
+        "properties": {
+          "drawing": {
+            "enum": [
+              "architecture",
+              "flowchart",
+              "swimlane",
+              "threatModel"
+            ]
+          },
+          "edgeKinds": {
+            "maxItems": 0
+          },
+          "technical": {
+            "const": true
+          }
+        },
+        "required": [
+          "drawing",
+          "technical"
         ]
       }
     },
@@ -472,7 +501,7 @@
       "type": "object"
     },
     "drawing": {
-      "description": "The scene's drawing code for typed nodes and flows, by id: decorations (captions, numbers, icons, badges) and, for a type without an edge kind, how tree edges draw. A technical type leaves out edgeKinds only when its drawing draws flows (architecture, flowchart, swimlane, threatModel) or it is laid out as lifelines.",
+      "description": "The scene's drawing code for typed nodes and flows, by id: decorations (captions, numbers, icons, badges) and, with drawingDrawsFlows, how tree edges draw.",
       "enum": [
         "architecture",
         "dataFlow",
@@ -482,8 +511,12 @@
         "threatModel"
       ]
     },
+    "drawingDrawsFlows": {
+      "description": "The drawing's code draws the type's flows (its tree edges), so a technical type leaves out edgeKinds. Only with a drawing that draws flows (architecture, flowchart, swimlane, threatModel), on a technical type without edge kinds. Naming such a drawing without this key uses only its decorations.",
+      "type": "boolean"
+    },
     "edgeKinds": {
-      "description": "How flows draw; the first draws the type's tree edges. Required on a technical type unless its drawing draws its flows, or it is laid out as lifelines (a sequence.* structure), which draws no tree edges.",
+      "description": "How flows draw; the first draws the type's tree edges. Required on a technical type unless drawingDrawsFlows says its drawing draws them, or it is laid out as lifelines (a sequence.* structure), which draws no tree edges.",
       "items": {
         "$ref": "#/$defs/edgeKind"
       },

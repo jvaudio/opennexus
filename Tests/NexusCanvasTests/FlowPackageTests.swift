@@ -59,21 +59,27 @@ import Testing
         #expect(SceneBuilder.typeLayer(start, diagram: .dfd) == KitLookupTests.layerBefore(start, .dfd))
     }
 
-    /// A technical type without an edge kind is refused unless the drawing it names draws its
-    /// flows; the loader, the scene's drawings and the schema name the same drawings.
+    /// A technical type without an edge kind is refused unless it says its drawing draws its
+    /// flows (`drawingDrawsFlows`, OPN-327), which only a drawing with flow code can; the
+    /// loader, the scene's drawings and the schema name the same drawings.
     @Test func onlyAFlowDrawingStandsInForAnEdgeKind() throws {
         let flowing = SceneBuilder.drawings.filter { $0.value.flow != nil }.keys
         #expect(Set(flowing) == Set(DiagramKit.flowDrawingIDs))
         #expect(Set(DiagramKit.flowDrawingIDs).isSubset(of: DiagramKit.drawingIDs))
         let schema = try KitLookupTests.schema()
-        let rule = schema["allOf"]?.arrayValue?.first { $0["then"]?["required"] == JSONValue.array(["edgeKinds"]) }
-        let named = rule?["if"]?["properties"]?["drawing"]?["not"]?["enum"]?.arrayValue?.compactMap(\.stringValue)
+        let rule = schema["allOf"]?.arrayValue?.first {
+            $0["if"]?["required"] == JSONValue.array(["drawingDrawsFlows"])
+        }
+        let named = rule?["then"]?["properties"]?["drawing"]?["enum"]?.arrayValue?.compactMap(\.stringValue)
         #expect(named == DiagramKit.flowDrawingIDs, "the schema's rule names the same drawings")
 
         let edge = "a technical type needs an edge kind for its flows"
+        let drawing =
+            "drawingDrawsFlows needs a drawing that draws flows (architecture, flowchart, swimlane or threatModel)"
         #expect(try Self.problems { _ in } == [], "the flowchart as shipped")
-        #expect(try Self.problems { $0.removeValue(forKey: "drawing") } == [edge])
-        #expect(try Self.problems { $0["drawing"] = "dataFlow" } == [edge], "the DFD's drawing draws no flows")
+        #expect(try Self.problems { $0.removeValue(forKey: "drawingDrawsFlows") } == [edge])
+        #expect(try Self.problems { $0.removeValue(forKey: "drawing") } == [drawing])
+        #expect(try Self.problems { $0["drawing"] = "dataFlow" } == [drawing], "the DFD's drawing draws no flows")
         #expect(try Self.problems { $0["drawing"] = "swimlane" } == [], "another flow drawing will do")
     }
 

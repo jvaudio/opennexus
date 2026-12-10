@@ -57,8 +57,14 @@ public enum DiagramKit {
     /// The drawings whose code draws a type's tree edges as flows (`TechDrawing.flow`): what
     /// can't be one edge kind, such as the flowchart's decision branches leaving sideways and
     /// the swimlane's hand-off labels. A technical type naming one may leave out `edgeKinds`
-    /// (OPN-136 stage C). NexusScene's, held to `SceneBuilder.drawings` by a test.
+    /// by saying `drawingDrawsFlows` (OPN-136 stage C, OPN-327). NexusScene's, held to
+    /// `SceneBuilder.drawings` by a test.
     public static let flowDrawingIDs = ["architecture", "flowchart", "swimlane", "threatModel"]
+
+    /// `flowDrawingIDs` as a loader message lists them: “a, b, c or d”.
+    static var flowDrawingList: String {
+        flowDrawingIDs.dropLast().joined(separator: ", ") + " or " + (flowDrawingIDs.last ?? "")
+    }
 
     /// The theme's colour modes a package's `colorMode` can name.
     public static let colorModes = ["branch", "type", "risk"]
@@ -346,12 +352,23 @@ public enum DiagramKit {
         let kinds = Set(p.nodeKinds.map(\.id))
         if p.technical {
             need(!p.nodeKinds.isEmpty, "a technical type needs node kinds")
-            // Not when its drawing draws its flows, or when it is laid out as lifelines: a
-            // lifeline layout draws no tree edges, its messages are relationships.
+            // Not when the package says its drawing draws its flows (`drawingDrawsFlows`), or
+            // when it is laid out as lifelines: a lifeline layout draws no tree edges, its
+            // messages are relationships. Naming a flow drawing alone isn't enough (OPN-327): a
+            // pack may name one only for its decorations.
             need(
-                !p.edgeKinds.isEmpty || p.drawing.map(flowDrawingIDs.contains) == true
+                !p.edgeKinds.isEmpty || p.drawingDrawsFlows
                     || p.layout.structure.family == DiagramDescriptor.lifelineFamily,
                 "a technical type needs an edge kind for its flows")
+        }
+        if p.drawingDrawsFlows {
+            need(p.technical, "only a technical type’s drawing draws its flows")
+            need(
+                p.drawing.map(flowDrawingIDs.contains) == true,
+                "drawingDrawsFlows needs a drawing that draws flows (\(flowDrawingList))")
+            // The first edge kind draws tree edges when there is one, so the drawing's flow
+            // code would never run.
+            need(p.edgeKinds.isEmpty, "a type whose drawing draws its flows has no edge kinds")
         }
         need(kinds.count == p.nodeKinds.count, "node kind ids repeat")
         need(Set(p.nodeKinds.map(\.slug)).count == p.nodeKinds.count, "node kind slugs repeat")
@@ -412,6 +429,23 @@ public enum DiagramKit {
                 need(
                     seen.contains(k),
                     "rule provider “\(r.provider)” checks “\(k.rawValue)”, which isn’t among the kinds its rules see")
+            }
+            // Refused connections are flagged only between kinds the rules see, so one naming
+            // another kind could never be (OPN-327): the threat model without `entity` there
+            // would let every entity–store flow pass unchecked. A kind the type doesn't have is
+            // reported as a connection's, above.
+            var unseen: [NodeType] = []
+            for c in p.connections where !c.allowed {
+                for k in [c.from, c.to].compactMap({ $0 })
+                where kinds.contains(k) && !seen.contains(k) && !unseen.contains(k) {
+                    unseen.append(k)
+                }
+            }
+            for k in unseen {
+                need(
+                    false,
+                    "a refused connection names “\(k.rawValue)”, which isn’t among the kinds the rules see, so it would never be flagged"
+                )
             }
         }
 

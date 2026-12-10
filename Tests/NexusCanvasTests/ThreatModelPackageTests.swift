@@ -139,7 +139,11 @@ import Testing
         let unknown = Self.refusals { $0["kinds"] = ["entity", "process", "store", "queue"] }
         #expect(unknown == ["rules.kinds names “queue”, which isn’t one of the type’s node kinds"])
         let missing = Self.refusals { $0["kinds"] = ["entity", "process"] }
-        #expect(missing == ["rule provider “dfd” checks “store”, which isn’t among the kinds its rules see"])
+        #expect(
+            missing == [
+                "rule provider “dfd” checks “store”, which isn’t among the kinds its rules see",
+                "a refused connection names “store”, which isn’t among the kinds the rules see, so it would never be flagged",
+            ])
         #expect(Self.refusals { $0["kinds"] = [] }.first == "rules.kinds lists at least one kind")
         let schema = try DiagramKitPackageTests.validator("diagram-type.schema.json")
         let manifest = try CanonicalJSON.parse(
@@ -167,17 +171,18 @@ import Testing
     /// The threat model keeps its drawing's flow code and its place in `flowDrawingIDs`: a
     /// threat points back at its element, dashed and curved in the critical colour; a
     /// mitigation and an asset hang off theirs on straight lines. No one edge kind can say
-    /// that, so its package has none; without its drawing it is refused for want of one.
+    /// that, so its package has none and says `drawingDrawsFlows`; without that it is refused for
+    /// want of one.
     @Test func threatModelFlowsAreItsDrawings() throws {
         let d = DiagramDescriptor[.threatModel]
         #expect(d.kit?.edgeKinds.isEmpty == true && d.drawing == "threatModel")
         #expect(DiagramKit.flowDrawingIDs.contains("threatModel"))
         #expect(try ArchitectureSequencePackageTests.problems("threatModel") { _ in } == [])
         let edge = "a technical type needs an edge kind for its flows"
-        let withoutDrawing = try ArchitectureSequencePackageTests.problems("threatModel") {
-            $0.removeValue(forKey: "drawing")
+        let withoutKey = try ArchitectureSequencePackageTests.problems("threatModel") {
+            $0.removeValue(forKey: "drawingDrawsFlows")
         }
-        #expect(withoutDrawing == [edge])
+        #expect(withoutKey == [edge])
         let c = TechSamples.threatModel()
         let theme = Theme.classic
         let scene = SceneBuilder(measurer: NodeMeasurer()).build(

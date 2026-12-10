@@ -16,6 +16,7 @@
     ]
   },
   "drawing": "flowchart",
+  "drawingDrawsFlows": true,
   "export": {
     "mermaid": "flowchart"
   },
