@@ -288,6 +288,9 @@ extension DFDRules: DiagramRuleProvider {
     /// Processes (inserted by a fix, numbered, checked for inputs and outputs) and stores
     /// (numbered, checked for being written).
     public static var kinds: [NodeType] { [.process, .store] }
+    /// A refused flow is a flow that skips a process: its card adds the fixes and the package's
+    /// severity, so the generic check (`ConnectionRules`) stays off its types.
+    public static var refusalCheck: String? { Rule.touchesProcess.rawValue }
 }
 
 extension CanvasEditor {
