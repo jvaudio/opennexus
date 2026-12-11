@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A diagram type as one package (OPN-134): what the type is called, the node and edge kinds
 /// it draws and their styles, how it lays out, which connections it allows, the rules it

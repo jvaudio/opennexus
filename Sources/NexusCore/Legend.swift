@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A canvas's legend (M14), like Xmind's: a box on the canvas listing the markers and
 /// labels the canvas uses, with an optional description per marker. Written only when

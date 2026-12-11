@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// What a starter or diagram type is for, in the starter picker (M40).
 public enum StarterCategory: String, CaseIterable, Sendable {

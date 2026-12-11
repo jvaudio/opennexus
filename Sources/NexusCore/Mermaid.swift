@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Mermaid text for "Copy as Mermaid" (artboard 23). M7 adds the full exporter set; the
 /// same generators back it.

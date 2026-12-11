@@ -1,5 +1,9 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
 import os
+#endif
 
 /// Code a diagram type's package can name (OPN-134): the rule checks behind its `rules`.
 /// The manifest switches checks on and gives each a severity; the provider runs them.
@@ -153,7 +157,12 @@ public enum DiagramKit {
     static let loadedBuiltIns: (packages: [DiagramTypePackage], errors: [DiagramKitError]) = {
         guard let folder = builtInFolder else {
             let missing = [DiagramKitError(package: "Types", problems: ["NexusCore’s bundle has no Types folder"])]
+            #if canImport(FoundationEssentials)
+            // Expected: no resource bundle without Foundation, so no built-ins until the web
+            // host hands the packages over (OPN-154). Said in builtInErrors, not stopped on.
+            #else
             report(missing)
+            #endif
             return ([], missing)
         }
         var loaded = loadAll(in: folder)
@@ -306,11 +315,16 @@ public enum DiagramKit {
     /// Every package folder in `folder`, sorted by name. A package that doesn't load, or
     /// repeats another's id or order, is left out with its error.
     public static func loadAll(in folder: URL) -> (packages: [DiagramTypePackage], errors: [DiagramKitError]) {
+        #if canImport(FoundationEssentials)
+        // No URL resource values in FoundationEssentials: the same listing by path (OPN-151).
+        let dirs = Portable.subfolders(of: folder).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        #else
         let fm = FileManager.default
         let dirs =
             ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        #endif
         var packages: [DiagramTypePackage] = []
         var errors: [DiagramKitError] = []
         for dir in dirs {
@@ -376,18 +390,26 @@ public enum DiagramKit {
     static func readFiles(_ folder: URL) throws -> [String: Data] {
         let name = folder.lastPathComponent
         let base = folder.resolvingSymlinksInPath().path
+        #if canImport(FoundationEssentials)
+        // No URL resource values in FoundationEssentials: the same walk by path (OPN-151),
+        // reading each folder only as it gets there, so a limit stops it as the enumerator's.
+        let items = Portable.items(under: folder)
+        #else
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
         guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys))
         else { return [:] }
+        let items = e.lazy.compactMap { $0 as? URL }.map { url in
+            let values = try? url.resourceValues(forKeys: keys)
+            return (url: url, isRegularFile: values?.isRegularFile == true, size: values?.fileSize ?? 0)
+        }
+        #endif
         var found: [(path: String, url: URL)] = []
         var total = 0
-        for case let url as URL in e where !url.lastPathComponent.hasPrefix(".") {
-            let values = try? url.resourceValues(forKeys: keys)
-            guard values?.isRegularFile == true else { continue }
+        for (url, isRegularFile, size) in items where !url.lastPathComponent.hasPrefix(".") {
+            guard isRegularFile else { continue }
             let path = url.resolvingSymlinksInPath().path
             guard path.hasPrefix(base + "/") else { continue }
             let relative = String(path.dropFirst(base.count + 1))
-            let size = values?.fileSize ?? 0
             guard size <= maxFileBytes else {
                 throw DiagramKitError(
                     package: name, problems: ["“\(relative)” is \(size) bytes; a file may be \(maxFileBytes) at most"])

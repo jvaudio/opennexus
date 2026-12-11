@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// STRIDE for threat-model canvases (artboard 21). Threats are nodes (type `threat`)
 /// under the element they threaten; a `mitigation` child records the mitigation. Their
@@ -77,7 +81,7 @@ public enum Stride: String, Sendable, CaseIterable {
                 let status = field(n, statusKey) ?? (mitigation == nil ? "Open" : "Mitigated")
                 out.append(
                     Threat(
-                        id: String(format: "T-%02d", out.count + 1), node: id, element: element,
+                        id: "T-" + Portable.zeroPadded(out.count + 1, width: 2), node: id, element: element,
                         elementName: elementName, category: field(n, categoryKey).flatMap(Stride.init(name:)),
                         title: n.text, risk: field(n, riskKey) ?? "Med", mitigation: mitigation, status: status))
             }

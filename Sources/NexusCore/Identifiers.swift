@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A node id such as `n12`. Ids are sequential per canvas so files diff cleanly.
 public struct NodeID: RawRepresentable, Hashable, Comparable, Sendable, CustomStringConvertible,

@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// The contents of a `.nexus` package: a manifest, one or more canvases (shown as
 /// tabs), a document theme, and binary assets.

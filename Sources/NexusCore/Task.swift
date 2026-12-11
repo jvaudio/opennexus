@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A calendar date with no time or time zone (`yyyy-MM-dd`), stored as days since
 /// 1970-01-01 so arithmetic and weekdays need no `Calendar` (D142).
@@ -74,7 +78,8 @@ public struct TaskDate: Hashable, Comparable, Sendable, CustomStringConvertible 
 
     public var description: String {
         let c = components
-        return String(format: "%04d-%02d-%02d", c.year, c.month, c.day)
+        return Portable.zeroPadded(c.year, width: 4) + "-" + Portable.zeroPadded(c.month, width: 2) + "-"
+            + Portable.zeroPadded(c.day, width: 2)
     }
 
     public static func < (a: TaskDate, b: TaskDate) -> Bool { a.day < b.day }

@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 // MARK: Filters (artboard 27)
 
@@ -175,7 +179,7 @@ public enum TextSearch {
             for id in c.tops.flatMap({ c.subtree($0) }) {
                 guard let n = c.nodes[id] else { continue }
                 func scan(_ s: String, _ f: SearchMatch.Field, _ i: Int = 0) {
-                    for m in re.matches(in: s, range: NSRange(location: 0, length: (s as NSString).length))
+                    for m in re.matches(in: s, range: NSRange(location: 0, length: s.utf16.count))
                     where m.range.length > 0 {
                         out.append(SearchMatch(canvas: cid, node: id, field: f, index: i, range: m.range))
                     }
@@ -196,15 +200,14 @@ public enum TextSearch {
     )
         -> String
     {
-        let ns = s as NSString
-        guard m.range.location + m.range.length <= ns.length else { return s }
-        let piece = ns.substring(with: m.range)
+        guard m.range.location + m.range.length <= s.utf16.count else { return s }
+        let piece = Portable.substring(s, location: m.range.location, length: m.range.length)
         let replacement =
             o.regex
             ? re.stringByReplacingMatches(
-                in: piece, range: NSRange(location: 0, length: (piece as NSString).length), withTemplate: template)
+                in: piece, range: NSRange(location: 0, length: piece.utf16.count), withTemplate: template)
             : template
-        return ns.replacingCharacters(in: m.range, with: replacement)
+        return Portable.replacing(s, [(m.range.location, m.range.length, replacement)])
     }
 
     /// Replaces matches on one canvas as one edit. Matches must belong to that canvas.
