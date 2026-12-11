@@ -303,3 +303,111 @@ import Testing
         #expect(dup.count == 1 && c.callouts.count == 3 && c.validate().isEmpty)
     }
 }
+
+/// A summary over the children of a callout bubble or of another summary's topic travels
+/// with the branch that carries that bubble or topic, whatever order the canvas lists its
+/// summaries in. Duplicate once trapped in `copyElements` on such a summary.
+@Suite struct NestedSummaryClipboardTests {
+    func id(_ c: Canvas, _ t: String) -> NodeID { c.nodes.first { $0.value.text == t }!.key }
+
+    /// `host` gets a callout "Check margins" with children "Cost" and "Price" under a
+    /// summary "Gap".
+    func addBubbleSummary(on host: NodeID, _ e: inout CanvasEditor) throws {
+        let bubble = try e.addCallout(on: host, text: "Check margins")
+        let cost = try e.addChild(of: bubble, text: "Cost")
+        let price = try e.addChild(of: bubble, text: "Price")
+        _ = try e.addSummary(over: [cost, price], text: "Gap")
+    }
+
+    @Test func summaryOverABubblesChildrenTravelsWithTheBranch() throws {
+        var c = sampleCanvas()
+        var undo = UndoStack()
+        let pricing = id(c, "Pricing")
+        try c.edit("Setup", undo: &undo) { try addBubbleSummary(on: pricing, &$0) }
+        let before = c
+        let copy = try c.edit("Duplicate", undo: &undo) { try $0.duplicate(pricing) }
+        let k = try #require(c.callouts.first { $0.host == copy })
+        let s = try #require(c.summaries.first { $0.parent == k.topic })
+        #expect(c.summaries.count == 2 && c.nodes[s.topic]?.text == "Gap")
+        #expect(c.nodes[k.topic]?.children == [s.from, s.to] && before.nodes[s.from] == nil)
+        #expect(c.validate().isEmpty)
+        // Copy and paste elsewhere takes the same path.
+        let f = before.fragment([pricing])
+        #expect(f.summaries.count == 1 && f.callouts.count == 1)
+        var other = Canvas(id: "c2", title: "Other", rootText: "Other")
+        let otherRoot = other.root
+        let tops = try other.edit("Paste", undo: &undo) { try $0.paste(f, under: otherRoot) }
+        #expect(tops.count == 1 && other.summaries.count == 1 && other.callouts.count == 1)
+        #expect(other.nodes[other.summaries[0].topic]?.text == "Gap" && other.validate().isEmpty)
+    }
+
+    @Test func summaryOverABubblesChildrenTravelsWithAZone() throws {
+        var c = sampleCanvas()
+        var undo = UndoStack()
+        let zone = try c.edit("Zone", undo: &undo) { e -> String in
+            let top = e.addFloating(at: CanvasPoint(x: 2000, y: 1400), text: "Parking lot")
+            try addBubbleSummary(on: top, &e)
+            return e.addZone(
+                title: "Ideas", origin: CanvasPoint(x: 1960, y: 1340), width: 320, height: 200, members: [top])
+        }
+        let f = c.zoneFragment([zone])
+        #expect(f.summaries.count == 1 && f.callouts.count == 1)
+        let ids = c.edit("Duplicate", undo: &undo) { $0.pasteZones(f, by: 400, 0, sameCanvas: true) }
+        #expect(ids.count == 1 && c.summaries.count == 2 && c.callouts.count == 2)
+        let s = try #require(c.summaries.last)
+        #expect(c.nodes[s.topic]?.text == "Gap" && !f.summaries.contains { $0.topic == s.topic })
+        #expect(c.validate().isEmpty)
+    }
+
+    /// "Pricing" with a summary "Plans" over "Free tier" and "Pro"; "Plans" has children
+    /// "Entry" and "Upgrade" under a summary "Ladder". `nestedFirst` lists "Ladder" before
+    /// "Plans", as a merge of concurrent edits can.
+    @Test(arguments: [false, true]) func nestedSummaryTravelsWhateverTheOrder(nestedFirst: Bool) throws {
+        var c = sampleCanvas()
+        var undo = UndoStack()
+        let pricing = id(c, "Pricing")
+        try c.edit("Setup", undo: &undo) { e in
+            let plans = try e.addSummary(over: [id(e.canvas, "Free tier"), id(e.canvas, "Pro")], text: "Plans")
+            let entry = try e.addChild(of: plans, text: "Entry")
+            let upgrade = try e.addChild(of: plans, text: "Upgrade")
+            _ = try e.addSummary(over: [entry, upgrade], text: "Ladder")
+            if nestedFirst { e.updateMeta { $0.summaries.reverse() } }
+        }
+        let before = c
+        let f = c.fragment([pricing])
+        #expect(Set(f.summaries.map { f.nodes[$0.topic]?.text }) == ["Plans", "Ladder"])
+        let copy = try c.edit("Duplicate", undo: &undo) { try $0.duplicate(pricing) }
+        let new = c.summaries.filter { s in !before.summaries.contains { $0.id == s.id } }
+        let plans = try #require(new.first { c.nodes[$0.topic]?.text == "Plans" })
+        let ladder = try #require(new.first { c.nodes[$0.topic]?.text == "Ladder" })
+        #expect(plans.parent == copy && before.nodes[plans.topic] == nil)
+        #expect(c.nodes[plans.topic]?.children.map { c.nodes[$0]?.text } == ["Entry", "Upgrade"])
+        #expect(ladder.parent == plans.topic && [ladder.from, ladder.to] == c.nodes[plans.topic]?.children)
+        #expect(c.validate().isEmpty)
+    }
+
+    /// Concurrent edits can leave a summary whose parent is no longer its span's parent
+    /// (seen in `editsConvergeThroughDrops`). One whose parent is another summary's topic,
+    /// listed before that summary, once trapped Duplicate: the first pass skipped it, the
+    /// second took it, and its topic had no copy.
+    @Test func staleSummaryOnASummaryTopicListedFirst() throws {
+        var c = sampleCanvas()
+        var undo = UndoStack()
+        let pricing = id(c, "Pricing")
+        let (pro, annual) = (id(c, "Pro"), id(c, "Annual discount"))
+        try c.edit("Setup", undo: &undo) { e in
+            let plans = try e.addSummary(over: [id(e.canvas, "Free tier"), pro], text: "Plans")
+            _ = try e.addSummary(over: [pro, annual], text: "Stale")
+            e.updateMeta {
+                $0.summaries[1].parent = plans
+                $0.summaries.reverse()
+            }
+        }
+        let before = c
+        _ = try c.edit("Duplicate", undo: &undo) { try $0.duplicate(pricing) }
+        let new = c.summaries.filter { s in !before.summaries.contains { $0.id == s.id } }
+        let plans = try #require(new.first { c.nodes[$0.topic]?.text == "Plans" })
+        let stale = try #require(new.first { c.nodes[$0.topic]?.text == "Stale" })
+        #expect(stale.parent == plans.topic && before.nodes[stale.topic] == nil)
+    }
+}
