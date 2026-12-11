@@ -130,6 +130,8 @@ public enum MermaidER {
         // The open block's lines, read together when it closes: Mermaid's lexer takes a line
         // break in a block as a space, so `int id` and `PK` on the next line are one column.
         var block: [Substring] = []
+        // Whether the open block is inside a quoted comment, which may hold `}` and line breaks.
+        var quoted = false
         var inDescription = false
         func declare(_ name: String, _ alias: String? = nil) {
             if !order.contains(name) { order.append(name) }
@@ -152,6 +154,7 @@ public enum MermaidER {
             }
             block = []
             open = nil
+            quoted = false
         }
         for raw in lines {
             let l = raw.trimmed
@@ -160,11 +163,12 @@ public enum MermaidER {
                 continue
             }
             if let entity = open {
-                if l.hasSuffix("}") {
-                    block.append(Substring(l).dropLast())
+                let line = Substring(l)
+                if let end = closingBrace(line, quoted: &quoted) {
+                    block.append(line[..<end])
                     close(entity)
                 } else {
-                    block.append(Substring(l))
+                    block.append(line)
                 }
                 continue
             }
@@ -190,9 +194,13 @@ public enum MermaidER {
                 if after.hasPrefix("{") {
                     declare(name, alias)
                     let inside = Substring(after).dropFirst()
-                    block = [inside.hasSuffix("}") ? inside.dropLast() : inside]
                     open = name
-                    if inside.hasSuffix("}") { close(name) }
+                    if let end = closingBrace(inside, quoted: &quoted) {
+                        block = [inside[..<end]]
+                        close(name)
+                    } else {
+                        block = [inside]
+                    }
                     continue
                 }
                 if let (notation, tail) = ERRelationshipNotation.prefix(of: Substring(after)),
@@ -295,6 +303,19 @@ public enum MermaidER {
             out.append(col)
         }
         return out
+    }
+
+    /// Where a block closes in `s`: its first `}` outside a quoted comment. `quoted` carries
+    /// whether a comment is open from one line to the next.
+    static func closingBrace(_ s: Substring, quoted: inout Bool) -> Substring.Index? {
+        for i in s.indices {
+            if s[i] == "\"" {
+                quoted.toggle()
+            } else if s[i] == "}", !quoted {
+                return i
+            }
+        }
+        return nil
     }
 
     static func decode(_ s: String) -> String {

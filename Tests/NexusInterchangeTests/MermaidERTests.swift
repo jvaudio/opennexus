@@ -289,6 +289,33 @@ import Testing
         #expect(try columns(c, "D") == ["int id"])
     }
 
+    /// A brace in a quoted comment doesn't close the block, and the comment may run across
+    /// lines (read as one, its line break a space); the column exports and imports back the same.
+    @Test func bracesInCommentsDontCloseTheBlock() throws {
+        let (c, report) = try load(
+            """
+            erDiagram
+                A {
+                    string name "ends }
+                    here"
+                    int id PK
+                }
+                B { string code "a { b } c" }
+                C ||--o{ A : has
+            """)
+        #expect(c.compartmentTops.map { c.nodes[$0]?.text ?? "" } == ["A", "B", "C"])
+        #expect(try columns(c, "A") == [#"string name "ends } here""#, "int id PK"])
+        #expect(try columns(c, "B") == [#"string code "a { b } c""#])
+        #expect(rels(c) == ["C exactly-one solid zero-or-more A [has]"])
+        #expect(report.skipped.isEmpty)
+        let text = MermaidFormat.export(c)
+        #expect(text.contains(#"        string name "ends } here""# + "\n"))
+        let (back, _) = try load(text)
+        #expect(try columns(back, "A") == columns(c, "A"))
+        #expect(try columns(back, "B") == columns(c, "B"))
+        #expect(rels(back) == rels(c))
+    }
+
     /// An entity whose name starts with an accessibility keyword is an entity: only `accTitle:`,
     /// `accDescr:` and `accDescr {` are accessibility statements. It round-trips.
     @Test func namesStartingWithAccessibilityKeywordsAreEntities() throws {
