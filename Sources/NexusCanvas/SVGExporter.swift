@@ -120,7 +120,8 @@ public enum SVGExporter {
             if !title.isEmpty {
                 w.text(
                     title, at: CGPoint(x: r.minX + 12, y: r.minY + 18),
-                    font: SceneBoundary.titleFont(technical: technical), color: bd.color, kern: technical ? 1.2 : 0)
+                    font: SceneBoundary.titleFont(technical: technical).ctFont, color: bd.color,
+                    kern: technical ? 1.2 : 0)
             }
             w.line("</g>")
         }
@@ -269,7 +270,7 @@ public enum SVGExporter {
             }
             if !r.relationship.label.isEmpty {
                 // The canvas's chip, where the canvas puts it.
-                let font = Scene.labelFont(r.relationship)
+                let font = Scene.labelFont(r.relationship).ctFont
                 let pill = scene.labelRect(of: r, g, size: Scene.labelSize(r.relationship))
                 let textWidth = r.relationship.label.width(in: font)
                 w.line(
@@ -294,7 +295,7 @@ public enum SVGExporter {
         )
         w.text(
             Loc.t("Legend"), at: CGPoint(x: r.minX + SceneLegend.padding, y: r.minY + SceneLegend.padding + 15),
-            font: SceneLegend.titleFont, color: theme.ink)
+            font: SceneLegend.titleFont.ctFont, color: theme.ink)
         for row in l.rows {
             let rr = row.rect
             if let label = row.label {
@@ -303,7 +304,8 @@ public enum SVGExporter {
                     "<rect x=\"\(n(rr.minX))\" y=\"\(n(rr.midY - 9))\" width=\"\(n(width))\" height=\"18\" rx=\"9\" fill=\"\(hex(theme.ink))\" fill-opacity=\"0.1\"/>"
                 )
                 w.text(
-                    label, at: CGPoint(x: rr.minX + 8, y: rr.midY + 4), font: SceneLegend.labelFont, color: theme.ink)
+                    label, at: CGPoint(x: rr.minX + 8, y: rr.midY + 4), font: SceneLegend.labelFont.ctFont,
+                    color: theme.ink)
                 continue
             }
             var x = rr.minX
@@ -312,7 +314,7 @@ public enum SVGExporter {
                 x += SceneLegend.glyph
             }
             w.text(
-                row.text, at: CGPoint(x: x, y: rr.midY + 4), font: SceneLegend.font,
+                row.text, at: CGPoint(x: x, y: rr.midY + 4), font: SceneLegend.font.ctFont,
                 color: row.marker == nil ? theme.ink2 : theme.ink)
         }
         w.indent -= 1
@@ -501,8 +503,8 @@ public enum SVGExporter {
                 "<rect x=\"\(n(lr.minX))\" y=\"\(n(lr.minY))\" width=\"\(n(lr.width))\" height=\"\(n(lr.height))\" rx=\"\(n(lr.height / 2))\" \(paint(sn.branchColor.alpha(0.16), "fill"))/>"
             )
             w.text(
-                l, at: CGPoint(x: lr.midX, y: lr.minY + 2 + CTFontGetAscent(SceneBuilder.labelFont)),
-                font: SceneBuilder.labelFont, color: a.text.alpha(0.85), anchor: "middle")
+                l, at: CGPoint(x: lr.midX, y: lr.minY + 2 + CTFontGetAscent(SceneBuilder.labelFont.ctFont)),
+                font: SceneBuilder.labelFont.ctFont, color: a.text.alpha(0.85), anchor: "middle")
         }
         // Pinned metadata.
         if !sn.pinned.isEmpty {
@@ -578,7 +580,7 @@ public enum SVGExporter {
                 "<path d=\"\(d(p))\" fill=\"none\" \(paint(tint, "stroke")) stroke-width=\"\(n(1.6 * t.iconRect.width / 24))\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
             )
         }
-        let small = SceneBuilder.kickerFont
+        let small = SceneBuilder.kickerFont.ctFont
         if let k = t.kicker {
             w.text(
                 k, at: CGPoint(x: t.kickerRect.minX, y: t.kickerRect.minY + CTFontGetAscent(small)), font: small,
@@ -598,8 +600,8 @@ public enum SVGExporter {
                 "<rect x=\"\(n(r.minX))\" y=\"\(n(r.minY))\" width=\"\(n(r.width))\" height=\"\(n(r.height))\" rx=\"4\" \(filled ? paint(c, "fill") : "fill=\"none\" " + paint(c, "stroke") + " stroke-width=\"1\"")/>"
             )
             w.text(
-                b, at: CGPoint(x: r.midX, y: r.minY + 2 + CTFontGetAscent(SceneBuilder.badgeFont)),
-                font: SceneBuilder.badgeFont,
+                b, at: CGPoint(x: r.midX, y: r.minY + 2 + CTFontGetAscent(SceneBuilder.badgeFont.ctFont)),
+                font: SceneBuilder.badgeFont.ctFont,
                 color: filled ? .white : c, anchor: "middle")
         }
         if t.flowFlagged {

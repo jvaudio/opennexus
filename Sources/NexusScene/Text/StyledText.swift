@@ -1,16 +1,16 @@
 import CoreGraphics
-import CoreText
 import Foundation
 
 /// Text with styles, as a Foundation attributed string whose attributes every engine
-/// understands. Fonts are `CTFont`s, colours `CGColor`s or `SystemColor`s, paragraphs
+/// understands. Fonts are the text engine's (`TextEngine.font(_:)`: `CTFont`s on Apple
+/// platforms), colours `CGColor`s or `SystemColor`s, paragraphs
 /// `TextParagraph`s; the remaining keys share their names and values with AppKit's,
 /// UIKit's and CoreText's (`NSFont`, `NSBaselineOffset`, `NSKern`, `NSUnderline`,
 /// `NSStrikethrough`, `NSLink`).
 public typealias StyledText = NSAttributedString
 
 public enum TextKey {
-    /// A `CTFont`.
+    /// The text engine's font (`TextEngine.font(_:)`): a `CTFont` on Apple platforms.
     public static let font = NSAttributedString.Key("NSFont")
     /// A `CGColor`, or a `SystemColor`'s raw value as a `String`.
     public static let color = NSAttributedString.Key("OpenNexusColor")
@@ -28,6 +28,10 @@ public enum TextKey {
     public static let strikethrough = NSAttributedString.Key("NSStrikethrough")
     /// A link (a `String` or `URL`).
     public static let link = NSAttributedString.Key("NSLink")
+    /// A typeset formula, on the U+FFFC that stands for it: a `MathRun`.
+    public static let math = NSAttributedString.Key("OpenNexusMath")
+    /// Over the source of a formula MathJax couldn't typeset: its message (a `String`).
+    public static let mathError = NSAttributedString.Key("OpenNexusMathError")
 }
 
 /// A paragraph's alignment, line breaking and fixed line height. A class so attributed
@@ -87,24 +91,28 @@ public enum TextColorValue: Sendable {
         }
     }
 
-    /// The colour now (system colours through the platform).
-    public var cgColor: CGColor {
-        switch self {
-        case .fixed(let c): c
-        case .system(let s): Graphics.platform.color(s)
-        }
-    }
 }
 
 /// Builds attribute dictionaries the way AppKit code wrote them.
 public struct TextAttributes {
     public var values: [NSAttributedString.Key: Any] = [:]
 
+    /// Attributes in a font from the installed text engine.
     public init(
-        font: CTFont, color: TextColorValue? = nil, paragraph: TextParagraph? = nil, baselineOffset: Double? = nil,
+        font: SceneFont, color: TextColorValue? = nil, paragraph: TextParagraph? = nil, baselineOffset: Double? = nil,
         kern: Double? = nil, underline: Bool = false, strikethrough: Bool = false
     ) {
-        values[TextKey.font] = font
+        self.init(
+            fontValue: TextEngines.current.font(font), color: color, paragraph: paragraph,
+            baselineOffset: baselineOffset, kern: kern, underline: underline, strikethrough: strikethrough)
+    }
+
+    /// Attributes in a font value an engine made (`TextEngine.font(_:)`).
+    package init(
+        fontValue: Any, color: TextColorValue?, paragraph: TextParagraph?, baselineOffset: Double?, kern: Double?,
+        underline: Bool, strikethrough: Bool
+    ) {
+        values[TextKey.font] = fontValue
         if let color { values[TextKey.color] = color.attribute }
         if let paragraph { values[TextKey.paragraph] = paragraph }
         if let baselineOffset { values[TextKey.baselineOffset] = baselineOffset }
@@ -120,60 +128,31 @@ extension NSAttributedString {
         self.init(string: string, attributes: a.values)
     }
 
-    /// Styled text in one font, otherwise plain.
-    public convenience init(_ string: String, font: CTFont) {
-        self.init(string: string, attributes: [TextKey.font: font])
+    /// Styled text in one font from the installed text engine, otherwise plain.
+    public convenience init(_ string: String, font: SceneFont) {
+        self.init(string: string, attributes: [TextKey.font: TextEngines.current.font(font)])
     }
-}
 
-/// Measuring and drawing styled text through the installed engine; text with typeset
-/// formulas goes through `MathLayout` instead (M48).
-extension NSAttributedString {
-    public func boundingRect(size: CGSize, options: TextOptions) -> CGRect {
-        if MathText.contains(self) {
-            let wraps = options.contains(.lineFragmentOrigin) && size.width < 1e6
-            return CGRect(origin: .zero, size: MathLayout(self, width: wraps ? size.width : nil).size)
+    /// Whether styled text holds a typeset formula (and so is laid out as formulas are).
+    public var containsFormulas: Bool {
+        guard length > 0, (string as NSString).range(of: "\u{FFFC}").location != NSNotFound else { return false }
+        var found = false
+        enumerateAttribute(TextKey.math, in: NSRange(location: 0, length: length)) { v, _, stop in
+            if v != nil {
+                found = true
+                stop.pointee = true
+            }
         }
-        return Graphics.platform.boundingRect(self, size: size, options: options)
-    }
-
-    /// The unwrapped size of one line (`size()`).
-    public var lineSize: CGSize {
-        MathText.contains(self) ? MathLayout(self, width: nil).size : Graphics.platform.size(self)
-    }
-
-    public func draw(with rect: CGRect, options: TextOptions, in ctx: CGContext, flipped: Bool = true) {
-        if MathText.contains(self) {
-            MathLayout(self, width: rect.width).draw(in: rect, context: ctx, flipped: flipped)
-            return
-        }
-        Graphics.platform.draw(self, with: rect, options: options, in: ctx, flipped: flipped)
-    }
-
-    public func draw(in rect: CGRect, context ctx: CGContext, flipped: Bool = true) {
-        if MathText.contains(self) {
-            MathLayout(self, width: rect.width).draw(in: rect, context: ctx, flipped: flipped)
-            return
-        }
-        Graphics.platform.draw(self, in: rect, context: ctx, flipped: flipped)
-    }
-
-    public func draw(at point: CGPoint, in ctx: CGContext, flipped: Bool = true) {
-        if MathText.contains(self) {
-            let l = MathLayout(self, width: nil)
-            l.draw(in: CGRect(origin: point, size: l.size), context: ctx, flipped: flipped)
-            return
-        }
-        Graphics.platform.draw(self, at: point, in: ctx, flipped: flipped)
+        return found
     }
 }
 
 extension String {
-    /// The unwrapped size of this string in a font, as `size(withAttributes:)` gives it.
-    public func size(in font: CTFont) -> CGSize {
-        NSAttributedString(self, font: font).lineSize
+    /// The unwrapped size of this string in a font, measured by the installed text engine.
+    public func size(in font: SceneFont) -> CGSize {
+        TextEngines.current.size(NSAttributedString(self, font: font))
     }
 
-    /// The unwrapped width of this string in a font, as `size(withAttributes:)` gives it.
-    public func width(in font: CTFont) -> CGFloat { size(in: font).width }
+    /// The unwrapped width of this string in a font, measured by the installed text engine.
+    public func width(in font: SceneFont) -> CGFloat { size(in: font).width }
 }
