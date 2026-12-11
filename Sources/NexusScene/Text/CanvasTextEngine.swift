@@ -46,6 +46,9 @@ public struct CanvasTextEngine: TextEngine {
         self.canvas = canvas
     }
 
+    /// What the font's metrics are asked with: they're the font's, the same for any text.
+    static let metricsSample = "M"
+
     /// Text with no font is in Helvetica 12, as AppKit's and UIKit's is.
     static let defaultFont = "400 12px Helvetica, sans-serif"
 
@@ -123,7 +126,7 @@ public struct CanvasTextEngine: TextEngine {
     public func metrics(_ f: SceneFont) -> FontMetrics { metrics(css: Self.css(f)) }
 
     func metrics(css: String) -> FontMetrics {
-        let m = canvas.measureText("M", font: css)
+        let m = canvas.measureText(Self.metricsSample, font: css)
         // Canvas metrics have no leading.
         return FontMetrics(ascender: m.fontAscent, descender: -m.fontDescent, leading: 0)
     }
