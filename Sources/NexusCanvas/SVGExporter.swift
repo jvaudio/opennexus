@@ -130,24 +130,25 @@ public enum SVGExporter {
             if case .band = item { continue }
             guard let p = DecorRenderer.path(item, frame: frame) else { continue }
             let s = DecorRenderer.paint(item, scene: scene, incoming: incoming)
-            // A class box with a gradient or a shadow: its outline filled first, casting the
-            // shadow (as a topic's does), then its lines over it unfilled.
+            // A class box with a gradient or a shadow: as on the canvas, its shadow is cast by the
+            // box's outline filled (whatever its own fill and border), then the box is filled,
+            // then its lines (border and dividers) are drawn over it, dashed as they are.
             var boxed = false
             if s.gradient != nil || s.shadow != nil, let box = DecorRenderer.boxPath(item, frame: frame) {
+                if let sh = s.shadow {
+                    w.line(
+                        "<path class=\"decor box-shadow\" d=\"\(d(box))\" fill=\"#000000\" filter=\"url(#\(w.shadowOnly(sh)))\"\(opacity(s.opacity))/>"
+                    )
+                }
                 var fill = s.fill.map { paint($0, "fill") }
                 if let (c1, c2) = s.gradient.map({ ($0.0, $0.1) }) {
                     let gid = "\(o.idPrefix)d\(i)"
-                    w.line(
-                        "<defs><linearGradient id=\"\(gid)\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"\(hex(c2))\"/><stop offset=\"1\" stop-color=\"\(hex(c1))\"/></linearGradient></defs>"
-                    )
+                    w.line("<defs>\(linearGradient(gid, c2, c1))</defs>")
                     fill = "fill=\"url(#\(gid))\""
                 }
-                // Unfilled, the outline casts the shadow.
-                let outline = s.stroke.map { " " + paint($0, "stroke") + " stroke-width=\"\(n(s.width))\"" } ?? ""
-                let shadow = s.shadow.map { " filter=\"url(#\(w.shadow($0)))\"" } ?? ""
-                w.line(
-                    "<path class=\"decor box\" d=\"\(d(box))\" \(fill ?? "fill=\"none\"" + outline)\(shadow)\(opacity(s.opacity))/>"
-                )
+                if let fill {
+                    w.line("<path class=\"decor box\" d=\"\(d(box))\" \(fill)\(opacity(s.opacity))/>")
+                }
                 boxed = true
             }
             var attrs = boxed ? "fill=\"none\"" : s.fill.map { paint($0, "fill") } ?? "fill=\"none\""
@@ -395,9 +396,7 @@ public enum SVGExporter {
                 fill = paint(c, "fill")
             case .gradient(let c1, let c2) where !open:
                 let gid = "\(o.idPrefix)g\(sn.id.rawValue)"
-                w.line(
-                    "<defs><linearGradient id=\"\(gid)\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"\(hex(c2))\"/><stop offset=\"1\" stop-color=\"\(hex(c1))\"/></linearGradient></defs>"
-                )
+                w.line("<defs>\(linearGradient(gid, c2, c1))</defs>")
                 fill = "fill=\"url(#\(gid))\""
             default: break
             }
@@ -901,6 +900,19 @@ public enum SVGExporter {
             line("<image \(place) href=\"data:\(img.type);base64,\(img.data.base64EncodedString())\"/>")
         }
 
+        /// A filter that draws only the shadow its source would cast (a drop shadow without
+        /// the source itself), written once per look: for a shadow cast by a shape that isn't
+        /// painted, as a layer's `shadowPath` casts one.
+        mutating func shadowOnly(_ s: NodeAppearance.Shadow) -> String {
+            let key = "only|\(hex(s.color))|\(n(s.color.a))|\(n(s.dx))|\(n(s.dy))|\(n(s.radius))"
+            if let id = filters[key] { return id }
+            let id = "\(options.idPrefix)s\(filters.count)"
+            filters[key] = id
+            defs +=
+                "    <filter id=\"\(id)\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\"><feGaussianBlur in=\"SourceAlpha\" stdDeviation=\"\(n(s.radius / 2))\"/><feOffset dx=\"\(n(s.dx))\" dy=\"\(n(s.dy))\" result=\"blur\"/><feFlood flood-color=\"\(hex(s.color))\" flood-opacity=\"\(n(s.color.a))\"/><feComposite in2=\"blur\" operator=\"in\"/></filter>\n"
+            return id
+        }
+
         /// A drop-shadow filter for a node shadow, written once per look.
         mutating func shadow(_ s: NodeAppearance.Shadow) -> String {
             let key = "\(hex(s.color))|\(n(s.color.a))|\(n(s.dx))|\(n(s.dy))|\(n(s.radius))"
@@ -985,6 +997,17 @@ public enum SVGExporter {
         let frac = a % 100
         let digits = frac % 10 == 0 ? String(frac / 10) : frac < 10 ? "0\(frac)" : String(frac)
         return (c < 0 ? "-" : "") + String(a / 100) + "." + digits
+    }
+
+    /// A top-to-bottom gradient from `top` to `bottom`; a stop that isn't opaque carries
+    /// its alpha as `stop-opacity`.
+    nonisolated static func linearGradient(_ id: String, _ top: RGBA, _ bottom: RGBA) -> String {
+        func stop(_ offset: Int, _ c: RGBA) -> String {
+            let alpha = c.a < 1 ? " stop-opacity=\"\(n(max(0, c.a)))\"" : ""
+            return "<stop offset=\"\(offset)\" stop-color=\"\(hex(c))\"\(alpha)/>"
+        }
+        return
+            "<linearGradient id=\"\(id)\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">\(stop(0, top))\(stop(1, bottom))</linearGradient>"
     }
 
     nonisolated static func hex(_ c: RGBA) -> String {

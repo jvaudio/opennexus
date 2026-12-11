@@ -435,13 +435,82 @@ import Testing
         #expect(gradients.count == 1 && gradients.first?.frame == carFrame)
         #expect(gradients.first?.colors?.count == 2)
 
-        // In an SVG: Car's box path with its gradient and shadow, its lines unfilled over it.
+        // In an SVG: Car's shadow, then its box filled with its gradient, its lines unfilled over it.
         let out = svg()
         #expect(try XMLDocument(data: Data(out.utf8)).rootElement() != nil)
-        let boxes = out.components(separatedBy: "\n").filter { $0.contains("class=\"decor box\"") }
+        let lines = out.components(separatedBy: "\n")
+        let boxes = lines.filter { $0.contains("class=\"decor box\"") }
         #expect(boxes.count == 1)
-        #expect(boxes.first.map { $0.contains("fill=\"url(#") && $0.contains("filter=\"url(#") } == true, "\(boxes)")
-        #expect(out.contains("<linearGradient") && out.contains("<feDropShadow"))
+        #expect(boxes.first.map { $0.contains("fill=\"url(#") && !$0.contains("filter=") } == true, "\(boxes)")
+        let shadows = lines.filter { $0.contains("class=\"decor box-shadow\"") }
+        #expect(shadows.count == 1 && shadows.first?.contains("filter=\"url(#") == true, "\(shadows)")
+        #expect(out.contains("<linearGradient") && out.contains("<feGaussianBlur in=\"SourceAlpha\""))
+        #expect(!out.contains("stop-opacity"), "an opaque gradient's stops are as they were")
+    }
+
+    /// A class box's shadow in an SVG export is cast by its outline whatever its fill and
+    /// border, and leaves a dashed border dashed; a translucent gradient keeps its alpha
+    /// (review of #71 at 7f09f25).
+    @Test func classBoxSVGShadowAndTranslucentGradient() throws {
+        let h = try build()
+        let car = try node(h, "Car")
+        func style(_ change: @escaping (inout TopicStyle) -> Void) {
+            h.controller.perform("Style") { e in
+                e.update(car) {
+                    var st = $0.style ?? TopicStyle()
+                    change(&st)
+                    $0.style = st
+                }
+            }
+        }
+        func svg() throws -> [String] {
+            let out = SVGExporter.export(h.controller.store.model, canvas: h.controller.canvasID, .init())
+            #expect(try XMLDocument(data: Data(out.utf8)).rootElement() != nil)
+            return out.components(separatedBy: "\n")
+        }
+        func filter(_ line: String, in lines: [String]) -> String? {
+            guard let r = line.range(of: "filter=\"url(#"), let end = line[r.upperBound...].firstIndex(of: ")")
+            else { return nil }
+            let id = line[r.upperBound..<end]
+            return lines.first { $0.contains("<filter id=\"\(id)\"") }
+        }
+
+        // A translucent gradient: each stop keeps its alpha.
+        style {
+            $0.fill = "gradient"
+            $0.fillColor = "#3366CC80"
+        }
+        var lines = try svg()
+        let gradient = try #require(lines.first { $0.contains("<linearGradient") })
+        #expect(gradient.components(separatedBy: "stop-opacity=").count == 3, "\(gradient)")
+        #expect(gradient.contains("stop-opacity=\"0.5\""), "\(gradient)")
+
+        // No fill, a dashed border and a hard shadow: the shadow comes from a painted outline
+        // drawn with no stroke, and the border stays dashed.
+        style {
+            $0.fill = "none"
+            $0.fillColor = nil
+            $0.border = "dashed"
+            $0.shadow = "hard"
+        }
+        lines = try svg()
+        #expect(!lines.contains { $0.contains("class=\"decor box\"") }, "nothing to fill")
+        var shadow = try #require(lines.first { $0.contains("class=\"decor box-shadow\"") })
+        #expect(shadow.contains("fill=\"#000000\"") && !shadow.contains("stroke"), "\(shadow)")
+        var only = try #require(filter(shadow, in: lines))
+        #expect(only.contains("<feGaussianBlur in=\"SourceAlpha\"") && !only.contains("feDropShadow"), "\(only)")
+        let border = try #require(
+            lines.first { $0.contains("class=\"decor\"") && $0.contains("stroke-dasharray") })
+        #expect(!border.contains("filter="), "\(border)")
+        #expect(lines.firstIndex(of: shadow)! < lines.firstIndex(of: border)!, "the shadow is under the border")
+
+        // No fill, no border and a hard shadow: the shadow still has a painted source.
+        style { $0.border = "none" }
+        lines = try svg()
+        shadow = try #require(lines.first { $0.contains("class=\"decor box-shadow\"") })
+        #expect(shadow.contains("fill=\"#000000\""), "\(shadow)")
+        only = try #require(filter(shadow, in: lines))
+        #expect(only.contains("feFlood") && only.contains("operator=\"in\""), "\(only)")
     }
 
     /// A relationship's kind: its name (as shown or its id), or a Mermaid arrow, with a label
