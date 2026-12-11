@@ -211,6 +211,75 @@ import Testing
         #expect(back.relationships.first?.label == #"has "many""#)
     }
 
+    /// A comment's encoded quotes are read as part of it, so the column keeps its keys and
+    /// exports encoded again.
+    @Test func quotesInACommentSurviveARoundTrip() throws {
+        let line = #"int id PK "the #quot;real#quot; key""#
+        let (c, _) = try load("erDiagram\n    A {\n        \(line)\n    }\n")
+        #expect(try columns(c, "A") == [#"int id PK "the "real" key""#])
+        #expect(try kind(c, #"int id PK "the "real" key""#) == "key")
+        #expect(MermaidFormat.export(c).contains("        \(line)\n"))
+    }
+
+    /// `accTitle`, `accDescr` and an `accDescr { … }` block over several lines are reported
+    /// once, not read as entities.
+    @Test func accessibilityStatementsAreReported() throws {
+        let (c, report) = try load(
+            """
+            erDiagram
+                accTitle: Shop
+                accDescr {
+                    Customers place orders,
+                    one or more each
+                }
+                accDescr { on one line }
+                CUSTOMER ||--o{ ORDER : places
+            """)
+        #expect(c.compartmentTops.map { c.nodes[$0]?.text ?? "" } == ["CUSTOMER", "ORDER"])
+        #expect(try columns(c, "CUSTOMER").isEmpty)
+        #expect(report.skipped.map(\.0) == ["Mermaid accessibility title and description"])
+        #expect(report.skipped.first?.1 == 3)
+    }
+
+    /// Columns may share the brace's line, several on one line as Mermaid's grammar reads them.
+    @Test func columnsOnTheBracesLine() throws {
+        let (c, report) = try load(
+            """
+            erDiagram
+                A { int id PK }
+                B { int id PK "who" string name }
+                C {}
+                D { string sku PK, FK
+                    int quantity }
+            """)
+        #expect(c.compartmentTops.map { c.nodes[$0]?.text ?? "" } == ["A", "B", "C", "D"])
+        #expect(try columns(c, "A") == ["int id PK"])
+        #expect(try columns(c, "B") == [#"int id PK "who""#, "string name"])
+        #expect(try columns(c, "C").isEmpty)
+        #expect(try columns(c, "D") == ["string sku PK, FK", "int quantity"])
+        #expect(try kind(c, "int id PK") == "key")
+        #expect(report.skipped.isEmpty)
+    }
+
+    /// A style class on either end of a relationship is reported, not read into the label.
+    @Test func endpointStyleClassesAreNotLabels() throws {
+        let (c, report) = try load(
+            """
+            erDiagram
+                A:::vip ||--o{ B:::vip : owns
+                A ||--|| C:::vip : "is one"
+                A ||--|| D:::vip
+            """)
+        #expect(
+            rels(c) == [
+                "A exactly-one solid zero-or-more B [owns]",
+                "A exactly-one solid exactly-one C [is one]",
+                "A exactly-one solid exactly-one D []",
+            ])
+        #expect(report.skipped.map(\.0) == ["Mermaid styling and direction"])
+        #expect(report.skipped.first?.1 == 4)
+    }
+
     /// Any canvas exports as `erDiagram` when asked: main topics as entities.
     @Test func otherTypesExportAsEntities() throws {
         var e = CanvasEditor(Canvas(id: "c1", title: "Map", type: .mindmap))

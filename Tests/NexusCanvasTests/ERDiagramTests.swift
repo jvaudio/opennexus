@@ -361,6 +361,43 @@ import Testing
         #expect(ERColumn("name") == nil)
         #expect(ERColumn("int id primary") == nil)
         #expect(ERColumn("int id PK")?.isPrimaryKey == true && ERColumn("int id FK")?.isPrimaryKey == false)
+        // Tabs separate as spaces do; a comma still can't sit in the type or the name.
+        #expect(ERColumn("int\tid\tPK, FK") == ERColumn(type: "int", name: "id", keys: ["PK", "FK"]))
+        #expect(ERColumn("int\tid,x\tPK") == nil)
+        #expect(ERColumn("int,x id PK") == nil)
+        // A comment runs from its first quote to its last, so it may hold quotes.
+        #expect(
+            ERColumn(#"int id PK "the "real" key""#)
+                == ERColumn(type: "int", name: "id", keys: ["PK"], comment: #"the "real" key"#))
+    }
+
+    /// In SVG, a zero-or cap's circle hides the line with what the export draws behind it: the
+    /// canvas, or white when a dark canvas exports on white.
+    @Test func hollowCapsFillWithTheExportsBackground() throws {
+        let h = CanvasHarness(model: .blank(type: Self.type, title: "Dark"), width: 900, height: 600)
+        let id = h.controller.canvasID
+        h.store.commitDocument("Look", focus: id) { d in
+            var e = CanvasEditor(d.canvases[id]!)
+            let a = try! e.addChild(of: e.canvas.root, text: "A")
+            let b = try! e.addChild(of: e.canvas.root, text: "B")
+            let r = e.connect(a, to: b, label: "")
+            e.updateRelationship(r) { $0.ends = ["zero-or-one", "zero-or-more"] }
+            d.canvases[id] = e.canvas
+            d.canvases[id]!.style.theme = "graphite"
+        }
+        let canvas = SVGExporter.hex(h.controller.scene.canvasColor)
+        #expect(canvas != "#FFFFFF", "the theme is dark")
+        func caps(_ background: ImageExporter.Background) -> [String] {
+            var io = ImageExporter.Options()
+            io.background = background
+            let svg = SVGExporter.export(h.store.model, canvas: id, io)
+            // The relationship's group: its line, then its two caps.
+            let group = svg.components(separatedBy: "class=\"relationship\"")[1].components(separatedBy: "</g>")[0]
+            return group.matches(of: /<path d="[^"]*" fill="(?<fill>[^"]*)"/).dropFirst().map { String($0.fill) }
+        }
+        #expect(caps(.theme) == [canvas, canvas])
+        #expect(caps(.white) == ["#FFFFFF", "#FFFFFF"])
+        #expect(caps(.transparent) == [canvas, canvas])
     }
 }
 

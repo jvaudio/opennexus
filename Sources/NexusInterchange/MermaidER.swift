@@ -82,7 +82,10 @@ public enum MermaidER {
     /// `PK, FK`); otherwise a string column named after it, the text kept as its comment.
     static func attribute(_ text: String) -> String {
         let line = oneLine(text)
-        if let col = ERColumn(line), isWord(col.type), isWord(col.name) { return col.text }
+        if var col = ERColumn(line), isWord(col.type), isWord(col.name) {
+            col.comment = col.comment.map(quoted)
+            return col.text
+        }
         var name = String(line.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") ? $0 : "_" })
         if name.isEmpty { name = "column" }
         if let f = name.first, !f.isLetter, f != "_" { name = "_" + name }
@@ -124,18 +127,36 @@ public enum MermaidER {
         var columns: [String: [String]] = [:]
         var links: [ICanvas.Link] = []
         var open: String?
+        var inDescription = false
         func declare(_ name: String, _ alias: String? = nil) {
             if !order.contains(name) { order.append(name) }
             if let alias { text[name] = alias }
         }
+        // A body's text: its columns, or the text as it is when it isn't columns.
+        func body(_ entity: String, _ s: Substring) {
+            let s = s.trimmed
+            guard !s.isEmpty else { return }
+            columns[entity, default: []] += attributes(s)?.map(\.text) ?? [decode(s)]
+        }
         for raw in lines {
             let l = raw.trimmed
+            if inDescription {
+                if l.hasSuffix("}") { inDescription = false }
+                continue
+            }
             if let entity = open {
-                if l == "}" {
+                if l.hasSuffix("}") {
                     open = nil
-                } else if !l.isEmpty {
-                    columns[entity, default: []].append(ERColumn(decode(l))?.text ?? decode(l))
+                    body(entity, Substring(l).dropLast())
+                } else {
+                    body(entity, Substring(l))
                 }
+                continue
+            }
+            // `accTitle: …`, `accDescr: …` and `accDescr { … }` over any number of lines.
+            if let acc = l.prefixMatch(of: /^(accTitle|accDescr)\b\s*(?<brace>\{)?/) {
+                report.skip("Mermaid accessibility title and description")
+                if acc.brace != nil, !l.hasSuffix("}") { inDescription = true }
                 continue
             }
             if var (name, alias, rest) = entity(at: Substring(l)) {
@@ -145,9 +166,16 @@ public enum MermaidER {
                     rest = rest[css.range.upperBound...]
                 }
                 let after = rest.trimmed
-                if after.isEmpty || after == "{" || after.replacingOccurrences(of: " ", with: "") == "{}" {
+                if after.isEmpty {
                     declare(name, alias)
-                    if after == "{" { open = name }
+                    continue
+                }
+                // `NAME {`, `NAME {}` or `NAME { int id PK }`: columns may share the brace's line.
+                if after.hasPrefix("{") {
+                    declare(name, alias)
+                    var inside = Substring(after).dropFirst()
+                    if inside.hasSuffix("}") { inside = inside.dropLast() } else { open = name }
+                    body(name, inside)
                     continue
                 }
                 if let (notation, tail) = ERRelationshipNotation.prefix(of: Substring(after)),
@@ -155,13 +183,19 @@ public enum MermaidER {
                 {
                     declare(name, alias)
                     declare(other.name, other.alias)
-                    var label = other.rest.trimmed
-                    if label.hasPrefix(":") { label = String(label.dropFirst()).trimmed }
-                    if label.count >= 2, label.hasPrefix("\""), label.hasSuffix("\"") {
-                        label = String(label.dropFirst().dropLast())
+                    var label = other.rest
+                    // `B:::vip : owns`: the target's style class isn't its label.
+                    if let css = label.prefixMatch(of: /\s*:::\s*[\w\-]+/) {
+                        report.skip("Mermaid styling and direction")
+                        label = label[css.range.upperBound...]
+                    }
+                    var role = label.trimmed
+                    if role.hasPrefix(":") { role = String(role.dropFirst()).trimmed }
+                    if role.count >= 2, role.hasPrefix("\""), role.hasSuffix("\"") {
+                        role = String(role.dropFirst().dropLast())
                     }
                     let kind = edgeKinds.first { $0.ends == notation.ends }
-                    var link = ICanvas.Link(from: name, to: other.name, label: decode(label), kind: kind?.id)
+                    var link = ICanvas.Link(from: name, to: other.name, label: decode(role), kind: kind?.id)
                     link.ends = notation.ends
                     link.dash = notation.dash
                     link.line = kind?.line ?? "straight"
@@ -175,8 +209,6 @@ public enum MermaidER {
             let word = l.split(separator: " ").first.map(String.init) ?? l
             if ["direction", "style", "classDef", "class"].contains(word) {
                 report.skip("Mermaid styling and direction")
-            } else if ["accTitle", "accDescr", "accTitle:", "accDescr:"].contains(word) {
-                report.skip("Mermaid accessibility title and description")
             } else {
                 report.skip("ER diagram statement")
             }
@@ -191,6 +223,59 @@ public enum MermaidER {
         ic.type = type
         ic.links = links
         return ic
+    }
+
+    /// The attributes in an entity body's text, as Mermaid's grammar reads them: each a type,
+    /// a name, keys and a quoted comment, separated by spaces or line breaks, so one line may
+    /// hold several (`int id PK "who" string name`). Comments are read, then decoded, so an
+    /// encoded quote stays in the comment. Nil when the text isn't attributes.
+    static func attributes(_ s: String) -> [ERColumn]? {
+        // Words and quoted comments, each marked when a comma came before it.
+        var tokens: [(text: String, quoted: Bool, comma: Bool)] = []
+        var i = s.startIndex
+        var comma = false
+        while i < s.endIndex {
+            let ch = s[i]
+            if ch == " " || ch == "\t" {
+                i = s.index(after: i)
+            } else if ch == "," {
+                comma = true
+                i = s.index(after: i)
+            } else if ch == "\"" {
+                guard let close = s[s.index(after: i)...].firstIndex(of: "\"") else { return nil }
+                tokens.append((String(s[s.index(after: i)..<close]), true, comma))
+                comma = false
+                i = s.index(after: close)
+            } else {
+                let end = s[i...].firstIndex { $0 == " " || $0 == "\t" || $0 == "," || $0 == "\"" } ?? s.endIndex
+                tokens.append((String(s[i..<end]), false, comma))
+                comma = false
+                i = end
+            }
+        }
+        var out: [ERColumn] = []
+        var t = 0
+        while t < tokens.count {
+            guard t + 1 < tokens.count else { return nil }
+            let (type, name) = (tokens[t], tokens[t + 1])
+            guard !type.quoted, !name.quoted, !type.comma, !name.comma else { return nil }
+            var col = ERColumn(type: type.text, name: name.text)
+            t += 2
+            // Keys follow the name, commas only between them.
+            while t < tokens.count, !tokens[t].quoted, !(col.keys.isEmpty && tokens[t].comma),
+                ERColumn.keyWords.contains(tokens[t].text.uppercased())
+            {
+                col.keys.append(tokens[t].text.uppercased())
+                t += 1
+            }
+            if t < tokens.count, tokens[t].quoted, !tokens[t].comma {
+                col.comment = decode(tokens[t].text)
+                t += 1
+            }
+            if t < tokens.count, tokens[t].comma { return nil }
+            out.append(col)
+        }
+        return out
     }
 
     static func decode(_ s: String) -> String {

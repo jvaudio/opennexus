@@ -161,7 +161,8 @@ public struct ERColumn: Equatable, Sendable {
     public init?(_ text: String) {
         var s = Substring(text.trimmingCharacters(in: .whitespacesAndNewlines))
         var comment: String?
-        if s.count >= 2, s.last == "\"", let open = s.dropLast().lastIndex(of: "\"") {
+        // The comment runs from the first quote to the last, so it may hold quotes itself.
+        if s.count >= 2, s.last == "\"", let open = s.firstIndex(of: "\""), open < s.index(before: s.endIndex) {
             comment = String(s[s.index(after: open)..<s.index(before: s.endIndex)])
             s = s[..<open]
         }
@@ -170,7 +171,8 @@ public struct ERColumn: Equatable, Sendable {
         let keys = words.dropFirst(2).map { $0.uppercased() }
         guard keys.allSatisfy(Self.keyWords.contains) else { return nil }
         // A comma belongs between keys, not in the type or name.
-        guard !s.split(separator: " ").prefix(2).contains(where: { $0.contains(",") }) else { return nil }
+        guard !s.split(whereSeparator: { $0 == " " || $0 == "\t" }).prefix(2).contains(where: { $0.contains(",") })
+        else { return nil }
         self.init(type: words[0], name: words[1], keys: keys, comment: comment)
     }
 
