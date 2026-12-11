@@ -60,10 +60,19 @@ public protocol TextEngine: Sendable {
 public enum TextEngines {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var installed: (any TextEngine)?
+    nonisolated(unsafe) private static var installs = 0
 
     /// The engine installed, else the platform's own: CoreText's where there is one.
-    public static var current: any TextEngine {
-        if let e = lock.withLock({ installed }) { return e }
+    public static var current: any TextEngine { installation.engine }
+
+    /// The current engine and how many installs there have been, read together, so what's
+    /// measured with an engine can be told from what was measured with an earlier one.
+    public static var installation: (engine: any TextEngine, revision: Int) {
+        let (e, revision) = lock.withLock { (installed, installs) }
+        return (e ?? platformEngine, revision)
+    }
+
+    private static var platformEngine: any TextEngine {
         // NO_CORETEXT: scripts/build-scene-portable.sh builds the builder without CoreText on a Mac.
         #if canImport(CoreText) && !NO_CORETEXT
         return CoreTextEngine.shared
@@ -77,6 +86,9 @@ public enum TextEngines {
     /// Installs an engine for every scene in this process (later calls replace it; nil
     /// goes back to the platform's own).
     public static func install(_ e: (any TextEngine)?) {
-        lock.withLock { installed = e }
+        lock.withLock {
+            installed = e
+            installs += 1
+        }
     }
 }

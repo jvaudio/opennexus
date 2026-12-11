@@ -57,24 +57,26 @@ public struct CanvasTextEngine: TextEngine {
     /// The CSS font for a `SceneFont`: `[italic] <weight> <size>px <families>`. The
     /// system designs map to CSS's `ui-*` generic families where the browser has them.
     public static func css(_ f: SceneFont) -> String {
+        // The font's own candidates (any of which is the font CoreText would build), then
+        // the families that stand in when none of them is installed.
         var weight: Int
-        var families: [String]
+        let own: [String]
+        let fallbacks: [String]
         switch f.face {
         case .system(let w, let design):
             weight = cssWeight(w)
-            families =
-                switch design {
-                case .default: ["system-ui", "-apple-system", "sans-serif"]
-                case .serif: ["ui-serif", "\"New York\"", "serif"]
-                case .rounded: ["ui-rounded", "\"SF Pro Rounded\"", "system-ui", "sans-serif"]
-                case .monospaced: ["ui-monospace", "\"SF Mono\"", "Menlo", "monospace"]
-                }
+            switch design {
+            case .default: (own, fallbacks) = (["system-ui", "-apple-system"], ["sans-serif"])
+            case .serif: (own, fallbacks) = (["ui-serif", "\"New York\""], ["serif"])
+            case .rounded: (own, fallbacks) = (["ui-rounded", "\"SF Pro Rounded\""], ["system-ui", "sans-serif"])
+            case .monospaced: (own, fallbacks) = (["ui-monospace", "\"SF Mono\"", "Menlo"], ["monospace"])
+            }
         case .named(let names, let fallback):
             weight = cssWeight(fallback)
-            families = names.map(quoted) + ["system-ui", "sans-serif"]
+            (own, fallbacks) = (names.map(quoted), ["system-ui", "sans-serif"])
         case .family(let name, let managerWeight, _):
             weight = cssWeight(managerWeight: managerWeight)
-            families = [quoted(name), "system-ui", "sans-serif"]
+            (own, fallbacks) = ([quoted(name)], ["system-ui", "sans-serif"])
         }
         var italic = false
         var cascade: [String] = []
@@ -85,9 +87,10 @@ public struct CanvasTextEngine: TextEngine {
             case .cascade(let family): cascade.append(quoted(family))
             }
         }
-        // A cascade family comes straight after the font's own, so it's tried first for the
-        // characters the font lacks, as CoreText's cascade list is.
-        families.insert(contentsOf: cascade, at: 1)
+        // A cascade family comes after every one of the font's own candidates, which keep
+        // their order, and before the stand-ins: it's tried for the characters the font
+        // lacks, as CoreText's cascade list is. CSS tries families in list order.
+        let families = own + cascade + fallbacks
         let size = f.size == f.size.rounded() ? String(Int(f.size)) : String(Double(f.size))
         return (italic ? "italic " : "") + "\(weight) \(size)px " + families.joined(separator: ", ")
     }

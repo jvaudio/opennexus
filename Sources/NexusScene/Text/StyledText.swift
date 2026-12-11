@@ -150,7 +150,9 @@ extension NSAttributedString {
 extension String {
     /// The unwrapped size of this string in a font, measured by the installed text engine.
     public func size(in font: SceneFont) -> CGSize {
-        TextEngines.current.size(NSAttributedString(self, font: font))
+        // One engine for the font and the measuring, even if another is installed meanwhile.
+        let engine = TextEngines.current
+        return engine.size(NSAttributedString(string: self, attributes: [TextKey.font: engine.font(font)]))
     }
 
     /// The unwrapped width of this string in a font, measured by the installed text engine.

@@ -72,19 +72,35 @@ import Testing
         #expect(count == families.count * Self.weights.count * 4)
     }
 
-    /// A mark's bold or italic goes on the font of the text it covers, the topic's own or
-    /// an earlier mark's, as it did when the font was read back from the text.
+    /// A mark's bold or italic goes on the font of the text where the mark starts, the
+    /// topic's own or an earlier mark's, and covers the whole mark, as it did when the font
+    /// was read back from the text. So an italic mark starting inside a bold one is bold
+    /// italic to its end, past the bold mark's.
+    ///
+    /// In Helvetica Neue, whose regular, bold, italic and bold italic are four faces: the
+    /// system font's medium weight has no separate bold face, so with it the marks can't be
+    /// told apart.
     @Test func marksBuildOnEarlierMarks() {
-        let style = NodeTextStyle(typography: .for(.main), monospaced: false)
+        var style = NodeTextStyle(typography: .for(.main), monospaced: false)
+        style.family = "Helvetica Neue"
+        style.weight = .regular
         let marks = [
             TextMark(start: 0, length: 6, bold: true), TextMark(start: 3, length: 6, italic: true),
         ]
         let s = style.attributed("abcdefghij", marks: marks, color: .fixed(CGColor(gray: 0, alpha: 1)))
         let base = style.font
+        let bold = Fonts.adding(.traitBold, to: base)
+        let italic = Fonts.adding(.traitItalic, to: base)
+        let boldItalic = Fonts.adding(.traitItalic, to: bold)
+        // Four faces, or this test proves nothing.
+        let faces = [base, bold, italic, boldItalic].map { CTFontCopyPostScriptName($0) as String }
+        #expect(Set(faces).count == 4, "\(faces)")
         func font(at i: Int) -> CTFont { s.attribute(TextKey.font, at: i, effectiveRange: nil) as! CTFont }
-        #expect(CFEqual(font(at: 0), Fonts.adding(.traitBold, to: base)))
-        #expect(CFEqual(font(at: 3), Fonts.adding(.traitItalic, to: Fonts.adding(.traitBold, to: base))))
-        #expect(CFEqual(font(at: 7), Fonts.adding(.traitItalic, to: base)))
+        #expect(CFEqual(font(at: 0), bold))
+        #expect(CFEqual(font(at: 3), boldItalic))
+        // Past the bold mark, still the italic mark's bold italic.
+        #expect(CFEqual(font(at: 7), boldItalic))
+        #expect(CFEqual(font(at: 8), boldItalic))
         #expect(CFEqual(font(at: 9), base))
     }
 
@@ -137,7 +153,10 @@ import Testing
             CanvasTextEngine.css(
                 SceneFont(.named(["Noteworthy-Light", "ChalkboardSE-Regular"], fallback: .regular), size: 16)
                     .cascading(to: "PingFang SC"))
-                == "400 16px \"Noteworthy-Light\", \"PingFang SC\", \"ChalkboardSE-Regular\", system-ui, sans-serif")
+                == "400 16px \"Noteworthy-Light\", \"ChalkboardSE-Regular\", \"PingFang SC\", system-ui, sans-serif")
+        #expect(
+            CanvasTextEngine.css(SceneFont.system(14).cascading(to: "PingFang SC"))
+                == "400 14px system-ui, -apple-system, \"PingFang SC\", sans-serif")
     }
 
     @Test func canvasEngineWrapsWordsAsTextKitDoes() {

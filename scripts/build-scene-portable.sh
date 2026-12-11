@@ -41,8 +41,11 @@ if (( ${#lists} == 0 )); then
     exit 1
 fi
 failed=0
-# Its own sources only, not the build's generated resource accessor.
-for f in $(cat $lists | tr -d "'" | grep -v '/\.build/' | sort -u); do
+# Its own sources only, not the build's generated resource accessor. One path per line, split
+# on newlines only (a checkout's path may have spaces), with any single quotes around it removed.
+sources=(${(f)"$(cat $lists | grep -v '/\.build/' | sort -u)"})
+for f in $sources; do
+    [[ $f == \'*\' ]] && f=${f[2,-2]}
     awk -v file="${f#$ROOT/}" '
         /^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]/ {
             module = $NF

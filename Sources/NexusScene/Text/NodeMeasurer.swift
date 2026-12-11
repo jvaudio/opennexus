@@ -195,6 +195,9 @@ public final class NodeMeasurer {
         /// For text with maths, the engine's generation: a size measured with a formula's
         /// source gives way once the formula is typeset.
         var math: Int
+        /// `TextEngines.installation`'s revision: a size measured with one engine isn't
+        /// another's, formula or not.
+        var engine: Int
     }
 
     private var cache: [Key: CGSize] = [:]
@@ -207,16 +210,17 @@ public final class NodeMeasurer {
 
     /// Size of the text block (not including padding).
     public func textSize(_ text: String, style: NodeTextStyle, marks: [TextMark] = []) -> CGSize {
+        let (engine, revision) = TextEngines.installation
         let math =
             style.format == "math" || (style.typesetsMath && MathMarkup.mayContain(text))
-            ? TextEngines.current.formulaGeneration : -1
-        let key = Key(text: text, style: style, marks: marks, math: math)
+            ? engine.formulaGeneration : -1
+        let key = Key(text: text, style: style, marks: marks, math: math, engine: revision)
         if let s = cache[key] {
             hits += 1
             return s
         }
         misses += 1
-        let s = Self.measure(text, style: style, marks: marks)
+        let s = Self.measure(text, style: style, marks: marks, engine: engine)
         if cache.count > 20_000 { cache.removeAll(keepingCapacity: true) }
         cache[key] = s
         return s
