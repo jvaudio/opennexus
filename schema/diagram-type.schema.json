@@ -30,7 +30,7 @@
           "type": "string"
         },
         "name": {
-          "description": "English, looked up in the string catalog where the type lists its kinds (a class diagram's relationship kinds).",
+          "description": "English, looked up in the string catalog where the type lists its kinds (a class diagram's relationship kinds, an entity relationship diagram's cardinalities).",
           "minLength": 1,
           "pattern": "^\\P{Cc}+$",
           "type": "string"
@@ -402,7 +402,7 @@
       "type": "object"
     },
     "compartments": {
-      "description": "Node kinds drawn inside the top-level topic they're under (the root's children, floating topics), one compartment each, in this order: a class's attributes, then its methods. Only on a technical type laid out as a graph.",
+      "description": "Node kinds drawn inside the top-level topic they're under (the root's children, floating topics), one compartment each, in this order: a class's attributes, then its methods; an entity's keys, then its columns. Only on a technical type laid out as a graph.",
       "items": {
         "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
         "type": "string"
@@ -549,7 +549,8 @@
             "mindmap",
             "flowchart",
             "sequence",
-            "class"
+            "class",
+            "er"
           ]
         },
         "plantuml": {
@@ -658,7 +659,8 @@
           "enum": [
             "flow",
             "participants",
-            "classes"
+            "classes",
+            "entities"
           ]
         },
         "root": {
@@ -875,6 +877,7 @@
         "brace",
         "classDiagram",
         "dataFlow",
+        "erDiagram",
         "fishbone",
         "flowchart",
         "logic",

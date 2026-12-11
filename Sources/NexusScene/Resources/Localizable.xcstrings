@@ -1,6 +1,106 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Column" : {
+      "comment" : "Node type (Entity Relationship)",
+      "extractionState" : "migrated"
+    },
+    "Entities with their columns and keys, and the cardinality between them" : {
+      "comment" : "Diagram type summary (starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Entity" : {
+      "comment" : "Node type (Entity Relationship)",
+      "extractionState" : "migrated"
+    },
+    "Entity Relationship" : {
+      "comment" : "Diagram type",
+      "extractionState" : "migrated"
+    },
+    "Exactly one to exactly one" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Exactly one to one or more" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Exactly one to zero or more" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Exactly one to zero or one" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "One or more to exactly one" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "One or more to one or more" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "One or more to zero or more" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "One or more to zero or one" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Primary key" : {
+      "comment" : "Node type (Entity Relationship)",
+      "extractionState" : "migrated"
+    },
+    "Relationships join entities, not their columns." : {
+      "comment" : "Why a flow isn’t allowed (Entity Relationship)",
+      "extractionState" : "migrated"
+    },
+    "Zero or more to exactly one" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Zero or more to one or more" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Zero or more to zero or more" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Zero or more to zero or one" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Zero or one to exactly one" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Zero or one to one or more" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Zero or one to zero or more" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Zero or one to zero or one" : {
+      "comment" : "A kind of relationship (Entity Relationship), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "add a column" : {
+      "comment" : "Key hint (Entity Relationship), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "next entity or column" : {
+      "comment" : "Key hint (Entity Relationship), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "relationship, then its cardinality" : {
+      "comment" : "Key hint (Entity Relationship), after the key it explains",
+      "extractionState" : "migrated"
+    },
     " · skipped" : {
       "comment" : "UI text (PresentViews.swift)",
       "extractionState" : "migrated"

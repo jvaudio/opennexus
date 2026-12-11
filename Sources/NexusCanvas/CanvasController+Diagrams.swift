@@ -538,22 +538,33 @@ extension CanvasController {
 
     /// The kind `text` names, and the label left after it: a kind's name (in English or as
     /// shown), its id, or a Mermaid class diagram arrow (`--|>`), alone or before a label
-    /// (`*-- wheels`). Nil when it names none: the text is a label.
+    /// (`*-- wheels`). Among kinds whose ends are cardinalities (an entity relationship
+    /// diagram's, OPN-139), Mermaid's cardinality (`||--o{`, `}|..|{ uses`, `1 to 0+`) names
+    /// the kind with those ends, and its line gives the dash: solid when identifying (`--`),
+    /// dashed when not (`..`). Nil when it names none: the text is a label.
     public static func relationshipKind(
         _ text: String, among kinds: [DiagramTypePackage.EdgeKind]
-    ) -> (kind: DiagramTypePackage.EdgeKind, label: String?)? {
+    ) -> (kind: DiagramTypePackage.EdgeKind, label: String?, dash: String?)? {
         let t = text.trimmingCharacters(in: .whitespaces)
         let lower = t.lowercased()
         for k in kinds {
             let names = [k.id, k.name, k.name.map(Loc.t)].compactMap { $0?.lowercased() }
-            if names.contains(lower) { return (k, nil) }
+            if names.contains(lower) { return (k, nil, nil) }
+        }
+        func label(_ rest: Substring) -> String? {
+            let rest = rest.trimmingCharacters(in: .whitespaces)
+            let label = rest.hasPrefix(":") ? rest.dropFirst().trimmingCharacters(in: .whitespaces) : rest
+            return label.isEmpty ? nil : label
         }
         // Longest arrows first, so `..|>` isn't read as `..>`.
         for (arrow, id) in relationshipArrows.sorted(by: { $0.key.count > $1.key.count }) where t.hasPrefix(arrow) {
             guard let k = kinds.first(where: { $0.id == id }) else { continue }
-            let rest = t.dropFirst(arrow.count).trimmingCharacters(in: .whitespaces)
-            let label = rest.hasPrefix(":") ? rest.dropFirst().trimmingCharacters(in: .whitespaces) : rest
-            return (k, label.isEmpty ? nil : label)
+            return (k, label(t.dropFirst(arrow.count)), nil)
+        }
+        if let (notation, rest) = ERRelationshipNotation.prefix(of: Substring(t)),
+            let k = kinds.first(where: { $0.ends == notation.ends })
+        {
+            return (k, label(rest), notation.dash)
         }
         return nil
     }
@@ -565,12 +576,14 @@ extension CanvasController {
     ]
 
     /// Makes relationship `id` of `kind`: its line, dash, width, ends and label style. Its
-    /// colour stays as it is (a new relationship's is set when it's drawn).
-    func setRelationshipKind(_ id: String, _ kind: DiagramTypePackage.EdgeKind, label: String?) {
+    /// colour stays as it is (a new relationship's is set when it's drawn). `dash`, where the
+    /// kind leaves it open, is the one typed (an entity relationship's `..`).
+    func setRelationshipKind(_ id: String, _ kind: DiagramTypePackage.EdgeKind, label: String?, dash: String? = nil) {
         perform(Loc.t("Relationship Kind")) { e in
             e.updateRelationship(id) {
                 kind.apply(to: &$0)
                 $0.kind = kind.id
+                if kind.dash == nil, let dash { $0.dash = dash }
                 if let label { $0.label = label }
             }
         }

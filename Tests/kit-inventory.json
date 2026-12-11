@@ -39,6 +39,7 @@
     "architecture": "type",
     "classDiagram": "type",
     "dfd": "type",
+    "erDiagram": "type",
     "mindmap": "branch",
     "threatModel": "risk"
   },
@@ -50,7 +51,8 @@
     "treeTable",
     "swimlane",
     "threatModel",
-    "classDiagram"
+    "classDiagram",
+    "erDiagram"
   ],
   "guides": [
     "architecture",
@@ -187,6 +189,7 @@
     "architecture",
     "sequence",
     "whiteboard",
-    "classDiagram"
+    "classDiagram",
+    "erDiagram"
   ]
 }

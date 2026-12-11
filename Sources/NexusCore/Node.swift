@@ -376,7 +376,8 @@ public struct Relationship: Hashable, Sendable, JSONRepresentable {
     /// curved, straight, elbow, zigzag
     public var line: String
     /// Start and end caps: none, arrow, filled-arrow, triangle, diamond, filled-diamond,
-    /// dot, open-dot, bar, crows-foot, square.
+    /// dot, open-dot, bar, crows-foot, square; an entity relationship diagram's
+    /// cardinalities: exactly-one, zero-or-one, one-or-more, zero-or-more (`ERCardinality`).
     public var ends: [String]
     /// solid, dashed, dotted
     public var dash: String = "dashed"

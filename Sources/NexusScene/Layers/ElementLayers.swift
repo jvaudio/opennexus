@@ -236,8 +236,13 @@ package enum RelationshipGeometry {
             endAngle: atan2(last.y - b.y, last.x - b.x), control: pts.count == 2 ? mid : control)
     }
 
-    /// The 11 end caps (FMT-2): none, arrow, filled-arrow, triangle, diamond,
-    /// filled-diamond, dot, open-dot, bar, crows-foot, square.
+    /// The 15 end caps (FMT-2): none, arrow, filled-arrow, triangle, diamond,
+    /// filled-diamond, dot, open-dot, bar, crows-foot, square; and an entity relationship
+    /// diagram's cardinalities in crow's-foot notation (OPN-139): exactly-one, zero-or-one,
+    /// one-or-more, zero-or-more. Their circles are hollow (`hollowCaps`).
+    /// The caps filled with the canvas's colour, so the line doesn't show through them.
+    package static let hollowCaps: Set<String> = ["triangle", "diamond", "open-dot", "zero-or-one", "zero-or-more"]
+
     package static func cap(_ kind: String, at tip: CGPoint, angle: CGFloat, width w: CGFloat) -> (
         CGPath?, filled: Bool
     ) {
@@ -280,6 +285,34 @@ package enum RelationshipGeometry {
             for side in [-half * 1.3, 0, half * 1.3] {
                 p.move(to: pt(len, 0))
                 p.addLine(to: CGPoint(x: tip.x - side * sin(angle), y: tip.y + side * cos(angle)))
+            }
+            return (p, false)
+        case "exactly-one", "zero-or-one", "one-or-more", "zero-or-more":
+            // The entity's side first: a crow's foot for many or a bar for one; then a bar
+            // for at least one or a circle for zero, further along the line.
+            let many = kind.hasSuffix("more")
+            let gap = w + 3
+            let r = w * 1.2 + 2.5
+            func bar(_ back: CGFloat) {
+                p.move(to: pt(back, half * 1.1))
+                p.addLine(to: pt(back, -half * 1.1))
+            }
+            let inner: CGFloat
+            if many {
+                for side in [-half * 1.3, 0, half * 1.3] {
+                    p.move(to: pt(len, 0))
+                    p.addLine(to: pt(0, side))
+                }
+                inner = len
+            } else {
+                inner = len * 0.55
+                bar(inner)
+            }
+            if kind.hasPrefix("zero") {
+                let c = pt(inner + gap * 0.5 + r, 0)
+                p.addEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+            } else {
+                bar(inner + gap * (many ? 0.6 : 1))
             }
             return (p, false)
         case "square":
@@ -878,7 +911,7 @@ package final class ElementRenderer {
             cap.fillColor =
                 filled
                 ? r.color.cgColor
-                : (kind == "triangle" || kind == "diamond" || kind == "open-dot" ? scene.canvasColor.cgColor : nil)
+                : (RelationshipGeometry.hollowCaps.contains(kind) ? scene.canvasColor.cgColor : nil)
         }
         l.hitPath = g.path.copy(strokingWithWidth: max(12, w + 10), lineCap: .round, lineJoin: .round, miterLimit: 4)
         // Label chip, nudged off any topic it would cover.

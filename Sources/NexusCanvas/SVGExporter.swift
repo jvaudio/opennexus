@@ -205,7 +205,7 @@ public enum SVGExporter {
                 "<path class=\"summary\" d=\"\(d(p))\" fill=\"none\" stroke=\"\(hex(s.color))\" stroke-width=\"\(n(s.summary.width))\"/>"
             )
         }
-        relationships(scene, o, &w)
+        relationships(scene, io, o, &w)
         // Callout tails, from the bubble's edge to its host (under the topics).
         for k in scene.callouts {
             guard let host = frame(k.callout.host), let bubble = frame(k.callout.topic),
@@ -240,7 +240,11 @@ public enum SVGExporter {
             ? CGRect(x: 0, y: 0, width: 200, height: 120) : b.insetBy(dx: -io.padding, dy: -io.padding).integral
     }
 
-    static func relationships(_ scene: Scene, _ o: Options, _ w: inout Writer) {
+    static func relationships(_ scene: Scene, _ io: ImageExporter.Options, _ o: Options, _ w: inout Writer) {
+        // A cardinality's circle hides the line under it with what the export draws behind
+        // it (OPN-139): white on a white export, the canvas otherwise. A transparent export
+        // draws nothing there, so the canvas colour, as on the canvas, stands in.
+        let behind = io.background == .white ? "#FFFFFF" : hex(scene.canvasColor)
         for r in scene.relationships {
             guard let a = scene.rect(of: r.relationship.from), let bb = scene.rect(of: r.relationship.to) else {
                 continue
@@ -262,8 +266,9 @@ public enum SVGExporter {
                 let (cap, filled) = RelationshipGeometry.cap(
                     kind, at: tip, angle: angle, width: CGFloat(r.relationship.width))
                 if let cap {
+                    let hollow = kind.hasPrefix("zero-or") ? behind : "none"
                     w.line(
-                        "<path d=\"\(d(cap))\" fill=\"\(filled ? hex(r.color) : "none")\" stroke=\"\(hex(r.color))\" stroke-width=\"\(n(r.relationship.width))\"/>"
+                        "<path d=\"\(d(cap))\" fill=\"\(filled ? hex(r.color) : hollow)\" stroke=\"\(hex(r.color))\" stroke-width=\"\(n(r.relationship.width))\"/>"
                     )
                 }
             }
