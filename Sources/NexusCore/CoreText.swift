@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// User-facing text made in NexusCore: rule checks, repairs and refusals. The keys live
 /// in NexusCanvas's String Catalog, which the app copies into its main bundle (D133), so
@@ -10,14 +14,26 @@ public enum CoreText {
         Bundle.main.localizedString(forKey: key, value: key, table: nil)
     }
 
+    #if canImport(FoundationEssentials)
+    // FoundationEssentials has neither `CVarArg` strings nor locales (OPN-151): each
+    // argument is written as its description, as `%@` and `%lld` write them in English.
+    public static func f(_ key: String, _ args: any CustomStringConvertible...) -> String {
+        Portable.format(t(key), args)
+    }
+    #else
     public static func f(_ key: String, _ args: any CVarArg...) -> String {
         String(format: t(key), locale: .current, arguments: args)
     }
+    #endif
 
     public static func n(_ one: String, _ other: String, _ count: Int) -> String {
         let missing = "\u{1}"
         var format = Bundle.main.localizedString(forKey: other, value: missing, table: nil)
         if format == missing { format = count == 1 ? one : other }
+        #if canImport(FoundationEssentials)
+        return Portable.format(format, [count])
+        #else
         return String(format: format, locale: .current, count)
+        #endif
     }
 }

@@ -425,7 +425,17 @@ extension CanvasController {
             addMessage(from: id, after: nil)
             return true
         }
-        return false
+        return addNextMember()
+    }
+
+    /// Tab on a member of a box of compartments (a class's attribute or method): the next
+    /// member, a sibling row in the same class, not a member of the member. False elsewhere.
+    func addNextMember() -> Bool {
+        guard DiagramChrome.of(canvas.type).members, canvas.compartmentOwners()[selection.primary] != nil else {
+            return false
+        }
+        addSibling(before: false)
+        return true
     }
 
     /// ⌥↑ / ⌥↓: move a step to the lane above or below (swimlanes). In a swimlane whose
@@ -464,9 +474,17 @@ extension CanvasController {
         return DiagramCatalog.defaultProtocol(for: t, in: c.type)
     }
 
-    /// Suggestions under an architecture edge label while it's edited (artboard 22).
+    /// Suggestions under an edge label while it's edited: an architecture edge's protocols
+    /// (artboard 22), or a class diagram relationship's kinds (OPN-138).
     public var protocolSuggestions: [String] {
-        guard diagramChrome.protocols, let e = edit, case .relationship(let rid)? = e.element else { return [] }
+        guard let e = edit, case .relationship(let rid)? = e.element else { return [] }
+        if diagramChrome.relationshipKinds {
+            guard !rid.hasPrefix("t:") else { return [] }
+            let all = relationshipKinds.map { Loc.t($0.name ?? $0.id) }
+            let q = e.text.lowercased().trimmingCharacters(in: .whitespaces)
+            return q.isEmpty ? all : all.filter { $0.lowercased().hasPrefix(q) }
+        }
+        guard diagramChrome.protocols else { return [] }
         let target: NodeID? =
             rid.hasPrefix("t:")
             ? NodeID(String(rid.dropFirst(2))) : canvas.relationships.first { $0.id == rid }?.to.topic
@@ -474,6 +492,16 @@ extension CanvasController {
         let all = DiagramCatalog.protocolSuggestions(for: t, in: canvas.type)
         let q = e.text.lowercased()
         return q.isEmpty ? all : all.filter { $0.lowercased().hasPrefix(q) || $0.lowercased().contains(q) }
+    }
+
+    /// The suggestions on show, five at most, with their places in `protocolSuggestions`:
+    /// the window moves with ↑ ↓ so the highlighted one stays in view (a class diagram has
+    /// six relationship kinds).
+    public var visibleSuggestions: [(index: Int, text: String)] {
+        let list = protocolSuggestions
+        let size = 5
+        let start = max(0, min((suggestionIndex ?? 0) - size + 1, list.count - size))
+        return (start..<min(list.count, start + size)).map { ($0, list[$0]) }
     }
 
     /// ↑ ↓ ↩ over the protocol suggestions; returns true when handled.
@@ -492,10 +520,59 @@ extension CanvasController {
             guard let i = suggestionIndex, i < list.count else { return false }
             suggestionIndex = nil
             edit?.text = list[i]
+            suggestionPicked = true
+            defer { suggestionPicked = false }
             commitEdit()
             return true
         default:
             return false
+        }
+    }
+
+    // MARK: Relationship kinds
+
+    /// The edge kinds a relationship on this canvas can be (`DiagramChrome.relationshipKinds`).
+    public var relationshipKinds: [DiagramTypePackage.EdgeKind] {
+        diagramChrome.relationshipKinds ? DiagramDescriptor[canvas.type].kit?.edgeKinds ?? [] : []
+    }
+
+    /// The kind `text` names, and the label left after it: a kind's name (in English or as
+    /// shown), its id, or a Mermaid class diagram arrow (`--|>`), alone or before a label
+    /// (`*-- wheels`). Nil when it names none: the text is a label.
+    public static func relationshipKind(
+        _ text: String, among kinds: [DiagramTypePackage.EdgeKind]
+    ) -> (kind: DiagramTypePackage.EdgeKind, label: String?)? {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        let lower = t.lowercased()
+        for k in kinds {
+            let names = [k.id, k.name, k.name.map(Loc.t)].compactMap { $0?.lowercased() }
+            if names.contains(lower) { return (k, nil) }
+        }
+        // Longest arrows first, so `..|>` isn't read as `..>`.
+        for (arrow, id) in relationshipArrows.sorted(by: { $0.key.count > $1.key.count }) where t.hasPrefix(arrow) {
+            guard let k = kinds.first(where: { $0.id == id }) else { continue }
+            let rest = t.dropFirst(arrow.count).trimmingCharacters(in: .whitespaces)
+            let label = rest.hasPrefix(":") ? rest.dropFirst().trimmingCharacters(in: .whitespaces) : rest
+            return (k, label.isEmpty ? nil : label)
+        }
+        return nil
+    }
+
+    /// The Mermaid class diagram arrow for each kind, written from the relationship's source.
+    public static let relationshipArrows: [String: String] = [
+        "-->": "association", "--|>": "inheritance", "..|>": "realization", "..>": "dependency",
+        "o--": "aggregation", "*--": "composition",
+    ]
+
+    /// Makes relationship `id` of `kind`: its line, dash, width, ends and label style. Its
+    /// colour stays as it is (a new relationship's is set when it's drawn).
+    func setRelationshipKind(_ id: String, _ kind: DiagramTypePackage.EdgeKind, label: String?) {
+        perform(Loc.t("Relationship Kind")) { e in
+            e.updateRelationship(id) {
+                kind.apply(to: &$0)
+                $0.kind = kind.id
+                if let label { $0.label = label }
+            }
         }
     }
 

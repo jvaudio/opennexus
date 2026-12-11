@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A JSON tree. The file format layer parses into this and writes from it, and
 /// every model type keeps the keys it does not understand as `JSONValue`s so they

@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A swimlane (artboard 19: CUSTOMER · SUPPORT · FINANCE).
 public struct Lane: Hashable, Sendable, JSONRepresentable {
@@ -128,6 +132,9 @@ extension NodeType {
     // Sequence (S9)
     public static let participant: NodeType = "participant"
     public static let umlClass: NodeType = "class"
+    // Class diagram (OPN-138)
+    public static let attribute: NodeType = "attribute"
+    public static let method: NodeType = "method"
 }
 
 /// What a node type looks like and how it is named (artboards 13, 19–23).
@@ -237,6 +244,17 @@ public struct DiagramInferenceProvider: Sendable {
         guard id != canvas.root else { return nil }
         let p = parents ?? canvas.parentMap()
         return p[id] == canvas.root ? .participant : nil
+    }
+
+    /// Class diagrams (OPN-138): the root's children and floating topics are classes, and every
+    /// topic under one is a member of it: a method when its text has a parenthesis, as Mermaid
+    /// tells them apart, else an attribute.
+    public static let classes = DiagramInferenceProvider(id: "classes", kinds: [.umlClass, .attribute, .method]) {
+        id, node, canvas, parents in
+        guard id != canvas.root else { return nil }
+        let p = parents ?? canvas.parentMap()
+        guard let parent = p[id], parent != canvas.root else { return .umlClass }
+        return node.text.contains("(") ? .method : .attribute
     }
 }
 
@@ -352,5 +370,26 @@ extension DiagramCatalog {
         let all = ["HTTPS", "gRPC", "SQL · 5432", "RESP", "AMQP", "Kafka", "WebSocket", "GraphQL", "SMTP", "SSH"]
         guard let d else { return all }
         return [d] + all.filter { $0 != d }
+    }
+}
+
+extension Canvas {
+    /// On a type whose kinds draw in compartments (`DiagramDescriptor.compartments`, a class
+    /// diagram's attributes and methods; OPN-138): every topic under a top-level topic (one of
+    /// the root's children, or a floating topic), mapped to that topic, the box it draws in.
+    /// Empty on every other type.
+    public func compartmentOwners(parents: [NodeID: NodeID]? = nil) -> [NodeID: NodeID] {
+        guard !DiagramDescriptor[type].compartments.isEmpty else { return [:] }
+        var out: [NodeID: NodeID] = [:]
+        for top in (nodes[root]?.children ?? []) + floating {
+            for id in subtree(top) where id != top { out[id] = top }
+        }
+        return out
+    }
+
+    /// The topics a class diagram draws as boxes: the root's children and floating topics,
+    /// in that order; empty on a type without compartments.
+    public var compartmentTops: [NodeID] {
+        DiagramDescriptor[type].compartments.isEmpty ? [] : (nodes[root]?.children ?? []) + floating
     }
 }

@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A point in canvas coordinates. Stored positions are rounded to 0.5 pt so files
 /// carry no floating-point noise.

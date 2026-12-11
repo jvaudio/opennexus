@@ -98,10 +98,10 @@ struct ProtocolSuggestionsView: View {
     var controller: CanvasController
 
     var body: some View {
-        let list = controller.protocolSuggestions
+        let list = controller.visibleSuggestions
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(list.prefix(5).enumerated()), id: \.offset) { i, p in
+                ForEach(list, id: \.index) { i, p in
                     Text(p)
                         .font(.chrome(12.5, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)

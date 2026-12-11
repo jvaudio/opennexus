@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 extension Canvas {
     /// Makes a damaged canvas structurally valid without losing topics (M10): a file

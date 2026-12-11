@@ -204,6 +204,13 @@ public enum SceneDecor: Equatable {
     case lifeline(node: NodeID, bottom: CGFloat, color: RGBA)
     /// An activation bar on a lifeline.
     case activation(node: NodeID, y0: CGFloat, y1: CGFloat, color: RGBA)
+    /// A box drawn in compartments (a UML class, OPN-138): the node's frame, filled and
+    /// outlined in the node's own fill (a gradient's too), colours and border pattern (`dash`,
+    /// nil for a solid line), with a line across it at each offset from its top. The node's
+    /// shadow is the box's, cast by its outline and not its lines.
+    case compartments(
+        node: NodeID, dividers: [CGFloat], fill: NodeAppearance.Fill, stroke: RGBA?, width: CGFloat,
+        dash: [CGFloat]?, shadow: NodeAppearance.Shadow?)
 }
 
 public struct SceneEdge: Equatable {
@@ -555,6 +562,15 @@ public struct SceneBuilder {
             }
         }
         scene.nodeTypes = nodeTypes
+        // A type with compartments (a class diagram): topics drawn inside a box, by box; the
+        // boxes' fill and border, drawn by their decor instead of the topic (OPN-138).
+        let compartmentOwners = technical ? canvas.compartmentOwners(parents: parents) : [:]
+        let boxTops = Set(technical ? canvas.compartmentTops : [])
+        var boxPaint:
+            [NodeID: (
+                fill: NodeAppearance.Fill, stroke: RGBA?, width: CGFloat, dash: [CGFloat]?,
+                shadow: NodeAppearance.Shadow?
+            )] = [:]
         // The data flow rules' code runs where a type's own package names it.
         let isDFD = DiagramDescriptor[diagramType].ruleSource?.rules?.provider == DFDRules.id
         // A kit type draws its flows as its package's edge kind says.
@@ -660,6 +676,18 @@ public struct SceneBuilder {
                 if view.minFontSize > 0, appearance.fontSize < view.minFontSize {
                     appearance.lineHeight *= view.minFontSize / appearance.fontSize
                     appearance.fontSize = view.minFontSize
+                }
+                // A box's fill, border and shadow are its decor's, under its members' rows.
+                if boxTops.contains(id) {
+                    let width = CGFloat(appearance.borderWidth)
+                    boxPaint[id] = (
+                        appearance.fill,
+                        appearance.border == .none ? nil : appearance.borderColor, width,
+                        DecorRenderer.dash(appearance.border, width: width), appearance.shadow
+                    )
+                    appearance.fill = .none
+                    appearance.border = .none
+                    appearance.shadow = nil
                 }
                 var style = NodeTextStyle(appearance: appearance)
                 // Equations and code typeset their source, except while it's being edited.
@@ -924,9 +952,16 @@ public struct SceneBuilder {
                 for id in canvas.subtree(top, includeFolded: false) where layoutNodes[id] != nil { order.append(id) }
             }
             let sizes = layoutNodes.mapValues(\.size)
-            let t = techLayout(canvas, sizes: sizes, order: order, parents: parents, env: env)
+            let t = techLayout(canvas, sizes: sizes, order: order, parents: parents, env: env, types: nodeTypes)
             frames = t.frames
             scene.decor += t.decor
+            for top in canvas.compartmentTops {
+                guard let dividers = t.compartments[top], let paint = boxPaint[top] else { continue }
+                scene.decor.append(
+                    .compartments(
+                        node: top, dividers: dividers, fill: paint.fill, stroke: paint.stroke, width: paint.width,
+                        dash: paint.dash, shadow: paint.shadow))
+            }
             techResult = t
         } else {
             merge(TreeLayout.layout(root: canvas.root, nodes: layoutNodes, structure: rootStructure, spacing: space))
@@ -960,6 +995,8 @@ public struct SceneBuilder {
             p.indicatorRects = p.indicatorRects.map { $0.offsetBy(dx: dx, dy: 0) }
             p.labelRects = p.labelRects.map { $0.offsetBy(dx: dx, dy: 0) }
             p.pinnedRect = p.pinnedRect.offsetBy(dx: dx, dy: 0)
+            // Only a box (a class diagram's) is a technical topic a layout widens.
+            if p.tech.kicker != nil { p.tech.kickerRect = p.tech.kickerRect.offsetBy(dx: dx, dy: 0) }
             pending[id] = p
         }
 
@@ -1065,7 +1102,7 @@ public struct SceneBuilder {
                 scene.order.append(id)
                 if technical {
                     if let parent = allParents[id], frames[parent] != nil, !(titleRoot && parent == canvas.root),
-                        !typeTraits.drawsLifelines
+                        !typeTraits.drawsLifelines, compartmentOwners[id] == nil
                     {
                         scene.relationships.append(
                             virtualFlow(
@@ -1264,8 +1301,13 @@ public struct SceneBuilder {
             s.rect(of: $0.relationship.from) != nil && s.rect(of: $0.relationship.to) != nil
         }
         scene.callouts = scene.callouts.filter { keep.contains($0.callout.host) && keep.contains($0.callout.topic) }
-        // Structure decor (timeline spines, lanes) belongs to the whole map.
-        if !keep.contains(root) { scene.decor = [] }
+        // Structure decor (timeline spines, lanes) belongs to the whole map; a class's box
+        // belongs to its class, and stays with it.
+        if !keep.contains(root) {
+            scene.decor = scene.decor.filter {
+                if case .compartments(let node, _, _, _, _, _, _) = $0 { keep.contains(node) } else { false }
+            }
+        }
     }
 
     /// Ghost suggestions styled dashed teal (artboard 28); the highlighted one is stronger

@@ -67,7 +67,14 @@ public final class CanvasController {
     /// Connect mode state (⇧⌘L).
     public internal(set) var connect: ConnectState?
     public internal(set) var edit: EditSession? {
-        didSet { if edit?.node != oldValue?.node { editingDidChange() } }
+        didSet {
+            if edit?.node != oldValue?.node { editingDidChange() }
+            // A highlighted suggestion is the edit's own: one left by an edit that ended
+            // (Esc) would be picked by a later edit's ↩ (review of #71).
+            if edit == nil || oldValue == nil || edit?.node != oldValue?.node || edit?.element != oldValue?.element {
+                suggestionIndex = nil
+            }
+        }
     }
     /// The slash menu (`/`), in Select mode or at the start of an empty topic.
     public internal(set) var slash: SlashState?
@@ -309,6 +316,8 @@ public final class CanvasController {
 
     /// The highlighted protocol suggestion while an architecture label is edited.
     public internal(set) var suggestionIndex: Int?
+    /// True while a suggestion picked with ↩ commits: its text is meant, even unchanged.
+    @ObservationIgnored var suggestionPicked = false
     /// Bumped when a conversion starts, so the view uses the 600 ms morph.
     public internal(set) var morphSerial = 0
     /// Adds a canvas to the document (the window wires this to an undoable insert).
@@ -641,7 +650,22 @@ public final class CanvasController {
     }
 
     func navigate(_ dir: NavigationDirection, extend: Bool) {
-        let centers = scene.nodes.mapValues(\.frame.center)
+        var centers = scene.nodes.mapValues(\.frame.center)
+        // A topic drawn as a box of compartments (a class) is reached at its header, above
+        // its members, rather than at the middle of the box (OPN-138). Its members are
+        // reached at the box's middle too, so ↑ ↓ step through the rows whatever their widths.
+        var boxes: [NodeID: CGRect] = [:]
+        for case .compartments(let id, let dividers, _, _, _, _, _) in scene.decor {
+            guard let f = scene.nodes[id]?.frame.rect, let header = dividers.first else { continue }
+            centers[id] = CGPoint(x: f.midX, y: f.minY + header / 2)
+            boxes[id] = f
+        }
+        if !boxes.isEmpty {
+            for (member, owner) in canvas.compartmentOwners() {
+                guard let box = boxes[owner], let c = centers[member] else { continue }
+                centers[member] = CGPoint(x: box.midX, y: c.y)
+            }
+        }
         guard let next = SpatialNavigation.next(from: selection.primary, direction: dir, centers: centers) else {
             return
         }

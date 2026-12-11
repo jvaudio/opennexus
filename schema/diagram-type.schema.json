@@ -29,6 +29,12 @@
           "minLength": 1,
           "type": "string"
         },
+        "name": {
+          "description": "English, looked up in the string catalog where the type lists its kinds (a class diagram's relationship kinds).",
+          "minLength": 1,
+          "pattern": "^\\P{Cc}+$",
+          "type": "string"
+        },
         "width": {
           "minimum": 0.5,
           "type": "number"
@@ -352,6 +358,7 @@
       "description": "The interface code the type turns on, by id: panels, cards and keys that are one kind of diagram's feature (the data flow diagram's Levels panel and rule-check card, the threat model's STRIDE tab and threat table, a decision's branches on Tab, a sequence's message keys, architecture's protocol labels).",
       "enum": [
         "architecture",
+        "classDiagram",
         "dataFlow",
         "flow",
         "sequence",
@@ -393,6 +400,16 @@
         "modes"
       ],
       "type": "object"
+    },
+    "compartments": {
+      "description": "Node kinds drawn inside the top-level topic they're under (the root's children, floating topics), one compartment each, in this order: a class's attributes, then its methods. Only on a technical type laid out as a graph.",
+      "items": {
+        "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
     },
     "connections": {
       "description": "Which flows between node kinds are allowed. The first entry that covers a pair decides; a pair none covers is allowed. A missing from or to covers every kind.",
@@ -504,6 +521,7 @@
       "description": "The scene's drawing code for typed nodes and flows, by id: decorations (captions, numbers, icons, badges) and, with drawingDrawsFlows, how tree edges draw.",
       "enum": [
         "architecture",
+        "classDiagram",
         "dataFlow",
         "flowchart",
         "sequence",
@@ -639,7 +657,8 @@
           "description": "Inference that is code, by id; it then types every topic, and byText still gives Convert's suggestions.",
           "enum": [
             "flow",
-            "participants"
+            "participants",
+            "classes"
           ]
         },
         "root": {
@@ -854,6 +873,7 @@
       "enum": [
         "architecture",
         "brace",
+        "classDiagram",
         "dataFlow",
         "fishbone",
         "flowchart",

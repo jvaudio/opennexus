@@ -341,6 +341,18 @@
       "comment" : "UI text (ProviderSettings.swift)",
       "extractionState" : "migrated"
     },
+    "Abstract class" : {
+      "comment" : "Node type (Class Diagram)",
+      "extractionState" : "migrated"
+    },
+    "add a member" : {
+      "comment" : "Key hint (Class Diagram), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "Aggregation" : {
+      "comment" : "A kind of relationship (Class Diagram), picked after Connect",
+      "extractionState" : "migrated"
+    },
     "AI providers" : {
       "comment" : "Settings row",
       "extractionState" : "migrated"
@@ -365,6 +377,26 @@
       "comment" : "Settings pane subtitle",
       "extractionState" : "migrated"
     },
+    "Attribute" : {
+      "comment" : "Node type (Class Diagram)",
+      "extractionState" : "migrated"
+    },
+    "Class Diagram" : {
+      "comment" : "Diagram type",
+      "extractionState" : "migrated"
+    },
+    "Classes with their attributes and methods, and how they relate" : {
+      "comment" : "Diagram type summary (starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Composition" : {
+      "comment" : "A kind of relationship (Class Diagram), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Dependency" : {
+      "comment" : "A kind of relationship (Class Diagram), picked after Connect",
+      "extractionState" : "migrated"
+    },
     "Bring an open-weights model. Stored in ~/Library/Application Support/OpenNexus/Models. Arrives in a later release." : {
       "comment" : "UI text (AISettingsView.swift)",
       "extractionState" : "migrated"
@@ -375,6 +407,38 @@
     },
     "Enter the document’s password to change this" : {
       "comment" : "UI text (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "Enumeration" : {
+      "comment" : "Node type (Class Diagram)",
+      "extractionState" : "migrated"
+    },
+    "Interface" : {
+      "comment" : "Node type (Class Diagram)",
+      "extractionState" : "migrated"
+    },
+    "Method" : {
+      "comment" : "Node type (Class Diagram)",
+      "extractionState" : "migrated"
+    },
+    "next class or member" : {
+      "comment" : "Key hint (Class Diagram), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "Realization" : {
+      "comment" : "A kind of relationship (Class Diagram), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Relationship Kind" : {
+      "comment" : "UI text (CanvasController+Diagrams.swift)",
+      "extractionState" : "migrated"
+    },
+    "relationship, then its kind" : {
+      "comment" : "Key hint (Class Diagram), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "Relationships join classes, not their members." : {
+      "comment" : "Why a flow isn’t allowed (Class Diagram)",
       "extractionState" : "migrated"
     },
     "ready" : {

@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A selectable non-topic element.
 public enum ElementRef: Hashable, Sendable {

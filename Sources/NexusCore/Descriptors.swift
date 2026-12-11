@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// What a starter or diagram type is for, in the starter picker (M40).
 public enum StarterCategory: String, CaseIterable, Sendable {
@@ -101,6 +105,9 @@ public struct DiagramDescriptor: Sendable {
     public var homeOrder: Int?
     /// The theme editor's colour-mode row it is set in (`colorModeRow`).
     public var colorModeRow: DiagramTypePackage.ColorModeRow?
+    /// Kinds drawn inside the top-level topic they're under, one compartment each, in order
+    /// (`compartments`; a class's attributes and methods). Empty for every other type.
+    public var compartments: [NodeType] = []
 
     /// Laid out as lifelines (participants across, messages down), chosen by its structure's
     /// family, as every layout engine is: no tree flows, participants only, one slide per message.
@@ -233,5 +240,6 @@ extension DiagramDescriptor {
         convert = p.convert
         homeOrder = p.home?.order
         colorModeRow = p.colorModeRow
+        compartments = p.compartments
     }
 }

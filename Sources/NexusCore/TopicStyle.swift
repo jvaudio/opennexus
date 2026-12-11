@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Branch-line settings for a topic's outgoing lines (FMT-1 › Branch line).
 public struct LineStyle: Hashable, Sendable, JSONRepresentable {

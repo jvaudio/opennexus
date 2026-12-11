@@ -37,6 +37,7 @@
   ],
   "colorModes": {
     "architecture": "type",
+    "classDiagram": "type",
     "dfd": "type",
     "mindmap": "branch",
     "threatModel": "risk"
@@ -48,7 +49,8 @@
     "matrix",
     "treeTable",
     "swimlane",
-    "threatModel"
+    "threatModel",
+    "classDiagram"
   ],
   "guides": [
     "architecture",
@@ -184,6 +186,7 @@
     "threatModel",
     "architecture",
     "sequence",
-    "whiteboard"
+    "whiteboard",
+    "classDiagram"
   ]
 }
