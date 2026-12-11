@@ -47,7 +47,7 @@ public enum DiagramKit {
     public static var ruleProviders: [any DiagramRuleProvider.Type] { [DFDRules.self] }
 
     /// The inference code a package's `inference.provider` can name (OPN-136).
-    public static let inferenceProviders: [DiagramInferenceProvider] = [.flow, .participants, .classes]
+    public static let inferenceProviders: [DiagramInferenceProvider] = [.flow, .participants, .classes, .entities]
 
     public static func inferenceProvider(_ id: String) -> DiagramInferenceProvider? {
         inferenceProviders.first { $0.id == id }
@@ -86,8 +86,8 @@ public enum DiagramKit {
     /// The line drawings a package's `thumbnail` can name: NexusCanvas's `TypeGlyph.drawings`,
     /// held to this list by a test.
     public static let thumbnailIDs = [
-        "architecture", "brace", "classDiagram", "dataFlow", "fishbone", "flowchart", "logic", "matrix", "mindmap",
-        "org", "sequence", "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
+        "architecture", "brace", "classDiagram", "dataFlow", "erDiagram", "fishbone", "flowchart", "logic", "matrix",
+        "mindmap", "org", "sequence", "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
     ]
 
     // MARK: Types added for a call
@@ -181,6 +181,7 @@ public enum DiagramKit {
         .mindmap, .logic, .brace, .org, .tree, .treeTable, .timeline, .fishbone, .matrix, .flowchart, .swimlane,
         .dfd, .threatModel, .architecture, .sequence, .whiteboard,
         DiagramType(rawValue: "classDiagram"),  // OPN-138: a package with no code-era case
+        DiagramType(rawValue: "erDiagram"),  // OPN-139
     ]
 
     /// An error for each of `expecting` that neither loaded nor failed with an error of its
@@ -699,5 +700,5 @@ public enum DiagramKit {
     }
 
     /// The Mermaid flavours the exporter writes (`MermaidFormat.Flavour`).
-    public static let mermaidFlavours = ["mindmap", "flowchart", "sequence", "class"]
+    public static let mermaidFlavours = ["mindmap", "flowchart", "sequence", "class", "er"]
 }

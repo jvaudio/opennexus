@@ -164,7 +164,7 @@ extension CanvasController {
             // it was picked from the suggestions.
             let unchanged = !suggestionPicked && canvas.relationships.first { $0.id == id }?.label == text
             if !unchanged, let found = Self.relationshipKind(text, among: relationshipKinds) {
-                setRelationshipKind(id, found.kind, label: found.label)
+                setRelationshipKind(id, found.kind, label: found.label, dash: found.dash)
             } else {
                 perform(Loc.t("Label")) { $0.updateRelationship(id) { $0.label = text } }
             }
@@ -475,7 +475,12 @@ extension CanvasController {
                 fresh.adopt(defaults.relationship)
                 // Its kind is meaning, not style: kept, with the look a diagram's kind has.
                 fresh.kind = r.kind
-                if let k = kinds.first(where: { $0.id == r.kind }) { k.apply(to: &fresh) }
+                if let k = kinds.first(where: { $0.id == r.kind }) {
+                    k.apply(to: &fresh)
+                    // A dash the kind leaves open is meaning too: an entity relationship's
+                    // solid (identifying) or dashed line (OPN-139).
+                    if k.dash == nil { fresh.dash = r.dash }
+                }
                 r = fresh
             }
         case .boundary(let id):

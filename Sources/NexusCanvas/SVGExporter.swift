@@ -262,8 +262,10 @@ public enum SVGExporter {
                 let (cap, filled) = RelationshipGeometry.cap(
                     kind, at: tip, angle: angle, width: CGFloat(r.relationship.width))
                 if let cap {
+                    // A cardinality's circle hides the line under it, as on the canvas (OPN-139).
+                    let hollow = kind.hasPrefix("zero-or") ? hex(scene.canvasColor) : "none"
                     w.line(
-                        "<path d=\"\(d(cap))\" fill=\"\(filled ? hex(r.color) : "none")\" stroke=\"\(hex(r.color))\" stroke-width=\"\(n(r.relationship.width))\"/>"
+                        "<path d=\"\(d(cap))\" fill=\"\(filled ? hex(r.color) : hollow)\" stroke=\"\(hex(r.color))\" stroke-width=\"\(n(r.relationship.width))\"/>"
                     )
                 }
             }

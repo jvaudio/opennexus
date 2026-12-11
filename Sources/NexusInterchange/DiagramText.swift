@@ -6,7 +6,7 @@ import NexusFormat
 
 public enum MermaidFormat {
     public enum Flavour: String, CaseIterable, Sendable {
-        case mindmap, flowchart, sequence, `class`
+        case mindmap, flowchart, sequence, `class`, er
         public var title: String { rawValue }
     }
 
@@ -22,6 +22,7 @@ public enum MermaidFormat {
         case .flowchart: Mermaid.flowchart(c)
         case .mindmap: mindmap(c)
         case .class: classDiagram(c)
+        case .er: MermaidER.export(c)
         }
     }
 
@@ -207,6 +208,11 @@ public enum MermaidFormat {
             // As the class diagram type, when it's loaded (OPN-138); as a map of classes before.
             return MermaidClass.parse(Array(body.dropFirst()), title: title, report: &report)
                 ?? classParse(Array(body.dropFirst()), title: title, report: &report)
+        }
+        // As the entity relationship type, when it's loaded (OPN-139).
+        if head.hasPrefix("erdiagram"), let er = MermaidER.parse(Array(body.dropFirst()), title: title, report: &report)
+        {
+            return er
         }
         throw ImportError.invalid(title, "Mermaid \(head.split(separator: " ").first ?? "") diagrams aren’t supported")
     }
