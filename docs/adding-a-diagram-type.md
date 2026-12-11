@@ -139,11 +139,14 @@ indent, a trailing newline (`CanonicalJSON` in `Sources/NexusFormat/CanonicalJSO
 `DiagramKitPackageTests.packagesMatchThePublishedSchemas` checks both.
 
 There is no script that writes package files. This Python command writes the same bytes
-for all 122 package files on `next/0.6`:
+for all 122 package files on `next/0.6`. Here it is run on the class type's manifest:
 
 ```bash
-python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); open(p,"w").write(json.dumps(d,indent=2,sort_keys=True,ensure_ascii=False)+"\n")' Sources/NexusCore/Types/<id>/type.json
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); open(p,"w").write(json.dumps(d,indent=2,sort_keys=True,ensure_ascii=False)+"\n")' Sources/NexusCore/Types/classDiagram/type.json
 ```
+
+For your own type, replace `classDiagram` with your type's id. Run it once for each file you
+write: `type.json`, `guide.json` and each starter.
 
 The test is the authority. If the command and the test disagree, the test wins.
 
