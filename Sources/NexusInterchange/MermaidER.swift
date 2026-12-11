@@ -127,6 +127,9 @@ public enum MermaidER {
         var columns: [String: [String]] = [:]
         var links: [ICanvas.Link] = []
         var open: String?
+        // The open block's lines, read together when it closes: Mermaid's lexer takes a line
+        // break in a block as a space, so `int id` and `PK` on the next line are one column.
+        var block: [Substring] = []
         var inDescription = false
         func declare(_ name: String, _ alias: String? = nil) {
             if !order.contains(name) { order.append(name) }
@@ -138,6 +141,18 @@ public enum MermaidER {
             guard !s.isEmpty else { return }
             columns[entity, default: []] += attributes(s)?.map(\.text) ?? [decode(s)]
         }
+        // A block's lines: their columns read as one text, or line by line when they aren't
+        // columns together (each line's text kept as it is when it isn't columns).
+        func close(_ entity: String) {
+            let whole = block.map { $0.trimmed }.filter { !$0.isEmpty }.joined(separator: " ")
+            if let cols = attributes(whole) {
+                columns[entity, default: []] += cols.map(\.text)
+            } else {
+                for line in block { body(entity, line) }
+            }
+            block = []
+            open = nil
+        }
         for raw in lines {
             let l = raw.trimmed
             if inDescription {
@@ -146,15 +161,16 @@ public enum MermaidER {
             }
             if let entity = open {
                 if l.hasSuffix("}") {
-                    open = nil
-                    body(entity, Substring(l).dropLast())
+                    block.append(Substring(l).dropLast())
+                    close(entity)
                 } else {
-                    body(entity, Substring(l))
+                    block.append(Substring(l))
                 }
                 continue
             }
             // `accTitle: …`, `accDescr: …` and `accDescr { … }` over any number of lines.
-            if let acc = l.prefixMatch(of: /^(accTitle|accDescr)\b\s*(?<brace>\{)?/) {
+            // Only with its `:` or `{`: `accTitle-log` is an entity.
+            if let acc = l.prefixMatch(of: /^(?:accTitle\s*:|accDescr\s*(?::|(?<brace>\{)))/) {
                 report.skip("Mermaid accessibility title and description")
                 if acc.brace != nil, !l.hasSuffix("}") { inDescription = true }
                 continue
@@ -173,9 +189,10 @@ public enum MermaidER {
                 // `NAME {`, `NAME {}` or `NAME { int id PK }`: columns may share the brace's line.
                 if after.hasPrefix("{") {
                     declare(name, alias)
-                    var inside = Substring(after).dropFirst()
-                    if inside.hasSuffix("}") { inside = inside.dropLast() } else { open = name }
-                    body(name, inside)
+                    let inside = Substring(after).dropFirst()
+                    block = [inside.hasSuffix("}") ? inside.dropLast() : inside]
+                    open = name
+                    if inside.hasSuffix("}") { close(name) }
                     continue
                 }
                 if let (notation, tail) = ERRelationshipNotation.prefix(of: Substring(after)),
@@ -213,6 +230,8 @@ public enum MermaidER {
                 report.skip("ER diagram statement")
             }
         }
+        // A block the text never closed.
+        if let entity = open { close(entity) }
         var root = ITopic(title)
         root.children = order.map { name in
             var t = ITopic(text[name] ?? name, ref: name)

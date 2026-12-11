@@ -261,6 +261,59 @@ import Testing
         #expect(report.skipped.isEmpty)
     }
 
+    /// In a block a line break is a space, as Mermaid's lexer reads it: a column's keys or
+    /// comment may sit on the next line. Lines that aren't columns together are read one by one.
+    @Test func columnsMayRunAcrossLines() throws {
+        let (c, _) = try load(
+            """
+            erDiagram
+                A {
+                    int id
+                    PK
+                    string name
+                    "who it is"
+                }
+                B { string sku PK,
+                    FK int quantity }
+                C {
+                    int id PK
+                    notes
+                }
+                D {
+                    int id
+            """)
+        #expect(try columns(c, "A") == ["int id PK", #"string name "who it is""#])
+        #expect(try kind(c, "int id PK") == "key")
+        #expect(try columns(c, "B") == ["string sku PK, FK", "int quantity"])
+        #expect(try columns(c, "C") == ["int id PK", "notes"])
+        #expect(try columns(c, "D") == ["int id"])
+    }
+
+    /// An entity whose name starts with an accessibility keyword is an entity: only `accTitle:`,
+    /// `accDescr:` and `accDescr {` are accessibility statements. It round-trips.
+    @Test func namesStartingWithAccessibilityKeywordsAreEntities() throws {
+        let (c, report) = try load(
+            """
+            erDiagram
+                accTitle-log ||--o{ accDescr_x : records
+                accTitleLog
+                accDescr-log { int id PK }
+                accTitle : Shop
+            """)
+        #expect(
+            c.compartmentTops.map { c.nodes[$0]?.text ?? "" } == [
+                "accTitle-log", "accDescr_x", "accTitleLog", "accDescr-log",
+            ])
+        #expect(try columns(c, "accDescr-log") == ["int id PK"])
+        #expect(rels(c) == ["accTitle-log exactly-one solid zero-or-more accDescr_x [records]"])
+        #expect(report.skipped.map(\.0) == ["Mermaid accessibility title and description"])
+        let (back, _) = try load(MermaidFormat.export(c))
+        #expect(
+            back.compartmentTops.map { back.nodes[$0]?.text ?? "" } == c.compartmentTops.map { c.nodes[$0]?.text ?? "" }
+        )
+        #expect(rels(back) == rels(c))
+    }
+
     /// A style class on either end of a relationship is reported, not read into the label.
     @Test func endpointStyleClassesAreNotLabels() throws {
         let (c, report) = try load(
