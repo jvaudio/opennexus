@@ -15,6 +15,8 @@ shows, row by row, where each one is ahead.
 The full product brief, design artboards, tokens and build plan are in [`Handoff/`](Handoff/README.md).
 Milestone plans and results live in [`docs/plans/`](docs/plans), and design decisions in
 [`docs/DECISIONS.md`](docs/DECISIONS.md).
+Adding a diagram type? [Adding a diagram type](docs/adding-a-diagram-type.md) walks through
+building one on the type kit, with the UML class diagram as the worked example.
 
 ## Layout
 
