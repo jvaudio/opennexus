@@ -1,4 +1,4 @@
-import CoreText
+import CoreGraphics
 import Foundation
 import NexusCore
 import NexusTheme
@@ -61,59 +61,28 @@ public struct NodeTextStyle: Hashable, Sendable {
         }
     }
 
-    /// Fonts are built once per face: a descriptor with a cascade list is costly, and
-    /// every node's style asks for its font several times per update.
-    public var font: CTFont {
-        let key = FontKey(
-            family: code ? "mono" : family, size: fontSize, weight: weight, italic: italic, cjk: Self.cjkFamily)
-        if let f = Self.fonts[key] { return f }
-        let f = makeFont()
-        Self.fonts[key] = f
-        return f
-    }
-
-    struct FontKey: Hashable {
-        var family: String
-        var size: Double
-        var weight: NodeTypography.Weight
-        var italic: Bool
-        var cjk: String?
-    }
-
-    static let fonts = FontCache()
-
-    /// CTFont is immutable once made, so sharing it across threads under a lock is safe.
-    final class FontCache: @unchecked Sendable {
-        private let lock = NSLock()
-        private var fonts: [FontKey: CTFont] = [:]
-        subscript(key: FontKey) -> CTFont? {
-            get { lock.withLock { fonts[key] } }
-            set { lock.withLock { fonts[key] = newValue } }
-        }
-    }
-
-    private func makeFont() -> CTFont {
-        let size = CGFloat(fontSize)
-        var f: CTFont
+    /// The topic's font: its face, italic if asked, and the CJK fallback from Settings.
+    /// The engine builds it (and `CoreTextEngine` builds each face once).
+    public var sceneFont: SceneFont {
+        let fallback = fontWeight
+        var f: SceneFont
         switch code ? "mono" : family {
-        case "system", "": f = Fonts.system(size, fontWeight)
-        case "mono": f = Fonts.mono(size, fontWeight)
-        case "serif": f = Fonts.system(size, fontWeight, design: .serif)
-        case "rounded": f = Fonts.system(size, fontWeight, design: .rounded)
+        case "system", "": f = .system(fontSize, fallback)
+        case "mono": f = .mono(fontSize, fallback)
+        case "serif": f = .system(fontSize, fallback, design: .serif)
+        case "rounded": f = .system(fontSize, fallback, design: .rounded)
         case "hand":
             // A handwriting face that ships with macOS and iOS (no bundled font needed).
             let heavy = weight == .bold || weight == .heavy || weight == .semibold
-            f =
-                Fonts.named(heavy ? "Noteworthy-Bold" : "Noteworthy-Light", size: size)
-                ?? Fonts.named("ChalkboardSE-Regular", size: size) ?? Fonts.system(size, fontWeight)
+            f = SceneFont(
+                .named([heavy ? "Noteworthy-Bold" : "Noteworthy-Light", "ChalkboardSE-Regular"], fallback: fallback),
+                size: fontSize)
         default:
-            f =
-                Fonts.family(family, weight: Self.managerWeight(weight), size: size)
-                ?? Fonts.system(size, fontWeight)
+            f = SceneFont(.family(family, weight: Self.managerWeight(weight), fallback: fallback), size: fontSize)
         }
-        if italic { f = Fonts.adding(.traitItalic, to: f) }
+        if italic { f = f.italic }
         // Settings › Appearance › CJK font: Chinese, Japanese and Korean text falls back to it.
-        if let cjk = Self.cjkFamily { f = Fonts.cascading(f, to: cjk) }
+        if let cjk = Self.cjkFamily { f = f.cascading(to: cjk) }
         return f
     }
 
@@ -142,8 +111,11 @@ public struct NodeTextStyle: Hashable, Sendable {
 
     /// Baseline shift that centres glyphs in a line box taller than the font's own line
     /// (TextKit puts the extra height above the glyphs).
-    public var baselineOffset: Double {
-        let m = Fonts.metrics(font)
+    public var baselineOffset: Double { baselineOffset(in: TextEngines.current) }
+
+    /// The baseline shift with a given engine's metrics.
+    public func baselineOffset(in engine: any TextEngine) -> Double {
+        let m = engine.metrics(sceneFont)
         let natural = m.ascender - m.descender + m.leading
         return max(0, (lineHeight - natural) / 2)
     }
@@ -154,25 +126,33 @@ public struct NodeTextStyle: Hashable, Sendable {
     /// `errorColor`.
     public func attributed(
         _ text: String, marks: [TextMark], color: TextColorValue, linkColor: TextColorValue? = nil,
-        errorColor: TextColorValue = .system(.red), highlights: [NSRange] = []
+        errorColor: TextColorValue = .system(.red), highlights: [NSRange] = [],
+        engine: any TextEngine = TextEngines.current
     ) -> StyledText {
+        let font = sceneFont
         if format == "math" {
-            return MathText.block(text, base: attributes(color: color), font: font, errorColor: errorColor)
+            return engine.formulaBlock(
+                text, base: attributes(color: color, engine: engine), font: font, errorColor: errorColor)
         }
         if format == "code" {
-            return CodeText.render(text, size: CGFloat(fontSize) * 0.92, color: color, paragraph: paragraphStyle)
+            return CodeText.render(
+                text, size: CGFloat(fontSize) * 0.92, color: color, paragraph: paragraphStyle, engine: engine)
         }
-        let s = NSMutableAttributedString(string: text, attributes: attributes(color: color))
+        let s = NSMutableAttributedString(string: text, attributes: attributes(color: color, engine: engine))
         let length = (text as NSString).length
+        // Each character's font, so a mark builds on the marks before it, as it did when it
+        // read the font back from the text.
+        var fonts: [SceneFont] = []
         for m in marks {
             let r = NSRange(location: max(0, m.start), length: max(0, min(m.length, length - m.start)))
             guard r.length > 0, r.location < length else { continue }
             if m.bold || m.italic {
-                let base = s.attribute(TextKey.font, at: r.location, effectiveRange: nil).map { $0 as! CTFont } ?? font
-                var f = base
-                if m.bold { f = Fonts.adding(.traitBold, to: f) }
-                if m.italic { f = Fonts.adding(.traitItalic, to: f) }
-                s.addAttribute(TextKey.font, value: f, range: r)
+                if fonts.isEmpty { fonts = Array(repeating: font, count: length) }
+                var f = fonts[r.location]
+                if m.bold { f = f.bold }
+                if m.italic { f = f.italic }
+                for i in r.location..<(r.location + r.length) { fonts[i] = f }
+                s.addAttribute(TextKey.font, value: engine.font(f), range: r)
             }
             if m.underline { s.addAttribute(TextKey.underline, value: 1, range: r) }
             if m.strikethrough { s.addAttribute(TextKey.strikethrough, value: 1, range: r) }
@@ -185,17 +165,19 @@ public struct NodeTextStyle: Hashable, Sendable {
         for r in highlights where r.location + r.length <= length {
             s.addAttribute(TextKey.background, value: Self.highlight, range: r)
         }
-        if typesetsMath { MathText.typeset(s, font: font, errorColor: errorColor) }
+        if typesetsMath { engine.typesetFormulas(in: s, font: font, errorColor: errorColor) }
         return s
     }
 
     /// Search matches' highlight behind the text (artboard 47).
     public static let highlight = CGColor(srgbRed: 1, green: 0.86, blue: 0.3, alpha: 0.75)
 
-    public func attributes(color: TextColorValue) -> [NSAttributedString.Key: Any] {
+    public func attributes(color: TextColorValue, engine: any TextEngine = TextEngines.current)
+        -> [NSAttributedString.Key: Any]
+    {
         var a: [NSAttributedString.Key: Any] = [
-            TextKey.font: font, TextKey.paragraph: paragraphStyle, TextKey.color: color.attribute,
-            TextKey.baselineOffset: baselineOffset,
+            TextKey.font: engine.font(sceneFont), TextKey.paragraph: paragraphStyle, TextKey.color: color.attribute,
+            TextKey.baselineOffset: baselineOffset(in: engine),
         ]
         if underline { a[TextKey.underline] = 1 }
         if strikethrough { a[TextKey.strikethrough] = 1 }
@@ -213,6 +195,9 @@ public final class NodeMeasurer {
         /// For text with maths, the engine's generation: a size measured with a formula's
         /// source gives way once the formula is typeset.
         var math: Int
+        /// `TextEngines.installation`'s revision: a size measured with one engine isn't
+        /// another's, formula or not.
+        var engine: Int
     }
 
     private var cache: [Key: CGSize] = [:]
@@ -225,41 +210,48 @@ public final class NodeMeasurer {
 
     /// Size of the text block (not including padding).
     public func textSize(_ text: String, style: NodeTextStyle, marks: [TextMark] = []) -> CGSize {
+        let (engine, revision) = TextEngines.installation
         let math =
             style.format == "math" || (style.typesetsMath && MathMarkup.mayContain(text))
-            ? MathEngine.shared.generation : -1
-        let key = Key(text: text, style: style, marks: marks, math: math)
+            ? engine.formulaGeneration : -1
+        let key = Key(text: text, style: style, marks: marks, math: math, engine: revision)
         if let s = cache[key] {
             hits += 1
             return s
         }
         misses += 1
-        let s = Self.measure(text, style: style, marks: marks)
+        let s = Self.measure(text, style: style, marks: marks, engine: engine)
         if cache.count > 20_000 { cache.removeAll(keepingCapacity: true) }
         cache[key] = s
         return s
     }
 
-    /// Uses the platform's string drawing (TextKit on the Mac), the same engine that draws
-    /// node text and backs the editor.
+    /// Uses the installed text engine, which measures with the platform's string drawing
+    /// (TextKit on the Mac), the same engine that draws node text and backs the editor.
     public static func measure(_ text: String, style: NodeTextStyle, marks: [TextMark] = []) -> CGSize {
-        measure(text, style: style, marks: marks, engine: Graphics.platform)
+        measure(text, style: style, marks: marks, engine: TextEngines.current)
     }
 
-    /// The same measurement with a given engine (NexusSceneTests compares CoreText's with TextKit's).
-    package static func measure(_ text: String, style: NodeTextStyle, marks: [TextMark], engine: any PlatformGraphics)
+    /// The same measurement with a given engine.
+    package static func measure(_ text: String, style: NodeTextStyle, marks: [TextMark], engine: any TextEngine)
         -> CGSize
     {
         let string = text.isEmpty ? " " : text
-        let attr = style.attributed(string, marks: marks, color: .fixed(CGColor(gray: 0, alpha: 1)))
-        if MathText.contains(attr) {
-            // Formulas: CoreText's layout, which draws them too. A line can't break inside a
-            // formula, so one wider than the topic widens it.
-            var size = MathLayout(attr, width: nil).size
-            if size.width > style.maxWidth { size = MathLayout(attr, width: style.maxWidth).size }
+        let attr = style.attributed(string, marks: marks, color: .fixed(CGColor(gray: 0, alpha: 1)), engine: engine)
+        let options: TextOptions = [.lineFragmentOrigin, .fontLeading]
+        if attr.containsFormulas {
+            // Formulas: laid out as they're drawn. A line can't break inside a formula, so
+            // one wider than the topic widens it.
+            let unwrapped = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+            var size = engine.boundingRect(attr, size: unwrapped, options: options).size
+            if size.width > style.maxWidth {
+                size =
+                    engine.boundingRect(
+                        attr, size: CGSize(width: style.maxWidth, height: .greatestFiniteMagnitude), options: options
+                    ).size
+            }
             return CGSize(width: ceil(max(size.width, 1)), height: ceil(size.height))
         }
-        let options: TextOptions = [.lineFragmentOrigin, .fontLeading]
         // Natural width first, so short titles never wrap.
         let natural = engine.boundingRect(
             attr, size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
