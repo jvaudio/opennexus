@@ -45,8 +45,10 @@ public enum MermaidFormat {
     }
 
     /// Main topics become classes, everything under them their members; relationships
-    /// become associations.
+    /// become associations. A class diagram (a type whose kinds draw in compartments) writes
+    /// its kinds, members and relationship kinds as they are (`MermaidClass`, OPN-138).
     public static func classDiagram(_ c: Canvas) -> String {
+        if !DiagramDescriptor[c.type].compartments.isEmpty { return MermaidClass.export(c) }
         var out = "classDiagram\n"
         let mains = c.nodes[c.root]?.children ?? []
         func name(_ id: NodeID) -> String { "C\(id.rawValue)" }
@@ -68,10 +70,129 @@ public enum MermaidFormat {
         return out
     }
 
+    // MARK: Front matter
+
+    /// `s` as a YAML front-matter value: as written when YAML reads it back as the same
+    /// string, else in double quotes with `\`, `"`, line breaks and other control characters
+    /// escaped. Quoted: titles YAML would cut short or misread (`Orders: pending`,
+    /// `Vehicles #1`, a line break) and titles it would read as something other than a
+    /// string (`null`, `true`, `yes`, `123`, `1.5e3`, `.inf`). YAML reads scalars, not
+    /// characters, so these are checked as scalars: `[` or `#` with a combining mark after it
+    /// is one Swift character but still YAML's indicator (review of #71). Errs towards
+    /// quoting: an indicator or a space with a mark on it is always quoted.
+    static func yamlScalar(_ s: String) -> String {
+        let indicators = Set("-?:,[]{}#&*!|>'\"%@`".unicodeScalars)
+        let u = Array(s.unicodeScalars)
+        func follows(_ a: Unicode.Scalar, _ b: Unicode.Scalar) -> Bool {
+            zip(u, u.dropFirst()).contains { $0 == a && $1 == b }
+        }
+        let marked = s.contains { c in
+            let first = c.unicodeScalars.first!
+            return c.unicodeScalars.count > 1 && (indicators.contains(first) || first.properties.isWhitespace)
+        }
+        let plain =
+            !u.isEmpty && s.trimmed == s && !indicators.contains(u[0]) && !follows(":", " ") && !follows(" ", "#")
+            && u.last != ":" && !u.contains("\"") && !u.contains("\\") && !u.contains(where: escaped) && !marked
+            && !readsAsNonString(s)
+        if plain { return s }
+        var out = "\""
+        for u in s.unicodeScalars {
+            switch u {
+            case "\\": out += "\\\\"
+            case "\"": out += "\\\""
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            case _ where escaped(u): out += "\\u" + String(format: "%04X", u.value)
+            default: out.unicodeScalars.append(u)
+            }
+        }
+        return out + "\""
+    }
+
+    /// Control characters and the line and paragraph separators YAML 1.1 breaks lines at.
+    private static func escaped(_ u: Unicode.Scalar) -> Bool {
+        u.properties.generalCategory == .control || u == "\u{2028}" || u == "\u{2029}"
+    }
+
+    /// Whether a plain YAML scalar `s` could resolve to null, a boolean, a number or a date
+    /// under YAML 1.1 or 1.2. Errs towards yes: a quoted title still reads back the same.
+    static func readsAsNonString(_ s: String) -> Bool {
+        let keywords: Set<String> = ["~", "null", "true", "false", "yes", "no", "on", "off", "y", "n"]
+        if keywords.contains(s.lowercased()) { return true }
+        // Numbers (decimal, hex, octal, binary, sexagesimal, `.inf`, `.nan`) and dates all
+        // start with a digit, or with a sign or a point before one.
+        var rest = Substring(s)
+        if let f = rest.first, "+-".contains(f) { rest = rest.dropFirst() }
+        if let f = rest.first, f == "." { rest = rest.dropFirst() }
+        if let f = rest.first, f.isASCII, f.isNumber { return true }
+        return [".inf", ".nan"].contains(s.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "+-")))
+    }
+
+    /// A YAML scalar's text: double quotes with their escapes decoded (YAML 1.2's set,
+    /// `\u0053` included), single quotes with `''` for a quote, anything else as written up
+    /// to a ` #` comment. Quotes and escapes are read as Unicode scalars, not characters: a
+    /// combining mark after `"`, `\n` or `\u0007` joins the character before it (review of #71).
+    static func yamlValue(_ s: String) -> String {
+        let u = Array(s.unicodeScalars)
+        if u.count >= 2, u.first == "'", u.last == "'" {
+            var out = String.UnicodeScalarView()
+            var body = u[1..<(u.count - 1)]
+            while let c = body.popFirst() {
+                out.append(c)
+                if c == "'", body.first == "'" { body.removeFirst() }
+            }
+            return String(out)
+        }
+        guard u.count >= 2, u.first == "\"", u.last == "\"" else {
+            guard let comment = s.range(of: " #") else { return s }
+            return String(s[..<comment.lowerBound]).trimmed
+        }
+        let simple: [Unicode.Scalar: Unicode.Scalar] = [
+            "0": "\0", "a": "\u{07}", "b": "\u{08}", "t": "\t", "\t": "\t", "n": "\n", "v": "\u{0B}",
+            "f": "\u{0C}", "r": "\r", "e": "\u{1B}", " ": " ", "\"": "\"", "/": "/", "\\": "\\",
+            "N": "\u{85}", "_": "\u{A0}", "L": "\u{2028}", "P": "\u{2029}",
+        ]
+        let hexDigits: [Unicode.Scalar: Int] = ["x": 2, "u": 4, "U": 8]
+        var out = String.UnicodeScalarView()
+        var body = u[1..<(u.count - 1)]
+        while let c = body.popFirst() {
+            guard c == "\\", let e = body.popFirst() else {
+                out.append(c)
+                continue
+            }
+            if let decoded = simple[e] {
+                out.append(decoded)
+            } else if let n = hexDigits[e], body.count >= n,
+                let code = UInt32(String(String.UnicodeScalarView(body.prefix(n))), radix: 16),
+                let scalar = Unicode.Scalar(code)
+            {
+                out.append(scalar)
+                body = body.dropFirst(n)
+            } else {
+                // Not an escape YAML defines: keep it as written rather than lose the `\`.
+                out.append("\\")
+                out.append(e)
+            }
+        }
+        return String(out)
+    }
+
     // MARK: Import
 
     public static func parse(_ text: String, title: String, report: inout ImportReport) throws -> ICanvas {
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        // Front matter (`---` … `---` before the diagram): its title names the canvas.
+        var title = title
+        if let first = lines.firstIndex(where: { !$0.trimmed.isEmpty }), lines[first].trimmed == "---",
+            let end = lines[(first + 1)...].firstIndex(where: { $0.trimmed == "---" })
+        {
+            for l in lines[(first + 1)..<end] where l.trimmed.hasPrefix("title:") {
+                let t = yamlValue(String(l.trimmed.dropFirst(6).trimmed))
+                if !t.isEmpty { title = t }
+            }
+            lines.removeSubrange(first...end)
+        }
         let body = lines.filter { !$0.trimmed.isEmpty && !$0.trimmed.hasPrefix("%%") }
         guard let head = body.first?.trimmed.lowercased() else { throw ImportError.empty(title) }
         report.sheets = 1
@@ -82,7 +203,11 @@ public enum MermaidFormat {
         if head.hasPrefix("sequencediagram") {
             return sequenceParse(Array(body.dropFirst()), title: title, report: &report)
         }
-        if head.hasPrefix("classdiagram") { return classParse(Array(body.dropFirst()), title: title, report: &report) }
+        if head.hasPrefix("classdiagram") {
+            // As the class diagram type, when it's loaded (OPN-138); as a map of classes before.
+            return MermaidClass.parse(Array(body.dropFirst()), title: title, report: &report)
+                ?? classParse(Array(body.dropFirst()), title: title, report: &report)
+        }
         throw ImportError.invalid(title, "Mermaid \(head.split(separator: " ").first ?? "") diagrams aren’t supported")
     }
 

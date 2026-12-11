@@ -158,7 +158,16 @@ extension CanvasController {
             // A tree edge drawn as a flow: its label lives on the child.
             let child = NodeID(String(id.dropFirst(2)))
             perform(Loc.t("Label")) { $0.update(child) { $0.edgeLabel = text.isEmpty ? nil : text } }
-        case .relationship(let id): perform(Loc.t("Label")) { $0.updateRelationship(id) { $0.label = text } }
+        case .relationship(let id):
+            // A class diagram's relationship: its kind's name or arrow sets the kind (OPN-138).
+            // Its label committed unchanged is a label, even when it reads like a kind, unless
+            // it was picked from the suggestions.
+            let unchanged = !suggestionPicked && canvas.relationships.first { $0.id == id }?.label == text
+            if !unchanged, let found = Self.relationshipKind(text, among: relationshipKinds) {
+                setRelationshipKind(id, found.kind, label: found.label)
+            } else {
+                perform(Loc.t("Label")) { $0.updateRelationship(id) { $0.label = text } }
+            }
         case .boundary(let id): perform(Loc.t("Boundary Title")) { $0.updateBoundary(id) { $0.title = text } }
         case .zone(let id):
             perform(Loc.t("Zone Title")) { $0.updateZone(id) { $0.title = text.isEmpty ? Loc.t("Zone") : text } }
@@ -460,9 +469,13 @@ extension CanvasController {
         let defaults = canvas.style.elements
         switch ref {
         case .relationship(let id):
+            let kinds = relationshipKinds
             updateRelationship(id) { r in
                 var fresh = Relationship(id: r.id, from: r.from, to: r.to, label: r.label)
                 fresh.adopt(defaults.relationship)
+                // Its kind is meaning, not style: kept, with the look a diagram's kind has.
+                fresh.kind = r.kind
+                if let k = kinds.first(where: { $0.id == r.kind }) { k.apply(to: &fresh) }
                 r = fresh
             }
         case .boundary(let id):

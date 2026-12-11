@@ -187,7 +187,8 @@ extension CanvasController {
             .commitEdit: { $0.commitEdit() },
             .commitAndAddChild: { c in
                 c.commitEdit()
-                c.addChild()
+                // A class diagram member: the next member, as Tab does when not editing.
+                if !c.addNextMember() { c.addChild() }
             },
             .commitAndPromote: { c in
                 c.commitEdit()

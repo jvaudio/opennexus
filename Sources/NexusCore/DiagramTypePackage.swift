@@ -77,6 +77,9 @@ public final class DiagramTypePackage: Sendable {
     public let home: Home?
     /// The row the theme editor sets its colour mode in; nil gives it none.
     public let colorModeRow: ColorModeRow?
+    /// Node kinds drawn inside the top-level topic they're under, one compartment each, in
+    /// this order (a class's attributes, then its methods; OPN-138). Empty: none are.
+    public let compartments: [NodeType]
 
     public var type: DiagramType { DiagramType(rawValue: id) }
 
@@ -132,6 +135,9 @@ public final class DiagramTypePackage: Sendable {
     /// How a flow is drawn: a tree edge on a technical canvas (`SceneBuilder.virtualFlow`).
     public struct EdgeKind: Sendable, Equatable {
         public var id: String
+        /// English, looked up in the string catalog where kinds are listed (a class diagram's
+        /// relationship kinds); nil where they aren't.
+        public var name: String?
         public var line: String
         public var dash: String?
         public var width: Double?
@@ -386,13 +392,15 @@ public final class DiagramTypePackage: Sendable {
         let edgeKinds: [EdgeKind] = try r.array("edgeKinds").enumerated().map { i, v in
             var e = try ObjectReader(v, path: "type.json.edgeKinds[\(i)]")
             let edgeID = try e.required("id")
+            let edgeName = try e.optionalString("name")
             let line = try e.required("line")
             let dash = try e.optionalString("dash")
             let width = try e.optionalDouble("width")
             let ends: [String]? = try e.has("ends") ? e.strings("ends") : nil
             let labelStyle = try e.optionalString("labelStyle")
             try e.finish()
-            return EdgeKind(id: edgeID, line: line, dash: dash, width: width, ends: ends, labelStyle: labelStyle)
+            return EdgeKind(
+                id: edgeID, name: edgeName, line: line, dash: dash, width: width, ends: ends, labelStyle: labelStyle)
         }
 
         var inference: Inference?
@@ -507,6 +515,7 @@ public final class DiagramTypePackage: Sendable {
             colorModeRow = ColorModeRow(label: try row.required("label"), modes: try row.strings("modes"))
             try row.finish()
         }
+        let compartments = try r.strings("compartments").map(NodeType.init(rawValue:))
         let threats = try r.bool("threats", default: false)
         let trustMarksRisk = try r.bool("trustMarksRisk", default: false)
 
@@ -566,6 +575,7 @@ public final class DiagramTypePackage: Sendable {
         self.convert = convert
         self.home = home
         self.colorModeRow = colorModeRow
+        self.compartments = compartments
         self.nodeTypes = nodeKinds.map {
             NodeTypeInfo(
                 id: $0.id, name: $0.name, caption: $0.caption, slug: $0.slug, shape: $0.shape, look: $0.look,

@@ -37,6 +37,7 @@ extension SceneBuilder {
         "threatModel": TechDrawing(decor: SceneBuilder.dataFlowDecor, flow: SceneBuilder.threatModelFlow),
         "architecture": TechDrawing(decor: SceneBuilder.architectureDecor, flow: SceneBuilder.architectureFlow),
         "sequence": TechDrawing(decor: SceneBuilder.sequenceDecor, flow: nil),
+        "classDiagram": TechDrawing(decor: SceneBuilder.classDiagramDecor, flow: nil),
     ]
 
     // MARK: Decorations
@@ -129,6 +130,23 @@ extension SceneBuilder {
         }
         return d
     }
+
+    /// A class's stereotype over its name: «interface», «abstract», «enumeration» (OPN-138).
+    /// UML keywords, not translated. A plain class and its members have none.
+    static func classDiagramDecor(
+        _ id: NodeID, _ info: NodeTypeInfo, _ numbers: [NodeID: String], _ threats: [NodeID: Stride.Threat],
+        _ t: Theme
+    ) -> TechDecor {
+        var d = TechDecor()
+        d.kicker = classStereotypes[info.id.rawValue]
+        d.tint = t.ink2
+        return d
+    }
+
+    /// The class diagram's stereotypes by kind.
+    package static let classStereotypes = [
+        "interface": "«interface»", "abstract": "«abstract»", "enum": "«enumeration»",
+    ]
 
     // MARK: Flows
 
