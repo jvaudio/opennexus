@@ -142,11 +142,15 @@ There is no script that writes package files. This Python command writes the sam
 for all 122 package files on `next/0.6`. Here it is run on the class type's manifest:
 
 ```bash
-python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); open(p,"w").write(json.dumps(d,indent=2,sort_keys=True,ensure_ascii=False)+"\n")' Sources/NexusCore/Types/classDiagram/type.json
+python3 -c 'import json,sys; n=lambda s: (lambda x: int(x) if x.is_integer() and abs(x)<2**53 else x)(float(s)); p=sys.argv[1]; d=json.load(open(p),parse_float=n); open(p,"w").write(json.dumps(d,indent=2,sort_keys=True,ensure_ascii=False)+"\n")' Sources/NexusCore/Types/classDiagram/type.json
 ```
 
 For your own type, replace `classDiagram` with your type's id. Run it once for each file you
 write: `type.json`, `guide.json` and each starter.
+
+The `parse_float` part follows `CanonicalJSON`'s number rule: a whole number is written
+without a decimal point, so an edge width of `1.0` becomes `1` and `2.50` becomes `2.5`.
+Plain `json.dumps` would leave `1.0`, and the package test would reject the file.
 
 The test is the authority. If the command and the test disagree, the test wins.
 
