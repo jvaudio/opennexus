@@ -217,9 +217,10 @@ a topic an interface). The scene styles each topic by its kind.
   match wins), plus `otherwise` and `root`.
 - **Code**, by id: `inference.provider`. The class diagram uses `classes`
   (`DiagramInferenceProvider.classes` in `Sources/NexusCore/Diagram.swift`). Words can't say
-  "under a class" or "has a parenthesis": a child of the root is a class, and a topic under
-  a class is a method if its text has a `(`, otherwise an attribute. A provider lists every
-  kind it returns (`kinds`), and the loader refuses a package that lacks any of them.
+  "under a class" or "has a parenthesis": a child of the root is a class, and so is a
+  floating topic (one with no parent). A topic under a class is a method if its text has a
+  `(`, otherwise an attribute. A provider lists every kind it returns (`kinds`), and the
+  loader refuses a package that lacks any of them.
 
 A new provider is Swift: a `static let` on `DiagramInferenceProvider`, added to
 `DiagramKit.inferenceProviders` and to the schema's `inference.provider` enum.
@@ -490,7 +491,12 @@ diagram has until OPN-143.
   `shelf` (Home's 25 stay as they are), two or more lower-case aliases, a root `note` that
   says how to use it, a kicker in capitals, a summary of six words or fewer with no full
   stop, 12–40 topics of six words or fewer with no repeats, only the type's own kinds, and
-  no placeholder text.
+  no placeholder text. Two exceptions are written into the test:
+  - In a sequence starter, each `relationships` entry (a message) counts towards the 12–40
+    as well as each outline row.
+  - An Architecture starter may also use the flowchart's and the threat model's kinds,
+    because the check accepts any kind `DiagramCatalog.info` resolves for Architecture.
+    Every other type gets only its own package's kinds.
 - **Three or more per type.** `StarterContentTests.everyTypeAndCollectionIsStocked` wants
   at least three templates for every type. A type with fewer needs an exemption by name in
   `StarterContentTests.stocked` (`stockedLater`, which holds `classDiagram` today).
