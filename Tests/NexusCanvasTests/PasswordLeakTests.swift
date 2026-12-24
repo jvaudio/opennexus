@@ -153,7 +153,6 @@ import Testing
     /// Saved as a package they're sealed with it, and the other way round.
     @Test func keptChatsFollowTheKindOfFile() throws {
         try inFolder {
-            let single = URL(fileURLWithPath: "/tmp/Plan.nexusjson")
             let key = CollabMac.key()
             let store = window(key)
             save(store, to: single)
@@ -167,19 +166,91 @@ import Testing
         }
     }
 
-    /// OPN-357, waiting for a decision: whether the older snapshots are sealed or removed. This
-    /// records the defect, and fails once it's fixed.
-    @Test func snapshotsFromBeforeThePasswordStayInTheClear() throws {
+    // MARK: Recovery snapshots (OPN-357, D786)
+
+    static let snapshot = ["marker.txt": Data(marker.utf8)]
+
+    /// Two snapshots, five minutes apart, sealed with `key`.
+    func writeSnapshots(_ key: PackageCrypto.Key?) throws {
+        for (topics, minutes) in [(1, 0.0), (2, 5.0)] {
+            try SnapshotStore.write(
+                Self.snapshot, documentID: id, topics: topics,
+                date: Date(timeIntervalSince1970: 1_800_000_000 + minutes * 60), key: key)
+        }
+    }
+
+    /// Both are there, by date, and `key` opens them (nil: they're plain).
+    func expectSnapshots(_ key: PackageCrypto.Key?, _ comment: Comment) throws {
+        let list = SnapshotStore.list(documentID: id)
+        #expect(list.map(\.topics) == [2, 1], comment)
+        #expect(list.allSatisfy { $0.encrypted == (key != nil) }, comment)
+        for s in list { #expect((try? SnapshotStore.read(s, key: key)) == Self.snapshot, comment) }
+    }
+
+    @Test func snapshotsFromBeforeThePasswordAreSealed() throws {
+        try inFolder {
+            let key = CollabMac.key()
+            try writeSnapshots(nil)
+            #expect(leaks().count == 2, "the search finds text in a snapshot")
+            SessionFile.passwordChanged(window(nil), to: key, fileURL: package)
+            #expect(leaks().isEmpty)
+            try expectSnapshots(key, "a password was set")
+        }
+        try inFolder {
+            let key = CollabMac.key()
+            try writeSnapshots(nil)
+            _ = reopened(key)
+            #expect(leaks().isEmpty)
+            try expectSnapshots(key, "the password was set in an earlier version")
+        }
+    }
+
+    @Test func snapshotsFollowThePassword() throws {
+        try inFolder {
+            let (first, second) = (CollabMac.key(), CollabMac.key("Battery staple"))
+            let store = window(first)
+            try writeSnapshots(first)
+            SessionFile.passwordChanged(store, to: second, fileURL: package)
+            try expectSnapshots(second, "changed")
+            SessionFile.passwordChanged(store, to: nil, fileURL: package)
+            try expectSnapshots(second, "removed, and the file is still the encrypted one")
+            save(store)
+            try expectSnapshots(nil, "removed, and the file written without it")
+        }
+    }
+
+    // MARK: Single-file documents (OPN-355, D787)
+
+    let single = URL(fileURLWithPath: "/tmp/Plan.nexusjson")
+
+    @Test func aSingleFileDocumentCantHaveAPassword() throws {
         try inFolder {
             let store = window(nil)
-            let text = Data(Self.marker.utf8)
-            let url = try SnapshotStore.write(["marker.txt": text], documentID: id, topics: 1)
-            #expect(leaks() == [url.lastPathComponent], "the search finds text in a snapshot")
-            SessionFile.passwordChanged(store, to: CollabMac.key(), fileURL: package)
-            save(store)
-            withKnownIssue("OPN-357: older snapshots stay in the clear") {
-                #expect(leaks().isEmpty)
+            SessionFile.passwordChanged(store, to: CollabMac.key(), fileURL: single)
+            #expect(store.fileSeal.key == nil)
+            #expect(!SessionFile.modelForSaving(store, documentID: id, fileURL: single, prefs: prefs).encrypted)
+        }
+    }
+
+    /// Save As, Save To, Duplicate and autosaving all make their contents in `write`.
+    @Test func anEncryptedDocumentIsntWrittenAsASingleFile() throws {
+        try inFolder {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let url = root.appending(path: "Plan.nexusjson")
+            func write(_ d: SavingDocument) throws {
+                try d.write(
+                    to: url, ofType: "com.opennexus.json-document", for: .saveAsOperation, originalContentsURL: nil)
             }
+            for seal in [FileSeal.key(CollabMac.key()), .withheld] {
+                let d = SavingDocument()
+                d.store.fileSeal = seal
+                #expect(throws: (any Error).self) { try write(d) }
+                #expect(d.events.isEmpty, "no contents were made")
+                #expect(!FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
+            }
+            let plain = SavingDocument()
+            try write(plain)
+            #expect(plain.events == ["contents"])
         }
     }
 

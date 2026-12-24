@@ -73,6 +73,51 @@ extension CollabFileTests {
         #expect(setAside(a, id, "replica") == other)
     }
 
+    /// The session's record from before Ana's last edits, put back: it says everything was sent.
+    /// It isn't believed, so the edits that never were are kept.
+    @Test func anEarlierRecordIsntBelieved() async throws {
+        let (a, _, key, _) = try await sealedSession()
+        let id = a.documentID
+        let risks = try topic(a, "Risks")
+        let s = try #require(a.session)
+        await whenSaved(s) { $0.outbox.isEmpty }
+        s.saveNow()
+        let earlier = try a.sessionFile("json")
+        relay.offline = true
+        relay.drop(s.client.member)
+        await whenReplica(s) { s.status == .reconnecting }
+        a.rename(risks, "Risks (offline)")
+        try a.save()
+        SessionFile.closed(documentID: id, center: a.center)
+        let replica = try a.sessionFile("replica")
+        #expect(a.center.record(id)?.saved.outbox.isEmpty == false, "never sent")
+        try earlier.write(to: a.center.file(id, "json"), options: .atomic)
+        #expect(a.center.record(id)?.saved.outbox.isEmpty == true)
+        relay.offline = false
+        let again = try #require(try a.open(key: key))
+        #expect(again.pending != nil, "waiting for the session's state")
+        #expect(setAside(a, id, "replica") == replica)
+        await whenReplica(again) { again.status == .live && again.pending == nil }
+        let texts = a.store.model.canvases.values.flatMap { $0.nodes.values.map(\.text) }
+        #expect(texts.contains("Risks (offline)"))
+    }
+
+    /// A save runs on the main actor a second after an edit, so it doesn't wait for the Keychain.
+    @Test func versionsAreRecordedOffTheMainThread() throws {
+        let folder = root.appending(path: "Versions")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let secrets = WatchedSecrets()
+        let prefs = Preferences.isolated()
+        let share = ShareCenter(
+            store: ShareStore(file: nil), log: NetworkLog(file: nil), secrets: secrets,
+            transport: RelayTransport(relay: relay), prefs: prefs)
+        let center = CollabCenter(directory: folder, share: share, prefs: prefs)
+        #expect(center.writeContent(Data("{}".utf8), "doc", "replica", .key(CollabMac.key())))
+        #expect(secrets.updated.wait(timeout: .now() + 10) == .success)
+        #expect(!secrets.onMain)
+        #expect(secrets.secret("collab-files:doc") != nil)
+    }
+
     /// The rules for the record alone, without a session.
     @Test func theRecordOfVersionsAcceptsOnlyTheLatestFiles() throws {
         var v = SessionFileVersions()
@@ -136,5 +181,22 @@ extension CollabFileTests {
         let s = try #require(try a.open(key: key))
         #expect(s.pending == nil && s.reopened == nil)
         #expect(setAside(a, id, "base") == nil)
+    }
+}
+
+/// Secrets in memory that say when one was updated, and on which thread.
+final class WatchedSecrets: SecretStore, @unchecked Sendable {
+    private let items = MemorySecrets()
+    private let lock = NSLock()
+    private var main = false
+    let updated = DispatchSemaphore(value: 0)
+    var onMain: Bool { lock.withLock { main } }
+    func secret(_ account: String) -> Data? { items.secret(account) }
+    func setSecret(_ data: Data, _ account: String) { items.setSecret(data, account) }
+    func deleteSecret(_ account: String) { items.deleteSecret(account) }
+    func updateSecret(_ data: Data, _ account: String) {
+        items.setSecret(data, account)
+        if Thread.isMainThread { lock.withLock { main = true } }
+        updated.signal()
     }
 }
