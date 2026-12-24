@@ -219,18 +219,28 @@ public struct ToastView: View {
         VStack(spacing: 8) {
             ReadOnlyNoticeView(controller: controller)
             if let t = controller.toast {
-                Text(t.text)
-                    .font(.chrome(13))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
-                    .chromeGlass(in: RoundedRectangle(cornerRadius: 10))
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .id(t.serial)
-                    .accessibilityIdentifier("toast")
+                ToastCard(text: t.text).id(t.serial)
             }
         }
         .animation(UIMotion.animation(.snappy(duration: 0.25)), value: controller.toast)
         .allowsHitTesting(false)
+    }
+}
+
+/// A toast's card, also shown by the iPad's Home, which has no canvas controller.
+public struct ToastCard: View {
+    var text: String
+
+    public init(text: String) { self.text = text }
+
+    public var body: some View {
+        Text(text)
+            .font(.chrome(13))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .chromeGlass(in: RoundedRectangle(cornerRadius: 10))
+            .transition(.move(edge: .top).combined(with: .opacity))
+            .accessibilityIdentifier("toast")
     }
 }
 

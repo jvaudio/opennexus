@@ -885,8 +885,28 @@
       "comment" : "Text with values filled in (DFD.swift)",
       "extractionState" : "migrated"
     },
+    "“%@” is already open in another window" : {
+      "comment" : "Text with values filled in (TouchScene.swift)",
+      "extractionState" : "migrated"
+    },
+    "“%@” is open in another window that couldn’t be brought forward" : {
+      "comment" : "Text with values filled in (TouchScene.swift)",
+      "extractionState" : "migrated"
+    },
+    "“%@” looks like the file already open here, so it wasn’t opened again" : {
+      "comment" : "Text with values filled in (TouchScene.swift)",
+      "extractionState" : "migrated"
+    },
+    "“%@” was imported and saved · open it from Home" : {
+      "comment" : "Text with values filled in (TouchScene.swift)",
+      "extractionState" : "migrated"
+    },
     "“%@” is an empty starter pack." : {
       "comment" : "Text with values filled in (MyStarters.swift)",
+      "extractionState" : "migrated"
+    },
+    "“%@” is back: it had edits that weren’t in the newer copy" : {
+      "comment" : "Text with values filled in (Collab.swift)",
       "extractionState" : "migrated"
     },
     "“%@” is password-protected" : {
@@ -4237,6 +4257,10 @@
       "comment" : "UI text (TouchDocumentScreen.swift)",
       "extractionState" : "migrated"
     },
+    "Canvas settings" : {
+      "comment" : "UI text (DiskCopies.swift)",
+      "extractionState" : "migrated"
+    },
     "Canvas settings of “%@”" : {
       "comment" : "Text with values filled in (SyncViews.swift)",
       "extractionState" : "migrated"
@@ -6909,6 +6933,10 @@
       "comment" : "Text with values filled in (TaskFormat.swift)",
       "extractionState" : "migrated"
     },
+    "From the file at %@" : {
+      "comment" : "Text with values filled in (DiskCopies.swift)",
+      "extractionState" : "migrated"
+    },
     "From signed offer to first month" : {
       "comment" : "Starter summary (Home's template shelf, starter picker)",
       "extractionState" : "migrated"
@@ -7903,6 +7931,10 @@
     },
     "Kept %@: deleted on one Mac, changed on another" : {
       "comment" : "Text with values filled in (Sync.swift)",
+      "extractionState" : "migrated"
+    },
+    "Kept both versions of %@ · ⌘Z undoes" : {
+      "comment" : "Text with values filled in (CanvasController+Sync.swift)",
       "extractionState" : "migrated"
     },
     "Kept for %@ days after deleting" : {

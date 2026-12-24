@@ -98,6 +98,7 @@ extension CanvasController {
         session.announce = { [weak self] text in self?.onAnnounce?(text) }
         session.onPresenceChange = { [weak self] in self?.peopleChanged() }
         session.onRefused = { [weak self] why in self?.showToast(why) }
+        session.onNotice = { [weak self] text in self?.showToast(text) }
         session.makeView = { [weak self] in self?.collabViewBundle() ?? .object([:]) }
         // Edits made to the file while it was closed: merged in or kept beside, and said so.
         session.onReopened = { [weak self, weak session] in

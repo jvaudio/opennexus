@@ -228,8 +228,10 @@ public final class TouchDocumentModel {
     }
 
     /// Ends the document's session on this iPad: a last snapshot, the look remembered, the
-    /// session kept for the next open.
-    public func close() {
+    /// session kept for the next open. What was being typed is kept too. `saved` is called once
+    /// the document has closed.
+    public func close(saved: (@MainActor () -> Void)? = nil) {
+        if controller.mode == .edit { controller.commitEdit() }
         snapshotTimer?.invalidate()
         snapshotTimer = nil
         document.writeSnapshot()
@@ -244,7 +246,10 @@ public final class TouchDocumentModel {
         // Opening it again before the close is done takes the session over (`resume`).
         let session = SessionFile.closing(documentID: id)
         document.close { ok in
-            Task { @MainActor in SessionFile.closed(documentID: id, confirmedWrite: ok, session: session) }
+            Task { @MainActor in
+                SessionFile.closed(documentID: id, confirmedWrite: ok, session: session)
+                saved?()
+            }
         }
         onClose()
     }
