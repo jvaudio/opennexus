@@ -25,7 +25,7 @@ sending OpenAI's interest form (OPN-133), merging to `main` and releasing, signi
 - **Question:** A copy merged on one device is offered again on another device that syncs the same folder. Should the "already merged" memory be stored in the document?
 - **Options:** (a) a field in the document; (b) a small file beside the copy; (c) leave it per device.
 - **Decision:** (c). The memory stays per device. Revisit (a) at the 1.0 file format freeze (OPN-30).
-- **Reasoning:** Merging a copy a second time adds nothing that is already in the document, so the cost of (c) is one extra prompt on a second device. (a) changes the file format for that, and (b) fails in the read-only folders where the Trash already failed.
+- **Reasoning:** The case is narrow: a merged copy that could not be moved to the Trash (a read-only folder), seen by a second device. That device offers it once more; merging it there loses nothing, but it can bring back topics deleted on the first device since, which the person sees and can undo. (a) changes the file format for that case, and (b) fails in the same read-only folders where the Trash failed.
 
 ### D726 · Bounding "(changed on disk)" canvases (OPN-337)
 - **Question:** When repeated clashes cannot reuse the last copy canvas, where do the file's earlier values go so the number of copy canvases stays bounded?
