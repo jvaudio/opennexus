@@ -8,6 +8,7 @@ import TimingBudget
 @testable import NexusCore
 @testable import NexusLayout
 @testable import NexusScene
+@testable import NexusTheme
 
 /// A map with `mains × subs × leaves` topics under one root.
 func bigDocument(mains: Int, subs: Int, leaves: Int) -> DocumentModel {
