@@ -439,8 +439,8 @@ struct ResolveConflictsView: View {
                     Button("All Mine") { controller.chooseAll(.mine) }
                     Button("All Theirs") { controller.chooseAll(.theirs) }
                     Spacer()
-                    Button("Later") { controller.closeResolve() }.keyboardShortcut(.cancelAction)
-                        .buttonStyle(FileButtonStyle())
+                    Button(s.isAboutCopies ? Loc.t("Keep Both") : Loc.t("Later")) { controller.closeResolve() }
+                        .keyboardShortcut(.cancelAction).buttonStyle(FileButtonStyle())
                     Button("Apply") { controller.applyResolution() }.keyboardShortcut(.defaultAction)
                         .buttonStyle(FileButtonStyle(prominent: true))
                 }

@@ -29,6 +29,13 @@ public struct ResolveState: Identifiable {
     /// Keep Both's canvas title suffix ("from MacBook Air").
     public var copySuffix: String
     public var origin: Origin
+    /// The conflict copy the clashes are with.
+    var copy: URL?
+
+    /// The sheet is about conflict copies: closing it keeps both versions (`closeResolve`).
+    public var isAboutCopies: Bool {
+        if case .copies = origin { true } else { false }
+    }
 
     public func choice(_ c: MergeClash) -> MergeClash.Choice { choices[c.id] ?? .mine }
 }
@@ -111,10 +118,51 @@ extension CanvasController {
         finishResolve(s)
     }
 
-    /// Closes the sheet; the clashes keep this document's side and stay listed.
+    /// Closes the sheet. Clashes from sync keep this document's side and stay listed. Conflict
+    /// copies are finished (Trash, or remembered): merged already, they'd only be offered again,
+    /// so both versions of everything still open in the sheet are kept first, each copy's side on
+    /// an extra canvas titled with its label, as one undo step (OPN-324, D724). A copy whose merge
+    /// was undone meanwhile is left as it was, to be offered again (D783). When nothing can be
+    /// kept (view only, read-only, a type that didn't load), no copy is finished.
     public func closeResolve() {
+        guard let s = resolveState else { return }
+        let open = [s] + resolveQueue
         resolveState = nil
         resolveQueue = []
+        guard case .copies(let copies) = s.origin else { return }
+        if let session = collabSession, !session.canEdit {
+            return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
+        }
+        // Nor in a read-only document (OPN-297): nothing would be kept, so no copy is finished.
+        if store.readOnlyMessage != nil { return showToast(Self.readOnlyCopies) }
+        let there = open.filter { s in s.copy.map { isMergeThere($0) } ?? true }
+        guard !there.isEmpty else { return copiesDone(copies) }
+        let done = copies.filter { isMergeThere($0.url) }
+        var kept = store.model
+        for s in there {
+            let both = Dictionary(s.clashes.map { ($0.id, MergeClash.Choice.both) }) { a, _ in a }
+            let m = DocumentMerge(
+                base: s.base, current: s.mine, disk: s.theirs, choices: both, copySuffix: s.copySuffix)
+            for (id, source) in m.copiedFrom.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+                guard let canvas = m.model.canvases[id] else { continue }
+                kept.add([canvas], after: kept.canvasOrder.firstIndex(of: source))
+            }
+        }
+        // A copy's side whose canvas is of a type that didn't load would make the document
+        // read-only, never to be saved (OPN-297): nothing is kept, and the copies stay.
+        if !DiagramKit.unloadedTypes(in: kept).isEmpty {
+            return showToast(Loc.t("These choices bring a diagram type that didn’t load · nothing is resolved"))
+        }
+        let committed = commitDocument(Loc.t("Keep Both"), focus: canvasID) { d in
+            d.canvases = kept.canvases
+            d.canvasOrder = kept.canvasOrder
+        }
+        // Turned away (the refusal is said): the copies stay where they are.
+        guard committed != nil else { return }
+        let count = there.reduce(0) { $0 + $1.clashes.count }
+        showToast(Loc.f("Kept both versions of %@ · ⌘Z undoes", Loc.n("%lld thing", "%lld things", count)))
+        // After the toast: finishing says so if a copy couldn't be moved to the Trash.
+        copiesDone(done)
     }
 
     func finishResolve(_ s: ResolveState) {
@@ -203,7 +251,7 @@ extension CanvasController {
                 queue.append(
                     ResolveState(
                         title: copy.label, base: nil, mine: mine, theirs: theirs, merged: store.model,
-                        clashes: m.clashes, copySuffix: copy.label, origin: .copies([])))
+                        clashes: m.clashes, copySuffix: copy.label, origin: .copies([]), copy: copy.url))
             }
         }
         // Finishing resolves or trashes only the copies read and merged (OPN-63).
@@ -233,9 +281,15 @@ extension CanvasController {
         Loc.t("This document is read only: the conflicting copies stay as they are")
     }
 
+    /// Only copies whose merge is in the document now are finished: one that was undone while the
+    /// sheet was open has nowhere else what it added (D783).
     func copiesDone(_ copies: [ConflictCopy]) {
-        onConflictCopiesMerged?(copies)
+        let done = copies.filter { isMergeThere($0.url) }
+        if !done.isEmpty || copies.isEmpty { onConflictCopiesMerged?(done) }
     }
+
+    /// Whether that copy's merge is applied, whatever was edited on top of it.
+    func isMergeThere(_ copy: URL) -> Bool { store.mergedCopyBook?.steps[copy]?.applied ?? true }
 
     /// After merging, as the apps finish (`onConflictCopiesMerged`): the iCloud versions
     /// merged are resolved and the copies merged go to the Trash. One that can't be moved

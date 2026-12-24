@@ -9,8 +9,11 @@ import NexusFormat
 extension Replica {
     /// Records a local edit that the app has applied (the patch is applied to `doc` here
     /// too) and returns its ops, to send. `assets`: the document's assets, any new ones go out.
+    /// `folded`: copy canvases it removes because another took their place (`markFolded`).
     @discardableResult
-    public mutating func record(_ patch: Patch, assets: [String: Data] = [:], undoable: Bool = true) -> [Op] {
+    public mutating func record(
+        _ patch: Patch, assets: [String: Data] = [:], folded: [CanvasID: CanvasID] = [:], undoable: Bool = true
+    ) -> [Op] {
         precondition(state.dirty.isEmpty, "materialise remote ops before recording a local edit")
         let before = doc
         doc.apply(patch)
@@ -25,6 +28,7 @@ extension Replica {
         // Canvases added, removed or replaced, and the tab order.
         if patch.changesCanvasSet {
             placeCanvases(&group)
+            markFolded(folded, &group)
             for (id, change) in patch.canvases.sorted(by: { $0.key < $1.key }) {
                 guard let after = change.after else { continue }
                 diffCanvas(id, before: change.before, after: after, nodes: nil, meta: true, &group)

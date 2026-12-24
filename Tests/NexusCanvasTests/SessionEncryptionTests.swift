@@ -501,9 +501,10 @@ extension CollabFileTests {
         s.saveNow()
         #expect(try replicaText(try PackageCrypto.open(try a.sessionFile("replica"), with: new), pricing) != nil)
         #expect(try leaks(a).isEmpty)
-        // Leaving the session forgets these too.
+        // Leaving the session forgets its own files, not these.
         a.center.leave(s)
-        #expect(setAside(a, id, "replica") == nil && setAside(a, id, "base") == nil)
+        #expect(throws: (any Error).self) { try a.sessionFile("replica") }
+        #expect(setAside(a, id, "replica") == replica && setAside(a, id, "base") == base)
     }
 
     /// Revert To a version whose password isn't at hand, in an open window: it locks as an idle

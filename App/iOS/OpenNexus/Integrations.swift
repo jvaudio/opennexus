@@ -258,10 +258,11 @@ final class Integrations {
         scheduleWidgetRefresh()
     }
 
-    /// The window showing the document at `url`, if one is.
+    /// The window showing the document at `url`, if one is, however its path is spelled: a
+    /// capture written to the file beside an open window would be the same double save (D731).
     func openDocument(_ url: URL) -> TouchDocumentModel? {
         scenes.compactMap { $0.scene?.document }.first {
-            $0.document.fileURL.standardizedFileURL == url.standardizedFileURL
+            FileIdentity.isSame($0.document.fileURL, url)
         }
     }
 

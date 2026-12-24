@@ -22,6 +22,8 @@ public final class TouchLibrary {
     public private(set) var recents: [URL] = []
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored public var folder: URL
+    /// New documents' names, kept apart while their files are being written.
+    @ObservationIgnored private var names = NewFileNames()
 
     /// Apple Intelligence's state and Settings' buttons: the app supplies them.
     @ObservationIgnored public var aiAvailability: () -> AIAvailability = { .unsupported }
@@ -74,24 +76,12 @@ public final class TouchLibrary {
         defaults.set(bookmarks, forKey: Self.recentsKey)
     }
 
-    /// A name for a new document that's free in the folder ("Untitled", "Untitled 2"…).
-    public func freeURL(named base: String, ext: String = "nexus") -> URL {
-        let clean = base.components(separatedBy: CharacterSet(charactersIn: "/:\\\n")).joined(separator: "-")
-            .trimmingCharacters(in: .whitespaces)
-        let name = clean.isEmpty ? Loc.t("Untitled") : String(clean.prefix(60))
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var url = folder.appending(path: "\(name).\(ext)")
-        var i = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = folder.appending(path: "\(name) \(i).\(ext)")
-            i += 1
-        }
-        return url
-    }
-
     /// Makes and opens a document from a model (a starter, an import, a joined session).
     public func create(_ model: DocumentModel, named name: String, fresh: Bool) async throws -> TouchDocument {
-        let doc = try await TouchDocument.create(at: freeURL(named: name), model: model)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = names.take(name, in: folder)
+        defer { names.release(url) }
+        let doc = try await TouchDocument.create(at: url, model: model)
         doc.isFresh = fresh
         noteOpened(doc.fileURL)
         return doc
@@ -116,20 +106,21 @@ public final class TouchLibrary {
             + [TouchDocument.packageType, TouchDocument.jsonType, .folder]
     }
 
-    /// Reads a file another app made into a document model, with its import report.
-    /// Pictures and PDFs go through image to map (Vision, and Apple Intelligence when it
-    /// can run), which reports its progress.
+    /// Reads a file another app made into a document model, with its import report, off the
+    /// main actor (`FileImport`, OPN-350); `read` is called once the file has been read, before
+    /// the rest. Pictures and PDFs then go through image to map (Vision, and Apple Intelligence
+    /// when it can run), which reports its progress. `onlyXmind` is Open Xmind File…'s.
+    @discardableResult
     public func importFile(
-        _ url: URL, progress: @escaping (ImageImportProgress) -> Void,
-        done: @escaping (Result<Imported, any Error>) -> Void
-    ) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let name = url.lastPathComponent
-            if ImageToMap.isImage(name: name) {
-                let data = try Data(contentsOf: url)
-                let p = ImageImportProgress(name: name)
+        _ url: URL, onlyXmind: Bool = false, read: @escaping () -> Void,
+        progress: @escaping (ImageImportProgress) -> Void, done: @escaping (Result<Imported, any Error>) -> Void
+    ) -> Task<Void, Never> {
+        FileImport().start(url, onlyXmind: onlyXmind) { result in
+            read()
+            switch result {
+            case .success(.document(let imported)): done(.success(imported))
+            case .success(.image(let data)):
+                let p = ImageImportProgress(name: url.lastPathComponent)
                 progress(p)
                 _ = p.start(data, refine: Preferences.shared.bool(ImageToMap.refineKey)) { outcome in
                     switch outcome {
@@ -138,18 +129,8 @@ public final class TouchLibrary {
                     case .cancelled: break
                     }
                 }
-                return
+            case .failure(let error): done(.failure(error))
             }
-            var files: [String: Data]?
-            var data: Data?
-            if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                files = NexusPackage.flatten(try FileWrapper(url: url, options: .immediate))
-            } else {
-                data = try Data(contentsOf: url)
-            }
-            done(.success(try Interchange.importFile(name: name, data: data, files: files)))
-        } catch {
-            done(.failure(error))
         }
     }
 

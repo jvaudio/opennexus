@@ -141,6 +141,65 @@ extension UnloadedTypeDocumentTests {
         }
     }
 
+    /// Closing the sheet keeps both versions and finishes the copies (OPN-324, D724). A read-only
+    /// document can't keep them, so nothing changes and no copy is finished: they're left as they
+    /// were, to be offered again.
+    @Test func closingTheSheetInAReadOnlyDocumentFinishesNoCopy() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let doc = try planWithAFlowchart()
+        let store = DocumentStore(model: renamedCopy(doc, "My plan"))
+        let controller = CanvasController(store: store, canvasID: "c1")
+        let copy = ConflictCopy(url: root.appending(path: "Plan (Dropbox copy).nexus"), source: "Dropbox")
+        controller.readCopy = { _ in renamedCopy(doc, "Their plan") }
+        var finished: [[ConflictCopy]] = []
+        controller.onConflictCopiesMerged = { finished.append($0) }
+        controller.conflictCopies = [copy]
+        // Merged in a good build, its clash left to choose.
+        controller.mergeConflictCopies()
+        #expect(controller.resolveState?.clashes.isEmpty == false)
+        DiagramKit.withFailures(errors) {
+            let before = store.model
+            controller.closeResolve()
+            #expect(controller.resolveState == nil && controller.resolveQueue.isEmpty, "the sheet stayed")
+            #expect(store.model == before, "the document changed")
+            #expect(finished.isEmpty, "copies finished (resolved or trashed) with a side not kept: \(finished)")
+            #expect(controller.toast?.text == "This document is read only: the conflicting copies stay as they are")
+        }
+    }
+
+    /// The same when the copy's side is a canvas whose type didn't load: kept, it would make an
+    /// editable document read-only, so it isn't, and the copy isn't finished.
+    @Test func closingTheSheetOnATypeThatDidntLoadFinishesNoCopy() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let errors = try brokenFlowchart()
+        let mine = renamedCopy(launchPlanDocument(), "My plan")
+        var flow = renamedCopy(mine, "Their plan")
+        flow.canvases["c1"]?.type = .flowchart
+        let theirs = flow
+        try DiagramKit.withFailures(errors) {
+            let store = DocumentStore(model: mine)
+            let controller = CanvasController(store: store, canvasID: "c1")
+            let copy = ConflictCopy(url: root.appending(path: "Plan (Dropbox copy).nexus"), source: "Dropbox")
+            controller.readCopy = { _ in theirs }
+            var finished: [[ConflictCopy]] = []
+            controller.onConflictCopiesMerged = { finished.append($0) }
+            controller.conflictCopies = [copy]
+            // The merge keeps this document's side, type and all, so it goes through.
+            controller.mergeConflictCopies()
+            let sheet = try #require(controller.resolveState)
+            #expect(!sheet.clashes.isEmpty && store.readOnlyMessage == nil)
+            let before = store.model
+            controller.closeResolve()
+            #expect(controller.resolveState == nil && controller.resolveQueue.isEmpty, "the sheet stayed")
+            #expect(store.model == before, "the copy's side was kept")
+            #expect(store.readOnlyMessage == nil, "keeping both made the document read-only")
+            #expect(finished.isEmpty, "copies finished (resolved or trashed) with a side not kept: \(finished)")
+            #expect(
+                controller.toast?.text == "These choices bring a diagram type that didn’t load · nothing is resolved")
+        }
+    }
+
     /// An iCloud version that would make an editable document read-only isn't merged or
     /// resolved; the versions after it still are.
     @Test func anICloudVersionThatBringsATypeThatDidntLoadStaysUnresolved() throws {
