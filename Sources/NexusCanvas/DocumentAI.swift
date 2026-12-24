@@ -161,7 +161,7 @@ public final class DocumentAI {
         return AIRoute(
             destination: next.destination, place: place, mark: place == .device ? nil : provider?.localMark,
             chosen: chosenConfig?.name ?? router.provider?.name,
-            passedOver: nil)
+            passedOver: off == nil ? next.passedOver : .providerOff)
     }
 
     /// Whether a provider off this device may have the document's content now: the lock as

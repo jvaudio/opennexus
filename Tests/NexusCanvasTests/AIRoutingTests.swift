@@ -358,8 +358,9 @@ final class RoutedCanvas {
     /// Where Apple's model can't run, the notice says that nothing was sent.
     @Test func aProviderTurnedOffIsRefusedWithoutAppleIntelligence() async {
         let r = RoutedCanvas(apple: .off)
-        #expect(r.c.aiCanRun())
+        #expect(r.c.aiCanRun() && r.c.aiAvailability == .ready)
         r.settings.setEnabled(false, for: "openai")
+        #expect(r.c.aiAvailability == .off, "the toolbar's chip follows")
         r.c.requestGhosts()
         await r.finish()
         #expect(r.c.aiNotice?.hasSuffix("OpenAI is turned off in Settings › AI, so nothing was sent.") == true)

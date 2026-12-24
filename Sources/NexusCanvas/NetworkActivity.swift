@@ -145,7 +145,7 @@ public enum NetworkActivity {
     /// The summary's first sentences while requests go to a cloud provider (D739): it's chosen in
     /// Settings › AI and on. Nil otherwise, when no prompt leaves the device.
     static func chosenCloud(_ prefs: Preferences, on device: HostDevice) -> String? {
-        ProviderSettings.chosenCloud(prefs, device: device).flatMap { _ in nil as String? }.map {
+        ProviderSettings.chosenCloud(prefs, device: device).map {
             device.says(
                 Loc.f(
                     "Documents never leave this Mac unsealed. AI prompts go to %@ only because you chose it in Settings › AI, masked as set in Privacy & Data, and never for documents locked to this Mac.",

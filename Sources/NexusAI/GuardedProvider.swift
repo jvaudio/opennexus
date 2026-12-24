@@ -204,6 +204,7 @@ public struct GuardedProvider: ModelProvider {
     /// Settings › AI, which says so instead (OPN-345, item 3): listing sends its key.
     private func mayList() throws {
         guard fromPreset || host != nil else { throw ProviderError.unsupported("list models") }
+        guard policy.checksOnly || isOn else { throw ProviderError.providerOff }
     }
 
     /// Fails as the provider would for a key it doesn't take, where `listModels` can't show
@@ -223,6 +224,7 @@ public struct GuardedProvider: ModelProvider {
         // One reading of the mark decides where it goes and what a refusal says.
         let local = onLoopback ? mark : nil
         if local == .unmarked { return nil }
+        guard !staysOnDevice else { throw Self.lockRefusal(local) }
         guard remoteAllowed() else { throw ProviderError.networkOff }
         guard lock.read() == false else { throw Self.lockRefusal(local) }
         guard policy.consent()?.covers(host: host, version: policy.consentVersion) == true else {

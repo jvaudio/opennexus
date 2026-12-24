@@ -493,21 +493,22 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
     /// sent off the device whatever is chosen (D737). What answers is written on `receipt`,
     /// for the answer to keep.
     public func routed(_ origin: AIOrigin = .asked, receipt: AIReceipt? = nil) -> Routed {
-        let next = pick()
+        let next = pick(origin)
         if let p = next.provider {
             let masked = next.leaves && p.policy.masking().masksAnything
             var answering: any ModelProvider = p
-            if receipt != nil { answering = p }
+            if let receipt { answering = ReportingProvider(guarded: p, receipt: receipt) }
             return Routed(
                 engine: ProviderEngine(answering),
                 destination: AIDestination(
                     name: p.name, onDevice: !next.leaves, masked: masked, locked: next.locked))
         }
         let name = (onDevice as? any ModelProvider)?.name ?? AppleEngine.displayName
+        receipt?.report(AIVia(name: name, place: .device))
         return Routed(
             engine: onDevice,
             destination: AIDestination(name: name, onDevice: true, masked: false, locked: next.locked),
-            passedOver: nil)
+            passedOver: next.passedOver)
     }
 
     private struct Pick {

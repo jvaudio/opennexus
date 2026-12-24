@@ -265,7 +265,7 @@ password it remembers on them, and has no way to open them yet.
 
 ### AI and your data
 
-AI runs on Apple's on-device model by default, and nothing leaves your Mac. Other providers
+AI runs on Apple's on-device model by default, and then nothing leaves your Mac. Other providers
 are opt-in: a local server on your Mac (Ollama, LM Studio), or an API key for OpenAI,
 DeepSeek, Kimi, OpenRouter or Anthropic. Cloud providers stay off until you turn one on;
 their keys are kept in the Keychain, never in the document or a log. Before a request
@@ -277,8 +277,15 @@ OpenNexusNet like every other network request, and only while Settings › Priva
 Network and its AI providers switch allow it. A document set to use only on-device AI refuses
 cloud providers. Settings › AI › Providers keeps each provider's key (in the Keychain), its model and
 its switch, and Test Connection checks the key with the smallest request the provider
-answers: its list of models, with no document text. (The AI features themselves still use
-Apple's model; using a provider you turned on arrives later in 0.6.)
+answers: its list of models, with no document text.
+
+Turning a provider on doesn't use it. Settings › AI › Model has one choice for the whole app:
+Apple's model, or one provider that is on and set up. The first request to a cloud provider waits
+for you to agree, once for each provider, and offers the Data masking switches there. The AI panel
+says where the next request goes, and each answer keeps the name of what answered it and how many
+items were masked. If you turn the chosen provider off, Apple's model answers and the panel says so.
+Ideas that appear by themselves never leave your Mac, and nor does a request for a document set to
+use only on-device AI.
 
 ### Command-line tool
 

@@ -43,6 +43,7 @@ extension ProviderSettings {
     /// set up (`choiceGap`). Whether it's chosen now.
     @discardableResult
     public func choose(_ id: ProviderID) -> Bool {
+        guard id == .apple || choiceGap(id) == nil else { return false }
         prefs.set(Self.choiceKey, id.rawValue)
         return true
     }

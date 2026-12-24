@@ -46,8 +46,9 @@ extension CanvasController {
         customBindings = custom.custom
         prefsRevision += 1
         // Another provider chosen, or the chosen one changed: whether AI can run may have too.
-        if aiRouter === store.ai.router, store.ai.updateChoice(), aiAvailability != .working {
-            aiAvailability = ai.availability
+        if store.ai.followedPrefs != nil {
+            store.ai.updateChoice()
+            if aiAvailability != .working { aiAvailability = ai.availability }
         }
         rebuildScene()
         onSceneChange?(false)

@@ -85,7 +85,7 @@ extension CanvasController {
         listed: Bool, refused: @escaping @MainActor (CanvasController) -> Void,
         again: @escaping @MainActor (CanvasController) -> Void
     ) -> Bool {
-        guard listed, let router = aiRouter else { return false }
+        guard let router = aiRouter else { return false }
         let canvas = canvasID
         if !listed, router.needsListing {
             aiTask?.cancel()
@@ -248,7 +248,7 @@ extension CanvasController {
     /// What the model can do for a request nobody asked for.
     private var ownAIAvailability: AIAvailability {
         store.ai.updateChoice()
-        return ai.availability
+        return aiRouter?.availability(for: .byItself) ?? ai.availability
     }
 
     /// Settings › AI › “Suggest ideas after a pause when creating nodes” (off by default):

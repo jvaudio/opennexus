@@ -94,7 +94,7 @@ enum AIConsentText {
 
     /// What Data masking takes out first, as Settings › Privacy & Data has it now.
     static func maskingLine(_ o: Masker.Options) -> String {
-        guard o.masksAnything, o.glyph.isEmpty else {
+        guard o.masksAnything else {
             return Loc.t("Nothing is masked first: Data masking is off in Privacy & Data.")
         }
         let kinds = [
