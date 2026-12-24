@@ -614,8 +614,10 @@ code. The ER diagram's `er` is the example to copy:
 3. Its name in `DiagramKit.mermaidFlavours` and the schema's `export.mermaid` enum, in the same
    order. `TypeKitGateTests.theFlavourListsAgree` holds the three lists together.
 
-Nothing else lists flavours: the exporter, the importer, the export sheet and Settings read
-`allCases`. The catalog writer adds the name as a Settings option.
+Nothing else lists flavours: the exporter, the importer, pasting, the export sheet and Settings
+read `allCases`. Pasted text is Mermaid when its first line is one word that a flavour `opens`. A
+flavour whose header is more, or a word ordinary text begins with, says so in `begins`
+(`flowchart`: “graph” needs its direction). The catalog writer adds the name as a Settings option.
 
 PlantUML (`PlantUMLFormat.export`) follows the type's flavour: a flavour may register a
 `plantUML` writer. Only `sequence`, `flowchart`, `network` and `c4` do. Class, ER and state diagrams export to
@@ -839,9 +841,8 @@ The kit's limits, which aren't edits but which a new type runs into:
   (`interface`, `abstract`, `enum`) and edge kind ids in Swift, and `MermaidClass.type`
   takes the first type with compartments and the `class` flavour, so a second such type
   wouldn't import as itself. `MermaidER.type` and `MermaidState.type` do the same with `er` and
-  `state`. PlantUML has no class, ER or state export. Pasted text is recognised as Mermaid only
-  for mind maps, flowcharts, sequences, class and C4 diagrams (`Interchange.sniff`); any flavour
-  imports from a `.mmd` file.
+  `state`. PlantUML has no class, ER or state export. Pasted text is recognised as Mermaid by the
+  first line the registered flavours open, so a new one needs no edit there.
 - **`layout.structure`** is checked only as `family.variant`, not against the layout
   engines.
 - **Package files** have no writer; canonical form is checked by a test.

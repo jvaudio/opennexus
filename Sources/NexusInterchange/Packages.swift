@@ -74,10 +74,13 @@ public enum DrawIOFormat {
         }
         // Boundaries that relationships end on get a cell behind their branches too (D182).
         // On a network they are the diagram's subnets and zones, so each has one (OPN-142).
+        // So has each on any type whose central topic is its title: an architecture diagram's VPCs
+        // (OPN-388).
         let links = DiagramDescriptor[c.type].drawsLinks
-        if links { cells += linkBoundaries(c) { frames[$0] ?? fallback[$0] } }
+        let titled = DiagramCatalog.hasTitle(c.type)
+        if links || titled { cells += allBoundaries(c) { frames[$0] ?? fallback[$0] } }
         let ended = Set(c.relationships.flatMap { [$0.from.boundary, $0.to.boundary] }.compactMap(\.self))
-        for b in c.boundaries where !links && ended.contains(b.id) {
+        for b in c.boundaries where !links && !titled && ended.contains(b.id) {
             let fs = b.nodes.flatMap { c.subtree($0) }.compactMap { frames[$0] ?? fallback[$0] }
             guard let x0 = fs.map(\.x).min(), let y0 = fs.map(\.y).min(), let x1 = fs.map({ $0.x + $0.width }).max(),
                 let y1 = fs.map({ $0.y + $0.height }).max()
@@ -90,8 +93,8 @@ public enum DrawIOFormat {
         }
         for id in ids {
             guard let n = c.nodes[id], let f = frames[id] ?? fallback[id] else { continue }
-            // A network's title is words over it, not a device.
-            if links, id == c.root, DiagramCatalog.rootIsTitle(c.type) {
+            // A diagram's title is words over it, not a shape in it.
+            if titled, id == c.root {
                 cells.append(
                     "    <mxCell id=\"\(id.rawValue)\" value=\"\(XML.escape(n.text))\" style=\"text;html=1;fontSize=20;fontStyle=1;align=left;verticalAlign=middle;\" vertex=\"1\" parent=\"1\">\n"
                         + "      <mxGeometry x=\"\(fmt(f.x))\" y=\"\(fmt(f.y))\" width=\"\(fmt(f.width))\" height=\"\(fmt(f.height))\" as=\"geometry\"/>\n    </mxCell>"
@@ -119,7 +122,7 @@ public enum DrawIOFormat {
         var e = 0
         for id in ids {
             guard let p = parents[id], let n = c.nodes[id] else { continue }
-            if links, p == c.root, DiagramCatalog.rootIsTitle(c.type) { continue }
+            if titled, p == c.root { continue }
             e += 1
             if links {
                 // A device under another is linked to it, as the type's first kind.
@@ -166,11 +169,11 @@ public enum DrawIOFormat {
             + "      <mxGeometry x=\"\(fmt(f.x))\" y=\"\(fmt(f.y))\" width=\"\(fmt(f.width))\" height=\"\(fmt(f.height))\" as=\"geometry\"/>\n    </mxCell>"
     }
 
-    /// A network's boundaries (OPN-142), the outer ones first so they sit behind: each around its
-    /// devices and around the boxes of the boundaries wholly inside it.
-    static func linkBoundaries(_ c: Canvas, frame: (NodeID) -> Frame?) -> [String] {
+    /// Every boundary, ended on or not (OPN-142, OPN-388), the outer ones first so they sit behind:
+    /// each around its topics and around the boxes of the boundaries wholly inside it.
+    static func allBoundaries(_ c: Canvas, frame: (NodeID) -> Frame?) -> [String] {
         let members = c.boundaries.map { Set($0.nodes.flatMap { c.subtree($0) }) }
-        // Smallest first; of two around the same devices, the later is the inner one.
+        // Smallest first; of two around the same topics, the later is the inner one.
         let inward = c.boundaries.indices.sorted { (members[$0].count, $1) < (members[$1].count, $0) }
         var boxes: [(index: Int, box: Frame)] = []
         for i in inward {

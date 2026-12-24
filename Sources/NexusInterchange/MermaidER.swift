@@ -140,7 +140,7 @@ public enum MermaidER {
     // MARK: Import
 
     /// An entity at the start of `s`: its name (a word, dots included, or quoted), its alias
-    /// (`p[Person]`, `a["Customer Account"]`) and the text after them.
+    /// (`p[Person]`, `a ["Customer Account"]`) and the text after them.
     static func entity(at s: Substring) -> (name: String, alias: String?, rest: Substring)? {
         let name: String
         var rest: Substring
@@ -155,7 +155,7 @@ public enum MermaidER {
             name = String(word)
             rest = s[word.endIndex...]
         }
-        guard let m = rest.prefixMatch(of: /\[\s*(?:"(?<aq>[^"]*)"|(?<a>[^\]"]*?))\s*\]/) else {
+        guard let m = rest.prefixMatch(of: /[ \t]*\[\s*(?:"(?<aq>[^"]*)"|(?<a>[^\]"]*?))\s*\]/) else {
             return (name, nil, rest)
         }
         rest = rest[m.range.upperBound...]

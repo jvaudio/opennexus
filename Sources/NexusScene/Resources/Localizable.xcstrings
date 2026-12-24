@@ -37,6 +37,10 @@
       "comment" : "UI text (CanvasController+Diagrams.swift)",
       "extractionState" : "migrated"
     },
+    "Descriptions on C4 boundaries" : {
+      "comment" : "UI text (MermaidC4.swift)",
+      "extractionState" : "migrated"
+    },
     "Descriptions on C4 relationships" : {
       "comment" : "UI text (MermaidC4.swift)",
       "extractionState" : "migrated"
@@ -83,6 +87,10 @@
     },
     "Network diagram statement" : {
       "comment" : "UI text (MermaidNetwork.swift)",
+      "extractionState" : "migrated"
+    },
+    "Other C4 arguments" : {
+      "comment" : "UI text (MermaidC4.swift)",
       "extractionState" : "migrated"
     },
     "PERSON" : {

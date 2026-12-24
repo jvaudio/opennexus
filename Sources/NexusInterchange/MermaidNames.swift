@@ -23,6 +23,12 @@ struct MermaidNames: Sendable {
     var alwaysCoded: Set<Unicode.Scalar> = []
     /// Whether `\n` in a text reads as a line break.
     var readsLineBreaks = false
+    /// Whether `::` needs a code. A C4 diagram has no use for it.
+    var codesColonPairs = true
+    /// What ends a text with a code in it, where Mermaid 11 draws the code itself unless the text
+    /// also holds markup (a C4 element's, OPN-399): a closing tag that closes nothing, which
+    /// neither version draws.
+    var closing = ""
     /// Which characters need a code, for a flavour whose lexer has rules of its own; nil for the
     /// class and ER diagrams' (`needsCode`).
     var codes: (@Sendable (_ text: [Unicode.Scalar], _ i: Int) -> Bool)?
@@ -32,11 +38,19 @@ struct MermaidNames: Sendable {
 
     // MARK: Names
 
+    /// What every JavaScript object already has. Mermaid 11 keeps names in plain objects, so it
+    /// parses a flowchart, class or state diagram with one of these and draws nothing (OPN-397).
+    private static let objectNames: Set<String> = [
+        "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "__proto__", "constructor",
+        "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf",
+    ]
+
     /// Whether `s` can be a name as it is.
     func isName(_ s: String) -> Bool {
         let u = Array(s.unicodeScalars)
         guard let first = u.first, first == "_" || Self.isLetter(first) else { return false }
         guard u.allSatisfy({ Self.isWord($0) || (hyphens && $0 == "-") }) else { return false }
+        guard !Self.objectNames.contains(s) else { return false }
         let word = caseSensitive ? s : s.lowercased()
         // `direction` with `LR` on the next line is a statement, wherever it is in its line.
         guard !reserved.contains(word), !word.hasSuffix("direction") else { return false }
@@ -142,7 +156,7 @@ struct MermaidNames: Sendable {
                 out.append(scalar)
             }
         }
-        return String(out)
+        return String(out) + (coded.contains(true) ? closing : "")
     }
 
     /// Whether a class or ER diagram needs `u[i]` as a code: only where Mermaid, or the reader
@@ -176,7 +190,7 @@ struct MermaidNames: Sendable {
         case "{", "}": return place == .member || place == .word
         case "[": return place == .member && i == 0
         case ";": return place == .line
-        case ":": return place == .line || before == ":"
+        case ":": return place == .line || (codesColonPairs && before == ":")
         case " ": return edge && (place == .line || place == .member)
         default: return false
         }
@@ -236,6 +250,12 @@ struct MermaidNames: Sendable {
     /// `amp` decoded, `<br/>` as a line break, and in a state diagram `\n` too. Any other code
     /// stays as written.
     func decoded(_ s: String) -> String {
+        // Ours only: a `<b>` of the text's own is written as a code.
+        if !closing.isEmpty, s.hasSuffix(closing), s.contains(/#\w+;/), !s.contains(/(?i)<b[\s>]/) {
+            var rule = self
+            rule.closing = ""
+            return rule.decoded(String(s.dropLast(closing.count)))
+        }
         if s == "#32;" { return "" }
         let entities: [String: Unicode.Scalar] = ["quot": "\"", "lt": "<", "gt": ">", "amp": "&"]
         var text = s.replacing(/(?i)<br\s*\/?>/) { _ in "\n" }

@@ -55,7 +55,7 @@ public enum MermaidNetwork {
     /// boundaries and zones are subgraphs, nested when one holds another. A topic under another
     /// is linked to it, as the canvas draws it.
     public static func export(_ c: Canvas) -> String {
-        let outline = MermaidOutline(c)
+        let outline = MermaidOutline(c, writesEmpty: true)
         let devices = outline.topics
         let parents = c.parentMap()
         let meaning = Dictionary(
@@ -320,9 +320,9 @@ public enum MermaidNetwork {
             var title = ""
             if let m = take(/([^\s\[\];"]+)[ \t]*\[[ \t]*(?:"([^"]*)"|([^\]\n]*))[ \t]*\]/) {
                 ref = String(m.1)
-                title = m.2.map(MermaidNetwork.decoded) ?? MermaidNetwork.decoded((m.3 ?? "").trimmed[...])
+                title = m.2.map(MermaidNetwork.quoted) ?? MermaidNetwork.decoded((m.3 ?? "").trimmed[...])
             } else if let m = take(/"([^"]*)"/) {
-                title = MermaidNetwork.decoded(m.1)
+                title = MermaidNetwork.quoted(m.1)
             } else if let m = take(/[^\n;]+/) {
                 title = MermaidNetwork.decoded(m.trimmed[...])
                 if !m.trimmed.contains(where: \.isWhitespace) { ref = m.trimmed }
@@ -388,13 +388,18 @@ public enum MermaidNetwork {
         }
 
         /// A name, its shape with its text, and its classes. A hyphen is a name's unless a line
-        /// begins with it (`web-1---db`).
+        /// begins with it (`web-1---db`), and so are the other characters Mermaid takes there
+        /// (`sw#1`, `A:x`, `A'`, OPN-397): not a `&` before a space, which joins two nodes, `:::`,
+        /// which begins a class, or `%%`, a comment.
         mutating func node() -> Named? {
-            guard let m = take(/[ \t]*((?:[\p{L}\p{N}\p{M}_.\/]|-(?![\-.]))+)/) else { return nil }
+            guard
+                let m = take(
+                    /[ \t]*((?:[\p{L}\p{N}\p{M}_.\/!#$'*+,?`\\]|-(?![\-.])|&(?=[^\s&])|:(?!::)|%(?!%))+)/)
+            else { return nil }
             var out = Named(ref: String(m.1))
             if let m = take(/@\{((?:"[^"]*"|[^"}])*)\}/) {
                 if let label = m.1.firstMatch(of: /label[ \t]*:[ \t]*"([^"]*)"/) {
-                    out.text = MermaidNetwork.decoded(label.1)
+                    out.text = MermaidNetwork.quoted(label.1)
                 }
             } else {
                 out.text = shape()
@@ -415,7 +420,7 @@ public enum MermaidNetwork {
             for b in Self.brackets where rest.hasPrefix(b.open) {
                 _ = take(b.open)
                 if let m = take(/[ \t]*"([^"]*)"[ \t]*/) {
-                    for close in b.close where take(close) { return MermaidNetwork.decoded(m.1) }
+                    for close in b.close where take(close) { return MermaidNetwork.quoted(m.1) }
                 } else {
                     let line = rest.prefix { $0 != "\n" }
                     let ends = b.close.compactMap { line.range(of: $0) }
@@ -443,22 +448,22 @@ public enum MermaidNetwork {
                 let drawn = m.0.trimmed
                 if m.4.isEmpty, drawn.hasSuffix("--"), !drawn.hasSuffix("---"), m.3 == nil {
                     guard let m = take(/[ \t]*(?:"([^"]*)"|((?:(?!--)[^\n"])+))[ \t]*-{2,}([>ox]?)/) else { return nil }
-                    label = m.1.map(MermaidNetwork.decoded) ?? MermaidNetwork.decoded((m.2 ?? "").trimmed[...])
+                    label = m.1.map(MermaidNetwork.quoted) ?? MermaidNetwork.decoded((m.2 ?? "").trimmed[...])
                     ends[1] = m.3
                 } else if m.4.isEmpty, drawn.hasSuffix("=="), !drawn.hasSuffix("===") {
                     guard let m = take(/[ \t]*(?:"([^"]*)"|((?:(?!==)[^\n"])+))[ \t]*={2,}([>ox]?)/) else { return nil }
-                    label = m.1.map(MermaidNetwork.decoded) ?? MermaidNetwork.decoded((m.2 ?? "").trimmed[...])
+                    label = m.1.map(MermaidNetwork.quoted) ?? MermaidNetwork.decoded((m.2 ?? "").trimmed[...])
                     ends[1] = m.3
                 }
             } else if let m = take(/[ \t]*([<ox]?)-\.[ \t]*(?:"([^"]*)"|((?:(?!\.-)[^\n"])+))[ \t]*\.+-([>ox]?)/) {
                 kind = "wireless"
                 ends = [m.1, m.4]
-                label = m.2.map(MermaidNetwork.decoded) ?? MermaidNetwork.decoded((m.3 ?? "").trimmed[...])
+                label = m.2.map(MermaidNetwork.quoted) ?? MermaidNetwork.decoded((m.3 ?? "").trimmed[...])
             } else {
                 return nil
             }
             if label == nil, let m = take(/[ \t]*\|[ \t]*(?:"([^"]*)"|([^|\n]*))[ \t]*\|/) {
-                label = m.1.map(MermaidNetwork.decoded) ?? MermaidNetwork.decoded((m.2 ?? "").trimmed[...])
+                label = m.1.map(MermaidNetwork.quoted) ?? MermaidNetwork.decoded((m.2 ?? "").trimmed[...])
             }
             if kind == "wireless", ends == ["o", "o"] { return ("vpn", false, label ?? "") }
             return (kind, ends.contains { !$0.isEmpty }, label ?? "")
@@ -466,6 +471,12 @@ public enum MermaidNetwork {
     }
 
     static func decoded(_ s: Substring) -> String { rule.decoded(String(s)) }
+
+    /// A text in quotes. In backticks too it is Markdown to Mermaid, which doesn't draw them.
+    static func quoted(_ s: Substring) -> String {
+        let isMarkdown = s.count > 1 && s.hasPrefix("`") && s.hasSuffix("`")
+        return decoded(isMarkdown ? s.dropFirst().dropLast() : s)
+    }
 }
 
 extension MermaidFormat.Flavour {
@@ -473,6 +484,7 @@ extension MermaidFormat.Flavour {
     /// (OPN-142, D864). Any other flowchart is `flowchart`'s.
     public static let network = MermaidFormat.Flavour(
         "network", opens: { $0.hasPrefix("flowchart") || $0.hasPrefix("graph") },
-        claims: { MermaidNetwork.claims($0) }, write: { MermaidNetwork.export($0) },
+        begins: { MermaidFormat.flowHeader($0) }, claims: { MermaidNetwork.claims($0) },
+        write: { MermaidNetwork.export($0) },
         read: { MermaidNetwork.parse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.graph($0) })
 }

@@ -313,19 +313,10 @@ public enum Interchange {
             return nil
         }
         if t.hasPrefix("{"), t.contains("\"manifest\"") { return .json }
-        let headers = ["mindmap", "sequencediagram", "classdiagram", "c4context", "c4container", "c4component"]
-        if headers.contains(first) || first.hasPrefix("flowchart ")
-            || first.hasPrefix("graph ")
-        {
-            return .mermaid
-        }
-        // Mermaid's front matter, which our own exports begin with when the diagram has a title.
-        if let m = t.prefixMatch(of: /---[ \t]*\r?\n(?s:.*?)\n---[ \t]*\r?\n\s*([^\r\n]+)/) {
-            let header = m.1.trimmed.lowercased()
-            if headers.contains(header) || header.wholeMatch(of: /(?:flowchart|graph)\s+(?:tb|td|bt|lr|rl)/) != nil {
-                return .mermaid
-            }
-        }
+        // The header may come after Mermaid's front matter, which our own exports begin with when the
+        // diagram has a title.
+        let matter = t.prefixMatch(of: /---[ \t]*\r?\n(?s:.*?)\n---[ \t]*\r?\n\s*([^\r\n]+)/)
+        if MermaidFormat.Flavour.isHeader(matter.map { $0.1.trimmed.lowercased() } ?? first) { return .mermaid }
         if first.hasPrefix("@startmindmap") || first.hasPrefix("@startuml") || first.hasPrefix("@startwbs") {
             return .plantuml
         }
