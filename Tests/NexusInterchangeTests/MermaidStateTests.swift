@@ -476,6 +476,23 @@ import Testing
             """)
     }
 
+    /// A fork with no text has a name in Mermaid and none again when it is back.
+    @Test func aForkWithNoTextStaysUnnamed() throws {
+        let (made, s) = try machine(["A", ""], kinds: [1: "fork"])
+        var e = made
+        e.connect(s[0], to: s[1])
+        try roundTrip(
+            e.canvas,
+            """
+            stateDiagram-v2
+                A
+                state State2 <<fork>>
+                State2 : #32;
+                A --> State2
+
+            """)
+    }
+
     /// A topic under another is drawn as a transition to it, so it is written as one, its edge
     /// label the transition's; the root's note is the diagram's.
     @Test func topicsUnderTopicsAreTransitions() throws {

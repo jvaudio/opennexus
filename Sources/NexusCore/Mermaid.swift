@@ -111,7 +111,9 @@ extension Canvas {
     /// Zones and the boundaries relationships end on, nested by containment. A topic sits
     /// in the innermost group that holds it (when two groups only overlap, the smaller one
     /// keeps the shared topics). Zones come first, then boundaries, each in canvas order.
-    public func endGroups() -> [EndGroup] {
+    /// `all`: every boundary, ended on or not, an untitled one with its empty title (a state
+    /// machine's composite states, OPN-140).
+    public func endGroups(all: Bool = false) -> [EndGroup] {
         struct Item {
             var group: EndGroup
             var all: [NodeID]
@@ -122,11 +124,12 @@ extension Canvas {
                 group: EndGroup(ref: textRef(.zone($0.id)), title: $0.title, nodes: []),
                 all: $0.members.flatMap { subtree($0) })
         }
-        for b in boundaries where ended.contains(b.id) {
+        for b in boundaries where all || ended.contains(b.id) {
             items.append(
                 Item(
                     group: EndGroup(
-                        ref: textRef(.boundary(b.id)), title: b.title.isEmpty ? "Boundary" : b.title, nodes: []),
+                        ref: textRef(.boundary(b.id)), title: b.title.isEmpty && !all ? "Boundary" : b.title,
+                        nodes: []),
                     all: b.nodes.flatMap { subtree($0) }))
         }
         let sets = items.map { Set($0.all) }

@@ -39,6 +39,10 @@ public struct DiagramChrome: Sendable, Equatable {
     /// relationship diagram names this chrome too: its kinds are its cardinalities, typed as
     /// Mermaid's `||--o{` (OPN-139).
     public var relationshipKinds = false
+    /// A relationship is a transition (OPN-140): Tab on a state adds the next one, with its
+    /// transition's label open and then its name, and Connect mode draws the type's edge kind.
+    /// Whatever its label says is a label: unlike `relationshipKinds`, nothing typed names a kind.
+    public var transitions = false
     public var recentDetail: RecentDetail?
 
     /// A type that names none.
@@ -52,6 +56,7 @@ public struct DiagramChrome: Sendable, Equatable {
         "dataFlow": DiagramChrome(levels: true, ruleCard: true, recentDetail: .dataFlowCanvases),
         "threatModel": DiagramChrome(ruleCard: true, stride: true, recentDetail: .openThreats),
         "classDiagram": DiagramChrome(members: true, relationshipKinds: true),
+        "transitions": DiagramChrome(transitions: true),
     ]
 
     /// The chrome a type names, else none.

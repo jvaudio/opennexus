@@ -761,7 +761,8 @@ struct TypeGlyph: View {
     /// a hub with spokes.
     static let drawings = [
         "architecture", "brace", "classDiagram", "dataFlow", "erDiagram", "fishbone", "flowchart", "logic", "matrix",
-        "mindmap", "org", "sequence", "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
+        "mindmap", "org", "sequence", "stateDiagram", "swimlane", "threatModel", "timeline", "tree", "treeTable",
+        "whiteboard",
     ]
 
     /// The drawing a type's cards show.
@@ -869,6 +870,22 @@ struct TypeGlyph: View {
             line((0.36, 0.56), (0.64, 0.56))
             line((0.41, 0.49), (0.41, 0.63)); line((0.45, 0.49), (0.45, 0.63))
             line((0.56, 0.56), (0.64, 0.49)); line((0.56, 0.56), (0.64, 0.63))
+        case "stateDiagram":
+            // The start's dot, two rounded states, there and back between them, and the end's ring.
+            for x in [0.2, 0.62] {
+                p.addRoundedRect(
+                    in: CGRect(x: w * x, y: h * 0.34, width: w * 0.24, height: h * 0.32),
+                    cornerSize: CGSize(width: h * 0.1, height: h * 0.1))
+            }
+            p.addEllipse(in: CGRect(x: 0, y: h * 0.43, width: h * 0.14, height: h * 0.14))
+            line((0.1, 0.5), (0.2, 0.5))
+            line((0.44, 0.43), (0.62, 0.43)); line((0.57, 0.38), (0.62, 0.43)); line((0.57, 0.48), (0.62, 0.43))
+            line((0.62, 0.57), (0.44, 0.57)); line((0.49, 0.52), (0.44, 0.57)); line((0.49, 0.62), (0.44, 0.57))
+            line((0.74, 0.66), (0.74, 0.8))
+            for inset in [0.0, 0.05] {
+                let d = h * (0.2 - 2 * inset)
+                p.addEllipse(in: CGRect(x: w * 0.74 - d / 2, y: h * (0.8 + inset), width: d, height: d))
+            }
         case "sequence":
             for x in [0.05, 0.38, 0.71] { box(x, 0.0, 0.24, 0.18); line((x + 0.12, 0.18), (x + 0.12, 0.98)) }
             line((0.17, 0.45), (0.83, 0.45)); line((0.17, 0.28), (0.5, 0.28))

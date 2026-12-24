@@ -187,8 +187,11 @@ extension CanvasController {
             .commitEdit: { $0.commitEdit() },
             .commitAndAddChild: { c in
                 c.commitEdit()
-                // A class diagram member: the next member, as Tab does when not editing.
-                if !c.addNextMember() { c.addChild() }
+                // A transition's label: its state's name is being edited now.
+                if c.diagramChrome.transitions, c.mode == .edit { return }
+                // A class diagram member: the next member, as Tab does when not editing; a
+                // state: its transition and the next state.
+                if !c.addNextMember(), !c.addTransition() { c.addChild() }
             },
             .commitAndPromote: { c in
                 c.commitEdit()
