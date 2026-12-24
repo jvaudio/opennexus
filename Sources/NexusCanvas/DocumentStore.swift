@@ -64,6 +64,8 @@ public final class DocumentStore {
     /// The lock its session left on this copy is in its file, or the person has taken it off: it
     /// needn't be remembered elsewhere (D878).
     @ObservationIgnored var onLockSettled: (() -> Void)?
+    /// The document's file has the lock: it was read with it, or saved with it since.
+    @ObservationIgnored var fileHasLock: Bool
     /// The first of the latest saves whose contents had the lock.
     @ObservationIgnored private var lockedSave: SaveTicket?
     /// Writes the document's own file now, and says whether that worked. The app sets it; the
@@ -119,6 +121,7 @@ public final class DocumentStore {
     /// A store for content in hand: its AI lock is `model`'s flag.
     public init(model: DocumentModel) {
         self.model = model
+        fileHasLock = model.aiLocalOnly
         ai = DocumentAI(read: model.aiLocalOnly)
     }
 
@@ -127,6 +130,7 @@ public final class DocumentStore {
     /// read (`replace(with:)`) or the document is known to be new (`contentIsNew()`).
     public init(unread placeholder: DocumentModel) {
         self.model = placeholder
+        fileHasLock = false
         ai = DocumentAI(unread: ())
     }
 
@@ -245,6 +249,7 @@ public final class DocumentStore {
     /// lacks is kept, and the document is marked edited so the next save writes it.
     public func replace(with model: DocumentModel) {
         var model = model
+        fileHasLock = model.aiLocalOnly
         let kept = ai.read(fileFlag: model.aiLocalOnly)
         let lockKept = kept != model.aiLocalOnly
         model.aiLocalOnly = kept
@@ -420,6 +425,7 @@ public final class DocumentStore {
     /// That save wrote the file.
     func wroteLock(_ ticket: SaveTicket) {
         guard let first = lockedSave, ticket.number >= first.number else { return }
+        fileHasLock = true
         settledLock()
     }
 
@@ -459,7 +465,10 @@ public final class DocumentStore {
         guard model.aiLocalOnly != on else { return true }
         updateDocument { $0.aiLocalOnly = on }
         onEditedOutsideUndo?()
-        if !on { settledLock() }
+        if !on {
+            fileHasLock = false
+            settledLock()
+        }
         return true
     }
 

@@ -85,9 +85,15 @@ public final class CollabCenter {
         case noCredential(String)
         case badInvite
         case failed(String)
+        /// An earlier session of the document still waits for this copy's AI lock (D884).
+        case lockUnsent
 
         public var description: String {
             switch self {
+            case .lockUnsent:
+                Loc.t(
+                    "This document is still in an earlier live session, which hasn’t had its on-device AI setting yet. Close the document and open it again to send it."
+                )
             case .networkOff:
                 Loc.t(
                     "Live sessions use the network, which is off. Turn on “Use the network” and “Live co-editing” in Settings › Privacy & Data."
@@ -121,6 +127,11 @@ public final class CollabCenter {
         -> CollabSession
     {
         guard networkOn else { throw Failure.networkOff }
+        // It isn't in the session it was in (live co-editing was off, say). One that still has a lock
+        // to send isn't written over: its outbox and its invite are all there is to send it with.
+        if record(documentID)?.saved.unsentLock != nil, share.secrets.hasSecret(Self.account(documentID)) {
+            throw Failure.lockUnsent
+        }
         guard let token = share.credential(server) else { throw Failure.noCredential(server.name) }
         let s = Invite.newSecrets()
         let body: JSONValue = .object([
@@ -285,6 +296,8 @@ public final class CollabCenter {
             // A lock among them isn't lost: the copy has it, and says it again (D878).
             if saved.unsentLock != nil { store.lockCopy() }
             saved.unsentLock = nil
+            // A record that isn't believed doesn't say it was never let in.
+            if !trusted { saved.welcomed = true }
             lost = true
             unsent = !trusted || !record.saved.outbox.isEmpty
         }
@@ -293,8 +306,6 @@ public final class CollabCenter {
             replica: replica, saved: saved)
         session.fileURL = fileURL
         session.notice = notice
-        session.resumed = true
-        session.reached = record.saved.lastSeq > 0
         session.parting = record.parting
         remember(documentID, .open)
         sessions[documentID] = session
@@ -712,6 +723,15 @@ public final class CollabCenter {
         }
     }
 
+    /// The first welcome of a session whose replica was lost: nothing else about it is written until
+    /// the room's state is here, but this is, into the record as it stands (D884).
+    func noteWelcomed(_ s: CollabSession) {
+        let seal = s.sessionSeal
+        guard var r = record(s.documentID), !seal.isWithheld, trusts(r, seal) else { return }
+        r.saved.welcomed = true
+        writeRecord(r, seal)
+    }
+
     /// What the document's file is about to hold (a save starting): kept until the save is
     /// known to be done, so a crash in between can still tell its own save from an edit made
     /// elsewhere.
@@ -796,9 +816,6 @@ public final class CollabSession: CollabBinding {
     @ObservationIgnored var parting: Parting?
     /// `end` waiting for the lock to be sent, or the connection to go.
     @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
-    /// The document was in the session before this launch; `reached`: and the relay had answered.
-    @ObservationIgnored var resumed = false
-    @ObservationIgnored var reached = false
     /// The window is closing (the iPad's close finishes later): reopening may take over.
     @ObservationIgnored var closing = false
     /// Something to say when the window attaches (the file may be a copy of the session's).
@@ -906,15 +923,16 @@ public final class CollabSession: CollabBinding {
         }
     }
 
-    /// The document was in the session, as far as anyone could tell: not a session that never
-    /// reached the server.
-    var wasIn: Bool { resumed || client.saved.lastSeq > 0 }
+    /// This device has been in the session: the relay welcomed it once. That's its own note
+    /// (`RoomClient.Saved.welcomed`, D884), never read from the relay's numbers, which can go back.
+    /// A record from before the note counts as been in.
+    var wasIn: Bool { client.saved.welcomed != false }
 
     /// A lock from this copy that the relay doesn't have: sent and not acknowledged, waiting for a
     /// connection, or waiting for the session's state (a lost replica).
     var hasUnsentLock: Bool {
-        // A room that never had anything of the document has nobody to tell.
-        guard client.canEdit, reached || client.saved.lastSeq > 0 else { return false }
+        // A room this device never got into has nothing of the document, and nobody to tell.
+        guard client.canEdit, wasIn else { return false }
         return client.saved.unsentLock != nil || (pending != nil && store?.model.aiLocalOnly == true)
     }
 
@@ -1537,6 +1555,9 @@ public final class CollabSession: CollabBinding {
             onPresenceChange?()
         case .knowing:
             syncLock()
+        case .welcomed:
+            // At once, not with the next save: a crash mustn't lose it.
+            if pending == nil { saveNow() } else { center?.noteWelcomed(self) }
         case .lockSent:
             syncLock()
             part()
@@ -1602,7 +1623,8 @@ public final class CollabSession: CollabBinding {
     }
 
     public func saveNow() {
-        guard pending == nil, !detached, store != nil || client.saved.lastSeq > 0 else { return }
+        guard pending == nil, !detached, store != nil || client.saved.lastSeq > 0 || client.saved.welcomed == true
+        else { return }
         center?.save(self)
     }
 

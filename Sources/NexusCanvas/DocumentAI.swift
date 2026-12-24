@@ -68,7 +68,7 @@ public final class DocumentAI {
     /// The document has closed.
     public private(set) var isClosed = false
     /// Real content has been read: a later read may lock, never unlock.
-    @ObservationIgnored private var hasRead: Bool
+    @ObservationIgnored private(set) var hasRead: Bool
     /// Every value published to the lock, as it's published (tests watch every step).
     @ObservationIgnored package var onPublish: ((Bool?) -> Void)?
 

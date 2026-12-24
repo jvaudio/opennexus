@@ -1097,6 +1097,10 @@
       "comment" : "UI text (SessionLockMemory.swift)",
       "extractionState" : "migrated"
     },
+    "This document is still in an earlier live session, which hasn’t had its on-device AI setting yet. Close the document and open it again to send it." : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "Enter the document’s password to change this" : {
       "comment" : "UI text (CanvasController+AI.swift)",
       "extractionState" : "migrated"

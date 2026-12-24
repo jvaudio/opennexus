@@ -59,6 +59,8 @@ public final class RoomClient {
         case presence(member: String, Presence)
         /// Whether this copy has all the room has changed (`knowsAll`), with nothing else to say so.
         case knowing
+        /// The relay welcomed this device to the room for the first time (`Saved.welcomed`).
+        case welcomed
         /// The relay has the batch that locks the document (`Saved.unsentLock`).
         case lockSent
         /// The relay turned something down (a view-only participant's edit, a message too
@@ -70,6 +72,10 @@ public final class RoomClient {
     /// the batches not yet acknowledged.
     public struct Saved: Codable, Equatable, Sendable {
         public var lastSeq = 0
+        /// Whether the relay has ever welcomed this device to the room (D884). Set at the first
+        /// welcome and never cleared: `lastSeq` goes back to 0 when the room is asked for from the
+        /// start again, so it can't say. Nil in a record from before this was kept.
+        public var welcomed: Bool? = false
         public var nextBatch = 1
         public var outbox: [Outgoing] = []
         /// True once a batch or snapshot from the room couldn't be read: what the replica has
@@ -252,6 +258,11 @@ public final class RoomClient {
         switch f {
         case .welcome(let w):
             guard w.version >= RoomProtocol.version else { return refuse(.relay) }
+            // Before anything it says is looked at: being let in is what counts.
+            if saved.welcomed != true {
+                saved.welcomed = true
+                onEvent?(.welcomed)
+            }
             if w.seq < saved.lastSeq {
                 // It has less than it had. All of it is asked for again, since what it has now may
                 // not be what was here.

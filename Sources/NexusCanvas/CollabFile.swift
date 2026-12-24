@@ -377,7 +377,10 @@ public enum SessionFile {
         center: CollabCenter = .shared, keptChats: ((String) -> [AIChat])? = nil
     ) -> CollabSession? {
         store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
+        // A window that locked again reads back what it held, which its file may not have yet.
+        let (open, inFile) = (store.ai.hasRead, store.fileHasLock)
         store.replace(with: doc)
+        if open { store.fileHasLock = inFile }
         // Chats kept on this device were left out of the sealed files: back, as on opening (OPN-349).
         putBackChats(store, keptChats)
         if let s = session(store) {

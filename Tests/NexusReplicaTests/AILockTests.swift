@@ -298,6 +298,30 @@ extension ProtocolVersionTests {
         #expect(kept == c.saved)
     }
 
+    /// Having been let in is noted once, at the first welcome, even one with something missing, and
+    /// stays, whatever the relay's numbers do (D884). A record from before says nothing.
+    @Test func beingLetInIsNotedAndStays() throws {
+        let c = joiner()
+        #expect(c.saved.welcomed == false)
+        var told = 0
+        c.onEvent = { if case .welcomed = $0 { told += 1 } }
+        c.handle(welcome([try edit(1, seq: 1), try edit(3, seq: 3)]))
+        #expect(c.saved.welcomed == true && c.saved.lastSeq == 0 && c.status == .reconnecting)
+        c.connect()
+        c.handle(.opened)
+        c.handle(welcome([try edit(1, seq: 1), try edit(2, seq: 2)]))
+        c.handle(.closed(nil))
+        c.connect()
+        c.handle(.opened)
+        c.handle(welcome())
+        #expect(c.saved.wentBack == true && c.saved.lastSeq == 0 && c.saved.welcomed == true && told == 1)
+        let refused = joiner()
+        refused.handle(welcome(version: 1))
+        #expect(refused.saved.welcomed == false)
+        let before = Data(#"{"lastSeq":4,"nextBatch":2,"outbox":[]}"#.utf8)
+        #expect(try JSONDecoder().decode(RoomClient.Saved.self, from: before).welcomed == nil)
+    }
+
     /// Asked again, the relay still leaves a gap: the session goes on, and it stays unknown.
     @Test func aGapThatStaysIsRemembered() throws {
         let c = joiner()

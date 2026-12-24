@@ -99,8 +99,10 @@ extension CollabCenter {
 
     /// Locks the copy, and remembers that until its file says so too.
     func owe(_ store: DocumentStore, _ documentID: String, _ memory: SessionLockMemory) {
-        // Its file may say so by now: another save was in time.
-        guard store.lockCopy(memory.reason) else { return remember(documentID, nil) }
+        // Its file may say so by now: another save was in time. That the window has the lock isn't
+        // enough: it may have come from here, and not be saved (D884).
+        if store.fileHasLock { return remember(documentID, nil) }
+        store.lockCopy(memory.reason)
         store.onLockSettled = { [weak self] in self?.remember(documentID, nil) }
     }
 }
