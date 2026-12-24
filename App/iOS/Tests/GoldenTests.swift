@@ -19,8 +19,10 @@ extension HostedTests {
 
         /// Exports, Quick Look's preview and the presenter's slides draw as the canvas does, not
         /// upside down (D410): Vision reads the sample map's topics from an exported PNG and
-        /// from the first slide, the first branch above the last.
-        @Test func exportsAndSlidesAreUpright() throws {
+        /// from the first slide, the first branch above the last. Skipped while the recogniser is
+        /// down (D752).
+        @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)))
+        func exportsAndSlidesAreUpright() throws {
             let doc = nodeStyleSampleDocument(theme: "classic", style: "soft")
             let png = try #require(HeadlessExport.previewPNG(doc))
             try Self.expectUpright(try #require(UIImage(data: png)?.cgImage), "the exported PNG")
@@ -32,7 +34,7 @@ extension HostedTests {
         static func expectUpright(_ image: CGImage, _ what: String) throws {
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
-            try VNImageRequestHandler(cgImage: image).perform([request])
+            try VisionProbe.perform(request, on: image)
             var found: [String: CGRect] = [:]
             for o in request.results ?? [] {
                 if let t = o.topCandidates(1).first?.string { found[t] = o.boundingBox }

@@ -70,7 +70,10 @@ extension HostedTests {
 
         /// Home, rendered offscreen at the iPad's narrowest full-screen width and the
         /// smallest iPhone's: the entry is there and reads in full, beside Import…
-        @Test(arguments: [("ipad", CGSize(width: 834, height: 1194)), ("iphone", CGSize(width: 375, height: 667))])
+        /// Read with Vision, so skipped while its recogniser is down (D752).
+        @Test(
+            .enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)),
+            arguments: [("ipad", CGSize(width: 834, height: 1194)), ("iphone", CGSize(width: 375, height: 667))])
         func theEntryShowsOnHome(_ name: String, _ size: CGSize) async throws {
             let scene = TouchScene()
             let window = UIWindow(
@@ -92,7 +95,7 @@ extension HostedTests {
 
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
-            try VNImageRequestHandler(cgImage: try #require(image.cgImage)).perform([request])
+            try VisionProbe.perform(request, on: try #require(image.cgImage))
             let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
             // Each on one line: on the iPhone the title and both buttons once wrapped.
             #expect(lines.contains { $0.contains("Open Xmind File") }, "\(name): \(lines)")
