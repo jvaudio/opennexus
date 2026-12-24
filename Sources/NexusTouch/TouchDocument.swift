@@ -62,6 +62,7 @@ public final class TouchDocument: UIDocument {
 
     func contentsOnMain() throws -> Any {
         if let lockedFiles { return NexusPackage.directoryWrapper(from: lockedFiles) }
+        if isJSON { try SessionFile.checkSingleFile(store) }
         let doc = modelForSaving()
         diskBase = store.model
         // UIDocument writes only the document's own file (OPN-63). Its ticket goes to the
@@ -191,6 +192,8 @@ public final class TouchDocument: UIDocument {
     static let passwords = KeychainSecrets(service: "org.opennexus.document-password")
 
     public func setPassword(_ password: String, hint: String?, remember: Bool) {
+        // A single file can't have one (D787).
+        guard !isJSON else { return }
         if let old = cryptoKey { Self.passwords.deleteSecret(old.info.keychainAccount) }
         let key = PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: hint))
         SessionFile.passwordChanged(store, to: key, fileURL: fileURL)
@@ -217,7 +220,7 @@ public final class TouchDocument: UIDocument {
         lastSnapshotRevision = store.revision
         _ = try? SnapshotStore.write(
             NexusPackage.files(for: modelForSaving()), documentID: documentID, topics: store.model.topicCount,
-            key: cryptoKey)
+            key: store.fileSeal.sealingKey)
     }
 
     public var snapshots: [RecoverySnapshot] { SnapshotStore.list(documentID: documentID) }
@@ -225,7 +228,7 @@ public final class TouchDocument: UIDocument {
     /// Restore is one undo step.
     public func restore(_ s: RecoverySnapshot, controller: CanvasController) {
         do {
-            let restored = try NexusPackage.read(files: try SnapshotStore.read(s, key: cryptoKey))
+            let restored = try NexusPackage.read(files: try SnapshotStore.read(s, key: store.fileSeal.sealingKey))
             let focus = restored.canvasOrder.first ?? controller.canvasID
             store.commitDocument(Loc.t("Restore Snapshot"), focus: focus) { d in
                 d.canvases = restored.canvases

@@ -28,6 +28,9 @@ public struct CollabRecord: Codable, Equatable, Sendable {
     /// The path of the document's own file, when known: a copy of it elsewhere (or a
     /// Duplicate) carries the same document id but isn't in the session.
     public var file: String?
+    /// For a document with a password: what shows that this is the latest record, and unaltered
+    /// (`CollabCenter.trusts`, OPN-365).
+    var seal: String?
 }
 
 struct CollabSecrets: Codable {
@@ -64,6 +67,7 @@ public final class CollabCenter {
     @ObservationIgnored var writeFile: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     /// What the Keychain says of the sealed files' versions (`versions`), read once.
     @ObservationIgnored var fileVersions: [String: SessionFileVersions] = [:]
+    @ObservationIgnored let secretWriter = SecretWriter()
     public private(set) var sessions: [String: CollabSession] = [:]
 
     public init(directory: URL?, share: ShareCenter = .shared, prefs: Preferences = .shared) {
@@ -236,7 +240,12 @@ public final class CollabCenter {
         let lost: Bool
         // Edits the relay hadn't acknowledged when the replica was last kept.
         var unsent = false
-        if saved.lastSeq > 0, let d = content(documentID, "replica", seal),
+        let trusted = trusts(record, seal)
+        if !trusted, let d = try? Data(contentsOf: file(documentID, "replica")) {
+            // How far it had got isn't known, so it can't go on from there.
+            setAside(documentID, "replica", d, seal)
+        }
+        if trusted, saved.lastSeq > 0, let d = content(documentID, "replica", seal),
             let r = try? Replica(decoding: d)
         {
             replica = r
@@ -249,7 +258,7 @@ public final class CollabCenter {
             saved.lastSeq = 0
             saved.outbox = []
             lost = true
-            unsent = !record.saved.outbox.isEmpty
+            unsent = !trusted || !record.saved.outbox.isEmpty
         }
         let session = CollabSession(
             center: self, documentID: documentID, invite: invite, endSecret: secrets.end, isHost: record.host,
@@ -358,6 +367,7 @@ public final class CollabCenter {
         s.saveTask?.cancel()
         s.saveTask = nil
         save(s)
+        secretWriter.finish()
         s.client.leave()
         s.unbind()
         sessions[documentID] = nil
@@ -382,7 +392,7 @@ public final class CollabCenter {
         guard FileManager.default.fileExists(atPath: next.path(percentEncoded: false)) else { return }
         try? FileManager.default.removeItem(at: file(documentID, "base"))
         try? FileManager.default.moveItem(at: next, to: file(documentID, "base"))
-        recordVersions(documentID) { $0.confirm() }
+        recordVersions(documentID, now: true) { $0.confirm() }
     }
 
     /// Leaves the session; the document stays as it is, on its own.
@@ -422,8 +432,8 @@ public final class CollabCenter {
     // each is sealed with the document's key (`writeContent`, `PackageCrypto.seal`) before it's
     // written, so no plain copy exists even for a moment, and opened with `opened`
     // (`PackageCrypto.open`), if it's this document's, this file and the latest
-    // (`SessionFileVersions`, OPN-365). The record (`json`) holds no content: its unsent edits are sealed
-    // with the room's key, which is in the Keychain.
+    // (`SessionFileVersions`, OPN-365). The record (`json`) holds no content: its unsent edits are
+    // sealed with the room's key, which is in the Keychain. It says whether it's the latest (`trusts`).
 
     /// The session's files that hold the document's content.
     static let contentFiles = ["replica", "base", "base-next"]
@@ -528,6 +538,7 @@ public final class CollabCenter {
             }
             writeContent(content, documentID, ext, seal)
         }
+        convertRecord(documentID, to: seal, from: old)
     }
 
     /// The document's password changed: what's on disk is written again, then what the session
@@ -552,7 +563,7 @@ public final class CollabCenter {
             documentID: s.documentID, server: s.invite.server, room: s.invite.room, host: s.isHost,
             replica: s.client.replica.id, saved: s.client.saved, started: s.started,
             file: s.fileURL?.path(percentEncoded: false))
-        if let d = try? ShareStore.encoder.encode(r) { try? writeFile(d, file(s.documentID, "json")) }
+        writeRecord(r, seal)
         writeContent(replica, s.documentID, "replica", seal)
         // Only when it changed: a save of the file, or the file's edits merged or kept.
         if s.baseDirty, let base = s.fileBase,

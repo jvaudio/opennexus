@@ -44,6 +44,19 @@ public final class DocumentStore {
     @ObservationIgnored public internal(set) var fileSeal: FileSeal = .plain {
         didSet { (collab as? CollabSession)?.seal = fileSeal }
     }
+    /// Something to tell the person about this document, in its window (a toast). What was said
+    /// before there was a window waits for it.
+    @ObservationIgnored public var onNotice: ((String) -> Void)? {
+        didSet {
+            guard let onNotice, !notices.isEmpty else { return }
+            onNotice(notices.joined(separator: " · "))
+            notices = []
+        }
+    }
+    @ObservationIgnored private(set) var notices: [String] = []
+    public func say(_ text: String) {
+        if let onNotice { onNotice(text) } else if !notices.contains(text) { notices.append(text) }
+    }
     /// The document's contents are being made for its own file (`SessionFile.willSave`), for
     /// the save with that ticket.
     @ObservationIgnored public var onWillSaveFile: ((SaveTicket) -> Void)?

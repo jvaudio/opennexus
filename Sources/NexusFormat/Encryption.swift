@@ -272,6 +272,90 @@ public enum SnapshotStore {
         return url
     }
 
+    /// Added to the name of a snapshot that couldn't be opened, when it's set aside.
+    static let unopened = "unopened"
+
+    /// What `convert` couldn't do.
+    public struct Unconverted: Sendable, Equatable {
+        /// Not written in its new form (the disk is full, say): still there as it was.
+        public var unwritten: [RecoverySnapshot] = []
+        /// Neither key opens it, or the new form of a sealed one couldn't be written and its key
+        /// is going: renamed, so it isn't offered, and never deleted.
+        public var setAside: [RecoverySnapshot] = []
+    }
+
+    /// The document's password was set, changed or removed: its snapshots follow (D786). Plain ones
+    /// are sealed with `key`, those sealed with `old` are sealed with `key` instead, and with no
+    /// `key` they're written back plain. Each stays as it was until its new form is on disk and
+    /// has been read back. `write`: how a file is written (tests make it fail).
+    public static func convert(
+        documentID: String, to key: PackageCrypto.Key?, from old: PackageCrypto.Key?, base: URL? = nil,
+        write: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+    ) -> Unconverted {
+        var left = Unconverted()
+        for s in list(documentID: documentID, base: base) where s.encrypted || key != nil {
+            guard let data = try? Data(contentsOf: s.url) else {
+                left.unwritten.append(s)
+                continue
+            }
+            if s.encrypted, let key, (try? PackageCrypto.open(data, with: key)) != nil { continue }
+            var content: Data? = data
+            if s.encrypted { content = old.flatMap { try? PackageCrypto.open(data, with: $0) } }
+            if let content, replace(s, with: content, key: key, write: write) { continue }
+            if s.encrypted, setAside(s) { left.setAside.append(s) } else { left.unwritten.append(s) }
+        }
+        return left
+    }
+
+    /// Seals the snapshots still plain of a document that has a password: an earlier version left
+    /// them, or they couldn't be written when it was set. Those already sealed are left alone.
+    public static func sealPlain(
+        documentID: String, key: PackageCrypto.Key, base: URL? = nil,
+        write: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+    ) -> Unconverted {
+        var left = Unconverted()
+        for s in list(documentID: documentID, base: base) where !s.encrypted {
+            guard let data = try? Data(contentsOf: s.url), replace(s, with: data, key: key, write: write) else {
+                left.unwritten.append(s)
+                continue
+            }
+        }
+        return left
+    }
+
+    private static func replace(
+        _ s: RecoverySnapshot, with content: Data, key: PackageCrypto.Key?, write: (Data, URL) throws -> Void
+    ) -> Bool {
+        let url = s.url.deletingPathExtension().appendingPathExtension(key == nil ? "nexuszip" : "nexuslock")
+        func holds() -> Bool {
+            guard let d = try? Data(contentsOf: url) else { return false }
+            guard let key else { return d == content }
+            return (try? PackageCrypto.open(d, with: key)) == content
+        }
+        // Left by an attempt that was cut short before the old form went.
+        if url == s.url || !holds() {
+            // Another snapshot of that second, sealed with a key that isn't this one.
+            if url != s.url, FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { return false }
+            var out = content
+            if let key {
+                guard let sealed = try? PackageCrypto.seal(content, with: key) else { return false }
+                out = sealed
+            }
+            guard (try? write(out, url)) != nil, holds() else { return false }
+        }
+        return url == s.url || (try? FileManager.default.removeItem(at: s.url)) != nil
+    }
+
+    private static func setAside(_ s: RecoverySnapshot) -> Bool {
+        var to = s.url.appendingPathExtension(unopened)
+        var n = 2
+        while FileManager.default.fileExists(atPath: to.path(percentEncoded: false)) {
+            to = s.url.appendingPathExtension("\(unopened)-\(n)")
+            n += 1
+        }
+        return (try? FileManager.default.moveItem(at: s.url, to: to)) != nil
+    }
+
     public static func list(documentID: String, base: URL? = nil) -> [RecoverySnapshot] {
         let dir = directory(documentID: documentID, base: base)
         let urls = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []

@@ -236,6 +236,10 @@ Sealed session files say, inside the seal, which document and which file they ar
 of it. The latest is noted in the Keychain, so one that's been swapped or replaced with an older
 one isn't used.
 
+A single-file document (`.nexusjson`) can't have a password, and a document that has one can't be
+saved as one: the file is there to be read. Recovery snapshots follow a document's password when
+it's set, changed or removed; one that can't be converted is kept and named.
+
 AI chats kept on this device (Settings › Privacy & Data › Keep AI chats) are sealed with the
 document's password too, except a single-file document's.
 

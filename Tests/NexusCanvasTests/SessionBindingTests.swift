@@ -102,6 +102,23 @@ extension CollabFileTests {
         #expect(texts.contains("Risks (offline)"))
     }
 
+    /// The password changes while live sessions are off: the record follows with the other files,
+    /// so the session goes on from them.
+    @Test func theRecordFollowsAPasswordChangedOutsideTheSession() async throws {
+        let (a, _, key, pricing) = try await sealedSession()
+        let id = a.documentID
+        await whenSaved(try #require(a.session)) { $0.outbox.isEmpty }
+        SessionFile.closed(documentID: id, center: a.center)
+        a.prefs.set("network.collab", false)
+        #expect(try a.open(key: key) == nil)
+        let new = CollabMac.key("Battery staple")
+        SessionFile.passwordChanged(a.store, to: new, fileURL: a.fileURL, center: a.center)
+        try a.save()
+        a.prefs.set("network.collab", true)
+        let s = try #require(try a.open(key: new))
+        #expect(s.pending == nil && s.reopened == nil && a.text(pricing) == Self.secretText)
+    }
+
     /// A save runs on the main actor a second after an edit, so it doesn't wait for the Keychain.
     @Test func versionsAreRecordedOffTheMainThread() throws {
         let folder = root.appending(path: "Versions")

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NexusFormat
 
@@ -72,19 +73,24 @@ extension CollabCenter {
 
     /// Records what `change` does to them. A file is written before its version is recorded: if
     /// the app stops in between, the file is newer than the record says, and is accepted.
-    func recordVersions(_ documentID: String, _ change: (inout SessionFileVersions) -> Void) {
+    /// That's also why it's written on another thread, after this returns: the session's save
+    /// runs on the main actor, at most once a second while someone types. `now`: waits for it,
+    /// where a record left behind would turn the right file away.
+    func recordVersions(_ documentID: String, now: Bool = false, _ change: (inout SessionFileVersions) -> Void) {
         let before = versions(documentID)
         var v = before
         change(&v)
         guard v != before else { return }
         fileVersions[documentID] = v
         if let data = try? JSONEncoder().encode(v) {
-            share.secrets.updateSecret(data, Self.versionsAccount(documentID))
+            secretWriter.write(data, Self.versionsAccount(documentID), to: share.secrets)
+            if now { secretWriter.finish() }
         }
     }
 
     func forgetVersions(_ documentID: String) {
         fileVersions[documentID] = nil
+        secretWriter.finish()
         share.secrets.deleteSecret(Self.versionsAccount(documentID))
     }
 
@@ -107,7 +113,7 @@ extension CollabCenter {
         let url = file(documentID, place)
         if seal.isWithheld { return false }
         guard let key = seal.sealingKey else {
-            recordVersions(documentID) { $0.unbind(place) }
+            recordVersions(documentID, now: true) { $0.unbind(place) }
             return (try? writeFile(content, url)) != nil
         }
         var v = versions(documentID)
@@ -120,4 +126,75 @@ extension CollabCenter {
         recordVersions(documentID) { $0 = v }
         return true
     }
+
+    // MARK: The record
+    //
+    // `json` is read before there's a key (`isSessionsFile`), so it isn't sealed. For a document
+    // with a password it carries a digest of itself, sealed as the content files are.
+
+    private static func digest(_ r: CollabRecord) -> Data? {
+        var r = r
+        r.seal = nil
+        return (try? ShareStore.encoder.encode(r)).map { Data(SHA256.hash(data: $0)) }
+    }
+
+    func writeRecord(_ record: CollabRecord, _ seal: FileSeal) {
+        var r = record
+        r.seal = nil
+        let id = r.documentID
+        var v = versions(id)
+        if let key = seal.sealingKey, let digest = Self.digest(r) {
+            let version = v.next()
+            let binding = PackageCrypto.Binding(document: id, role: "json", version: version)
+            r.seal = (try? PackageCrypto.seal(digest, with: key, as: binding))?.base64EncodedString()
+            v.wrote("json", version)
+        } else {
+            recordVersions(id, now: true) { $0.unbind("json") }
+            v = versions(id)
+        }
+        guard let d = try? ShareStore.encoder.encode(r), (try? writeFile(d, file(id, "json"))) != nil else { return }
+        recordVersions(id) { $0 = v }
+    }
+
+    /// Whether the record is the latest one written, unaltered. One from before OPN-365 is taken
+    /// at its word, until one that isn't has been written.
+    func trusts(_ r: CollabRecord, _ seal: FileSeal) -> Bool {
+        guard let key = seal.sealingKey else { return true }
+        guard let s = r.seal else { return !versions(r.documentID).isBound("json") }
+        guard let data = Data(base64Encoded: s), let digest = opened(r.documentID, "json", data, key) else {
+            return false
+        }
+        return digest == Self.digest(r)
+    }
+
+    /// The record written again as `seal` says, with the content files (`convertFiles`). One that
+    /// isn't to be trusted stays as it is.
+    func convertRecord(_ documentID: String, to seal: FileSeal, from old: PackageCrypto.Key?) {
+        guard let r = record(documentID), r.documentID == documentID else { return }
+        if seal.sealingKey == nil {
+            guard r.seal != nil else { return }
+        } else if r.seal != nil, trusts(r, seal) {
+            return
+        }
+        guard trusts(r, old.map(FileSeal.key) ?? seal) else { return }
+        writeRecord(r, seal)
+    }
+}
+
+/// Writes secrets on a thread of its own, in order, the latest for each account only.
+final class SecretWriter: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "org.opennexus.secret-writer", qos: .utility)
+    private let lock = NSLock()
+    private var waiting: [String: Data] = [:]
+
+    func write(_ data: Data, _ account: String, to secrets: any SecretStore) {
+        lock.withLock { waiting[account] = data }
+        queue.async { [self] in
+            guard let data = lock.withLock({ waiting.removeValue(forKey: account) }) else { return }
+            secrets.updateSecret(data, account)
+        }
+    }
+
+    /// Returns once everything handed over is written.
+    func finish() { queue.sync {} }
 }

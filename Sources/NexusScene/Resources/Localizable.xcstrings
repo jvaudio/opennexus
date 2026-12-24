@@ -2497,6 +2497,10 @@
       "comment" : "Settings footnote",
       "extractionState" : "migrated"
     },
+    "A single-file document (.nexusjson) is readable by anyone who has the file, so it can’t have a password. Save it as an OpenNexus document (.nexus), then set the password." : {
+      "comment" : "UI text (CollabFile.swift)",
+      "extractionState" : "migrated"
+    },
     "A starter’s address starts with https:\/\/." : {
       "comment" : "UI text (Sharing.swift)",
       "extractionState" : "migrated"
@@ -4569,6 +4573,10 @@
       "comment" : "Text with values filled in (CanvasController+AI.swift)",
       "extractionState" : "migrated"
     },
+    "Couldn’t convert these recovery snapshots, kept as they were: %@" : {
+      "comment" : "UI text (CollabFile.swift)",
+      "extractionState" : "migrated"
+    },
     "Couldn’t import “%@”" : {
       "comment" : "Text with values filled in (TouchScene.swift)",
       "extractionState" : "migrated"
@@ -4603,6 +4611,10 @@
     },
     "Couldn’t open the snapshot" : {
       "comment" : "UI text (AppDelegate.swift)",
+      "extractionState" : "migrated"
+    },
+    "Couldn’t open these recovery snapshots, set aside: %@" : {
+      "comment" : "UI text (CollabFile.swift)",
       "extractionState" : "migrated"
     },
     "Couldn’t read %@: %@" : {
@@ -12965,8 +12977,16 @@
       "comment" : "UI text (DocumentFiles.swift)",
       "extractionState" : "migrated"
     },
+    "This document can’t have a password" : {
+      "comment" : "UI text (DocumentFiles.swift)",
+      "extractionState" : "migrated"
+    },
     "This document has a password" : {
       "comment" : "UI text (Starters.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document has a password, and a single-file document (.nexusjson) is readable by anyone who has the file. Save it as an OpenNexus document (.nexus), or remove the password first." : {
+      "comment" : "UI text (CollabFile.swift)",
       "extractionState" : "migrated"
     },
     "This document is open in another window, which is in the live session" : {
@@ -12975,6 +12995,10 @@
     },
     "This document isn’t in a sync library" : {
       "comment" : "UI text (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
+    "This file isn’t encrypted: single-file documents (.nexusjson) can’t have a password" : {
+      "comment" : "UI text (CollabFile.swift)",
       "extractionState" : "migrated"
     },
     "This isn’t a share link, or part of it is missing." : {

@@ -352,11 +352,11 @@ extension CollabFileTests {
         #expect(again.pending == nil && again.reopened == nil && a.text(pricing) == Self.secretText)
     }
 
-    /// A single-file document (`.nexusjson`) is written in the clear whatever its password
-    /// (`NexusDocument.fileWrapper`), and opens without one. So its session's files are kept
-    /// plain too, and the next opening, which has no key, still finds its session. Saved as a
-    /// package they're sealed with it, and saved as a single file again they're plain again.
-    @Test func aSingleFileDocumentWithAPasswordKeepsItsSession() async throws {
+    /// A single-file document (`.nexusjson`) is written in the clear and can't have a password
+    /// (D787), so its session's files are plain too (D760). Saved as a package it can have one,
+    /// and they're sealed with it. With the password removed it can be a single file again,
+    /// they're plain again, and the next opening finds the session.
+    @Test func aSingleFileDocumentTakesAPasswordOnceItsAPackage() async throws {
         let a = CollabMac("Ana", relay: relay)
         let single = folder("Ana").appending(path: "Plan.nexusjson")
         a.fileURL = single
@@ -386,7 +386,8 @@ extension CollabFileTests {
         let s = try await a.start()
         await whenReplica(s) { s.status == .live }
         let key = CollabMac.key()
-        SessionFile.passwordChanged(a.store, to: key, fileURL: single)
+        #expect(!SessionFile.passwordChanged(a.store, to: key, fileURL: single), "refused")
+        #expect(a.store.fileSeal.key == nil)
         let pricing = try topic(a, "Pricing")
         a.rename(pricing, Self.secretText)
         try save(to: single)
@@ -394,15 +395,22 @@ extension CollabFileTests {
         #expect(try replicaText(try a.sessionFile("replica"), pricing) == Self.secretText)
         #expect(Reopening.decodeBase(try a.sessionFile("base")) != nil)
 
-        // Save As a package: that one is encrypted, so the session's files are sealed.
-        try save(to: folder("Ana").appending(path: "Plan.nexus"))
+        // Save As a package, then a password: the session's files are sealed.
+        let package = folder("Ana").appending(path: "Plan.nexus")
+        try save(to: package)
+        #expect(SessionFile.passwordChanged(a.store, to: key, fileURL: package))
+        try save(to: package)
         let replica = try PackageCrypto.open(try a.sessionFile("replica"), with: key)
         #expect(try replicaText(replica, pricing) == Self.secretText)
         #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile("base"), with: key) }
 
-        // And as a single file again: plain, and the next opening finds the session. (A replica
-        // the relay never answered counts as lost, D534, so its answers come first.)
+        // Not a single file while it has the password; without it, it is one again: plain, and the
+        // next opening finds the session. (A replica the relay never answered counts as lost, D534,
+        // so its answers come first.)
         await whenSaved(s) { $0.outbox.isEmpty }
+        #expect(throws: SessionFile.SingleFileRefusal.self) { try SessionFile.checkSingleFile(a.store) }
+        SessionFile.passwordChanged(a.store, to: nil, fileURL: package)
+        try SessionFile.checkSingleFile(a.store)
         try save(to: single)
         SessionFile.closed(documentID: a.documentID, center: a.center)
         #expect(try replicaText(try a.sessionFile("replica"), pricing) == Self.secretText)

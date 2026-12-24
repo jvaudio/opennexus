@@ -79,6 +79,7 @@ public enum SessionFile {
         let key = store.fileSeal.sealingKey
         if ok, case .removing(let old, let after) = store.fileSeal, ticket.number > after {
             store.fileSeal = .plain
+            convertSnapshots(store, from: old)
             reseal(store, from: old, fileURL: fileURL, center: center)
         }
         // Also after Save As between a package and a single file.
@@ -109,7 +110,15 @@ public enum SessionFile {
             store.fileSeal = .plain
         }
         if let s = session(store) { s.fileReverted(doc) } else { store.replace(with: doc) }
-        if key != nil { resealChats(store, from: old, fileURL: nil) }
+        if let key {
+            resealChats(store, from: old, fileURL: nil)
+            // A version with another password: they follow, as when it's changed.
+            if let old, old.info != key.info { convertSnapshots(store, from: old) } else { sealPlainSnapshots(store) }
+        } else if doc.encrypted {
+            // Only a single file says so and opens without a key: Set Password did that before
+            // D787. It isn't written again for it; the next save leaves the claim out.
+            store.say(Loc.t("This file isn’t encrypted: single-file documents (.nexusjson) can’t have a password"))
+        }
         putBackChats(store, keptChats)
         store.didRead()
     }
@@ -167,19 +176,79 @@ public enum SessionFile {
     /// its session keeps on disk is sealed with a new key at once. After a removal it stays
     /// sealed until the file itself has been written without the password (`wrote`).
     /// `fileURL`: the document's own file. Ignored while the document is locked: its file keeps
-    /// the password it has.
+    /// the password it has. A single file can't have one (D787). False when nothing changed.
+    /// Recovery snapshots follow (D786); `store.onNotice` hears which couldn't, after this returns
+    /// or as the file is saved.
+    @discardableResult
     public static func passwordChanged(
         _ store: DocumentStore, to key: PackageCrypto.Key?, fileURL: URL?, center: CollabCenter? = nil
-    ) {
-        guard !store.fileSeal.isWithheld else { return }
+    ) -> Bool {
+        guard !store.fileSeal.isWithheld, key == nil || !isSingleFile(fileURL) else { return false }
         let old = store.fileSeal.sealingKey
         if let key {
             store.fileSeal = .key(key)
             reseal(store, from: old, fileURL: fileURL, center: center)
             resealChats(store, from: old, fileURL: fileURL)
+            convertSnapshots(store, from: old)
         } else if let old {
             store.fileSeal = .removing(old, after: store.savesStarted)
         }
+        return true
+    }
+
+    // MARK: Single files (D787)
+
+    /// A `.nexusjson`: read by people, scripts and version control, so always in the clear.
+    public static func isSingleFile(_ url: URL?) -> Bool { url?.pathExtension.lowercased() == "nexusjson" }
+
+    /// Set Password on a single file: the reason it's refused, and what to do instead.
+    public static var noPasswordForSingleFile: String {
+        Loc.t(
+            "A single-file document (.nexusjson) is readable by anyone who has the file, so it can’t have a password. Save it as an OpenNexus document (.nexus), then set the password."
+        )
+    }
+
+    /// Writing a document that has a password as a single file.
+    public struct SingleFileRefusal: LocalizedError {
+        public var errorDescription: String? {
+            Loc.t(
+                "This document has a password, and a single-file document (.nexusjson) is readable by anyone who has the file. Save it as an OpenNexus document (.nexus), or remove the password first."
+            )
+        }
+    }
+
+    /// Before a document's contents are made for a single file: throws while it has a password,
+    /// locked or not.
+    public static func checkSingleFile(_ store: DocumentStore) throws {
+        if store.fileSeal.key != nil || store.fileSeal.isWithheld { throw SingleFileRefusal() }
+    }
+
+    // MARK: Recovery snapshots (D786)
+
+    private static func convertSnapshots(_ store: DocumentStore, from old: PackageCrypto.Key?) {
+        guard case .string(let id)? = store.model.manifestExtra["documentID"] else { return }
+        sayUnconverted(store, SnapshotStore.convert(documentID: id, to: store.fileSeal.key, from: old))
+    }
+
+    private static func sealPlainSnapshots(_ store: DocumentStore) {
+        guard case .string(let id)? = store.model.manifestExtra["documentID"], let key = store.fileSeal.key
+        else { return }
+        sayUnconverted(store, SnapshotStore.sealPlain(documentID: id, key: key))
+    }
+
+    static func sayUnconverted(_ store: DocumentStore, _ left: SnapshotStore.Unconverted) {
+        func names(_ list: [RecoverySnapshot]) -> String {
+            list.map { $0.date.formatted(date: .abbreviated, time: .shortened) }.joined(separator: ", ")
+        }
+        var lines: [String] = []
+        if !left.setAside.isEmpty {
+            lines.append(Loc.f("Couldn’t open these recovery snapshots, set aside: %@", names(left.setAside)))
+        }
+        if !left.unwritten.isEmpty {
+            lines.append(
+                Loc.f("Couldn’t convert these recovery snapshots, kept as they were: %@", names(left.unwritten)))
+        }
+        if !lines.isEmpty { store.say(lines.joined(separator: " · ")) }
     }
 
     /// What the session keeps on disk, written again as `store.fileSeal` now says. Also for a
@@ -229,6 +298,7 @@ public enum SessionFile {
         store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
         store.replace(with: doc)
         resealChats(store, from: nil, fileURL: fileURL)
+        sealPlainSnapshots(store)
         // Chats kept on this device were left out of the sealed files: back, as on opening (OPN-349).
         putBackChats(store, keptChats)
         if let s = session(store) {
@@ -385,6 +455,9 @@ open class FileBaseDocument: NSDocument {
     private var currentSave: FileBase.Save?
     private var currentOperation: NSDocument.SaveOperationType?
 
+    /// The type of a single-file document (`.nexusjson`).
+    public nonisolated static let singleFileType = "com.opennexus.json-document"
+
     /// Whether a save writes the store's model (not while an encrypted document is locked:
     /// it's written back exactly as it was read).
     open var savesStoreModel: Bool { true }
@@ -426,6 +499,7 @@ open class FileBaseDocument: NSDocument {
         originalContentsURL absoluteOriginalContentsURL: URL?
     ) throws {
         try MainActor.assumeIsolated {
+            if typeName == Self.singleFileType { try SessionFile.checkSingleFile(store) }
             if savesStoreModel, let save = currentSave, save.written == nil, saveOperation == currentOperation {
                 fileBase.writing(save, store: store)
             }

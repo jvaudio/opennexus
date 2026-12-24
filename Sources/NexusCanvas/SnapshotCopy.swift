@@ -9,7 +9,7 @@ public enum SnapshotCopy {
     /// key opens the snapshots of an encrypted document. The copy of a document with a password
     /// has the same password, also when the snapshot is from before it was set (D730).
     public static func fill(_ store: DocumentStore, from s: RecoverySnapshot, open: DocumentStore?) throws {
-        let key = open?.fileSeal.key
+        let key = open?.fileSeal.sealingKey
         var doc = try NexusPackage.read(files: try SnapshotStore.read(s, key: key))
         guard let key, s.encrypted || open?.model.manifestExtra["documentID"] == .string(s.documentID) else {
             return store.replace(with: doc)

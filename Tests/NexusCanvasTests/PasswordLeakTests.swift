@@ -219,6 +219,71 @@ import Testing
         }
     }
 
+    /// The disk is full: nothing is lost, the person hears which, and the next opening seals them.
+    @Test func snapshotsThatCantBeWrittenAreKept() throws {
+        try inFolder {
+            let (first, second) = (CollabMac.key(), CollabMac.key("Battery staple"))
+            let full: (Data, URL) throws -> Void = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+            try writeSnapshots(nil)
+            var left = SnapshotStore.convert(documentID: id, to: first, from: nil, write: full)
+            #expect(left.unwritten.map(\.topics) == [2, 1] && left.setAside.isEmpty)
+            try expectSnapshots(nil, "as they were")
+            let store = window(first)
+            SessionFile.sayUnconverted(store, left)
+            var said: [String] = []
+            store.onNotice = { said.append($0) }
+            #expect(said.count == 1)
+            #expect(said.first?.hasPrefix("Couldn’t convert these recovery snapshots, kept as they were: ") == true)
+            #expect(SnapshotStore.sealPlain(documentID: id, key: first) == .init())
+            try expectSnapshots(first, "the next opening")
+            // Sealed with a key that's about to go: out of the list, and still on the disk.
+            left = SnapshotStore.convert(documentID: id, to: second, from: first, write: full)
+            #expect(left.setAside.map(\.topics) == [2, 1] && left.unwritten.isEmpty)
+            #expect(SnapshotStore.list(documentID: id).isEmpty)
+            #expect(try setAside().map { try PackageCrypto.open($0, with: first) }.count == 2)
+        }
+    }
+
+    func setAside() throws -> [Data] {
+        let folder = SnapshotStore.directory(documentID: id)
+        return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.contains(".nexuslock.unopened") }.map { try Data(contentsOf: $0) }
+    }
+
+    /// One sealed with a password from before the last is set aside and named; the rest follow.
+    @Test func aSnapshotNoKeyOpensIsSetAside() throws {
+        try inFolder {
+            let (first, second) = (CollabMac.key(), CollabMac.key("Battery staple"))
+            try writeSnapshots(first)
+            let date = Date(timeIntervalSince1970: 1_800_100_000)
+            try SnapshotStore.write(
+                Self.snapshot, documentID: id, topics: 3, date: date, key: CollabMac.key("Another"))
+            let store = window(first)
+            var said: [String] = []
+            store.onNotice = { said.append($0) }
+            SessionFile.passwordChanged(store, to: second, fileURL: package)
+            try expectSnapshots(second, "the others")
+            #expect(try setAside().count == 1)
+            let name = date.formatted(date: .abbreviated, time: .shortened)
+            #expect(said == ["Couldn’t open these recovery snapshots, set aside: \(name)"])
+        }
+    }
+
+    /// Stopped after the new form was written and before the old one went: the old one goes.
+    @Test func aConversionCutShortIsFinished() throws {
+        try inFolder {
+            let key = CollabMac.key()
+            try writeSnapshots(nil)
+            let plain = SnapshotStore.list(documentID: id)
+            let data = try Data(contentsOf: plain[0].url)
+            let sealed = plain[0].url.deletingPathExtension().appendingPathExtension("nexuslock")
+            try PackageCrypto.seal(data, with: key).write(to: sealed)
+            #expect(SnapshotStore.sealPlain(documentID: id, key: key) == .init())
+            #expect(leaks().isEmpty)
+            try expectSnapshots(key, "each once")
+        }
+    }
+
     // MARK: Single-file documents (OPN-355, D787)
 
     let single = URL(fileURLWithPath: "/tmp/Plan.nexusjson")
@@ -229,6 +294,24 @@ import Testing
             SessionFile.passwordChanged(store, to: CollabMac.key(), fileURL: single)
             #expect(store.fileSeal.key == nil)
             #expect(!SessionFile.modelForSaving(store, documentID: id, fileURL: single, prefs: prefs).encrypted)
+        }
+    }
+
+    /// One that got a password before D787 says "encrypted" in its text, and isn't.
+    @Test func aSingleFileThatClaimsAPasswordSaysItHasNone() throws {
+        try inFolder {
+            var old = document()
+            old.encrypted = true
+            let store = DocumentStore(model: .blank())
+            SessionFile.read(store, old)
+            #expect(store.fileSeal.key == nil)
+            var said: [String] = []
+            store.onNotice = { said.append($0) }
+            #expect(said == ["This file isn’t encrypted: single-file documents (.nexusjson) can’t have a password"])
+            let plain = DocumentStore(model: .blank())
+            SessionFile.read(plain, document())
+            plain.onNotice = { said.append($0) }
+            #expect(said.count == 1, "nothing to say of one that doesn't")
         }
     }
 
