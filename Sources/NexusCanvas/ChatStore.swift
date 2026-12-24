@@ -91,14 +91,13 @@ public enum ChatStore {
     }
 
     /// Copies the chats kept for `source` to `documentID`, a document with an id of its own from now on
-    /// (D876): those its own key `open` opens, or plain ones, written as its file will be (`seal`). What's
+    /// (D876): those its own keys `open` open, or plain ones, written as its file will be (`seal`). What's
     /// sealed is never written in the clear (D863). False when they couldn't be written.
-    static func take(from source: String, to documentID: String, open: PackageCrypto.Key?, seal: PackageCrypto.Key?)
-        -> Bool
-    {
+    static func take(
+        from source: String, to documentID: String, open: [PackageCrypto.Key], seal: PackageCrypto.Key?
+    ) -> Bool {
         guard !exists(url(documentID, seal)) else { return true }
-        let keys: [PackageCrypto.Key?] = open == nil ? [nil] : [open, nil]
-        for key in keys {
+        for key in open.map(Optional.some) + [nil] {
             guard let data = try? Data(contentsOf: url(source, key)), let found = content(data, source, key) else {
                 continue
             }

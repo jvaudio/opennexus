@@ -405,6 +405,10 @@
       "comment" : "UI text (CanvasController+Commands.swift)",
       "extractionState" : "migrated"
     },
+    "The file that was in the session is still on this Mac, and this one is in its place. If you rejoin, this file goes into the session instead. If it’s a copy, make it a separate document." : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
     "The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin." : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"

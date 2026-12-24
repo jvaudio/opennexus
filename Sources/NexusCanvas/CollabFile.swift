@@ -68,7 +68,10 @@ public enum SessionFile {
                 // still has its password.
                 store.chatsWait = true
             } else {
-                ChatStore.save(doc.chats, documentID: documentID, seal: store.fileSeal.forSession(at: fileURL))
+                // With a new id nothing is kept under it yet but the copies, so these go with them: sealed
+                // as the file is about to be, also when its password changes with this save.
+                let seal = store.newID == nil ? store.fileSeal : store.fileSeal.key.map(FileSeal.key) ?? .plain
+                ChatStore.save(doc.chats, documentID: documentID, seal: seal.forSession(at: fileURL))
             }
             doc.chats = []
         case "none":
@@ -108,7 +111,7 @@ public enum SessionFile {
         let center = center ?? store.center
         // Its file has the id now.
         let taken = store.newID
-        if taken?.copied == true { store.newID = nil }
+        if taken?.copied != nil { store.newID = nil }
         switch store.fileSeal {
         case .removing(let old, let after) where ticket.number > after:
             store.fileSeal = .plain
@@ -123,11 +126,17 @@ public enum SessionFile {
         if let fileURL {
             store.settledID = id
             let center = center ?? .shared
-            // Another device changed its id, and the session it was in here waits for an answer.
-            let was = taken.flatMap { $0.inFile == id && center.record($0.source) != nil ? $0.source : nil }
-            center.places.note(
+            let places = center.places
+            // The session that had this place waits for an answer.
+            let was = taken.flatMap { $0.asks && center.record($0.source) != nil ? $0.source : nil }
+            let earlier = taken.flatMap { new in
+                new.kind == .follows
+                    ? ((places[new.source]?.earlier ?? []) + [new.source]).filter { $0 != id } : nil
+            }
+            places.note(
                 id, fileURL, tag: store.fileSeal.key?.info.tag,
-                was: store.staysSeparate ? nil : was ?? center.places[id]?.was)
+                was: store.staysSeparate ? nil : was ?? places[id]?.was, earlier: earlier)
+            if earlier != nil { sayKept(store, center: center) }
         }
     }
 
@@ -196,8 +205,18 @@ public enum SessionFile {
     /// document that was read without any.
     private static func putBackChats(_ store: DocumentStore, _ keptChats: ((String) -> [AIChat])?) {
         guard store.model.chats.isEmpty, var id = documentID(store) else { return }
-        if let new = store.newID, !new.copied { id = new.source }
-        let chats = keptChats?(id) ?? ChatStore.load(documentID: id, seal: store.fileSeal)
+        func kept(_ id: String) -> [AIChat] {
+            keptChats?(id) ?? ChatStore.load(documentID: id, seal: store.fileSeal)
+        }
+        var chats: [AIChat]
+        if let new = store.newID, new.copied == nil {
+            id = new.source
+            chats = kept(id)
+            // Its own from before, beside those kept since.
+            if new.kind == .follows { chats += kept(new.id).filter { c in !chats.contains { $0.id == c.id } } }
+        } else {
+            chats = kept(id)
+        }
         guard !chats.isEmpty else { return }
         store.updateDocument { $0.chats = chats }
         store.chatsKeptFor = id
@@ -205,7 +224,14 @@ public enum SessionFile {
 
     /// Which document it is was settled after it was read: the window shows the chats kept for that one.
     private static func showKeptChats(_ store: DocumentStore) {
-        let source = store.newID.flatMap { $0.copied ? nil : $0.source } ?? documentID(store)
+        let source = store.newID.flatMap { $0.copied == nil ? $0.source : nil } ?? documentID(store)
+        if let new = store.newID, new.kind == .follows, store.chatsKeptFor == source, !store.model.chats.isEmpty {
+            // It goes back to an id it had, with what the window has: that one's own come beside them.
+            let own = ChatStore.load(documentID: new.id, seal: store.fileSeal)
+            let missing = own.filter { c in !store.model.chats.contains { $0.id == c.id } }
+            if !missing.isEmpty { store.updateDocument { $0.chats += missing } }
+            return
+        }
         if let shown = store.chatsKeptFor, shown != source { store.updateDocument { $0.chats = [] } }
         putBackChats(store, nil)
     }
@@ -371,11 +397,17 @@ public enum SessionFile {
     /// Something is kept for the document that isn't shown: said once for each new set of such files,
     /// so nobody takes them for lost (D790, D863).
     static func sayKept(_ store: DocumentStore, center: CollabCenter?) {
-        guard store.newID == nil, store.fileSeal.isSettled, let id = documentID(store),
-            SideFiles.mention(hidden(store, id, center: center), id)
-        else { return }
-        if let key = store.fileSeal.key { SnapshotStore.keepHidden(documentID: id, for: key) }
-        SideFiles.mention(hidden(store, id, center: center), id)
+        guard store.newID == nil, store.fileSeal.isSettled, let id = documentID(store) else { return }
+        // Those of the ids this file had here before, which no document has now (D876).
+        let earlier = (center ?? store.center)?.places[id]?.earlier ?? []
+        let key = store.fileSeal.key
+        func all() -> [String] {
+            hidden(store, id, center: center)
+                + earlier.flatMap { ChatStore.hidden($0, for: key) + SnapshotStore.hidden(documentID: $0, for: key) }
+        }
+        guard SideFiles.mention(all(), id) else { return }
+        if let key { for id in [id] + earlier { SnapshotStore.keepHidden(documentID: id, for: key) } }
+        SideFiles.mention(all(), id)
         store.say(keptNotShown)
     }
 
@@ -469,6 +501,8 @@ public enum SessionFile {
         }
         session(store)?.lock()
         store.fileSeal = .withheld
+        // No key stays in memory (D730).
+        store.newID?.keys = []
         var placeholder = placeholder
         if let id = store.model.manifestExtra["documentID"] { placeholder.manifestExtra["documentID"] = id }
         store.replace(with: placeholder)

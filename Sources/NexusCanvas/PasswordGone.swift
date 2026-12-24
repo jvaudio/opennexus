@@ -21,10 +21,12 @@ public struct PasswordGone: Equatable, Sendable {
     public var otherID: String?
     /// False when only the id changed, and there's no password to ask about.
     public var lostPassword: Bool
+    /// Another file was at this place when it was in the session, and is still on this device.
+    public var replaced: Bool
 
     public init(
         documentID: String, fileURL: URL?, unsent: Bool, hasNewPassword: Bool = false, canRejoin: Bool = true,
-        otherID: String? = nil, lostPassword: Bool = true
+        otherID: String? = nil, lostPassword: Bool = true, replaced: Bool = false
     ) {
         self.documentID = documentID
         self.fileURL = fileURL
@@ -33,6 +35,7 @@ public struct PasswordGone: Equatable, Sendable {
         self.canRejoin = canRejoin
         self.otherID = otherID
         self.lostPassword = lostPassword
+        self.replaced = replaced
     }
 
     var title: String {
@@ -43,6 +46,11 @@ public struct PasswordGone: Equatable, Sendable {
     }
 
     var explanation: String {
+        if !lostPassword, replaced {
+            return Loc.t(
+                "The file that was in the session is still on this Mac, and this one is in its place. If you rejoin, this file goes into the session instead. If it’s a copy, make it a separate document."
+            )
+        }
         if !lostPassword {
             return Loc.t(
                 "Its file has been saved as another document since, on another device or by another app. If you rejoin, it goes back into the session."

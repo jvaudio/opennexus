@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import NexusFormat
 
@@ -18,6 +19,9 @@ struct Places {
         /// The document this file was until its id was changed elsewhere, while that one's live session
         /// waits for the person to say whether the file goes back into it.
         var was: String?
+        /// The ids this file had here before, whose chats and snapshots it took along: what it couldn't
+        /// open of them is still kept, and said (D790).
+        var earlier: [String]?
         var seen: Date
     }
 
@@ -36,17 +40,33 @@ struct Places {
             (self.volume, number) = (volume, UInt64(info.st_ino))
         }
 
-        /// Whether that file is still somewhere on the volume `url` is on; nil when nothing can say so
-        /// (another volume, or a system that doesn't look files up by number).
+        /// Whether that file is still somewhere on the volume `url` is on, less the Trash; nil when nothing
+        /// can say so (another volume, or a system that doesn't look files up by number).
         func isStillThere(near url: URL) -> Bool? {
             var there = url.resolvingSymlinksInPath()
             there.removeAllCachedResourceValues()
             guard let now = try? there.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString, now == volume,
                 let device = Places.info(there.path(percentEncoded: false))?.st_dev
             else { return nil }
+            let byNumber = "/.vol/\(device)/\(number)"
             var found = stat()
-            if lstat("/.vol/\(device)/\(number)", &found) == 0 { return true }
-            return errno == ENOENT ? false : nil
+            guard lstat(byNumber, &found) == 0 else { return errno == ENOENT ? false : nil }
+            return !Self.isInTrash(byNumber)
+        }
+
+        /// Where the file at `path` is, by the name it has now. False when it can't be asked.
+        private static func isInTrash(_ path: String) -> Bool {
+            #if os(macOS)
+            let file = Darwin.open(path, O_EVTONLY)
+            guard file >= 0 else { return false }
+            defer { Darwin.close(file) }
+            var name = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            guard fcntl(file, F_GETPATH, &name) == 0 else { return false }
+            let path = String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            return Places.isInTrash(URL(fileURLWithPath: path))
+            #else
+            return false
+            #endif
         }
     }
 
@@ -88,19 +108,23 @@ struct Places {
         all()[id] ?? SideFiles.owner(id).map { Place(path: $0, seen: .distantPast) }
     }
 
+    /// Whether this build has noted a place for it.
+    func isNoted(_ id: String) -> Bool { all()[id] != nil }
+
     /// The document `id` is at `url` now. Another id noted there was this file's until now, so its place
     /// isn't here any more, unless its file was only moved away and is still to be found by its number.
-    func note(_ id: String, _ url: URL, tag: String?, was: String? = nil) {
+    /// `earlier`: the ids it had here before; nil keeps those noted.
+    func note(_ id: String, _ url: URL, tag: String?, was: String? = nil, earlier: [String]? = nil) {
         var places = all()
         var place = Place(
             path: Self.path(url), bookmark: places[id]?.bookmark, file: FileNumber(url), tag: tag, was: was,
-            seen: Date())
+            earlier: earlier ?? places[id]?.earlier, seen: Date())
         let replaced = places.filter { other, there in
             other != id && there.path == place.path
                 && (there.file == place.file || there.file?.isStillThere(near: url) != true)
         }
         if let old = places[id], old.path == place.path, old.file == place.file, old.tag == tag, old.was == was,
-            replaced.isEmpty
+            old.earlier == place.earlier, replaced.isEmpty
         {
             return
         }
@@ -135,8 +159,10 @@ struct Places {
         // At the same place, and another file: something replaced it (a synced folder, Git, an agent), or
         // it was moved away and this one put there.
         if Self.same(old, url) { return elsewhere ? .second : .original }
-        if elsewhere || Self.exists(old) { return .second }
-        if let found = noted.bookmark.flatMap(Self.resolve), !Self.same(found, url), Self.exists(found) {
+        if elsewhere || Self.exists(old) && !Self.isInTrash(old) { return .second }
+        if let found = noted.bookmark.flatMap(Self.resolve), !Self.same(found, url), Self.exists(found),
+            !Self.isInTrash(found)
+        {
             return .second
         }
         // Nothing is left of it: this is it, moved to where it couldn't be followed.
@@ -174,6 +200,9 @@ struct Places {
         return x == FileNumber(b)
     }
 
+    /// Whether that's in a Trash: the person has done with it.
+    static func isInTrash(_ url: URL) -> Bool { url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" } }
+
     /// There, or in iCloud and not downloaded.
     static func exists(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) || isWaiting(url)
@@ -201,14 +230,28 @@ struct Places {
 
 /// A document whose id was just settled in memory (D876), until a save has written it: what was kept
 /// under `source` is shown, and is copied to `id` just before that save.
-struct NewID: Equatable {
+struct NewID {
+    enum Kind {
+        /// A second file: `source` is another file's.
+        case second
+        /// The same file, which had the id `source` here.
+        case follows
+    }
+
     var id: String
     var source: String
-    /// What the file says until then: `source` for a second file, and `id` for one whose id was
-    /// changed elsewhere.
+    /// What the file says until then.
     var inFile: String
-    /// What was kept is copied: from here on everything is kept under `id`.
-    var copied = false
+    var kind: Kind
+    /// The live session of `source` had this file's place: the person says whether it goes on in it.
+    var asks = false
+    /// What was kept is copied, sealed as the file will be (`sealing`): from here on it's kept under `id`.
+    var copied: String?
+    /// The passwords the document had in this window while the copies couldn't be written.
+    var keys: [PackageCrypto.Key] = []
+
+    /// How the copies are sealed, for `copied`.
+    static func sealing(_ key: PackageCrypto.Key?) -> String { key?.info.tag ?? "" }
 }
 
 extension SessionFile {
@@ -253,13 +296,27 @@ extension SessionFile {
             if Places.exists(recorded), !Places.same(recorded, url) { return second(store, id, center) }
         }
         let before = places.previous(at: url, for: id)
+        if let before, !agreed, !places.isNoted(id), places[before]?.earlier?.contains(id) == true {
+            // It had this id here before the one it has now, and says it again: a version from before. The
+            // session's own file goes back to it, and what was kept since comes along.
+            guard center.isRecorded(id, at: url) else {
+                setID(store, before)
+                return places.note(before, url, tag: tag, was: places[before]?.was)
+            }
+            store.newID = NewID(id: id, source: before, inFile: id, kind: .follows)
+            return
+        }
         switch places.verdict(id, url) {
         case .second:
             if center.isRecorded(id, at: url) {
-                // The session's own file, though another one was noted. Or one put where that was, which
-                // is asked about if the password went with it (D877).
-                let moved = places[id].map { Places.same(URL(fileURLWithPath: $0.path), url) } ?? false
-                if !moved || center.isUnanswered(id, store.fileSeal.forSession(at: url)) { return isIt() }
+                // Its live session's file was here. One whose password went with it is asked about as it is
+                // (D877), and a note from before files were told by number says less than the session's.
+                if places[id]?.file == nil || center.isUnanswered(id, store.fileSeal.forSession(at: url)) {
+                    return isIt()
+                }
+                // A copy put where a renamed original was, or a newer version whose old one is kept as a
+                // backup: only the person knows, so the session is asked about (D876).
+                return second(store, id, center, asks: true)
             }
             if let before {
                 // An earlier version of a file that has had an id of its own since.
@@ -268,18 +325,21 @@ extension SessionFile {
             }
             second(store, id, center)
         case .unknown:
-            guard let before, !agreed, !ChatStore.hasFiles(id), SnapshotStore.list(documentID: id).isEmpty else {
-                return isIt()
+            guard let before, !agreed else { return isIt() }
+            if ChatStore.hasFiles(id) || !SnapshotStore.list(documentID: id).isEmpty {
+                isIt()
+            } else {
+                store.newID = NewID(id: id, source: before, inFile: id, kind: .follows, asks: true)
             }
-            store.newID = NewID(id: id, source: before, inFile: id)
         case .original: isIt()
         }
     }
 
-    private static func second(_ store: DocumentStore, _ id: String, _ center: CollabCenter) {
+    private static func second(_ store: DocumentStore, _ id: String, _ center: CollabCenter, asks: Bool = false) {
         store.isNotedFile = false
         CollabCenter.separate(store, from: id)
-        if center.networkOn, center.record(id) != nil { center.note = CollabCenter.separatedNote }
+        store.newID?.asks = asks
+        if !asks, center.networkOn, center.record(id) != nil { center.note = CollabCenter.separatedNote }
     }
 
     private static func documentID(of store: DocumentStore) -> String? {
@@ -294,19 +354,34 @@ extension SessionFile {
     /// as far as its own key opens it (D788, D790). Copies first, then the save, so a stop between the
     /// two leaves spare copies and never a gap. False when they couldn't all be written.
     static func takeAlong(_ store: DocumentStore) -> Bool {
-        guard let new = store.newID, !new.copied else { return true }
-        let (open, seal) = (store.fileSeal.sealingKey, store.fileSeal.key)
+        guard let new = store.newID else { return true }
+        let seal = store.fileSeal.key
+        guard new.copied != NewID.sealing(seal) else { return true }
+        // Its password until this save, the one it's saved with, and those it had while this failed.
+        let open = [store.fileSeal.sealingKey, seal].compactMap { $0 } + new.keys
         guard ChatStore.take(from: new.source, to: new.id, open: open, seal: seal),
             SnapshotStore.take(from: new.source, to: new.id, open: open, seal: seal)
-        else { return false }
-        store.newID?.copied = true
+        else {
+            // The file may be saved with a new password all the same: the next try still opens them.
+            if let key = store.fileSeal.sealingKey, !new.keys.contains(where: { $0.info == key.info }) {
+                store.newID?.keys.append(key)
+            }
+            store.newID?.copied = nil
+            return false
+        }
+        store.newID?.copied = NewID.sealing(seal)
         return true
     }
 
-    /// The document's recovery snapshots, or those it will take along with its first save.
+    /// The document's recovery snapshots, with those it will take along with its first save.
     public static func snapshots(_ store: DocumentStore, documentID: String) -> [RecoverySnapshot] {
-        let id = store.newID.flatMap { $0.copied ? nil : $0.source } ?? documentID
-        return SnapshotStore.list(documentID: id, for: store.fileSeal.sealingKey)
+        func list(_ id: String) -> [RecoverySnapshot] {
+            SnapshotStore.list(documentID: id, for: store.fileSeal.sealingKey)
+        }
+        let own = list(documentID)
+        guard let new = store.newID, new.copied == nil else { return own }
+        let dates = Set(own.map(\.date))
+        return (own + list(new.source).filter { !dates.contains($0.date) }).sorted { $0.date > $1.date }
     }
 
     /// Whether a recovery snapshot may be written: not under an id that no file has yet.
@@ -324,19 +399,25 @@ extension SessionFile {
     /// session is never moved by itself (D876, D877).
     static func askAboutSession(_ store: DocumentStore, _ id: String, at url: URL?, center: CollabCenter) {
         guard let url, store.passwordGone == nil, center.networkOn,
-            let was = store.newID.flatMap({ $0.inFile == id ? $0.source : nil }) ?? center.places[id]?.was, was != id,
+            let was = store.newID.flatMap({ $0.asks ? $0.source : nil }) ?? center.places[id]?.was, was != id,
             let record = center.record(was), center.hasSecret(was), center.isSessionsFile(url, was)
         else { return }
         let seal = store.fileSeal.forSession(at: url)
         let lostPassword = center.isUnanswered(was, seal)
         store.passwordGone = PasswordGone(
             documentID: was, fileURL: url, unsent: lostPassword && !record.saved.outbox.isEmpty,
-            hasNewPassword: lostPassword && seal.sealingKey != nil, otherID: id, lostPassword: lostPassword)
+            hasNewPassword: lostPassword && seal.sealingKey != nil, otherID: id, lostPassword: lostPassword,
+            replaced: store.newID?.kind == .second)
     }
 
     /// The document goes back to being the one whose session it was in.
     static func takeBack(_ store: DocumentStore, _ id: String) {
-        store.newID = nil
+        // What was kept under the id it had meanwhile comes along.
+        if store.newID == nil, let own = documentID(of: store) {
+            store.newID = NewID(id: id, source: own, inFile: own, kind: .follows)
+        } else {
+            store.newID = nil
+        }
         store.settledID = id
         setID(store, id)
         store.onNeedsSave?()

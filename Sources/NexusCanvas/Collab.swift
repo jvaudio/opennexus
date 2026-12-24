@@ -387,7 +387,11 @@ public final class CollabCenter {
         let id = UUID().uuidString
         store.updateDocument { $0.manifestExtra["documentID"] = .string(id) }
         if store.settledID != nil { store.settledID = id }
-        if let source { store.newID = NewID(id: id, source: source, inFile: source) } else { store.newID?.id = id }
+        if let source {
+            store.newID = NewID(id: id, source: source, inFile: source, kind: .second)
+        } else {
+            store.newID?.id = id
+        }
         // Asked about the document it was (D880).
         store.passwordGone = nil
     }
