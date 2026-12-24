@@ -112,8 +112,10 @@ extension CollabFileTests {
         a.prefs.set("network.collab", false)
         #expect(try a.open(key: key) == nil)
         let new = CollabMac.key("Battery staple")
-        SessionFile.passwordChanged(a.store, to: new, fileURL: a.fileURL, center: a.center)
-        try a.save()
+        SessionFile.passwordChanged(a.store, to: new, fileURL: a.fileURL)
+        let ticket = SessionFile.willSave(a.store, inPlace: true)
+        try a.write(a.store.model, key: new)
+        SessionFile.wrote(a.store, ok: true, ticket: ticket, fileURL: a.fileURL, center: a.center)
         a.prefs.set("network.collab", true)
         let s = try #require(try a.open(key: new))
         #expect(s.pending == nil && s.reopened == nil && a.text(pricing) == Self.secretText)
@@ -133,6 +135,121 @@ extension CollabFileTests {
         #expect(secrets.updated.wait(timeout: .now() + 10) == .success)
         #expect(!secrets.onMain)
         #expect(secrets.secret("collab-files:doc") != nil)
+    }
+
+    /// The latest versions are read from the Keychain after a relaunch.
+    @Test func anEarlierReplicaIsntOpenedAfterARelaunch() async throws {
+        let (a, _, key, _) = try await sealedSession()
+        let id = a.documentID
+        let s = try #require(a.session)
+        s.saveNow()
+        let earlier = try a.sessionFile("replica")
+        a.rename(try topic(a, "Risks"), "Risks (later)")
+        await whenSaved(s) { $0.outbox.isEmpty }
+        try a.save()
+        SessionFile.closed(documentID: id, center: a.center)
+        let latest = try a.sessionFile("replica")
+        a.relaunch()
+        let same = try #require(try a.open(key: key))
+        #expect(same.pending == nil, "the latest one opens")
+        SessionFile.closed(documentID: id, center: a.center)
+        #expect(try a.sessionFile("replica") != latest)
+        try earlier.write(to: a.center.file(id, "replica"), options: .atomic)
+        a.relaunch()
+        let again = try #require(try a.open(key: key))
+        #expect(again.pending != nil)
+        #expect(setAside(a, id, "replica") == earlier)
+    }
+
+    /// The app stopped after writing a replica and before recording it. Opening that one records
+    /// it, so the one before can't be put back from then on.
+    @Test func openingAFileRecordsItsVersion() async throws {
+        let (a, _, key, _) = try await sealedSession()
+        let id = a.documentID
+        let account = "collab-files:\(id)"
+        let s = try #require(a.session)
+        await whenSaved(s) { $0.outbox.isEmpty }
+        SessionFile.closed(documentID: id, center: a.center)
+        let earlier = try a.sessionFile("replica")
+        let recorded = try #require(a.share.secrets.secret(account))
+        _ = try #require(try a.open(key: key))
+        SessionFile.closed(documentID: id, center: a.center)
+        a.share.secrets.setSecret(recorded, account)
+        // Opened with live sessions off, so nothing is written over it.
+        a.prefs.set("network.collab", false)
+        a.relaunch()
+        #expect(try a.open(key: key) == nil)
+        #expect(setAside(a, id, "replica") == nil, "newer than the record: opened")
+        try earlier.write(to: a.center.file(id, "replica"), options: .atomic)
+        a.relaunch()
+        #expect(try a.open(key: key) == nil)
+        #expect(setAside(a, id, "replica") == earlier)
+    }
+
+    /// The Keychain can't be read as the document opens: it isn't taken for an empty one. The
+    /// document isn't in its session, the window says so, and nothing on the disk or in the
+    /// Keychain changes. The next opening goes on from there.
+    @Test(arguments: [false, true]) func aKeychainThatCantBeReadChangesNothing(_ damaged: Bool) async throws {
+        let secrets = FailingSecrets()
+        let a = CollabMac("Ana", relay: relay, secrets: secrets)
+        a.fileURL = folder("Ana").appending(path: "Secret plan.nexus")
+        var m = launchPlanDocument()
+        m.manifestExtra["documentID"] = .string(a.documentID)
+        let key = CollabMac.key()
+        try a.write(m, key: key)
+        try a.open(key: key)
+        let s = try await a.start()
+        try a.save()
+        await whenSaved(s) { $0.outbox.isEmpty }
+        let id = a.documentID
+        let account = "collab-files:\(id)"
+        SessionFile.closed(documentID: id, center: a.center)
+        let files = filesUnder(try #require(a.center.directory))
+        let recorded = try #require(secrets.secret(account))
+        if damaged { secrets.setSecret(Data("?".utf8), account) } else { secrets.failing = true }
+        a.relaunch()
+        #expect(try a.open(key: key) == nil)
+        #expect(
+            a.controller.toast?.text
+                == "The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin.")
+        #expect(filesUnder(try #require(a.center.directory)) == files)
+        #expect(secrets.secret(account) == (damaged ? Data("?".utf8) : recorded))
+        secrets.setSecret(recorded, account)
+        secrets.failing = false
+        let again = try #require(try a.open(key: key))
+        #expect(again.pending == nil && again.reopened == nil)
+    }
+
+    /// One that can't be written is tried again.
+    @Test func aVersionThatCouldntBeWrittenIsTriedAgain() {
+        let secrets = FailingSecrets()
+        secrets.failing = true
+        let writer = SecretWriter()
+        writer.write(Data("1".utf8), "a", to: secrets)
+        writer.finish()
+        #expect(secrets.secret("a") == nil)
+        secrets.failing = false
+        writer.finish()
+        #expect(secrets.secret("a") == Data("1".utf8))
+    }
+
+    /// The password changed on another device, and this one remembers the one before: the session's
+    /// files are sealed again with the new one, not set aside.
+    @Test func aRememberedPasswordOpensTheSessionsFiles() async throws {
+        let (a, _, key, pricing) = try await sealedSession()
+        let id = a.documentID
+        await whenSaved(try #require(a.session)) { $0.outbox.isEmpty }
+        SessionFile.closed(documentID: id, center: a.center)
+        let new = CollabMac.key("Battery staple")
+        try a.write(try a.read(key: key), key: new)
+        let secrets = MemorySecrets()
+        secrets.setSecret(Data("Correct horse".utf8), key.info.keychainAccount)
+        let s = try RememberedPasswords.$current.withValue(.init(secrets: secrets, allowed: { true })) {
+            try a.open(key: new)
+        }
+        #expect(s != nil && s?.pending == nil && s?.reopened == nil && a.text(pricing) == Self.secretText)
+        #expect(setAside(a, id, "replica") == nil)
+        #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile("replica"), with: new) }
     }
 
     /// The rules for the record alone, without a session.
@@ -211,9 +328,30 @@ final class WatchedSecrets: SecretStore, @unchecked Sendable {
     func secret(_ account: String) -> Data? { items.secret(account) }
     func setSecret(_ data: Data, _ account: String) { items.setSecret(data, account) }
     func deleteSecret(_ account: String) { items.deleteSecret(account) }
-    func updateSecret(_ data: Data, _ account: String) {
+    func updateSecret(_ data: Data, _ account: String) -> Bool {
         items.setSecret(data, account)
         if Thread.isMainThread { lock.withLock { main = true } }
         updated.signal()
+        return true
     }
+}
+
+/// Secrets in memory that can't be looked up or updated while `failing`.
+final class FailingSecrets: SecretStore, @unchecked Sendable {
+    private let items = MemorySecrets()
+    private let lock = NSLock()
+    private var isFailing = false
+    var failing: Bool {
+        get { lock.withLock { isFailing } }
+        set { lock.withLock { isFailing = newValue } }
+    }
+    func secret(_ account: String) -> Data? { items.secret(account) }
+    func lookUp(_ account: String) -> SecretLookup { failing ? .failed : items.lookUp(account) }
+    func setSecret(_ data: Data, _ account: String) { items.setSecret(data, account) }
+    func updateSecret(_ data: Data, _ account: String) -> Bool {
+        if failing { return false }
+        items.setSecret(data, account)
+        return true
+    }
+    func deleteSecret(_ account: String) { items.deleteSecret(account) }
 }

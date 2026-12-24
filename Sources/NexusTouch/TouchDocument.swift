@@ -194,7 +194,6 @@ public final class TouchDocument: UIDocument {
     public func setPassword(_ password: String, hint: String?, remember: Bool) {
         // A single file can't have one (D787).
         guard !isJSON else { return }
-        if let old = cryptoKey { Self.passwords.deleteSecret(old.info.keychainAccount) }
         let key = PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: hint))
         SessionFile.passwordChanged(store, to: key, fileURL: fileURL)
         if remember && prefs.bool("files.keychain") {
@@ -205,7 +204,6 @@ public final class TouchDocument: UIDocument {
     }
 
     public func removePassword() {
-        if let old = cryptoKey { Self.passwords.deleteSecret(old.info.keychainAccount) }
         SessionFile.passwordChanged(store, to: nil, fileURL: fileURL)
         updateChangeCount(.done)
     }
@@ -223,7 +221,9 @@ public final class TouchDocument: UIDocument {
             key: store.fileSeal.sealingKey)
     }
 
-    public var snapshots: [RecoverySnapshot] { SnapshotStore.list(documentID: documentID) }
+    public var snapshots: [RecoverySnapshot] {
+        SnapshotStore.list(documentID: documentID, for: store.fileSeal.sealingKey)
+    }
 
     /// Restore is one undo step.
     public func restore(_ s: RecoverySnapshot, controller: CanvasController) {

@@ -361,6 +361,10 @@
       "comment" : "UI text (CanvasController+Commands.swift)",
       "extractionState" : "migrated"
     },
+    "The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin." : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "The network is off (Privacy & Data › Network), so OpenNexus connects to nothing." : {
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"

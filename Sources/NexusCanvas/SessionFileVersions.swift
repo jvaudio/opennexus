@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import NexusFormat
+import os
 
 /// Which writing of each of a live session's sealed files (`replica`, `base`, `base-next`) is the
 /// latest (OPN-365). It's kept in the Keychain, because whoever can put an old file back can put
@@ -38,7 +39,15 @@ struct SessionFileVersions: Codable, Equatable {
     /// The file in `place` was written, sealed as `version`.
     mutating func wrote(_ place: String, _ version: Int) {
         floors[place] = version
+        last = max(last, version)
         if place == "base" { confirmed = nil }
+    }
+
+    /// A file that says `version` was opened there: it was written, and the app stopped before that
+    /// was recorded. The one before it isn't the latest any more.
+    mutating func saw(_ place: String, _ version: Int) {
+        guard version > floors[place] ?? 0 else { return }
+        wrote(place, version)
     }
 
     /// There's no file in `place`: none sealed until now belongs there.
@@ -62,11 +71,18 @@ struct SessionFileVersions: Codable, Equatable {
 extension CollabCenter {
     static func versionsAccount(_ documentID: String) -> String { "collab-files:\(documentID)" }
 
-    func versions(_ documentID: String) -> SessionFileVersions {
+    /// Nil when the Keychain can't be read, or what it has makes no sense: that isn't "nothing is
+    /// recorded". It's asked again next time, and nothing is written over it.
+    func versions(_ documentID: String) -> SessionFileVersions? {
         if let v = fileVersions[documentID] { return v }
-        let v =
-            share.secrets.secret(Self.versionsAccount(documentID))
-            .flatMap { try? JSONDecoder().decode(SessionFileVersions.self, from: $0) } ?? .init()
+        let v: SessionFileVersions
+        switch share.secrets.lookUp(Self.versionsAccount(documentID)) {
+        case .missing: v = .init()
+        case .found(let data):
+            guard let known = try? JSONDecoder().decode(SessionFileVersions.self, from: data) else { return nil }
+            v = known
+        case .failed: return nil
+        }
         fileVersions[documentID] = v
         return v
     }
@@ -77,7 +93,7 @@ extension CollabCenter {
     /// runs on the main actor, at most once a second while someone types. `now`: waits for it,
     /// where a record left behind would turn the right file away.
     func recordVersions(_ documentID: String, now: Bool = false, _ change: (inout SessionFileVersions) -> Void) {
-        let before = versions(documentID)
+        guard let before = versions(documentID) else { return }
         var v = before
         change(&v)
         guard v != before else { return }
@@ -90,20 +106,20 @@ extension CollabCenter {
 
     func forgetVersions(_ documentID: String) {
         fileVersions[documentID] = nil
-        secretWriter.finish()
+        secretWriter.drop(Self.versionsAccount(documentID))
         share.secrets.deleteSecret(Self.versionsAccount(documentID))
     }
 
-    /// What a sealed file in `place` holds; nil when `key` doesn't open it, or it isn't the one
-    /// that belongs there.
-    func opened(_ documentID: String, _ place: String, _ data: Data, _ key: PackageCrypto.Key) -> Data? {
-        let v = versions(documentID)
-        if let b = PackageCrypto.binding(of: data) {
-            guard v.accepts(b, document: documentID, in: place) else { return nil }
-        } else if v.isBound(place) {
-            return nil
-        }
-        return try? PackageCrypto.open(data, with: key)
+    /// What a sealed file in `place` holds and the key that opened it; nil when none of `keys` does,
+    /// or it isn't the one that belongs there.
+    func opened(_ documentID: String, _ place: String, _ data: Data, _ keys: KeyRing) -> (
+        content: Data, key: PackageCrypto.Key
+    )? {
+        guard let v = versions(documentID) else { return nil }
+        guard let b = PackageCrypto.binding(of: data) else { return v.isBound(place) ? nil : keys.open(data) }
+        guard v.accepts(b, document: documentID, in: place), let opened = keys.open(data) else { return nil }
+        if b.role == place { recordVersions(documentID) { $0.saw(place, b.version) } }
+        return opened
     }
 
     /// Writes one of the session's content files as `seal` says; false when it couldn't be, and
@@ -116,14 +132,14 @@ extension CollabCenter {
             recordVersions(documentID, now: true) { $0.unbind(place) }
             return (try? writeFile(content, url)) != nil
         }
-        var v = versions(documentID)
+        // Without the record it's numbered by the clock, which is later than any before it.
+        var v = versions(documentID) ?? .init()
         let version = v.next()
         let binding = PackageCrypto.Binding(document: documentID, role: place, version: version)
         guard let sealed = try? PackageCrypto.seal(content, with: key, as: binding),
             (try? writeFile(sealed, url)) != nil
         else { return false }
-        v.wrote(place, version)
-        recordVersions(documentID) { $0 = v }
+        recordVersions(documentID) { $0.wrote(place, version) }
         return true
     }
 
@@ -142,59 +158,78 @@ extension CollabCenter {
         var r = record
         r.seal = nil
         let id = r.documentID
-        var v = versions(id)
+        var version: Int?
         if let key = seal.sealingKey, let digest = Self.digest(r) {
-            let version = v.next()
-            let binding = PackageCrypto.Binding(document: id, role: "json", version: version)
+            var v = versions(id) ?? .init()
+            let next = v.next()
+            let binding = PackageCrypto.Binding(document: id, role: "json", version: next)
             r.seal = (try? PackageCrypto.seal(digest, with: key, as: binding))?.base64EncodedString()
-            v.wrote("json", version)
+            version = next
         } else {
             recordVersions(id, now: true) { $0.unbind("json") }
-            v = versions(id)
         }
         guard let d = try? ShareStore.encoder.encode(r), (try? writeFile(d, file(id, "json"))) != nil else { return }
-        recordVersions(id) { $0 = v }
+        if let version { recordVersions(id) { $0.wrote("json", version) } }
     }
 
     /// Whether the record is the latest one written, unaltered. One from before OPN-365 is taken
     /// at its word, until one that isn't has been written.
     func trusts(_ r: CollabRecord, _ seal: FileSeal) -> Bool {
         guard let key = seal.sealingKey else { return true }
-        guard let s = r.seal else { return !versions(r.documentID).isBound("json") }
-        guard let data = Data(base64Encoded: s), let digest = opened(r.documentID, "json", data, key) else {
-            return false
-        }
-        return digest == Self.digest(r)
+        return sealedWith(r, KeyRing([key])) != nil
+    }
+
+    private enum Sealing { case nothing, key(PackageCrypto.Key) }
+
+    private func sealedWith(_ r: CollabRecord, _ keys: KeyRing) -> Sealing? {
+        guard let s = r.seal else { return versions(r.documentID)?.isBound("json") == false ? .nothing : nil }
+        guard let data = Data(base64Encoded: s), let opened = opened(r.documentID, "json", data, keys),
+            opened.content == Self.digest(r)
+        else { return nil }
+        return .key(opened.key)
     }
 
     /// The record written again as `seal` says, with the content files (`convertFiles`). One that
     /// isn't to be trusted stays as it is.
-    func convertRecord(_ documentID: String, to seal: FileSeal, from old: PackageCrypto.Key?) {
-        guard let r = record(documentID), r.documentID == documentID else { return }
-        if seal.sealingKey == nil {
-            guard r.seal != nil else { return }
-        } else if r.seal != nil, trusts(r, seal) {
-            return
+    func convertRecord(_ documentID: String, to seal: FileSeal, _ keys: KeyRing) {
+        guard let r = record(documentID), r.documentID == documentID, let sealed = sealedWith(r, keys) else { return }
+        switch (sealed, seal.sealingKey) {
+        case (.nothing, nil): return
+        case (.key(let k), let key?) where k.info.tag == key.info.tag: return
+        default: writeRecord(r, seal)
         }
-        guard trusts(r, old.map(FileSeal.key) ?? seal) else { return }
-        writeRecord(r, seal)
     }
 }
 
-/// Writes secrets on a thread of its own, in order, the latest for each account only.
+/// Writes secrets on a thread of its own, in order, the latest for each account only. One that
+/// couldn't be written is logged and tried again with the next, and when it's waited for.
 final class SecretWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "org.opennexus.secret-writer", qos: .utility)
     private let lock = NSLock()
-    private var waiting: [String: Data] = [:]
+    private var waiting: [String: (data: Data, secrets: any SecretStore)] = [:]
+    private let log = Logger(subsystem: "org.opennexus", category: "keychain")
 
     func write(_ data: Data, _ account: String, to secrets: any SecretStore) {
-        lock.withLock { waiting[account] = data }
-        queue.async { [self] in
-            guard let data = lock.withLock({ waiting.removeValue(forKey: account) }) else { return }
-            secrets.updateSecret(data, account)
-        }
+        lock.withLock { waiting[account] = (data, secrets) }
+        queue.async { [self] in writeWaiting() }
     }
 
-    /// Returns once everything handed over is written.
-    func finish() { queue.sync {} }
+    /// Returns once everything handed over has been tried.
+    func finish() { queue.sync { writeWaiting() } }
+
+    /// Forgets what's waiting for an account that's going.
+    func drop(_ account: String) {
+        lock.withLock { waiting[account] = nil }
+        queue.sync {}
+    }
+
+    private func writeWaiting() {
+        for (account, item) in lock.withLock({ waiting }) {
+            if item.secrets.updateSecret(item.data, account) {
+                lock.withLock { if waiting[account]?.data == item.data { waiting[account] = nil } }
+            } else {
+                log.error("The Keychain didn't take the versions of a live session's files; trying again later.")
+            }
+        }
+    }
 }

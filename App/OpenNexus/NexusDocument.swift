@@ -357,7 +357,6 @@ final class NexusDocument: FileBaseDocument {
 
     func setPassword(_ password: String, hint: String?, remember: Bool) {
         guard !isSingleFile else { return }
-        if let old = cryptoKey { Keychain.delete(account: old.info.keychainAccount) }
         let key = PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: hint))
         SessionFile.passwordChanged(store, to: key, fileURL: fileURL)
         if remember && prefs.bool("files.keychain") {
@@ -368,7 +367,6 @@ final class NexusDocument: FileBaseDocument {
     }
 
     func removePassword() {
-        if let old = cryptoKey { Keychain.delete(account: old.info.keychainAccount) }
         SessionFile.passwordChanged(store, to: nil, fileURL: fileURL)
         updateChangeCount(.changeDone)
     }
@@ -445,7 +443,9 @@ final class NexusDocument: FileBaseDocument {
             key: store.fileSeal.sealingKey)
     }
 
-    var snapshots: [RecoverySnapshot] { SnapshotStore.list(documentID: documentID) }
+    var snapshots: [RecoverySnapshot] {
+        SnapshotStore.list(documentID: documentID, for: store.fileSeal.sealingKey)
+    }
 
     /// Restore is one undo step.
     func restore(_ s: RecoverySnapshot, controller: CanvasController) {

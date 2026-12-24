@@ -63,6 +63,9 @@ public final class DocumentStore {
     /// The save with that ticket went through (true) or failed (`SessionFile.wrote`).
     @ObservationIgnored public var onWroteFile: ((SaveTicket, Bool) -> Void)?
     @ObservationIgnored var savesStarted = 0
+    /// The id this document had until its password changed: a copy's, shared with the original
+    /// (D788). What was kept under it is copied once the file is saved.
+    @ObservationIgnored var idBeforePassword: String?
     /// Conflict copies merged into this document, until a save has written their merge
     /// (OPN-325). One per document, whichever window merges (OPN-338), and it lives as long as
     /// the store, so a save that ends after the window went away still counts (round 3, i2).

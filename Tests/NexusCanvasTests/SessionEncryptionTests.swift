@@ -302,8 +302,8 @@ extension CollabFileTests {
         #expect(a.kept() == kept)
     }
 
-    /// A password set during a session: everything the session keeps is sealed at once, a save
-    /// under way included, and again with the new key when the password changes.
+    /// A password set during a session: everything the session keeps is sealed once the file is
+    /// (D788), a later save under way included, and again with the new key when the password changes.
     @Test func aPasswordSetDuringASessionSealsItsFiles() async throws {
         let (a, _) = try await session()
         let pricing = try topic(a, "Pricing")
@@ -318,6 +318,9 @@ extension CollabFileTests {
         for password in ["Correct horse", "Battery staple"] {
             key = CollabMac.key(password)
             SessionFile.passwordChanged(a.store, to: key, fileURL: a.fileURL)
+            // The file first (D788). Then another save is under way.
+            try a.save()
+            SessionFile.willSave(a.store, inPlace: true)
             #expect(try leaks(a).filter { $0.contains(folder) }.isEmpty)
             for ext in ["replica", "base", "base-next"] {
                 #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile(ext), with: key) }

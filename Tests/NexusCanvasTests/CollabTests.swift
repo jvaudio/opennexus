@@ -42,7 +42,7 @@ final class CollabMac {
     let name: String
     let prefs = Preferences.isolated()
     let share: ShareCenter
-    let center: CollabCenter
+    private(set) var center: CollabCenter
     var harness: CanvasHarness?
     /// The document's file, for the tests that keep it on disk (`CollabFileTests`).
     var fileURL: URL?
@@ -51,21 +51,22 @@ final class CollabMac {
     var documentID = UUID().uuidString
     var announcements: [String] = []
 
-    convenience init(_ name: String, relay: MemoryRelay) {
+    convenience init(_ name: String, relay: MemoryRelay, secrets: any SecretStore = MemorySecrets()) {
         self.init(
-            name, transport: RelayTransport(relay: relay), connector: relay, server: Self.server, token: "upload-token")
+            name, transport: RelayTransport(relay: relay), connector: relay, server: Self.server, token: "upload-token",
+            secrets: secrets)
     }
 
     init(
         _ name: String, transport: any ShareTransport, connector: any RoomConnector, server: ShareDestination,
-        token: String
+        token: String, secrets: any SecretStore = MemorySecrets()
     ) {
         self.name = name
         prefs.set("network.enabled", true)
         prefs.set("network.collab", true)
         prefs.set("editing.commentAuthor", name)
         share = ShareCenter(
-            store: ShareStore(file: nil), log: NetworkLog(file: nil), secrets: MemorySecrets(), transport: transport,
+            store: ShareStore(file: nil), log: NetworkLog(file: nil), secrets: secrets, transport: transport,
             prefs: prefs)
         share.saveDestination(server, secret: token)
         center = CollabCenter(
@@ -73,6 +74,15 @@ final class CollabMac {
             share: share, prefs: prefs)
         center.connector = connector
         center.saveDelay = .milliseconds(5)
+    }
+
+    /// The app quits and starts again: another centre, with the same disk and Keychain.
+    func relaunch() {
+        let old = center
+        center = CollabCenter(directory: old.directory, share: share, prefs: prefs)
+        center.connector = old.connector
+        center.saveDelay = old.saveDelay
+        center.copiesFolder = old.copiesFolder
     }
 
     var controller: CanvasController { harness!.controller }
