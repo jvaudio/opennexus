@@ -38,7 +38,7 @@
       ],
       "id": "transition",
       "labelStyle": "plain",
-      "line": "curved",
+      "line": "elbow",
       "name": "Transition",
       "width": 1.5
     }

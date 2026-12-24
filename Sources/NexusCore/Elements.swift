@@ -322,8 +322,9 @@ extension Summary {
 extension Relationship {
     /// Takes the canvas's line, caps, dash and width; the colour stays `theme`, which the
     /// canvas draws in the default's colour (D245).
-    public mutating func adopt(_ d: ElementStyles.RelationshipStyle) {
-        if let v = d.line { line = v }
+    /// A line the canvas doesn't say is the diagram type's own (D865).
+    public mutating func adopt(_ d: ElementStyles.RelationshipStyle, on type: DiagramType) {
+        if let v = d.line ?? DiagramDescriptor[type].relationships.defaultLine { line = v }
         if let v = d.ends, v.count == 2 { ends = v }
         if let v = d.dash { dash = v }
         if let v = d.width { width = v }

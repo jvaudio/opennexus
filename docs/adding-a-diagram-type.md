@@ -327,9 +327,10 @@ right-angled, each on its own track, through the strips between the graph's rank
 when they need to (up to six times `rankGap`). The class, ER and state diagrams have it. It is
 the only key a type needs, on a technical type laid out as a graph.
 
-- It routes tree edges and relationships whose line is `elbow`, `curved` with no bend, or
-  `flow-*`. Give your edge kinds `"line": "elbow"`: a `straight` or `zigzag` line is one the person
-  chose, and is left as it is.
+- It routes tree edges and relationships whose line is `elbow` or `flow-*`. A relationship that
+  nobody gave a style is an elbow on such a type, not a curve (D865). Give your edge kinds
+  `"line": "elbow"` too: a `straight`, `curved` or `zigzag` line is one the person chose, and is
+  drawn that way, unrouted.
 - `"feedback": "loop"` makes a line against the flow leave ahead and come round to enter from
   behind, for a type where the direction is an order, like the state machine. Without it (or with
   `"direct"`) the line goes straight back.

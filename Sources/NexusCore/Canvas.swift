@@ -267,8 +267,12 @@ extension Canvas: JSONRepresentable {
         }
         self.nodes = nodes
         floating = try r.strings("floating").map { NodeID($0) }
-        relationships = try r.array("relationships").enumerated().map {
-            try Relationship(json: $1, path: "\(path).relationships[\($0)]")
+        let ownLine = DiagramDescriptor[type].relationships.defaultLine
+        relationships = try r.array("relationships").enumerated().map { i, json in
+            var x = try Relationship(json: json, path: "\(path).relationships[\(i)]")
+            // One written without a line has its type's (D865).
+            if let ownLine, json["line"] == nil || json["line"] == .null { x.line = ownLine }
+            return x
         }
         boundaries = try r.array("boundaries").enumerated().map {
             try Boundary(json: $1, path: "\(path).boundaries[\($0)]")

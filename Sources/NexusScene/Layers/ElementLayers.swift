@@ -796,9 +796,15 @@ package final class ElementRenderer {
     // MARK: Hit testing and editor anchors
 
     package func hitTest(_ p: CGPoint) -> ElementRef? {
-        for (id, l) in relLayers {
-            if l.labelRect.contains(p) || (l.hitPath?.contains(p) ?? false) { return .relationship(id) }
+        // Lines run as near as 8 points apart, nearer than a click has to be: the nearest, and of
+        // two as near the later in the canvas, which is drawn over the other.
+        var nearest: (id: String, distance: CGFloat)?
+        for r in scene.relationships {
+            let id = r.relationship.id
+            guard let d = relLayers[id]?.distance(to: p) else { continue }
+            if nearest.map({ d <= $0.distance }) ?? true { nearest = (id, d) }
         }
+        if let nearest { return .relationship(nearest.id) }
         for s in scene.summaries where s.bracket.insetBy(dx: -8, dy: -4).contains(p) { return .summary(s.summary.id) }
         for z in scene.zones.reversed()
         where CGRect(x: z.rect.minX, y: z.rect.minY, width: z.rect.width, height: 34).contains(p) {

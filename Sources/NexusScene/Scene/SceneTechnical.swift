@@ -241,12 +241,12 @@ extension SceneBuilder {
         return out
     }
 
-    /// Whether a type with a router routes this line (D778): elbows, curves nobody bent and the
-    /// flowchart's lines. A straight line, a zigzag or a bent curve is as the person set it.
+    /// Whether a type with a router routes this line (D865): elbows, which are such a type's
+    /// default, and the flowchart's lines. A straight line, a zigzag or a curve is drawn as the
+    /// person set it.
     package static func isRouted(_ r: Relationship) -> Bool {
         switch r.line {
         case "elbow", "flow-vh", "flow-hv": true
-        case "curved": r.bend == nil
         default: false
         }
     }

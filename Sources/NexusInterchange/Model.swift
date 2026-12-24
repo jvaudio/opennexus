@@ -446,7 +446,7 @@ public enum CanvasBuilder {
                 continue
             }
             var r = Relationship(id: "r\(c.relationships.count + 1)", from: from, to: to, label: l.label)
-            r.adopt(c.style.elements.relationship)
+            r.adopt(c.style.elements.relationship, on: c.type)
             r.kind = l.kind
             if let v = l.line { r.line = v }
             if let v = l.ends, v.count == 2 { r.ends = v }
