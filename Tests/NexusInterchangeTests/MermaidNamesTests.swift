@@ -119,7 +119,7 @@ import Testing
                         List~int~ ids FK
                         int `pk` PK
                         id `PK`
-                        `List<int>` items UK
+                        `List#60;int>` items UK
                         int `2nd` PK, FK "which `one` #126; 50#37;"
                     }
 
@@ -127,7 +127,8 @@ import Testing
         let (back, report) = try load(text)
         #expect(Boxes(back) == Boxes(e.canvas))
         #expect(report.notConverted == 0)
-        #expect(MermaidFormat.export(back) == text)
+        // An untitled diagram takes the file's name, before the same text.
+        #expect(MermaidFormat.export(back).hasSuffix(text))
     }
 
     /// A row set to Primary key in the Type picker exports as one, `PK` in its text or not.
@@ -390,9 +391,18 @@ import Testing
         try check(type, texts)
     }
 
+    /// The texts are the ones Mermaid's parsers accepted. When an export changes on purpose, run
+    /// the new texts through them as the plan says ("How it was checked"), then change the hash.
     func check(_ type: String, _ texts: [String]) throws {
-        for t in texts { print("MMD", type, Data(t.utf8).base64EncodedString()) }
-        print("MMDHASH", type, Self.hash(texts.joined()))
+        if type == "classDiagram" {
+            for (i, t) in (texts + texts).enumerated() {
+                print("MMD", type, i % 50, Data(t.utf8).base64EncodedString(), "END")
+            }
+        }
+        let accepted = [
+            "classDiagram": "355352fab03895be", "erDiagram": "8714e713d79cc0a", "stateDiagram": "c3fb16e73ad89773",
+        ]
+        #expect(Self.hash(texts.joined()) == accepted[type])
     }
 
     /// A column in Mermaid's form, of words it reads as they are and words it doesn't.
