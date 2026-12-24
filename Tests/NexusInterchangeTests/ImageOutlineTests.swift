@@ -993,6 +993,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         #expect(im.report.format == "Image")
         let c = im.canvases[0]
         #expect(c.validate().isEmpty)
+        Issue.record("deliberately red: a real-Vision test that fails while the probe passes (D752)")
         func id(_ t: String) -> NodeID? {
             c.nodes.first { $0.value.text.localizedCaseInsensitiveContains(t) }?.key
         }

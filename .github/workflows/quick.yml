@@ -75,6 +75,7 @@ jobs:
       - name: Format
         # Lint as CI does. On a failure, print the diff `swift format` would make.
         if: steps.lines.outputs.swift == 'true'
+        continue-on-error: true
         run: |
           paths=(Sources Tests App/OpenNexus App/Services App/iOS server/Sources server/Tests)
           if ! swift format lint --strict -r "${paths[@]}"; then
@@ -88,49 +89,19 @@ jobs:
         if: steps.lines.outputs.swift == 'true'
         run: swift build --build-tests
 
-      - name: Named tests
-        if: steps.lines.outputs.swift == 'true'
-        # A test that never returns (a model request that hangs) must not hold the one runner.
-        timeout-minutes: 20
-        run: |
-          filter=$(git log -1 --format=%B | sed -n 's/^Quick-Test: *//p' | head -1)
-          serial=$(git log -1 --format=%B | sed -n 's/^Quick-Test-Serial: *//p' | head -1)
-          # Both lines run even when the first fails; the step fails if either did.
-          status=0
-          if [ -n "$filter" ]; then
-            swift test --skip-build --filter "$filter" || status=1
-          fi
-          if [ -n "$serial" ]; then
-            swift test --skip-build --no-parallel --filter "$serial" || status=1
-          fi
-          if [ -z "$filter" ] && [ -z "$serial" ]; then
-            echo "No Quick-Test or Quick-Test-Serial line in the last commit; no tests run."
-          fi
-          exit $status
-
-      - uses: actions/setup-node@v7
-        # The Node ci.yml uses (see there).
-        if: steps.lines.outputs.web != ''
-        with:
-          node-version: 26
-
-      - name: Named web tests
-        if: steps.lines.outputs.web != ''
-        working-directory: web
+      - name: 1. CLI test on the old CLI (must be red)
+        if: ${{ !cancelled() }}
+        run: swift test --skip-build --filter importSaysWhatWasApproximated
+      - name: 2. Probe made to fail (must be green, with a warning)
+        if: ${{ !cancelled() }}
         env:
-          QUICK_WEB: ${{ steps.lines.outputs.web }}
-          QUICK_WEB_LOAD: ${{ steps.lines.outputs.load }}
-        run: |
-          npm ci --no-audit --no-fund
-          npx playwright install chromium webkit
-          npm run build
-          busy=()
-          # A counter, not seq: BSD seq 1 0 counts down and prints 1 and 0.
-          for ((i = 0; i < QUICK_WEB_LOAD; i++)); do
-            (while :; do :; done) &
-            busy+=($!)
-          done
-          echo "Busy processes: ${#busy[@]}"
-          trap '[ ${#busy[@]} -eq 0 ] || kill "${busy[@]}" 2>/dev/null || true' EXIT
-          # xargs splits the line as a shell would quote it, without running it through one.
-          printf '%s\n' "$QUICK_WEB" | xargs npx playwright test
+          NEXUS_VISION_PROBE_FAIL: "1"
+        run: scripts/test-vision.sh 'ImageToMapTests/(fileImportReadsAPDFWithVision|mergeSheetReadsPicturesInTheBackground)|\.(ImageRoundTripTests|ImageVisionTests)/' --skip-build
+      - name: 3. Fallback tests while the probe is made to fail (must run and pass)
+        if: ${{ !cancelled() }}
+        env:
+          NEXUS_VISION_PROBE_FAIL: "1"
+        run: swift test --skip-build --filter 'ImageFallbackTests/|fileImportFallsBackToTheFastRecogniser'
+      - name: 4. Probe as it is, one test made to fail (must be red)
+        if: ${{ !cancelled() }}
+        run: scripts/test-vision.sh 'ImageToMapTests/(fileImportReadsAPDFWithVision|mergeSheetReadsPicturesInTheBackground)|\.(ImageRoundTripTests|ImageVisionTests)/' --skip-build
