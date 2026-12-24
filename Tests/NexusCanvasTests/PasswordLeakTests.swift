@@ -125,10 +125,9 @@ import Testing
             #expect(chatsSurvive(second))
             SessionFile.passwordChanged(store, to: nil, fileURL: package)
             #expect(leaks().isEmpty, "the file is still the encrypted one")
-            // Kept in the document from now on: the save doesn't write them, but they follow.
-            prefs.set("privacy.keepChats", "document")
             save(store)
-            #expect(reopened(nil) == [chat])
+            #expect(reopened(nil) == [chat], "from the window, in a file of their own")
+            #expect(chatsSurvive(second), "the sealed one stays")
         }
     }
 
@@ -233,6 +232,7 @@ import Testing
         let store = DocumentStore(model: .blank())
         SessionFile.read(store, document(), key: key)
         SessionFile.settle(store, fileURL: url)
+        SessionFile.sayKept(store, center: nil)
         return store
     }
 
@@ -269,7 +269,9 @@ import Testing
             save(copy, to: duplicate)
             save(copy, to: duplicate)
             #expect(chatsSurvive(first))
-            #expect(leaks().isEmpty)
+            // With no password the copy's window keeps its chats, in the copy's own file.
+            guard case .string(let own)? = copy.model.manifestExtra["documentID"] else { return }
+            #expect(own != id && leaks() == (new == nil ? ["\(own).json"] : []))
             let again = opened(first, at: original)
             #expect(again.model.chats == [chat])
             save(again, to: original)
@@ -367,7 +369,10 @@ import Testing
                 SessionFile.passwordChanged(copy, to: nil, fileURL: duplicate)
                 save(copy, to: duplicate)
                 save(copy, to: duplicate)
-                #expect(leaks().isEmpty)
+                guard case .string(let own)? = copy.model.manifestExtra["documentID"] else { return }
+                #expect((own == id) == (how != .known))
+                #expect(leaks() == ["\(own).json"], "the chats the copy's window shows, and nothing else (D863)")
+                #expect(copy.model.chats == [chat])
                 #expect(secrets.asked.isEmpty)
             }
             #expect(try Data(contentsOf: ChatStore.url(id, key)) == chats)
@@ -375,7 +380,7 @@ import Testing
         }
     }
 
-    /// Whatever is kept and not shown is said, each time the document opens, and the latest five
+    /// Whatever is kept and not shown is said, once for each new set of files, and the latest five
     /// snapshots stay when they'd be too old.
     @Test func whatIsKeptButNotShownIsSaid() throws {
         func said(_ store: DocumentStore) -> [String] {
@@ -392,16 +397,19 @@ import Testing
                 try SnapshotStore.write(Self.snapshot, documentID: id, topics: n, date: date, key: first)
             }
             #expect(said(opened(first, at: url)).isEmpty, "they're all shown")
-            for key in [second, nil] { #expect(said(opened(key, at: url)) == [SessionFile.keptNotShown]) }
+            #expect(said(opened(second, at: url)) == [SessionFile.keptNotShown])
+            for key in [second, nil] { #expect(said(opened(key, at: url)).isEmpty, "once for these files") }
             SnapshotStore.prune(olderThan: 7)
             #expect(SnapshotStore.list(documentID: id).isEmpty)
-            #expect(said(opened(second, at: url)) == [SessionFile.keptNotShown], "still there")
             let folder = SnapshotStore.directory(documentID: id)
             let kept = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
                 .filter { $0.pathExtension == "unopened" }
             let names = kept.map { String($0.lastPathComponent.prefix { $0 != "." }.suffix(2)) }.sorted()
             #expect(names == ["3t", "4t", "5t", "6t", "7t"])
             #expect(kept.allSatisfy { opens($0, first) })
+            // Another one is a new set.
+            try SnapshotStore.write(Self.snapshot, documentID: id, topics: 8, key: first)
+            #expect(said(opened(second, at: url)) == [SessionFile.keptNotShown])
         }
         // Changed here: every snapshot is shown in its new form, so there's nothing to say.
         try inFolder {
@@ -564,8 +572,6 @@ import Testing
         try inFolder {
             let (first, second) = (CollabMac.key(), CollabMac.key("Battery staple"))
             let store = window(first)
-            // It's saved before there are any, so they're known to be its own.
-            save(store)
             try writeSnapshots(first)
             SessionFile.passwordChanged(store, to: second, fileURL: package)
             try expectSnapshots(first, "changed, and not saved yet")
@@ -574,16 +580,18 @@ import Testing
             SessionFile.passwordChanged(store, to: nil, fileURL: package)
             try expectSnapshots(second, "removed, and the file is still the encrypted one")
             save(store)
-            try expectSnapshots(nil, "removed, and the file written without it")
+            #expect(leaks() == ["\(id).json"], "only the window's chats (D863)")
+            #expect(SnapshotStore.list(documentID: id, for: nil).isEmpty)
+            try expectSnapshots(second, "removed: they stay sealed")
         }
     }
 
     func settle(
-        _ key: PackageCrypto.Key?, _ old: PackageCrypto.Key?, opening: Bool = false,
+        _ key: PackageCrypto.Key, _ old: PackageCrypto.Key?, opening: Bool = false,
         write: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     ) -> SnapshotStore.Unconverted {
         SnapshotStore.settle(
-            documentID: id, key: key, owner: .me,
+            documentID: id, key: key, another: false,
             change: opening ? nil : PasswordChange(old: old), write: write)
     }
 

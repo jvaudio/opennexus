@@ -25,8 +25,8 @@ extension CollabFileTests {
         SessionFile.willSave(a.store, inPlace: true)
         SessionFile.closed(documentID: id, center: a.center)
         let (base, next) = (try a.sessionFile("base"), try a.sessionFile("base-next"))
-        try next.write(to: a.center.file(id, "base"), options: .atomic)
-        try base.write(to: a.center.file(id, "base-next"), options: .atomic)
+        try next.write(to: a.place("base"), options: .atomic)
+        try base.write(to: a.place("base-next"), options: .atomic)
         a.prefs.set("network.collab", false)
         #expect(try a.open(key: key) == nil)
         #expect(setAside(a, id, "base") == next)
@@ -49,7 +49,11 @@ extension CollabFileTests {
         await whenSaved(s) { $0.outbox.isEmpty }
         try a.save()
         SessionFile.closed(documentID: id, center: a.center)
-        try earlier.write(to: a.center.file(id, "replica"), options: .atomic)
+        if form == .asItWas {
+            try earlier.write(to: a.place("replica"), options: .atomic)
+        } else {
+            try a.leaveAsBefore(earlier, "replica", id)
+        }
         let again = try #require(try a.open(key: key))
         #expect(again.pending != nil, "a lost replica: waiting for the session's state")
         #expect(setAside(a, id, "replica") != nil)
@@ -67,7 +71,7 @@ extension CollabFileTests {
         let content = try PackageCrypto.open(try a.sessionFile("replica"), with: key)
         let other = try PackageCrypto.seal(
             content, with: key, as: .init(document: "another", role: "replica", version: Int(1e14)))
-        try other.write(to: a.center.file(id, "replica"), options: .atomic)
+        try other.write(to: a.place("replica"), options: .atomic)
         let s = try #require(try a.open(key: key))
         #expect(s.pending != nil)
         #expect(setAside(a, id, "replica") == other)
@@ -154,7 +158,7 @@ extension CollabFileTests {
         #expect(same.pending == nil, "the latest one opens")
         SessionFile.closed(documentID: id, center: a.center)
         #expect(try a.sessionFile("replica") != latest)
-        try earlier.write(to: a.center.file(id, "replica"), options: .atomic)
+        try earlier.write(to: a.place("replica"), options: .atomic)
         a.relaunch()
         let again = try #require(try a.open(key: key))
         #expect(again.pending != nil)
@@ -180,7 +184,7 @@ extension CollabFileTests {
         a.relaunch()
         #expect(try a.open(key: key) == nil)
         #expect(setAside(a, id, "replica") == nil, "newer than the record: opened")
-        try earlier.write(to: a.center.file(id, "replica"), options: .atomic)
+        try earlier.write(to: a.place("replica"), options: .atomic)
         a.relaunch()
         #expect(try a.open(key: key) == nil)
         #expect(setAside(a, id, "replica") == earlier)
@@ -332,7 +336,7 @@ extension CollabFileTests {
         SessionFile.closed(documentID: id, center: a.center)
         for ext in ["replica", "base"] {
             let content = try PackageCrypto.open(try a.sessionFile(ext), with: key)
-            try PackageCrypto.seal(content, with: key).write(to: a.center.file(id, ext), options: .atomic)
+            try a.leaveAsBefore(try PackageCrypto.seal(content, with: key), ext, id)
         }
         a.forgetFileVersions(id)
         let s = try #require(try a.open(key: key))

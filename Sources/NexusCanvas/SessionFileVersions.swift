@@ -130,7 +130,7 @@ extension CollabCenter {
     /// what was there stays.
     @discardableResult
     func writeContent(_ content: Data, _ documentID: String, _ place: String, _ seal: FileSeal) -> Bool {
-        let url = file(documentID, place)
+        let url = self.place(documentID, place, sealed: seal.sealingKey != nil)
         if seal.isWithheld { return false }
         guard let key = seal.sealingKey else {
             recordVersions(documentID, now: true) { $0.unbind(place) }
@@ -183,25 +183,22 @@ extension CollabCenter {
         return sealedWith(r, [key]) != nil
     }
 
-    private enum Sealing { case nothing, key(PackageCrypto.Key) }
-
-    private func sealedWith(_ r: CollabRecord, _ keys: [PackageCrypto.Key]) -> Sealing? {
-        guard let s = r.seal else { return versions(r.documentID)?.isBound("json") == false ? .nothing : nil }
+    /// Its key, or nil for one from before that says nothing; nil when it isn't to be trusted.
+    private func sealedWith(_ r: CollabRecord, _ keys: [PackageCrypto.Key]) -> PackageCrypto.Key?? {
+        guard let s = r.seal else {
+            return versions(r.documentID)?.isBound("json") == false ? .some(nil) : nil
+        }
         guard let data = Data(base64Encoded: s), let opened = opened(r.documentID, "json", data, keys),
             opened.content == Self.digest(r)
         else { return nil }
-        return .key(opened.key)
+        return opened.key
     }
 
     /// The record written again as `seal` says, with the content files (`convertFiles`). One that
     /// isn't to be trusted stays as it is.
-    func convertRecord(_ documentID: String, to seal: FileSeal, _ keys: [PackageCrypto.Key]) {
-        guard let r = record(documentID), r.documentID == documentID, let sealed = sealedWith(r, keys) else { return }
-        switch (sealed, seal.sealingKey) {
-        case (.nothing, nil): return
-        case (.key(let k), let key?) where k.info.tag == key.info.tag: return
-        default: writeRecord(r, seal)
-        }
+    func convertRecord(_ r: CollabRecord, _ seal: FileSeal, _ keys: [PackageCrypto.Key]) {
+        guard let sealed = sealedWith(r, keys), sealed?.info.tag != seal.sealingKey?.info.tag else { return }
+        writeRecord(r, seal)
     }
 }
 

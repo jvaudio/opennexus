@@ -240,14 +240,16 @@ one isn't used.
 
 A single-file document (`.nexusjson`) can't have a password, and a document that has one can't be
 saved as one: the file is there to be read. Recovery snapshots follow a document's password when
-it's set, changed or removed; one that can't be converted is kept and named.
+it's set or changed; one that can't be converted is kept and named. Removing a password never writes
+what's sealed in the clear: the open window's chats and session go on in plain files of their own, and
+earlier snapshots and chats stay sealed with the password they had, and aren't shown.
 
 AI chats kept on this device (Settings › Privacy & Data › Keep AI chats) are sealed with the
 document's password too, except a single-file document's.
 
 A session file that the document's password can't open is kept rather than deleted, the latest
 five of each kind, also after you leave the session or it ends. So are chats and snapshots sealed
-with a password the document had before. The window says so when it opens; OpenNexus never tries a
+with a password the document had before. The window says so once for each new set; OpenNexus never tries a
 password it remembers on them, and has no way to open them yet.
 
 ### Command-line tool

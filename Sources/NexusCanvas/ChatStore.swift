@@ -15,10 +15,11 @@ public enum ChatStore {
     }
 
     /// A document without a password keeps its chats in `<id>.json`. One with a password keeps them
-    /// in `<id>.<key's tag>.json`, sealed: a copy with the same id and another password has a file
-    /// of its own, and neither writes the other's (D788).
+    /// in `<id>.<key's tag>.sealed`: a copy with the same id and another password has a file of its
+    /// own, and neither writes the other's (D788). The two kinds never share a name, so writing plain
+    /// ones can't touch a sealed file (D863).
     static func url(_ id: String, _ key: PackageCrypto.Key? = nil) -> URL {
-        directory.appending(path: key.map { "\(id).\($0.info.tag).json" } ?? "\(id).json")
+        directory.appending(path: key.map { "\(id).\($0.info.tag).sealed" } ?? "\(id).json")
     }
 
     /// How many files sealed with other passwords are kept for a document, and how many set aside.
@@ -54,46 +55,39 @@ public enum ChatStore {
 
     enum Settled { case nothingToTake, taken, failed }
 
-    /// The document's chats follow its password. `change`: it was set, changed or removed here, and
-    /// those in the old form are written again in the new one. Nil: the document opened, and only
-    /// plain ones are sealed, if it has none of its own.
-    ///
-    /// Sealed ones are written in the clear only when the document's own password is removed:
-    /// `owner` is `.me` (D790). A sealed file stays as it is, since a copy may still have that
-    /// password (D788). A plain one goes once it's sealed, unless it's another document's.
+    /// The document's chats are sealed with its `key`. `change`: it was set or changed here, and those in
+    /// the old form are sealed with it. Nil: the document opened, and plain ones are, if it has none
+    /// of its own. Nothing sealed is ever written in the clear (D863). A sealed file stays as it is,
+    /// since a copy may still have that password (D788). A plain one goes once it's sealed, unless
+    /// it's `another` document's.
     /// `source`: the id it had, when it was a copy and has just been given its own.
     static func settle(
-        documentID: String, key: PackageCrypto.Key?, owner: SideFileOwner, change: PasswordChange?,
+        documentID: String, key: PackageCrypto.Key, another: Bool, change: PasswordChange?,
         from source: String? = nil
     ) -> Settled {
-        guard key != nil || (change != nil && source == nil && owner == .me) else { return .nothingToTake }
         let own = url(documentID, key)
         var result = Settled.nothingToTake
-        // After a removal, a plain file left from before the password is older than what's sealed.
-        if key == nil || !exists(own), let data = try? Data(contentsOf: url(source ?? documentID, change?.old)),
+        if !exists(own), let data = try? Data(contentsOf: url(source ?? documentID, change?.old)),
             let found = content(data, source ?? documentID, change?.old)
         {
             result = put(found, documentID, key) ? .taken : .failed
         }
         let plain = url(documentID)
-        if key != nil, source == nil, owner != .another, let left = try? Data(contentsOf: plain),
+        if source == nil, !another, let left = try? Data(contentsOf: plain),
             let data = try? Data(contentsOf: own), let ours = content(data, documentID, key)
         {
-            // One that says something else (an earlier version wrote it since) is kept too, sealed.
+            // One that says something else is kept too, sealed: an earlier version wrote it since,
+            // or the document had no password for a while.
             if ours == left || keep(left, documentID, key) { try? FileManager.default.removeItem(at: plain) }
         }
         return result
     }
 
-    /// Whether any are kept for that id that a document with `key` isn't shown.
-    static func keepsOthers(_ documentID: String, than key: PackageCrypto.Key?) -> Bool {
-        !others(documentID, than: key).isEmpty
-            || names().contains { $0.hasPrefix("\(documentID).") && $0.contains(".unopened") }
-    }
-
-    /// Keeps the chats a window shows sealed with `key`, set aside: they may be another document's.
-    static func setAside(_ chats: [AIChat], documentID: String, key: PackageCrypto.Key) {
-        _ = keep(encoded(chats), documentID, key)
+    /// The names of those kept for that id that a document with `key` isn't shown: sealed with another
+    /// one, or set aside.
+    static func hidden(_ documentID: String, for key: PackageCrypto.Key?) -> [String] {
+        others(documentID, than: key).map(\.lastPathComponent)
+            + names().filter { $0.hasPrefix("\(documentID).") && $0.contains(".unopened") }
     }
 
     // MARK: Files
@@ -111,13 +105,13 @@ public enum ChatStore {
     }
 
     /// Whether anything is kept for that id.
-    static func hasFiles(_ documentID: String) -> Bool { exists(url(documentID)) || keepsOthers(documentID, than: nil) }
+    static func hasFiles(_ documentID: String) -> Bool {
+        exists(url(documentID)) || !hidden(documentID, for: nil).isEmpty
+    }
 
     /// The document's files sealed with keys other than `key`.
     private static func others(_ documentID: String, than key: PackageCrypto.Key?) -> [URL] {
-        names().filter {
-            $0.hasPrefix("\(documentID).") && $0.hasSuffix(".json") && $0 != "\(documentID).json"
-        }
+        names().filter { $0.hasPrefix("\(documentID).") && $0.hasSuffix(".sealed") }
         .map { directory.appending(path: $0) }
         .filter { $0.lastPathComponent != key.map { url(documentID, $0).lastPathComponent } }
     }
@@ -126,7 +120,7 @@ public enum ChatStore {
     private static func put(_ content: Data, _ documentID: String, _ key: PackageCrypto.Key?) -> Bool {
         guard let out = sealed(content, documentID, key) else { return false }
         let place = url(documentID, key)
-        let new = !exists(place)
+        let new = key != nil && !exists(place)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard (try? out.write(to: place, options: .atomic)) != nil else { return false }
         if new {

@@ -21,13 +21,11 @@ public enum SessionFile {
     ) -> CollabSession? {
         guard let documentID else { return nil }
         settle(controller.store, fileURL: fileURL)
+        defer { sayKept(controller.store, center: center) }
         guard let s = center.resume(store: controller.store, documentID: documentID, fileURL: fileURL) else {
             // A copy of the session's file, or the same file in a second window: said so.
             if let note = center.takeNote() { controller.showToast(note) }
             return nil
-        }
-        if CollabCenter.contentFiles.contains(where: { !center.filesSetAside(documentID, $0).isEmpty }) {
-            controller.store.say(keptNotShown)
         }
         controller.attach(s)
         return s
@@ -44,16 +42,13 @@ public enum SessionFile {
     public static func modelForSaving(_ store: DocumentStore, documentID: String, fileURL: URL?, prefs: Preferences)
         -> DocumentModel
     {
-        let owner = owner(store, documentID, fileURL)
-        let mine = owner == .me || (owner == .nobody && SideFiles.startsFresh(documentID))
-        if mine { store.ownsSideFiles = true }
         var doc = store.model
         doc.encrypted = store.fileSeal.key != nil
         switch prefs.string("privacy.keepChats") {
         case "mac":
-            if case .removing = store.fileSeal, !mine {
-                // The sealed file may be another document's (D790): they're kept once this one's own
-                // file is written without the password.
+            if case .removing = store.fileSeal {
+                // Nothing sealed is written over (D863), and nothing plain is written while the file
+                // still has its password.
                 store.chatsWait = true
             } else {
                 ChatStore.save(doc.chats, documentID: documentID, seal: store.fileSeal.forSession(at: fileURL))
@@ -84,7 +79,8 @@ public enum SessionFile {
     /// which is ignored. The Mac says so from `FileBase.finished`, the iPad from its
     /// `UIDocument` save's completion (round 3 of the review of #37, i1).
     /// The first save to write the file with its new password, or without its removed one, is
-    /// followed by what's kept beside it (D730, D788). `fileURL`: where the file is.
+    /// followed by what's kept beside it (D730, D788). After a removal that's what the window holds,
+    /// in files of its own; what's sealed on disk stays as it is (D863). `fileURL`: where the file is.
     public static func wrote(
         _ store: DocumentStore, ok: Bool, ticket: SaveTicket?, fileURL: URL? = nil, center: CollabCenter? = nil
     ) {
@@ -100,7 +96,7 @@ public enum SessionFile {
             settleAfterChange(store, from: old, fileURL: fileURL, center: center)
         default: break
         }
-        if store.ownsSideFiles, let id = documentID(store) { SideFiles.claim(id, fileURL) }
+        if let id = documentID(store) { SideFiles.claim(id, fileURL) }
     }
 
     /// That save went through. `written`: what it wrote, when known.
@@ -119,7 +115,6 @@ public enum SessionFile {
         keptChats: ((String) -> [AIChat])? = nil
     ) {
         let old = store.fileSeal.sealingKey
-        store.chatsWereKept = false
         if let key {
             store.fileSeal = .key(key)
             // A version from before the password was changed: what the session keeps follows.
@@ -145,9 +140,7 @@ public enum SessionFile {
     private static func putBackChats(_ store: DocumentStore, _ keptChats: ((String) -> [AIChat])?) {
         guard store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] else { return }
         let chats = keptChats?(id) ?? ChatStore.load(documentID: id, seal: store.fileSeal)
-        guard !chats.isEmpty else { return }
-        store.chatsWereKept = true
-        store.updateDocument { $0.chats = chats }
+        if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
     }
 
     /// The document read an encrypted file it has no password for yet: nothing about it is
@@ -197,14 +190,10 @@ public enum SessionFile {
         guard !store.fileSeal.isWithheld, key == nil || !isSingleFile(fileURL) else { return false }
         let old = store.fileSeal.sealingKey
         guard key != nil || store.fileSeal.key != nil else { return false }
-        if session(store) == nil, let id = documentID(store), owner(store, id, fileURL) == .another {
-            // It takes sealed copies along to a new password, and nothing when it has none (D790).
+        if session(store) == nil, let id = documentID(store), SideFiles.areAnothers(id, fileURL) {
+            // It takes sealed copies along to a new password.
             store.idBeforePassword = key == nil ? nil : store.idBeforePassword ?? id
             CollabCenter.separate(store)
-            store.ownsSideFiles = true
-            if key == nil, let old { setAsideKeptChats(store, old) }
-        } else if key == nil, let old, let id = documentID(store), owner(store, id, fileURL) != .me {
-            setAsideKeptChats(store, old)
         }
         if let key, fileURL == nil {
             store.fileSeal = .key(key)
@@ -224,67 +213,69 @@ public enum SessionFile {
         if case .string(let id)? = store.model.manifestExtra["documentID"] { id } else { nil }
     }
 
-    // MARK: What's kept beside a document (D786, D788, D790)
-
-    private static func owner(_ store: DocumentStore, _ id: String, _ fileURL: URL?) -> SideFileOwner {
-        let owner = SideFiles.owner(id, fileURL)
-        return owner == .nobody && store.ownsSideFiles ? .me : owner
-    }
-
-    /// The password is being removed and the chats in the window were read from a sealed file that
-    /// may be another document's: they aren't written in the clear. They're kept sealed instead,
-    /// with what was added to them, and leave the window. (If that can't be written they still
-    /// leave it: the file they came from has all but the additions.)
-    private static func setAsideKeptChats(_ store: DocumentStore, _ old: PackageCrypto.Key) {
-        guard store.chatsWereKept, let id = documentID(store) else { return }
-        ChatStore.setAside(store.model.chats, documentID: id, key: old)
-        store.chatsWereKept = false
-        store.updateDocument { $0.chats = [] }
-    }
+    // MARK: What's kept beside a document (D786, D788, D863)
 
     private static func settleAfterChange(
         _ store: DocumentStore, from old: PackageCrypto.Key?, fileURL: URL?, center: CollabCenter?
     ) {
         reseal(store, from: old, fileURL: fileURL, center: center)
         let done = settle(store, fileURL: fileURL, change: .init(old: old))
-        // Not needed any more, when everything it opened has been written again.
         if done, let old { RememberedPasswords.current.forget(old.info) }
         if store.chatsWait, let id = documentID(store) {
             ChatStore.save(store.model.chats, documentID: id, seal: store.fileSeal)
         }
         store.chatsWait = false
+        // What a new password has sealed again is shown in its new form: nothing to say of the old.
+        if done, store.fileSeal.key != nil, let id = documentID(store) {
+            SideFiles.mention(hidden(store, id, center: center), id)
+        }
+        sayKept(store, center: center)
     }
 
-    /// The document opened (`change` nil), or its password changed: what's kept beside it follows.
+    /// What's kept beside a document with a password is sealed with it: when it opens (`change` nil),
+    /// and after the password was set or changed. True when all of it could be.
     @discardableResult
     static func settle(_ store: DocumentStore, fileURL: URL?, change: PasswordChange? = nil) -> Bool {
-        guard let id = documentID(store), store.fileSeal.isSettled else { return false }
-        let key = store.fileSeal.key
-        let owner = owner(store, id, fileURL)
-        var chats = ChatStore.settle(documentID: id, key: key, owner: owner, change: change)
-        var left = SnapshotStore.settle(documentID: id, key: key, owner: owner, change: change)
+        guard store.fileSeal.isSettled, let id = documentID(store), let key = store.fileSeal.key else { return true }
+        let another = SideFiles.areAnothers(id, fileURL)
+        var chats = ChatStore.settle(documentID: id, key: key, another: another, change: change)
+        var left = SnapshotStore.settle(documentID: id, key: key, another: another, change: change)
         if let source = store.idBeforePassword {
             // A copy with a new id: what it kept under it until the save, above, and now what it had.
             if chats == .nothingToTake {
-                chats = ChatStore.settle(documentID: id, key: key, owner: owner, change: change, from: source)
+                chats = ChatStore.settle(documentID: id, key: key, another: another, change: change, from: source)
             }
             let copied = SnapshotStore.settle(
-                documentID: id, key: key, owner: owner, change: change, from: source)
+                documentID: id, key: key, another: another, change: change, from: source)
             left.unwritten += copied.unwritten
             store.idBeforePassword = nil
         }
         if chats == .taken { putBackChats(store, nil) }
         sayUnconverted(store, left)
-        let snapshots = SnapshotStore.keepsOthers(documentID: id, than: key)
-        if ChatStore.keepsOthers(id, than: key) || snapshots { store.say(keptNotShown) }
         return chats != .failed && left == .init()
     }
 
-    /// Said when something is kept for the document that can't be opened with the password it has
-    /// now, or that it may not open without one, so nobody takes it for lost (D790).
+    /// The files kept for the document that it isn't shown.
+    private static func hidden(_ store: DocumentStore, _ id: String, center: CollabCenter?) -> [String] {
+        let key = store.fileSeal.key
+        return ChatStore.hidden(id, for: key) + SnapshotStore.hidden(documentID: id, for: key)
+            + (center?.hiddenFiles(id, sealed: key != nil) ?? [])
+    }
+
+    /// Something is kept for the document that isn't shown: said once for each new set of such files,
+    /// so nobody takes them for lost (D790, D863).
+    static func sayKept(_ store: DocumentStore, center: CollabCenter?) {
+        guard store.fileSeal.isSettled, let id = documentID(store),
+            SideFiles.mention(hidden(store, id, center: center), id)
+        else { return }
+        SnapshotStore.keepHidden(documentID: id, for: store.fileSeal.key)
+        SideFiles.mention(hidden(store, id, center: center), id)
+        store.say(keptNotShown)
+    }
+
     static var keptNotShown: String {
         Loc.t(
-            "Some AI chats, recovery snapshots or session files kept for this document can’t be opened now. They stay on this device."
+            "Earlier AI chats, recovery snapshots or session files of this document are kept, sealed with a password it had before. They aren’t shown."
         )
     }
 

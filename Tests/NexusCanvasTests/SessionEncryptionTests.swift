@@ -75,9 +75,22 @@ extension CollabMac {
         return SessionFile.unlocked(store, doc, key: key, rejoin: controller, fileURL: fileURL, center: center)
     }
 
+    /// Where one of the session's files is: the sealed one while the document has a password.
+    func place(_ ext: String, _ id: String? = nil) -> URL {
+        let id = id ?? currentID ?? ""
+        let sealed = center.place(id, ext, sealed: true)
+        if case .plain = store.fileSeal { return center.file(id, ext) }
+        return FileManager.default.fileExists(atPath: sealed.path(percentEncoded: false))
+            ? sealed : center.file(id, ext)
+    }
+
     /// One of the session's files as it is on disk.
-    func sessionFile(_ ext: String) throws -> Data {
-        try Data(contentsOf: center.file(try #require(currentID), ext))
+    func sessionFile(_ ext: String) throws -> Data { try Data(contentsOf: place(ext)) }
+
+    /// Puts one of them where a build from before they had names of their own left it.
+    func leaveAsBefore(_ data: Data, _ ext: String, _ id: String) throws {
+        try? FileManager.default.removeItem(at: center.place(id, ext, sealed: true))
+        try data.write(to: center.file(id, ext), options: .atomic)
     }
 }
 
@@ -272,8 +285,8 @@ extension CollabFileTests {
         SessionFile.closed(documentID: id, center: a.center)
         for ext in ["replica", "base"] {
             let plain = try PackageCrypto.open(try a.sessionFile(ext), with: key)
-            try plain.write(to: a.center.file(id, ext), options: .atomic)
-            if ext == "base" { try plain.dropLast().write(to: a.center.file(id, "base-next"), options: .atomic) }
+            try a.leaveAsBefore(plain, ext, id)
+            if ext == "base" { try a.leaveAsBefore(plain.dropLast(), "base-next", id) }
         }
         a.forgetFileVersions(id)
         #expect(try leaks(a).count == 3, "as the last build left them")
@@ -450,7 +463,7 @@ extension CollabFileTests {
         var plain: [String: Data] = [:]
         for ext in ["replica", "base"] {
             plain[ext] = try PackageCrypto.open(try a.sessionFile(ext), with: key)
-            try plain[ext]?.write(to: a.center.file(id, ext), options: .atomic)
+            try a.leaveAsBefore(try #require(plain[ext]), ext, id)
         }
         a.forgetFileVersions(id)
         let write = a.center.writeFile
@@ -560,7 +573,7 @@ extension CollabFileTests {
         case .wrongKey:
             data = try PackageCrypto.seal(try PackageCrypto.open(data, with: key), with: CollabMac.key("Other"))
         }
-        try data.write(to: a.center.file(id, "replica"), options: .atomic)
+        try data.write(to: a.place("replica"), options: .atomic)
         let s = try #require(try a.open(key: key))
         #expect(s.pending != nil, "waiting for the session's state")
         #expect(setAside(a, id, "replica") == data, "set aside, not deleted")

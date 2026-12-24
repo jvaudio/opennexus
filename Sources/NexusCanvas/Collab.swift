@@ -247,9 +247,9 @@ public final class CollabCenter {
         // Edits the relay hadn't acknowledged when the replica was last kept.
         var unsent = false
         let trusted = trusts(record, seal)
-        if !trusted, let d = try? Data(contentsOf: file(documentID, "replica")) {
+        if !trusted, let d = try? Data(contentsOf: place(documentID, "replica", sealed: true)) {
             // How far it had got isn't known, so it can't go on from there.
-            setAside(documentID, "replica", d, seal)
+            setAside(documentID, "replica", d, seal, from: place(documentID, "replica", sealed: true))
         }
         if trusted, saved.lastSeq > 0, let d = content(documentID, "replica", seal),
             let r = try? Replica(decoding: d)
@@ -394,10 +394,11 @@ public final class CollabCenter {
     /// word of it): the version written becomes the base.
     public func confirmFileWrite(_ documentID: String) {
         guard sessions[documentID] == nil else { return }
-        let next = file(documentID, "base-next")
+        let sealed = versions(documentID)?.isBound("base-next") == true
+        let next = place(documentID, "base-next", sealed: sealed)
         guard FileManager.default.fileExists(atPath: next.path(percentEncoded: false)) else { return }
-        try? FileManager.default.removeItem(at: file(documentID, "base"))
-        try? FileManager.default.moveItem(at: next, to: file(documentID, "base"))
+        try? FileManager.default.removeItem(at: place(documentID, "base", sealed: sealed))
+        try? FileManager.default.moveItem(at: next, to: place(documentID, "base", sealed: sealed))
         recordVersions(documentID, now: true) { $0.confirm() }
     }
 
@@ -413,10 +414,14 @@ public final class CollabCenter {
         session.unbind()
         sessions[session.documentID] = nil
         share.secrets.deleteSecret(Self.account(session.documentID))
-        forgetVersions(session.documentID)
         for ext in ["json"] + Self.contentFiles {
             try? FileManager.default.removeItem(at: file(session.documentID, ext))
+            // Not those from before a password was removed: they stay (D863).
+            if versions(session.documentID)?.isBound(ext) == true {
+                try? FileManager.default.removeItem(at: place(session.documentID, ext, sealed: true))
+            }
         }
+        forgetVersions(session.documentID)
     }
 
     // MARK: Files
@@ -444,6 +449,22 @@ public final class CollabCenter {
     /// The session's files that hold the document's content.
     static let contentFiles = ["replica", "base", "base-next"]
 
+    /// Where one of them is. A sealed one never has the name of a plain one, so a plain one that's
+    /// written can't replace it (D863).
+    func place(_ documentID: String, _ ext: String, sealed: Bool) -> URL {
+        file(documentID, sealed ? ext + "-sealed" : ext)
+    }
+
+    /// The names of those kept for a document that it can't use: set aside, or sealed when it has no
+    /// password.
+    func hiddenFiles(_ documentID: String, sealed: Bool) -> [String] {
+        Self.contentFiles.flatMap { ext in
+            let old = place(documentID, ext, sealed: true)
+            let left = !sealed && FileManager.default.fileExists(atPath: old.path(percentEncoded: false))
+            return filesSetAside(documentID, ext).map(\.url.lastPathComponent) + (left ? [old.lastPathComponent] : [])
+        }
+    }
+
     /// Added to the name of one that couldn't be opened, when it's set aside.
     static let unopened = ".unopened"
 
@@ -456,14 +477,20 @@ public final class CollabCenter {
     /// then). A plain one whose sealing failed (`convertFiles`) is read as it is, unless a
     /// sealed one was ever written in its place.
     func content(_ documentID: String, _ ext: String, _ seal: FileSeal) -> Data? {
-        guard let data = try? Data(contentsOf: file(documentID, ext)) else { return nil }
+        let sealed = seal.sealingKey != nil
+        let url = place(documentID, ext, sealed: sealed)
+        let data = try? Data(contentsOf: url)
         if let key = seal.sealingKey {
-            if let opened = opened(documentID, ext, data, [key]) { return opened.content }
-            if versions(documentID)?.isBound(ext) == false, Self.readable(data, ext) { return data }
-        } else if Self.looksPlain(data) {
+            if let data, let opened = opened(documentID, ext, data, [key]) { return opened.content }
+            if versions(documentID)?.isBound(ext) == false,
+                let plain = try? Data(contentsOf: file(documentID, ext)), Self.readable(plain, ext)
+            {
+                return plain
+            }
+        } else if let data, Self.looksPlain(data) {
             return data
         }
-        setAside(documentID, ext, data, seal)
+        if let data { setAside(documentID, ext, data, seal, from: url) }
         return nil
     }
 
@@ -482,9 +509,9 @@ public final class CollabCenter {
     /// `unopenedKept`. It may belong to another password (a copy of the document, or a password
     /// changed on another device) and hold edits never sent. Damaged plain text of a document
     /// with a password is sealed on the way, so none is left in the clear. If it can't be set
-    /// aside it stays where it is.
-    func setAside(_ documentID: String, _ ext: String, _ data: Data, _ seal: FileSeal) {
-        let url = file(documentID, ext)
+    /// aside it stays where it is. `from`: where it is, if not at the plain one's place.
+    func setAside(_ documentID: String, _ ext: String, _ data: Data, _ seal: FileSeal, from: URL? = nil) {
+        let url = from ?? file(documentID, ext)
         let earlier = filesSetAside(documentID, ext)
         let number = (earlier.last?.number ?? 0) + 1
         let aside = file(documentID, ext + Self.unopened + (number == 1 ? "" : "-\(number)"))
@@ -524,39 +551,47 @@ public final class CollabCenter {
         return Self.match(URL(fileURLWithPath: path), url) != .different
     }
 
-    /// Writes the content files again as `seal` says. Each is read as `seal` has it, as sealed
-    /// with `old`, or as plain. The file is only ever replaced by its new form, in one step: if
-    /// that can't be written (the disk is full), it stays as it was for the next attempt, since
-    /// it may be all there is of edits not sent yet. One that can't be opened is set aside.
+    /// Seals the content files with the document's key. Each is read as sealed with it, as sealed with
+    /// `old`, or as plain. A file only goes once its new form is written: if that can't be (the disk
+    /// is full), it stays as it was for the next attempt, since it may be all there is of edits not
+    /// sent yet. One that can't be opened is set aside. For a document without a password nothing is
+    /// done: what's sealed is never written in the clear (D863), and what the session holds in
+    /// memory is saved as plain files of its own.
     func convertFiles(_ documentID: String, to seal: FileSeal, from old: PackageCrypto.Key? = nil) {
-        let kept = ["json"] + Self.contentFiles
-        guard directory != nil, !seal.isWithheld,
-            kept.contains(where: { FileManager.default.fileExists(atPath: file(documentID, $0).path) }),
-            seal.sealingKey == nil || versions(documentID) != nil
+        guard directory != nil, let key = seal.sealingKey, let kept = record(documentID), versions(documentID) != nil
         else { return }
         // No other password is tried, remembered or not (D790).
-        let keys = [seal.sealingKey, old].compactMap { $0 }
+        let keys = [key] + (old.map { [$0] } ?? [])
         for ext in Self.contentFiles {
-            guard let data = try? Data(contentsOf: file(documentID, ext)) else {
-                // Nothing sealed until now belongs in its place, if the document has a session.
-                if seal.sealingKey != nil, versions(documentID)?.isBound(ext) == false {
-                    recordVersions(documentID) { $0.gone(ext) }
+            let sealed = place(documentID, ext, sealed: true)
+            var data = try? Data(contentsOf: sealed)
+            // An earlier version's, or from while the document had no password: later than a sealed
+            // one, unless one has been sealed since.
+            if let plain = try? Data(contentsOf: file(documentID, ext)) {
+                let bound = versions(documentID)?.isBound(ext) ?? true
+                let content = bound ? nil : opened(documentID, ext, plain, keys)?.content ?? plain
+                if let content, Self.readable(content, ext) {
+                    if let data { setAside(documentID, ext, data, seal, from: sealed) }
+                    if writeContent(content, documentID, ext, seal) {
+                        try? FileManager.default.removeItem(at: file(documentID, ext))
+                    }
+                    continue
                 }
+                setAside(documentID, ext, plain, seal)
+                data = try? Data(contentsOf: sealed)
+            }
+            guard let data else {
+                // Nothing sealed until now belongs in its place.
+                if versions(documentID)?.isBound(ext) == false { recordVersions(documentID) { $0.gone(ext) } }
                 continue
             }
-            let bound = versions(documentID)?.isBound(ext) ?? false
-            let found = opened(documentID, ext, data, keys)
-            if let found, PackageCrypto.binding(of: data) != nil, found.key.info.tag == seal.sealingKey?.info.tag {
+            guard let found = opened(documentID, ext, data, keys), Self.readable(found.content, ext) else {
+                setAside(documentID, ext, data, seal, from: sealed)
                 continue
             }
-            let content = found?.content ?? (bound ? nil : data)
-            guard let content, Self.readable(content, ext) else {
-                setAside(documentID, ext, data, seal)
-                continue
-            }
-            writeContent(content, documentID, ext, seal)
+            if found.key.info.tag != key.info.tag { writeContent(found.content, documentID, ext, seal) }
         }
-        convertRecord(documentID, to: seal, keys)
+        convertRecord(kept, seal, keys)
         secretWriter.finish()
     }
 
@@ -590,7 +625,8 @@ public final class CollabCenter {
         {
             s.baseDirty = false
             if s.nextBase == nil {
-                try? FileManager.default.removeItem(at: file(s.documentID, "base-next"))
+                try? FileManager.default.removeItem(
+                    at: place(s.documentID, "base-next", sealed: seal.sealingKey != nil))
                 if seal.sealingKey != nil { recordVersions(s.documentID) { $0.gone("base-next") } }
             }
         }
