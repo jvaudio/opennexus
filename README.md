@@ -222,6 +222,14 @@ ln -sf /Applications/OpenNexus.app/Contents/Helpers/nexus /usr/local/bin/nexus
 `nexus bundle` prints the viewer bundle that the browser and Obsidian draw: a map's viewer
 copy, or Markdown read as `nexus import` reads it, with each topic's source line.
 
+`nexus export` never writes over a file unless you ask it to. If the `--out` file, the file it
+would make beside the map, or any of the `--zones each` files already exists, it names the
+file, writes nothing and exits with status 1. Add `--force` to replace what's there:
+
+```bash
+nexus export Plan.nexus --to png --force
+```
+
 ### Obsidian
 
 The OpenNexus plugin opens maps in an Obsidian vault, read-only: `.nexusjson` files in a
