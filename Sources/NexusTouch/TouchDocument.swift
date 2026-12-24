@@ -49,6 +49,13 @@ public final class TouchDocument: UIDocument {
     public static let packageType = UTType(exportedAs: "com.opennexus.document", conformingTo: .package)
     public static let jsonType = UTType(exportedAs: "com.opennexus.json-document", conformingTo: .json)
 
+    /// What tells this document from others if its file is renamed while it's open (D784).
+    var marks: Set<String> {
+        FileIdentity.marks(
+            manifest: store.model.manifestExtra,
+            encryption: cryptoKey?.info ?? lockedFiles.flatMap { PackageCrypto.info($0) })
+    }
+
     var isJSON: Bool { fileURL.pathExtension.lowercased() == "nexusjson" }
 
     /// Writes a new document at `url` (a starter's model, or the Settings default).
@@ -61,6 +68,14 @@ public final class TouchDocument: UIDocument {
         }
         guard saved else { throw CocoaError(.fileWriteUnknown) }
         return doc
+    }
+
+    /// Closes a document that no window shows, and returns once it has. (`close()`'s own async
+    /// form would send the document off the main actor.)
+    func closed() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            close { _ in c.resume() }
+        }
     }
 
     // MARK: Reading and writing
@@ -152,13 +167,6 @@ public final class TouchDocument: UIDocument {
         return doc
     }
 
-    /// Chats kept on this device come back when the document opens.
-    func loadChatsFromDevice() {
-        guard store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] else { return }
-        let chats = ChatStore.load(documentID: id)
-        if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
-    }
-
     /// Called on the main queue after a background read.
     public nonisolated override func load(fromContents contents: Any, ofType typeName: String?) throws {
         nonisolated(unsafe) let (me, contents) = (self, contents)
@@ -182,10 +190,10 @@ public final class TouchDocument: UIDocument {
             onLocked?()
         case .open(let model):
             lockedFiles = nil
-            // A revert in a live session goes to the others (OPN-63).
+            // A revert in a live session goes to the others (OPN-63). Chats kept on this device
+            // come back with it.
             SessionFile.read(store, model, key: cryptoKey)
             diskBase = model
-            loadChatsFromDevice()
         }
     }
 

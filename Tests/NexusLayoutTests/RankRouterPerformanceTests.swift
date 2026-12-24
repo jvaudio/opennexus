@@ -1,0 +1,77 @@
+import CoreGraphics
+import Testing
+import TimingBudget
+
+@testable import NexusCore
+@testable import NexusLayout
+
+/// Routing's own ceiling inside the 50 ms reflow bar (D777), in the debug build CI tests with.
+@Suite(.serialized) struct RankRouterPerformanceTests {
+    static func ms(_ d: Duration) -> Double {
+        Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+    }
+
+    static func median(_ xs: [Double]) -> Double { xs.sorted()[xs.count / 2] }
+
+    /// 1,000 nodes in a random tree and 1,200 links: 201 more, a good part of them against the
+    /// flow and past several ranks.
+    static func graph() -> GraphRoutingTests.Graph {
+        var rng = RouteRandom(state: 1_000)
+        var g = GraphRoutingTests.random(nodes: 1_000, extra: 201, &rng)
+        g.options.direction = .right
+        g.options.feedback = .direct
+        return g
+    }
+
+    @Test func routes1000Nodes() {
+        let g = Self.graph()
+        let links = g.links
+        #expect(links.count == 1_200)
+        let laid = g.layout()
+        // The router's input as the layout makes it.
+        let nodes = g.order.map { id -> RankRouter.Node in
+            let f = laid.frames[id]!
+            return RankRouter.Node(id: id, rank: f.depth, across: f.rect.minY...f.rect.maxY)
+        }
+        let along = g.order.map { id in laid.frames[id]!.rect.minX...laid.frames[id]!.rect.maxX }
+        let depth = nodes.map(\.rank).max()! + 1
+        var ranks = [ClosedRange<CGFloat>](repeating: 0...0, count: depth)
+        for r in 0..<depth {
+            let those = zip(nodes, along).filter { $0.0.rank == r }.map(\.1)
+            ranks[r] = those.map(\.lowerBound).min()!...those.map(\.upperBound).max()!
+        }
+        let options = RankRouter.Options(direction: .right, rankGap: g.options.rankGap)
+
+        var times: [Double] = []
+        var planning: [Double] = []
+        for _ in 0..<15 {
+            let clock = SuspendingClock()
+            let start = clock.now
+            let plan = RankRouter.plan(nodes: nodes, links: links, options: options)
+            let planned = clock.now
+            let routes = RankRouter.place(plan, ranks: ranks, along: along)
+            times.append(Self.ms(clock.now - start))
+            planning.append(Self.ms(planned - start))
+            #expect(routes == laid.routes)
+        }
+        let m = Self.median(times)
+        print("routing 1,000 nodes, 1,200 links in \(depth) ranks: \(m) ms, \(Self.median(planning)) of it planning")
+        let note = timed("1k nodes, 1.2k links routed, median", m, under: 10)
+        #expect(m < 10, "\(note)")
+    }
+
+    /// The layout on the same graph, without links and with them. It has no budget of its own
+    /// yet (OPN-147 times the whole reflow): the figures are printed.
+    @Test func layout1000NodesIsReported() {
+        let g = Self.graph()
+        for routed in [false, true] {
+            var times: [Double] = []
+            for _ in 0..<5 {
+                var frames = 0
+                times.append(Self.ms(SuspendingClock().measure { frames = g.layout(routed: routed).frames.count }))
+                #expect(frames == 1_000)
+            }
+            print("layout of 1,000 nodes, 1,200 edges, \(routed ? "routed" : "not routed"): \(Self.median(times)) ms")
+        }
+    }
+}

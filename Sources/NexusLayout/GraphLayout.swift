@@ -9,7 +9,8 @@ import NexusCore
 /// 2. Rank by longest path; sources are pulled next to their first successor.
 /// 3. Order each rank by tree order, then barycentre sweeps, keeping boundary groups
 ///    together.
-/// 4. Place ranks along the flow and align nodes with their neighbours across it.
+/// 4. Align nodes with their neighbours across the flow and place ranks along it, with room
+///    between them for the lines `RankRouter` routes there (D777).
 public enum GraphLayout {
     public enum Direction: Sendable { case down, right }
 
@@ -17,6 +18,9 @@ public enum GraphLayout {
         public var frames: [NodeID: NodeFrame] = [:]
         /// Swimlane bands (one per lane), in canvas coordinates.
         public var bands: [CGRect] = []
+        /// Each link's line, by its id. A link without one (an end that isn't laid out) is
+        /// drawn as an edge that isn't routed (D779).
+        public var routes: [String: Route] = [:]
         /// Every frame, the same in any dictionary order (`BoundingBox`, OPN-328).
         public var bounds: CGRect { CGRect.enclosing(frames.values.lazy.map(\.rect)) }
     }
@@ -34,11 +38,19 @@ public enum GraphLayout {
         public var laneCount: Int = 0
         public var lanePadding: CGFloat = 36
         public var laneHeader: CGFloat = 32
+        /// How links against the flow are drawn.
+        public var feedback: RankRouter.Feedback = .direct
+        /// Room lines keep before and after a node across the flow, for a caption there.
+        public var clearance: [NodeID: (before: CGFloat, after: CGFloat)] = [:]
         public init() {}
     }
 
+    /// `edges` rank and align the nodes; `links` are the lines drawn between them, which get a
+    /// route each and whatever room between ranks they need. Without `links` nothing is routed
+    /// and no gap grows.
     public static func layout(
-        nodes: [NodeID: CGSize], order: [NodeID], edges: [(NodeID, NodeID)], options: Options = Options()
+        nodes: [NodeID: CGSize], order: [NodeID], edges: [(NodeID, NodeID)], links: [RankRouter.Link] = [],
+        options: Options = Options()
     ) -> Result {
         let ids = order.filter { nodes[$0] != nil }
         guard !ids.isEmpty else { return Result() }
@@ -142,22 +154,18 @@ public enum GraphLayout {
         let down = options.direction == .down
         func along(_ v: Int) -> CGFloat { down ? nodes[ids[v]]!.height : nodes[ids[v]]!.width }
         func across(_ v: Int) -> CGFloat { down ? nodes[ids[v]]!.width : nodes[ids[v]]!.height }
-        var rankPos: [CGFloat] = []
-        var cursor: CGFloat = 0
-        for layer in layers {
-            let thick = layer.map(along).max() ?? 0
-            rankPos.append(cursor + thick / 2)
-            cursor += thick + options.rankGap
-        }
         var cross = [CGFloat](repeating: 0, count: ids.count)
         var result = Result()
+        /// Each lane's place across the flow.
+        var laneTop: [CGFloat] = []
+        var laneHeight: [CGFloat] = []
 
         if let lanes = options.lanes, options.laneCount > 0 {
             // Swimlanes: each lane is a band; same-rank nodes in a lane stack within it. Lanes
             // are rows when the flow runs right, columns when it runs down (OPN-60); a row's
             // title strip is at its top, across the flow, and a column's above its first step.
             let header = down ? 0 : options.laneHeader
-            var laneHeight = [CGFloat](repeating: 0, count: options.laneCount)
+            laneHeight = [CGFloat](repeating: 0, count: options.laneCount)
             for layer in layers {
                 var used = [CGFloat](repeating: 0, count: options.laneCount)
                 for v in layer {
@@ -167,7 +175,6 @@ public enum GraphLayout {
                 for l in 0..<options.laneCount { laneHeight[l] = max(laneHeight[l], used[l]) }
             }
             var top: CGFloat = 0
-            var laneTop: [CGFloat] = []
             for l in 0..<options.laneCount {
                 laneHeight[l] = max(140, laneHeight[l] + 2 * options.lanePadding + header)
                 laneTop.append(top)
@@ -183,18 +190,6 @@ public enum GraphLayout {
                         cross[v] = c + across(v) / 2
                         c += across(v) + options.nodeGap / 2
                     }
-                }
-            }
-            let length = cursor - options.rankGap
-            for l in 0..<options.laneCount {
-                if down {
-                    let top = options.laneHeader + options.lanePadding
-                    result.bands.append(
-                        CGRect(
-                            x: laneTop[l], y: -top, width: laneHeight[l], height: length + top + options.lanePadding))
-                } else {
-                    result.bands.append(
-                        CGRect(x: -150, y: laneTop[l], width: length + 300, height: laneHeight[l]))
                 }
             }
         } else {
@@ -238,15 +233,82 @@ public enum GraphLayout {
             }
         }
 
+        // Round to the format's half-point grid so files and goldens stay stable.
+        func onGrid(_ x: CGFloat) -> CGFloat { (x * 2).rounded() / 2 }
+        for v in ids.indices { cross[v] = onGrid(cross[v]) }
+
+        // The lines' way across the flow, and so how much room they need between ranks.
+        var plan: RankRouter.Plan?
+        if !links.isEmpty {
+            var o = RankRouter.Options(direction: options.direction, rankGap: options.rankGap)
+            o.feedback = options.feedback
+            plan = RankRouter.plan(
+                nodes: ids.indices.map { v in
+                    RankRouter.Node(
+                        id: ids[v], rank: rank[v], across: extent(cross[v], across(v)),
+                        clearance: options.clearance[ids[v]] ?? (0, 0))
+                },
+                links: links, ends: links.flatMap { [index[$0.from] ?? -1, index[$0.to] ?? -1] }, options: o)
+        }
+        var rankPos: [CGFloat] = []
+        var cursor: CGFloat = 0
+        for (r, layer) in layers.enumerated() {
+            let thick = layer.map(along).max() ?? 0
+            rankPos.append(onGrid(cursor + thick / 2))
+            let isLast = r == layers.count - 1
+            cursor += thick + (isLast ? options.rankGap : plan?.channelWidths[r + 1] ?? options.rankGap)
+        }
+        let length = cursor - options.rankGap
+
         for v in ids.indices {
             let size = nodes[ids[v]]!
             let center = down ? CGPoint(x: cross[v], y: rankPos[rank[v]]) : CGPoint(x: rankPos[rank[v]], y: cross[v])
             result.frames[ids[v]] = NodeFrame(center: center, size: size, side: down ? .down : .right, depth: rank[v])
         }
-        // Round to the format's half-point grid so files and goldens stay stable.
-        for (id, f) in result.frames {
-            result.frames[id]?.center = CGPoint(x: (f.center.x * 2).rounded() / 2, y: (f.center.y * 2).rounded() / 2)
+        if let plan {
+            result.routes = RankRouter.place(
+                plan,
+                ranks: layers.indices.map { r in extent(rankPos[r], layers[r].map(along).max() ?? 0) },
+                along: ids.indices.map { v in extent(rankPos[rank[v]], along(v)) })
+        }
+
+        // Lanes run the length of the graph, and past any line that goes round its ends.
+        if !laneTop.isEmpty {
+            let top = options.laneHeader + options.lanePadding
+            var before: CGFloat = 0
+            var after: CGFloat = 0
+            for l in links {
+                guard let b = result.routes[l.id]?.bounds else { continue }
+                let (first, last) = down ? (b.minY, b.maxY) : (b.minX, b.maxX)
+                let margin = down ? options.lanePadding : laneMargin
+                before = max(before, laneLineRoom - first - margin)
+                after = max(after, last + laneLineRoom - length - margin)
+            }
+            for l in laneTop.indices {
+                if down {
+                    result.bands.append(
+                        CGRect(
+                            x: laneTop[l], y: -top - before, width: laneHeight[l],
+                            height: length + top + options.lanePadding + before + after))
+                } else {
+                    result.bands.append(
+                        CGRect(
+                            x: -laneMargin - before, y: laneTop[l], width: length + 2 * laneMargin + before + after,
+                            height: laneHeight[l]))
+                }
+            }
         }
         return result
+    }
+
+    /// A lane row's room before the first rank and after the last.
+    static let laneMargin: CGFloat = 150
+    /// The least room between a line round the graph's end and its lane's.
+    static let laneLineRoom: CGFloat = 8
+
+    /// What a node this size covers round its middle.
+    static func extent(_ middle: CGFloat, _ size: CGFloat) -> ClosedRange<CGFloat> {
+        let half = size > 0 ? size / 2 : 0
+        return (middle - half)...(middle + half)
     }
 }

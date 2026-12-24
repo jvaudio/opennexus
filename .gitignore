@@ -11,3 +11,7 @@ App/Config/Signing.local.xcconfig
 
 # Release builds (App/tools/release.sh).
 /dist/
+
+# Python bytecode.
+__pycache__/
+*.pyc
