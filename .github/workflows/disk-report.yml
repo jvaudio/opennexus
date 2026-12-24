@@ -36,3 +36,21 @@ jobs:
           echo "--- simulators"
           xcrun simctl list devices 2>/dev/null | grep -c . || true
           xcrun simctl list devices 2>/dev/null | grep -i 'OpenNexus' || true
+      - name: The runner account, its temporary folders, swap (sizes only)
+        run: |
+          size() { [ -e "$1" ] && du -sh "$1" 2>/dev/null || echo "-   $1 (absent)"; }
+          T="$(getconf DARWIN_USER_TEMP_DIR)"; C="$(getconf DARWIN_USER_CACHE_DIR)"
+          echo "temp: $T"; size "$T"; echo "cache: $C"; size "$C"
+          size "$HOME"
+          echo "--- largest in the runner's home and Library"
+          du -sh "$HOME"/* "$HOME"/Library/* "$HOME"/Library/Developer/* "$HOME"/Library/Caches/* 2>/dev/null | sort -rh | head -25
+          echo "--- largest in the runner's temp and cache folders"
+          du -sh "$T"/* "$C"/* 2>/dev/null | sort -rh | head -25
+          echo "--- swap and sleep image"
+          ls -lh /private/var/vm 2>/dev/null || true
+          echo "--- /tmp and /private/var/tmp"
+          du -sh /private/tmp /private/var/tmp 2>/dev/null || true
+          du -sh /private/tmp/* 2>/dev/null | sort -rh | head -15
+          echo "--- APFS"
+          diskutil apfs list 2>/dev/null | grep -E 'Capacity|Name|Snapshot|Purgeable' | head -30 || true
+          tmutil listlocalsnapshots / 2>/dev/null | head -20 || true
