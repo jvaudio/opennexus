@@ -359,5 +359,95 @@ extension HostedTests {
             m.controller.closeMerge()
             await m.document.close()
         }
+
+        // MARK: D882
+
+        /// The Mac saves a change to the first canvas, which reaches this iPad through the file while
+        /// the person types on the second: they stay there, with their text.
+        @Test(arguments: [true, false]) func aChangeMadeElsewhereLeavesThePersonThere(_ typing: Bool) async throws {
+            var doc = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            doc.canvases["c2"] = NexusCore.Canvas(id: "c2", title: "Risks", rootText: "Risks")
+            doc.canvasOrder.append("c2")
+            let url = FileManager.default.temporaryDirectory.appending(path: "elsewhere-\(UUID().uuidString).nexus")
+            try NexusPackage.write(doc, to: url)
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let c = m.controller
+            c.switchCanvas(to: "c2")
+            if typing {
+                c.beginEditing(replacingWith: "")
+                c.editorTextDidChange("Risks we kn")
+            }
+            var other = try NexusPackage.read(from: url)
+            other.canvases["c1"]?.title = "Launch plan (Mac)"
+            try NexusPackage.write(other, to: url)
+            m.document.mergeFromDisk()
+            #expect(m.document.store.model.canvases["c1"]?.title == "Launch plan (Mac)", "the change is in")
+            #expect(c.canvasID == "c2", "moved")
+            if typing {
+                #expect(c.mode == .edit && c.edit?.text == "Risks we kn")
+                #expect(!m.canvasView.editor.isHidden, "the editor is still up")
+            }
+            let closed = closing(of: m)
+            m.close()
+            for await _ in closed {}
+            let saved = try NexusPackage.read(from: url).canvases["c2"]
+            #expect(saved?.nodes[saved?.root ?? ""]?.text == (typing ? "Risks we kn" : "Risks"))
+        }
+
+        /// A topic that goes and comes back while a word is half typed: the iPad's editor opens again
+        /// with the caret where it was.
+        @Test func theEditorReopensWithTheCaretWhereItWas() async throws {
+            let (_, m, _) = try await typing()
+            let (c, editor) = (m.controller, m.canvasView.editor)
+            let id = try #require(c.canvas.nodes.first { $0.value.text == "Pricing" }?.key)
+            c.commitEdit()
+            c.select(id)
+            c.beginEditing(replacingWith: "")
+            editor.insertText("Hello wold")
+            editor.selectedRange = NSRange(location: 8, length: 0)
+            let store = m.document.store
+            let with = store.model
+            var without = with
+            var e = CanvasEditor(c.canvas)
+            try e.delete([id])
+            without.canvases[c.canvasID] = e.canvas
+            store.change {
+                store.applyRemote(with.canvasSetPatch(to: without, focus: c.canvasID, actionName: ""))
+                store.applyRemote(without.canvasSetPatch(to: with, focus: c.canvasID, actionName: ""))
+            }
+            #expect(c.mode == .edit && !editor.isHidden)
+            editor.insertText("r")
+            #expect(c.edit?.text == "Hello world")
+            await m.document.close()
+        }
+
+        /// A card still showing when the window goes, or the app leaves the screen: its text is in the
+        /// file, as a topic.
+        @Test(arguments: [false, true]) func aCardStillShowingIsSaved(_ inTheBackground: Bool) async throws {
+            let (scene, m, url) = try await typing()
+            let c = m.controller
+            let id = try #require(c.canvas.nodes.first { $0.value.text == "Pricing" }?.key)
+            c.commitEdit()
+            c.beginEditing(id)
+            c.editorTextDidChange("Pricing in detail")
+            var e = CanvasEditor(c.canvas)
+            try e.delete([id])
+            m.document.store.applyRemote(e.patch(actionName: ""))
+            #expect(c.keptTexts == ["Pricing in detail"])
+            if inTheBackground {
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    scene.enteredBackground { done.resume() }
+                }
+            } else {
+                let closed = closing(of: m)
+                TouchScene.windows.windowGone(scene)
+                for await _ in closed {}
+            }
+            let saved = try #require(try NexusPackage.read(from: url).orderedCanvases.first)
+            #expect(saved.nodes.values.contains { $0.text == "Pricing in detail" })
+            if inTheBackground { await m.document.close() }
+        }
     }
 }

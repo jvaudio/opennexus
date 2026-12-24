@@ -313,9 +313,14 @@ public final class TouchDocument: UIDocument {
         merge(disk, base: base)
     }
 
+    /// The canvas the window shows (its model sets it): a change made elsewhere leaves the person
+    /// there (D882).
+    var canvasInView: () -> CanvasID? = { nil }
+    private var focus: CanvasID { store.model.canvasOrder.first ?? "c1" }
+
     func merge(_ disk: DocumentModel, base: DocumentModel) {
         let wasClean = !hasUnsavedChanges
-        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: store.model.canvasOrder.first ?? "c1")
+        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: focus)
         diskBase = disk
         // A view-only session copy can't take the change: the session kept it and said so.
         guard let conflicts = merged else { return }
@@ -334,7 +339,8 @@ public final class TouchDocument: UIDocument {
         }
         // Shared with the tests: only versions read and merged are resolved, and they're
         // removed only when a fresh list has nothing else (OPN-302).
-        let conflicts = ConflictCopies.mergeVersions(of: fileURL, into: store, base: diskBase ?? store.model) { u in
+        let base = diskBase ?? store.model
+        let conflicts = ConflictCopies.mergeVersions(of: fileURL, into: store, base: base, focus: focus) { u in
             let contents: Any? = isJSON ? try? Data(contentsOf: u) : try? FileWrapper(url: u, options: [.immediate])
             guard let contents,
                 case .open(let m)? = try? Self.read(contents, name: fileURL.lastPathComponent, key: cryptoKey)

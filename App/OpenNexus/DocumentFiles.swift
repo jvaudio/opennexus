@@ -81,6 +81,12 @@ extension DocumentWindowController {
         tabsView?.wantsLayer = true
     }
 
+    /// A window's typed text is its own: another window may keep the document open (D882).
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        document_.keepTypedText()
+        return true
+    }
+
     /// "Use last skeleton, node style and colour theme" remembers the look of the
     /// document you close.
     func windowWillClose(_ notification: Notification) {

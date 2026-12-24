@@ -31,6 +31,8 @@ public struct EditSession: Equatable, Sendable {
     public var pendingInput: String?
     /// Something was typed since the editor opened.
     public var typed = false
+    /// Where the caret goes, or what's selected, when the editor opens on text it had before.
+    var caret: NSRange?
     /// After this session commits, edit this topic (a decision branch: label, then step).
     public var then: NodeID?
 }
@@ -69,8 +71,15 @@ public final class CanvasController {
     /// Connect mode state (⇧⌘L).
     public internal(set) var connect: ConnectState?
     public internal(set) var edit: EditSession? {
-        didSet { if edit?.node != oldValue?.node { editingDidChange() } }
+        didSet {
+            if edit?.node != oldValue?.node {
+                editorSelection = nil
+                editingDidChange()
+            }
+        }
     }
+    /// What's selected in the open editor, or where its caret is: the editor says so as it moves.
+    @ObservationIgnored var editorSelection: NSRange?
     /// The slash menu (`/`), in Select mode or at the start of an empty topic.
     public internal(set) var slash: SlashState?
     /// The Convert picker (⌥⌘T).
@@ -141,6 +150,12 @@ public final class CanvasController {
     /// Texts whose topic or canvas was removed while they were being typed (OPN-382), until the
     /// person closes the card that shows them.
     public internal(set) var keptTexts: [String] = []
+    /// The same while the document is locked: in memory only, and shown again once it's unlocked.
+    @ObservationIgnored var hiddenTexts: [String] = []
+    /// Counts what's typed, in a topic or a popover, so the idle lock knows that someone is here.
+    @ObservationIgnored public internal(set) var typedCount = 0
+    /// The document locked: the host closes the popovers that show its content.
+    @ObservationIgnored public var onLocked: (() -> Void)?
     /// What's typed in the note's or the legend's popover and not yet in the document.
     @ObservationIgnored var popoverDraft: PopoverDraft?
     /// File › Share Link… (M44): the sheet, why it can't open, and Manage Share Links….
@@ -471,6 +486,8 @@ public final class CanvasController {
         let remote = store.applyingRemote
         let ended = !committingOwnPatch && endEditingWithoutAPlace(patch)
         if patch.changesCanvasSet {
+            // Nor does any change move a person who is typing (D882): one that comes from another
+            // device through the file names the canvas to show too.
             if store.canvas(canvasID) == nil
                 || (patch.canvases[patch.canvasID]?.after != nil && !committingOwnPatch && !remote)
             {
@@ -487,12 +504,13 @@ public final class CanvasController {
                 }
             }
         }
-        guard patch.canvasID == canvasID || (remote && patch.canvases[canvasID] != nil), !committingOwnPatch
+        let aboutThis = patch.canvasID == canvasID
+        guard aboutThis || (remote && patch.canvases[canvasID] != nil), !committingOwnPatch
         else {
             if ended { onEditChange?(nil) }
             return
         }
-        if !remote, let s = patch.selectionAfter {
+        if !remote, aboutThis, let s = patch.selectionAfter {
             let c = canvas
             let valid = s.nodes.filter { c.nodes[$0] != nil }
             if c.nodes[s.primary] != nil {
@@ -510,7 +528,7 @@ public final class CanvasController {
         if ended { onEditChange?(nil) }
         rebuildScene()
         onSceneChange?(true)
-        if !remote { onReveal?(selection.primary) }
+        if !remote, aboutThis { onReveal?(selection.primary) }
     }
 
     func rebuildScene() {

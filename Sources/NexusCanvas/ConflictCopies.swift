@@ -135,11 +135,12 @@ public enum ConflictCopies {
     /// at `url` that `read` can read is merged into `store` three ways against `base`, both
     /// sides of a clash kept (this copy's in place, the version's beside it). Only those are
     /// resolved, against a fresh list (`ConflictVersions.resolve`), so a version that can't be
-    /// read, or that arrives meanwhile, stays offered (OPN-302). Returns the clashes.
+    /// read, or that arrives meanwhile, stays offered (OPN-302). `focus`: the canvas in view, which
+    /// stays in view (D882). Returns the clashes.
     @MainActor
     public static func mergeVersions(
-        of url: URL, into store: DocumentStore, base: DocumentModel, versions: any ConflictVersions = ICloudVersions(),
-        read: (URL) -> DocumentModel?
+        of url: URL, into store: DocumentStore, base: DocumentModel, focus: CanvasID? = nil,
+        versions: any ConflictVersions = ICloudVersions(), read: (URL) -> DocumentModel?
     ) -> [String] {
         var conflicts: [String] = []
         var merged: [URL] = []
@@ -147,7 +148,8 @@ public enum ConflictCopies {
             // Unreadable: left for iCloud, not resolved away.
             guard let m = read(v.url) else { continue }
             conflicts += store.mergeExternal(
-                m, base: base, focus: store.model.canvasOrder.first ?? "c1", keepBoth: Loc.t("iCloud version"))
+                m, base: base, focus: store.model.canvasOrder.first ?? "c1",
+                keepBoth: Loc.t("iCloud version"))
             merged.append(v.url)
         }
         if !merged.isEmpty { versions.resolve(url, versions: merged) }

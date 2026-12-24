@@ -188,4 +188,21 @@ import Testing
             }
         }
     }
+
+    /// D882: a skipped slide's picture fades, its number and title don't: read off the thumbnail as
+    /// the slide strip draws it. The title is the last line of ink.
+    @Test func aSkippedSlidesTitleCanBeRead() throws {
+        let h = CanvasHarness(model: launchPlanDocument())
+        h.controller.startPresent()
+        let slides = h.controller.slides
+        var skipped = try #require(slides.last)
+        skipped.skipped = true
+        let strip = SlideStripView(controller: h.controller, state: PresentState(index: 0), slides: slides)
+        for (mode, slide) in [("shown", slides[slides.count - 1]), ("skipped", skipped)] {
+            let bands = try WidgetAndBadgeTests.bands(strip.thumb(slide, 1).environment(\.colorScheme, .light))
+            let title = try #require(bands.last)
+            Self.log("light ratio of a \(mode) slide's title: \(String(format: "%.2f:1", title))")
+            #expect(title >= 4.5, "\(mode): \(title):1")
+        }
+    }
 }

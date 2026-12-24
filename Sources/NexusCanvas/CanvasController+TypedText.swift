@@ -20,8 +20,9 @@ enum PopoverDraft: Equatable, Sendable {
 
 /// Text a person is typing is never dropped (OPN-382). When someone else's change, an undo or the
 /// file takes away the topic or the canvas it was being typed in, it's committed all the same where
-/// that can be done, which brings a folded copy canvas back (D782). Otherwise a card shows it, to
-/// copy.
+/// that can be done, which brings a folded copy canvas back (D782), and the editor opens again with
+/// the caret where it was. Otherwise a card shows it, to copy, and what the card still holds when the
+/// window goes becomes a topic (D882).
 extension CanvasController {
     /// Text not in the document yet, and what it belongs to.
     enum Unsaved {
@@ -33,15 +34,16 @@ extension CanvasController {
     /// itself waits until the change is whole, since a later patch of it can put the place back.
     /// True when the editor was ended, so the views have to hear.
     func endEditingWithoutAPlace(_ patch: Patch) -> Bool {
-        guard let e = edit, !Self.hasPlace(.edit(e), in: store.canvas(canvasID)) else { return false }
+        guard var e = edit, !Self.hasPlace(.edit(e), in: store.canvas(canvasID)) else { return false }
+        e.caret = editorSelection
         edit = nil
         mode = .select
         slash = nil
         // An empty patch is another document in this one's place (Revert To Saved, locking): what
         // was typed belonged to the one that's gone.
         if e.typed, !patch.isEmpty {
-            let id = canvasID
-            store.afterChange { [weak self] in self?.keep(.edit(e), from: id) }
+            let (id, lost) = (canvasID, e)
+            store.afterChange { [weak self] in self?.keep(.edit(lost), from: id) }
         }
         return true
     }
@@ -80,6 +82,70 @@ extension CanvasController {
         showToast(Loc.t("Copied your text"))
     }
 
+    /// While the card shows, letters typed on the canvas do nothing: they'd be the rest of the text
+    /// it holds, and would replace the selected topic's. So do Delete, Tab and the other plain keys.
+    /// Return copies the text, as the card's button does, and shortcuts with ⌘ or ⌃ work.
+    func handleKeptTextKey(_ chord: KeyChord) -> KeyResult {
+        if chord.modifiers.isEmpty, chord.key == .return {
+            copyKeptTexts()
+            return .handled
+        }
+        guard chord.modifiers.isDisjoint(with: [.command, .control]) else {
+            return command(for: chord).map { perform($0) } == true ? .handled : .ignored
+        }
+        return .handled
+    }
+
+    // MARK: Closing and locking
+
+    /// Everything typed and not yet in the document goes in: the topic being typed in, a popover's
+    /// text, and what a card still shows, which becomes a topic under the central topic of the canvas
+    /// in view. Before the document closes, locks, or leaves the screen.
+    public func keepTypedText() {
+        if mode == .edit { commitEdit() }
+        savePopoverDraft()
+        // Someone who may only watch can't add a topic, and a locked document takes none.
+        guard false, !keptTexts.isEmpty, !store.fileSeal.isWithheld, store.collab?.allowsEdits != false else { return }
+        let texts = keptTexts
+        let point = defaultFloatingPoint()
+        let added: Void? = perform("Typing") { e in
+            for text in texts {
+                do { try e.addChild(of: e.canvas.root, text: text) } catch {
+                    _ = e.addFloating(at: CanvasPoint(x: point.x, y: point.y), text: text)
+                }
+            }
+        }
+        guard added != nil else { return }
+        keptTexts = []
+        showToast(Loc.t("Your text was added as a new topic"))
+    }
+
+    /// Another document took this one's place: the locked one's placeholder, or what it held once
+    /// it's unlocked. Nothing that was typed shows on a locked window. What isn't in the document by
+    /// then stays in memory, never on disk, until it's unlocked.
+    func hideOrShowTexts() {
+        guard store.fileSeal.isWithheld else {
+            keptTexts += hiddenTexts
+            hiddenTexts = []
+            return
+        }
+        hiddenTexts += keptTexts
+        keptTexts = []
+        if let d = popoverDraft {
+            hiddenTexts.append(Self.text(.draft(d)))
+            popoverDraft = nil
+        }
+        if let e = edit {
+            if e.typed { hiddenTexts.append(Self.text(.edit(e))) }
+            edit = nil
+            mode = .select
+            slash = nil
+            onEditChange?(nil)
+        }
+        hiddenTexts.removeAll(where: \.isEmpty)
+        onLocked?()
+    }
+
     // MARK: Where it goes
 
     /// Commits `u` on canvas `id`, bringing the canvas back if it was folded away, or else shows
@@ -91,19 +157,21 @@ extension CanvasController {
             let at = id == canvasID ? selection : Selection(c.root)
             let patch = e.patch(actionName: Self.actionName(u), selectionBefore: at, selectionAfter: at)
             if !patch.isEmpty { store.commit(patch) }
-            return goBack(u, to: id)
+            return
         }
         if let session = collabSession, session.editFolded(id, { self.write(u, in: &$0) }) {
-            return goBack(u, to: id)
+            if case .edit(let e) = u { reopen(e, on: id) }
+            return
         }
         let text = Self.text(u)
         if !text.isEmpty { keptTexts.append(text) }
     }
 
-    /// The canvas a person was typing on is there again, and so are they.
-    private func goBack(_ u: Unsaved, to id: CanvasID) {
-        guard case .edit(let e) = u, id != canvasID else { return }
-        switchCanvas(to: id)
+    /// The place a person was typing in is there again, and so are they: the editor opens with the
+    /// text as it was, unfinished word and all, and the caret where it was, so the next letter
+    /// continues it (D882).
+    private func reopen(_ e: EditSession, on id: CanvasID) {
+        if id != canvasID { switchCanvas(to: id) }
         select(e.node)
     }
 

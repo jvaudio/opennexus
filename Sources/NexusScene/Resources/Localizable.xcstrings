@@ -421,6 +421,10 @@
       "comment" : "UI text (CanvasController+TypedText.swift)",
       "extractionState" : "migrated"
     },
+    "Your text was added as a new topic" : {
+      "comment" : "UI text (CanvasController+TypedText.swift)",
+      "extractionState" : "migrated"
+    },
     "Your text was kept" : {
       "comment" : "UI text (CanvasController+TypedText.swift)",
       "extractionState" : "migrated"
