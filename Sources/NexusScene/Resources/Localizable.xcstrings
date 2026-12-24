@@ -1037,6 +1037,10 @@
       "comment" : "Text with values filled in (ProvidersCard.swift)",
       "extractionState" : "migrated"
     },
+    "The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin." : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "The Keychain didn’t save the key, so nothing changed. Try again." : {
       "comment" : "UI text (ProvidersCard.swift)",
       "extractionState" : "migrated"
@@ -3233,6 +3237,10 @@
       "comment" : "Settings footnote",
       "extractionState" : "migrated"
     },
+    "A single-file document (.nexusjson) is readable by anyone who has the file, so it can’t have a password. Save it as an OpenNexus document (.nexus), then set the password." : {
+      "comment" : "UI text (CollabFile.swift)",
+      "extractionState" : "migrated"
+    },
     "A starter’s address starts with https:\/\/." : {
       "comment" : "UI text (Sharing.swift)",
       "extractionState" : "migrated"
@@ -4649,6 +4657,10 @@
       "comment" : "UI text (SettingsActions.swift)",
       "extractionState" : "migrated"
     },
+    "Chats kept outside the document are sealed with its password if it has one, except for .nexusjson files" : {
+      "comment" : "Settings row detail",
+      "extractionState" : "migrated"
+    },
     "Check before you approve" : {
       "comment" : "Starter summary (Home's template shelf, starter picker)",
       "extractionState" : "migrated"
@@ -5329,6 +5341,10 @@
       "comment" : "Text with values filled in (CanvasController+AI.swift)",
       "extractionState" : "migrated"
     },
+    "Couldn’t convert these recovery snapshots, kept as they were: %@" : {
+      "comment" : "UI text (CollabFile.swift)",
+      "extractionState" : "migrated"
+    },
     "Couldn’t import “%@”" : {
       "comment" : "Text with values filled in (TouchScene.swift)",
       "extractionState" : "migrated"
@@ -5363,6 +5379,10 @@
     },
     "Couldn’t open the snapshot" : {
       "comment" : "UI text (AppDelegate.swift)",
+      "extractionState" : "migrated"
+    },
+    "Couldn’t open these recovery snapshots, set aside: %@" : {
+      "comment" : "UI text (CollabFile.swift)",
       "extractionState" : "migrated"
     },
     "Couldn’t read %@: %@" : {
@@ -6099,6 +6119,10 @@
     },
     "Each zone as its own file" : {
       "comment" : "UI text (FileViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "Earlier AI chats, recovery snapshots or session files of this document are kept, sealed with a password it had before. They aren’t shown." : {
+      "comment" : "UI text (CollabFile.swift)",
       "extractionState" : "migrated"
     },
     "Edge, services, data, observability" : {
@@ -13773,8 +13797,16 @@
       "comment" : "UI text (DocumentFiles.swift)",
       "extractionState" : "migrated"
     },
+    "This document can’t have a password" : {
+      "comment" : "UI text (DocumentFiles.swift)",
+      "extractionState" : "migrated"
+    },
     "This document has a password" : {
       "comment" : "UI text (Starters.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document has a password, and a single-file document (.nexusjson) is readable by anyone who has the file. Save it as an OpenNexus document (.nexus), or remove the password first." : {
+      "comment" : "UI text (CollabFile.swift)",
       "extractionState" : "migrated"
     },
     "This document is open in another window, which is in the live session" : {
@@ -13795,6 +13827,10 @@
     },
     "This document isn’t in a sync library" : {
       "comment" : "UI text (CanvasController+Sync.swift)",
+      "extractionState" : "migrated"
+    },
+    "This file isn’t encrypted: single-file documents (.nexusjson) can’t have a password" : {
+      "comment" : "UI text (CollabFile.swift)",
       "extractionState" : "migrated"
     },
     "This isn’t a share link, or part of it is missing." : {

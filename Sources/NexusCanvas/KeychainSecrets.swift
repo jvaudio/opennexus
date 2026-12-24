@@ -1,4 +1,5 @@
 import Foundation
+import NexusFormat
 import Security
 
 // Secrets on both platforms (M47b): the Mac's login Keychain and the iPad's own.
@@ -43,17 +44,29 @@ public struct KeychainSecrets: SecretStore {
     }
 
     public func secret(_ account: String) -> Data? {
+        if case .found(let data) = lookUp(account) { data } else { nil }
+    }
+
+    public func lookUp(_ account: String) -> SecretLookup {
         var q = query(account)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return nil }
-        return out as? Data
+        // Locked, damaged, not allowed: anything else isn't "there is none".
+        switch SecItemCopyMatching(q as CFDictionary, &out) {
+        case errSecSuccess: return (out as? Data).map(SecretLookup.found) ?? .failed
+        case errSecItemNotFound: return .missing
+        default: return .failed
+        }
     }
 
     public func setSecret(_ data: Data, _ account: String) {
         deleteSecret(account)
         SecItemAdd(item(data, account) as CFDictionary, nil)
+    }
+
+    @discardableResult public func updateSecret(_ data: Data, _ account: String) -> Bool {
+        storeSecret(data, account)
     }
 
     public func deleteSecret(_ account: String) {
@@ -77,4 +90,15 @@ public struct KeychainSecrets: SecretStore {
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
     }
+}
+
+/// The document passwords the person had remembered, in the Keychain (this app only), as far as
+/// what's kept beside a document goes: none is ever used to open a file here (D790).
+public struct RememberedPasswords: Sendable {
+    /// The app's; tests have their own.
+    @TaskLocal static var current: RememberedPasswords = RememberedPasswords()
+
+    var secrets: any SecretStore = KeychainSecrets(service: "org.opennexus.document-password")
+
+    func forget(_ info: PackageCrypto.Info) { secrets.deleteSecret(info.keychainAccount) }
 }

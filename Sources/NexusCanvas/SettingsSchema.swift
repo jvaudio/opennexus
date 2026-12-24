@@ -892,7 +892,9 @@ public enum SettingsSchema {
                     T("privacy.aiReadNotes", "Let AI read notes and attachments", true),
                     S(
                         "privacy.keepChats", "Keep AI chats",
-                        [("document", "In document"), ("mac", "This Mac"), ("none", "Don’t keep")], "document"),
+                        [("document", "In document"), ("mac", "This Mac"), ("none", "Don’t keep")], "document",
+                        "Chats kept outside the document are sealed with its password if it has one, except for .nexusjson files"
+                    ),
                     T("privacy.removeChatsOnExport", "Remove AI chats when exporting", true),
                     B("privacy.clearChats", "Clear all AI chats", "Clear…"),
                 ]),

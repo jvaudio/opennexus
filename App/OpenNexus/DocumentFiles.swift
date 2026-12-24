@@ -28,6 +28,7 @@ extension DocumentWindowController {
         case .importFile: (NSApp.delegate as? AppDelegate)?.importDocument(nil)
         case .openXmind: (NSApp.delegate as? AppDelegate)?.openXmindFile(nil)
         case .setPassword:
+            guard !document_.isSingleFile else { return refusePassword() }
             // A read-only document's password can't change (OPN-297): said before the sheet.
             if let why = document_.store.passwordRefusal { return controller.showToast(why) }
             controller.documentEncrypted = document_.cryptoKey != nil
@@ -121,10 +122,12 @@ extension DocumentWindowController {
         controller.onChooseMergeFiles = { [weak self] in self?.chooseMergeFiles() }
         controller.onSetPassword = { [weak self] pw, hint, remember in
             guard let self else { return }
-            guard self.document_.setPassword(pw, hint: hint, remember: remember) else {
-                return self.controller.showToast(self.document_.store.passwordRefusal ?? "")
-            }
+            // First, so a line about snapshots that couldn't follow takes its place, or the refusal.
             self.controller.showToast(Loc.t("Encrypted · recovery snapshots use the same key"))
+            guard self.document_.setPassword(pw, hint: hint, remember: remember) else {
+                return self.controller.showToast(
+                    self.document_.store.passwordRefusal ?? SessionFile.noPasswordForSingleFile)
+            }
         }
         controller.onRemovePassword = { [weak self] in
             guard let self else { return }
@@ -348,6 +351,15 @@ extension DocumentWindowController {
             return
         }
         promptPassword()
+    }
+
+    /// Set Password… on a single-file document (D787).
+    func refusePassword() {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = Loc.t("This document can’t have a password")
+        alert.informativeText = SessionFile.noPasswordForSingleFile
+        alert.beginSheetModal(for: window)
     }
 
     func promptPassword() {

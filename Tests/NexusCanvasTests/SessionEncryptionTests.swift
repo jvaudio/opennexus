@@ -75,9 +75,22 @@ extension CollabMac {
         return SessionFile.unlocked(store, doc, key: key, rejoin: controller, fileURL: fileURL, center: center)
     }
 
+    /// Where one of the session's files is: the sealed one while the document has a password.
+    func place(_ ext: String, _ id: String? = nil) -> URL {
+        let id = id ?? currentID ?? ""
+        let sealed = center.place(id, ext, sealed: true)
+        if case .plain = store.fileSeal { return center.file(id, ext) }
+        return FileManager.default.fileExists(atPath: sealed.path(percentEncoded: false))
+            ? sealed : center.file(id, ext)
+    }
+
     /// One of the session's files as it is on disk.
-    func sessionFile(_ ext: String) throws -> Data {
-        try Data(contentsOf: center.file(try #require(currentID), ext))
+    func sessionFile(_ ext: String) throws -> Data { try Data(contentsOf: place(ext)) }
+
+    /// Puts one of them where a build from before they had names of their own left it.
+    func leaveAsBefore(_ data: Data, _ ext: String, _ id: String) throws {
+        try? FileManager.default.removeItem(at: center.place(id, ext, sealed: true))
+        try data.write(to: center.file(id, ext), options: .atomic)
     }
 }
 
@@ -272,9 +285,10 @@ extension CollabFileTests {
         SessionFile.closed(documentID: id, center: a.center)
         for ext in ["replica", "base"] {
             let plain = try PackageCrypto.open(try a.sessionFile(ext), with: key)
-            try plain.write(to: a.center.file(id, ext), options: .atomic)
-            if ext == "base" { try plain.dropLast().write(to: a.center.file(id, "base-next"), options: .atomic) }
+            try a.leaveAsBefore(plain, ext, id)
+            if ext == "base" { try a.leaveAsBefore(plain.dropLast(), "base-next", id) }
         }
+        a.forgetFileVersions(id)
         #expect(try leaks(a).count == 3, "as the last build left them")
         a.prefs.set("network.collab", false)
         #expect(try a.open(key: key) == nil)
@@ -301,8 +315,8 @@ extension CollabFileTests {
         #expect(a.kept() == kept)
     }
 
-    /// A password set during a session: everything the session keeps is sealed at once, a save
-    /// under way included, and again with the new key when the password changes.
+    /// A password set during a session: everything the session keeps is sealed once the file is
+    /// (D788), a later save under way included, and again with the new key when the password changes.
     @Test func aPasswordSetDuringASessionSealsItsFiles() async throws {
         let (a, _) = try await session()
         let pricing = try topic(a, "Pricing")
@@ -317,6 +331,9 @@ extension CollabFileTests {
         for password in ["Correct horse", "Battery staple"] {
             key = CollabMac.key(password)
             SessionFile.passwordChanged(a.store, to: key, fileURL: a.fileURL)
+            // The file first (D788). Then another save is under way.
+            try a.save()
+            SessionFile.willSave(a.store, inPlace: true)
             #expect(try leaks(a).filter { $0.contains(folder) }.isEmpty)
             for ext in ["replica", "base", "base-next"] {
                 #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile(ext), with: key) }
@@ -351,11 +368,11 @@ extension CollabFileTests {
         #expect(again.pending == nil && again.reopened == nil && a.text(pricing) == Self.secretText)
     }
 
-    /// A single-file document (`.nexusjson`) is written in the clear whatever its password
-    /// (`NexusDocument.fileWrapper`), and opens without one. So its session's files are kept
-    /// plain too, and the next opening, which has no key, still finds its session. Saved as a
-    /// package they're sealed with it, and saved as a single file again they're plain again.
-    @Test func aSingleFileDocumentWithAPasswordKeepsItsSession() async throws {
+    /// A single-file document (`.nexusjson`) is written in the clear and can't have a password
+    /// (D787), so its session's files are plain too (D760). Saved as a package it can have one,
+    /// and they're sealed with it. With the password removed it can be a single file again,
+    /// they're plain again, and the next opening finds the session.
+    @Test func aSingleFileDocumentTakesAPasswordOnceItsAPackage() async throws {
         let a = CollabMac("Ana", relay: relay)
         let single = folder("Ana").appending(path: "Plan.nexusjson")
         a.fileURL = single
@@ -385,7 +402,8 @@ extension CollabFileTests {
         let s = try await a.start()
         await whenReplica(s) { s.status == .live }
         let key = CollabMac.key()
-        SessionFile.passwordChanged(a.store, to: key, fileURL: single)
+        #expect(!SessionFile.passwordChanged(a.store, to: key, fileURL: single), "refused")
+        #expect(a.store.fileSeal.key == nil)
         let pricing = try topic(a, "Pricing")
         a.rename(pricing, Self.secretText)
         try save(to: single)
@@ -393,15 +411,22 @@ extension CollabFileTests {
         #expect(try replicaText(try a.sessionFile("replica"), pricing) == Self.secretText)
         #expect(Reopening.decodeBase(try a.sessionFile("base")) != nil)
 
-        // Save As a package: that one is encrypted, so the session's files are sealed.
-        try save(to: folder("Ana").appending(path: "Plan.nexus"))
+        // Save As a package, then a password: the session's files are sealed.
+        let package = folder("Ana").appending(path: "Plan.nexus")
+        try save(to: package)
+        #expect(SessionFile.passwordChanged(a.store, to: key, fileURL: package))
+        try save(to: package)
         let replica = try PackageCrypto.open(try a.sessionFile("replica"), with: key)
         #expect(try replicaText(replica, pricing) == Self.secretText)
         #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile("base"), with: key) }
 
-        // And as a single file again: plain, and the next opening finds the session. (A replica
-        // the relay never answered counts as lost, D534, so its answers come first.)
+        // Not a single file while it has the password; without it, it is one again: plain, and the
+        // next opening finds the session. (A replica the relay never answered counts as lost, D534,
+        // so its answers come first.)
         await whenSaved(s) { $0.outbox.isEmpty }
+        #expect(throws: SessionFile.SingleFileRefusal.self) { try SessionFile.checkSingleFile(a.store) }
+        SessionFile.passwordChanged(a.store, to: nil, fileURL: package)
+        try SessionFile.checkSingleFile(a.store)
         try save(to: single)
         SessionFile.closed(documentID: a.documentID, center: a.center)
         #expect(try replicaText(try a.sessionFile("replica"), pricing) == Self.secretText)
@@ -438,8 +463,9 @@ extension CollabFileTests {
         var plain: [String: Data] = [:]
         for ext in ["replica", "base"] {
             plain[ext] = try PackageCrypto.open(try a.sessionFile(ext), with: key)
-            try plain[ext]?.write(to: a.center.file(id, ext), options: .atomic)
+            try a.leaveAsBefore(try #require(plain[ext]), ext, id)
         }
+        a.forgetFileVersions(id)
         let write = a.center.writeFile
         a.center.writeFile = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
         let again = try #require(try a.open(key: key))
@@ -547,7 +573,7 @@ extension CollabFileTests {
         case .wrongKey:
             data = try PackageCrypto.seal(try PackageCrypto.open(data, with: key), with: CollabMac.key("Other"))
         }
-        try data.write(to: a.center.file(id, "replica"), options: .atomic)
+        try data.write(to: a.place("replica"), options: .atomic)
         let s = try #require(try a.open(key: key))
         #expect(s.pending != nil, "waiting for the session's state")
         #expect(setAside(a, id, "replica") == data, "set aside, not deleted")
