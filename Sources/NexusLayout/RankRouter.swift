@@ -197,6 +197,7 @@ extension RankRouter {
 /// several for a loop over a range; a pointer's subscript and a `while` cost next to nothing.
 final class RankScratch {
     private var blocks: [UnsafeMutablePointer<Int>] = []
+    private var fractions: [Doubles] = []
 
     /// `count` numbers, each `value`.
     func take(_ count: Int, _ value: Int = 0) -> UnsafeMutablePointer<Int> {
@@ -210,6 +211,14 @@ final class RankScratch {
         return p
     }
 
+    /// `count` numbers with fractions, each `value`.
+    func numbers(_ count: Int, _ value: Double = 0) -> Doubles {
+        let p = Doubles.allocate(capacity: count + 1)
+        p.initialize(repeating: value, count: count + 1)
+        fractions.append(p)
+        return p
+    }
+
     /// The numbers of `list`, or none.
     func copy(_ list: [Int]) -> UnsafeMutablePointer<Int> {
         let p = UnsafeMutablePointer<Int>.allocate(capacity: list.count + 1)
@@ -220,10 +229,14 @@ final class RankScratch {
         return p
     }
 
-    deinit { for p in blocks { p.deallocate() } }
+    deinit {
+        for p in blocks { p.deallocate() }
+        for p in fractions { p.deallocate() }
+    }
 }
 
 typealias Ints = UnsafeMutablePointer<Int>
+typealias Doubles = UnsafeMutablePointer<Double>
 
 final class RankPlanner {
     var plan = RankRouter.Plan()

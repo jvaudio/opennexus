@@ -580,7 +580,11 @@ extension Scene {
 
     /// The chip for a label's text: the text in the label's font, plus its margins.
     package static func labelSize(_ r: Relationship) -> CGSize {
-        CGSize(width: ceil(r.label.width(in: labelFont(r))) + 18, height: labelHeight)
+        labelSize(textWidth: r.label.width(in: labelFont(r)))
+    }
+
+    static func labelSize(textWidth: CGFloat) -> CGSize {
+        CGSize(width: ceil(textWidth) + 18, height: labelHeight)
     }
 
     package static let labelHeight: CGFloat = 22

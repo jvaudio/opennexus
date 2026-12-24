@@ -58,30 +58,50 @@ import Testing
 
     // MARK: Every line
 
-    /// On every sample every line but a loop has a route (D779: one without would be drawn as an
-    /// elbow; there are none), and what is drawn goes through no box and on top of no other line.
-    @Test func aRoutedTypesLinesAvoidItsTopics() throws {
-        for (name, c) in RouteSamples.all {
-            let s = Self.scene(c)
-            let lines = s.relationships.filter { !Self.isLoop($0) }
-            #expect(lines.count { $0.route == nil } == 0, "\(name): lines without a route")
-            #expect(s.relationships.filter(Self.isLoop).allSatisfy { $0.route == nil }, "\(name): loops")
-            let owners = c.compartmentOwners()
-            let boxes = s.order.filter { $0 != c.root && owners[$0] == nil }
-                .map { ($0, s.nodes[$0]!.frame.rect) }
-            let routes = try lines.map { r -> (id: String, route: Route, label: CGRect?) in
-                let p = Self.corners(Self.drawn(s, r).path)
-                #expect(Self.isRightAngled(p), "\(name) \(r.relationship.id): \(p)")
-                let route = try #require(r.route)
-                return (r.relationship.id, Route(points: p, startSide: route.startSide, endSide: route.endSide), nil)
-            }
-            let ends = Dictionary(
-                uniqueKeysWithValues: lines.map { r in
-                    (r.relationship.id, Set([r.relationship.from.topic!, r.relationship.to.topic!]))
-                })
-            let report = RouteAudit.check(routes: routes, ends: ends, nodes: boxes)
-            #expect(report.throughNodes.isEmpty && report.shared.isEmpty, "\(name): \(report)")
+    /// The routing gate (OPN-147): every line but a loop has a route (D779: one without would be
+    /// drawn as an elbow; there are none), and what is drawn goes through no box and on top of no
+    /// other line. Two lines that end on one row meet there, as they must.
+    static func expectGate(_ name: String, _ c: Canvas, sourceLocation: SourceLocation = #_sourceLocation) {
+        let s = scene(c)
+        let isLoop: (SceneRelationship) -> Bool = { Self.isLoop($0) || $0.loopBox != nil }
+        let lines = s.relationships.filter { !isLoop($0) }
+        #expect(!lines.isEmpty, "\(name) has lines", sourceLocation: sourceLocation)
+        let unrouted = lines.filter { $0.route == nil }.map(\.relationship.id)
+        #expect(unrouted.isEmpty, "\(name): lines without a route: \(unrouted)", sourceLocation: sourceLocation)
+        #expect(
+            s.relationships.filter(isLoop).allSatisfy { $0.route == nil }, "\(name): loops",
+            sourceLocation: sourceLocation)
+        let owners = c.compartmentOwners()
+        let title = DiagramCatalog.rootIsTitle(c.type) ? c.root : nil
+        let boxes = s.order.filter { $0 != title && owners[$0] == nil }.map { ($0, s.nodes[$0]!.frame.rect) }
+        var routes: [(id: String, route: Route, label: CGRect?)] = []
+        var ends: [String: Set<NodeID>] = [:]
+        var rows: [String: Set<NodeID>] = [:]
+        for r in lines {
+            let id = r.relationship.id
+            let p = corners(drawn(s, r).path)
+            #expect(isRightAngled(p), "\(name) \(id): \(p)", sourceLocation: sourceLocation)
+            guard let route = r.route else { continue }
+            routes.append((id, Route(points: p, startSide: route.startSide, endSide: route.endSide), nil))
+            let topics = [r.relationship.from.topic!, r.relationship.to.topic!]
+            ends[id] = Set(topics.map { owners[$0] ?? $0 })
+            rows[id] = Set(topics.filter { owners[$0] != nil })
         }
+        let report = RouteAudit.check(routes: routes, ends: ends, nodes: boxes)
+        #expect(report.throughNodes.isEmpty, "\(name): \(report.throughNodes)", sourceLocation: sourceLocation)
+        let shared = report.shared.filter { pair in
+            let ids = pair.components(separatedBy: " + ")
+            return rows[ids[0]]!.isDisjoint(with: rows[ids[1]]!)
+        }
+        #expect(shared.isEmpty, "\(name): \(shared)", sourceLocation: sourceLocation)
+    }
+
+    /// The gate on a sample of every routed type, and one with ends on rows.
+    @Test func aRoutedTypesLinesAvoidItsTopics() {
+        let samples = RouteSamples.all + [("erColumns", RouteSamples.erColumns()), ("c4Diagram", RouteSamples.c4())]
+        for (name, c) in samples { Self.expectGate(name, c) }
+        let routed = Set(DiagramDescriptor.all.filter { $0.relationships.router != nil }.map(\.type))
+        #expect(routed == Set(samples.map(\.canvas.type)), "a type with a router needs a sample here")
     }
 
     /// Lines stop short of their topics' edges, 4 points at the start and 6 at the end, as an

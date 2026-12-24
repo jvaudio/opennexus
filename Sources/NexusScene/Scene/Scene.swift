@@ -438,6 +438,14 @@ public struct Scene {
 public struct SceneBuilder {
     public var measurer: NodeMeasurer
     public var spacing: LayoutSpacing = .standard
+    /// What the look of a topic with no style of its own depends on, in one build.
+    private struct Look: Hashable {
+        var role: NodeRoleStyle
+        var depth: Int
+        var kind: NodeType?
+        var branch: RGBA
+    }
+
     /// Resolves a DFD process's drilled-down canvas (for the levels-balanced rule).
     public var levels: (CanvasID) -> Canvas? = { _ in nil }
 
@@ -610,6 +618,14 @@ public struct SceneBuilder {
         var pending: [NodeID: Pending] = [:]
         var numberLabels: [NodeID: String] = [:]
 
+        // What a type's kinds look like, and how topics with no style of their own do, each worked
+        // out once: on a large canvas most topics share a few looks (OPN-147).
+        let lifelines = typeTraits.drawsLifelines
+        let drawing = typeTraits.drawing.flatMap { Self.drawings[$0] }
+        var kindInfo: [NodeType: NodeTypeInfo?] = [:]
+        var kindLayer: [NodeType: TopicStyle] = [:]
+        var looks: [Look: (merged: TopicStyle, appearance: NodeAppearance)] = [:]
+
         let tops = canvas.tops.filter { !collapsedMembers.contains($0) }
         for top in tops {
             let topKind: String =
@@ -622,6 +638,11 @@ public struct SceneBuilder {
             var stack: [(NodeID, Int, Int)] = [(top, 0, 0)]  // id, depth, sibling index
             while let (id, depth, sibling) = stack.popLast() {
                 guard var node = canvas.nodes[id] else { continue }
+                // Whether its look follows from its role, depth, kind and branch alone.
+                var isPlain =
+                    node.style == nil && node.quickStyle == nil && topKind != "summary" && topKind != "callout"
+                    && node.textFormat != "code"
+                var kind: NodeType?
                 var role: NodeRoleStyle =
                     switch topKind {
                     case "root" where focusSet.contains(id):
@@ -642,20 +663,30 @@ public struct SceneBuilder {
                 var tech = TechDecor()
                 if technical {
                     // Lifeline diagrams show participants; deeper topics stay in the outline.
-                    if typeTraits.drawsLifelines && depth >= 2 && topKind == "root" { continue }
+                    if lifelines && depth >= 2 && topKind == "root" { continue }
                     if role != .root { role = .main }
                     if titleRoot && id == canvas.root {
                         node.style = (node.style ?? TopicStyle()).merged(over: Self.titleLayer)
-                    } else if let t = nodeTypes[id], let info = DiagramCatalog.info(t, in: diagramType) {
-                        node.style = (node.style ?? TopicStyle()).merged(
-                            over: Self.typeLayer(info, diagram: diagramType))
-                        tech = Self.techDecor(
-                            id, info: info, canvas: canvas, numbers: dfdNumbers, threats: threats, env: env)
+                        isPlain = false
+                    } else if let t = nodeTypes[id],
+                        let info = kindInfo[t]
+                            ?? {
+                                let found = DiagramCatalog.info(t, in: diagramType)
+                                kindInfo[t] = .some(found)
+                                return found
+                            }()
+                    {
+                        kind = t
+                        let layer = kindLayer[t] ?? Self.typeLayer(info, diagram: diagramType)
+                        kindLayer[t] = layer
+                        node.style = node.style?.merged(over: layer) ?? layer
+                        if let drawing { tech = drawing.decor(id, info, dfdNumbers, threats, env.theme) }
                         if let risk = riskOf[id] {
                             var r = TopicStyle()
                             r.borderColor = risk == "High" ? "critical" : risk == "Med" ? "amber" : "ink2"
                             r.borderWidth = 3
                             node.style = r.merged(over: node.style ?? TopicStyle())
+                            isPlain = false
                         }
                     }
                 }
@@ -665,9 +696,13 @@ public struct SceneBuilder {
                     } else if let m = canvas.mainBranch(of: id, parents: parents), let i = mainIndex[m] {
                         env.branchColor(mainIndex: i, count: mains.count, siblingIndex: depth > 1 ? sibling : nil)
                     } else { env.theme.ink2 }
-                let merged = StyleResolver.merged(role: role, depth: depth, node: node, env: env)
-                var appearance = StyleResolver.appearance(
-                    role: role, depth: depth, node: node, branch: branch, env: env)
+                let look = Look(role: role, depth: depth, kind: kind, branch: branch)
+                let known = isPlain ? looks[look] : nil
+                let merged = known?.merged ?? StyleResolver.merged(role: role, depth: depth, node: node, env: env)
+                var appearance =
+                    known?.appearance
+                    ?? StyleResolver.appearance(role: role, depth: depth, node: node, branch: branch, env: env)
+                if isPlain && known == nil { looks[look] = (merged, appearance) }
                 if env.canvasStyle.font.map({ !$0.isEmpty && $0 != "system" }) == true, merged.font == env.theme.font {
                     appearance.font = env.canvasStyle.font!
                 }
@@ -808,7 +843,7 @@ public struct SceneBuilder {
                 let py = CGFloat(appearance.paddingY)
                 let padBottom = appearance.isUnderline ? CGFloat(appearance.borderWidth) + 4 : py
                 let kickerW: CGFloat =
-                    tech.kicker.map { ceil($0.width(in: Self.kickerFont)) }
+                    tech.kicker.map { ceil(measurer.width(of: $0, in: Self.kickerFont)) }
                     ?? 0
                 var innerW = max(rowWidth, labelsRow, pinnedW, kickerW)
                 var innerH = rowHeight
@@ -1115,7 +1150,7 @@ public struct SceneBuilder {
                 scene.order.append(id)
                 if technical {
                     if let parent = allParents[id], frames[parent] != nil, !(titleRoot && parent == canvas.root),
-                        !typeTraits.drawsLifelines, compartmentOwners[id] == nil
+                        !lifelines, compartmentOwners[id] == nil
                     {
                         var flow = virtualFlow(
                             parent: parent, child: id, canvas: canvas, types: nodeTypes, env: env, kind: flowKind)
@@ -1239,7 +1274,7 @@ public struct SceneBuilder {
                 if r.color == "theme" { sr.color = env.theme.arrow }
                 sr.relationship = Self.drawn(r, by: typeTraits.relationships)
             }
-            if typeTraits.drawsLifelines, sr.points != nil {
+            if lifelines, sr.points != nil {
                 // Messages: solid calls numbered in time order, dashed returns with open arrows.
                 let isReturn = r.kind == "return"
                 messageIndex += 1
@@ -1409,7 +1444,7 @@ public struct SceneBuilder {
 
     /// To-do progress summed from a topic's direct children (EN).
     package static func progress(of id: NodeID, in canvas: Canvas) -> ToDoProgress? {
-        guard let kids = canvas.nodes[id]?.children else { return nil }
+        guard let kids = canvas.nodes[id]?.children, !kids.isEmpty else { return nil }
         let todos = kids.compactMap { canvas.nodes[$0]?.todo }
         guard !todos.isEmpty else { return nil }
         return ToDoProgress(done: todos.filter(\.done).count, total: todos.count)

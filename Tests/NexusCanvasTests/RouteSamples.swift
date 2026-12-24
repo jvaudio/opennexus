@@ -125,6 +125,24 @@ enum RouteSamples {
             ])
     }
 
+    /// A C4 container diagram: it flows down, with a line back up, a loop and a line past a rank.
+    static func c4() -> Canvas {
+        build(
+            "Banking", "c4Diagram",
+            [
+                ("Customer", []), ("Web app", []), ("API", []), ("Database", []), ("Mail system", []),
+                ("Mainframe", []),
+            ],
+            [
+                ("Customer", "Web app", "relationship", "Visits"), ("Web app", "API", "relationship", "Calls [JSON]"),
+                ("Customer", "API", "relationship", "Uses the mobile app"),
+                ("API", "Database", "relationship", "Reads and writes"),
+                ("API", "Mail system", "relationship", "Sends mail with"),
+                ("API", "Mainframe", "twoWay", "Accounts"), ("Mail system", "Customer", "relationship", "Mails"),
+                ("API", "API", "relationship", "retries"),
+            ])
+    }
+
     static func stateDiagram() -> Canvas {
         build(
             "Checkout", stateType,

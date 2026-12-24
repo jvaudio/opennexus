@@ -116,7 +116,7 @@ func ms(_ d: Duration) -> Double {
             boxes: 1_000, lines: 1_200, RouteSamples.stateType, tree: "transition", more: "transition")
     }
 
-    func reflowTechnical(_ what: String, _ c: Canvas) {
+    func reflowTechnical(_ what: String, _ c: Canvas, test: String = #function) {
         let controller = CanvasController(store: DocumentStore(model: DocumentModel(canvases: [c])))
         #expect(controller.scene.nodes.count == 1_001)
         // Every line but a topic's own loops, which these have none of, is routed.
@@ -131,7 +131,7 @@ func ms(_ d: Duration) -> Double {
         }
         let m = ms(median(samples))
         print("1k \(what) reflow median \(m) ms")
-        let note = timed("1k \(what) reflow median", m, under: 50)
+        let note = timed("1k \(what) reflow median", m, under: 50, test: test)
         #expect(m < 50, "\(note)")
     }
 

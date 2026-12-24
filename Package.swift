@@ -126,7 +126,7 @@ let package = Package(
         // GraphFrames.txt is where the technical starters are placed, read by path.
         .testTarget(
             name: "NexusLayoutTests", dependencies: ["NexusLayout", "NexusCore", "TimingBudget"],
-            exclude: ["GraphFrames.txt"]),
+            exclude: ["GraphFrames.txt", "RouteGoldens"]),
         .testTarget(
             name: "NexusFormatTests",
             dependencies: ["NexusFormat"],
