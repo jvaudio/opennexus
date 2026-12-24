@@ -422,7 +422,10 @@ import VisionProbe
         let read = try await run(fastWorks: true)
         if case .imported(let im) = read {
             #expect(im.canvases.map(\.title) == ["Kickoff", "Kickoff", "Kickoff"])
-            #expect(im.report.approximationLines == ["Text read with the faster recogniser, which can be rougher ×3"])
+            #expect(
+                im.report.approximationLines == [
+                    "Text on pages 1–3 read with the faster recogniser, which can be rougher"
+                ])
         } else {
             Issue.record("\(String(describing: read))")
         }

@@ -1265,8 +1265,10 @@ public final class CollabSession: CollabBinding {
     func apply(_ step: Replica.Step?, kind: DocumentStore.ChangeKind) -> Bool {
         guard let step, let store else { return false }
         if !step.changes.assets.isEmpty { store.updateDocument { $0.assets.merge(step.changes.assets) { a, _ in a } } }
-        for p in step.changes.patches { store.applyFromUndo(p, kind: kind, endsStep: false) }
-        store.undoStepDone(kind)
+        store.change {
+            for p in step.changes.patches { store.applyFromUndo(p, kind: kind, endsStep: false) }
+            store.undoStepDone(kind)
+        }
         scheduleView()
         return true
     }
@@ -1299,7 +1301,7 @@ public final class CollabSession: CollabBinding {
             // Locked: not into the placeholder. The window takes the replica's state on unlocking.
             guard !locked else { return }
             if !c.assets.isEmpty { store.updateDocument { $0.assets.merge(c.assets) { a, _ in a } } }
-            for p in c.patches { store.applyRemote(p) }
+            store.change { for p in c.patches { store.applyRemote(p) } }
             onRemoteChange?()
             if let title = c.back.compactMap({ store.model.canvases[$0]?.title }).first {
                 onNotice?(Loc.f("“%@” is back: it had edits that weren’t in the newer copy", title))

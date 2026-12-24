@@ -260,6 +260,8 @@ struct SlideStripView: View {
         VStack(alignment: .leading, spacing: 6) {
             SlideWireframe(scene: controller.scene, slide: s)
                 .frame(width: 170, height: 80)
+                // Only the picture fades: its number and title are there to be read (D882).
+                .opacity(s.skipped ? 0.55 : 1)
                 .overlay(alignment: .bottomLeading) {
                     Text(String(format: "%02d", i + 1)).font(.chrome(10, design: .monospaced))
                         .foregroundStyle(.chromeSecondary).padding(5)
@@ -273,9 +275,8 @@ struct SlideStripView: View {
                 .font(.chrome(12))
                 .lineLimit(1)
                 .frame(width: 170, alignment: .leading)
-                .foregroundStyle(s.skipped ? .tertiary : .primary)
+                .foregroundStyle(s.skipped ? AnyShapeStyle(.chromeTertiary) : AnyShapeStyle(.primary))
         }
-        .opacity(s.skipped ? 0.55 : 1)
         .accessibilityLabel(
             s.skipped
                 ? Loc.f("Slide %lld: %@, skipped", i + 1, controller.slideTitle(s))
