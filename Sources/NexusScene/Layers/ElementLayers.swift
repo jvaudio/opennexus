@@ -122,8 +122,19 @@ package final class RelationshipLayer: CALayer {
     package let label = TextLayer()
     package let flag = CAShapeLayer()
     package let flagText = TextLayer()
+    /// Where the label is, or would be: its editor opens there.
     package var labelRect: CGRect = .zero
+    /// A label is drawn there, so a click on it is on the line.
+    package var hasLabel = false
     package var hitPath: CGPath?
+
+    /// How far `p` is from the line's label or the line, whichever is nearer; nil when a click
+    /// there isn't on either.
+    package func distance(to p: CGPoint) -> CGFloat? {
+        if hasLabel, labelRect.contains(p) { return 0 }
+        guard let hitPath, hitPath.contains(p), let path = line.path else { return nil }
+        return RelationshipGeometry.distance(from: p, to: path)
+    }
 
     package override init() {
         super.init()
@@ -535,6 +546,7 @@ package final class ElementRenderer {
         // Label chip, nudged off any topic it would cover.
         let text = rel.label
         let t = Scene.labelAt(rel)
+        l.hasLabel = !text.isEmpty
         guard !text.isEmpty || selected else {
             l.label.isHidden = true
             l.labelBack.isHidden = true

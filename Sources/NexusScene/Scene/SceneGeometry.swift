@@ -244,6 +244,51 @@ package enum RelationshipGeometry {
         return count
     }
 
+    /// The distance from a point to a path, its curves taken as 24 straight pieces each.
+    package static func distance(from p: CGPoint, to path: CGPath) -> CGFloat {
+        var best = CGFloat.infinity
+        var at = CGPoint.zero
+        var start = CGPoint.zero
+        func line(to q: CGPoint) {
+            let dx = q.x - at.x
+            let dy = q.y - at.y
+            let length = dx * dx + dy * dy
+            let t = length > 0 ? min(max(((p.x - at.x) * dx + (p.y - at.y) * dy) / length, 0), 1) : 0
+            best = min(best, hypot(at.x + dx * t - p.x, at.y + dy * t - p.y))
+            at = q
+        }
+        /// The cubic from `a` to `d`, which a quadratic is raised to.
+        func curve(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint) {
+            for i in 1...24 {
+                let t = CGFloat(i) / 24
+                let u = 1 - t
+                let (w0, w1, w2, w3) = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
+                let x = w0 * a.x + w1 * b.x
+                let y = w0 * a.y + w1 * b.y
+                line(to: CGPoint(x: x + w2 * c.x + w3 * d.x, y: y + w2 * c.y + w3 * d.y))
+            }
+        }
+        path.applyWithBlock { e in
+            let q = e.pointee.points
+            switch e.pointee.type {
+            case .moveToPoint:
+                at = q[0]
+                start = q[0]
+            case .addLineToPoint: line(to: q[0])
+            case .addQuadCurveToPoint:
+                let (a, c, d) = (at, q[0], q[1])
+                func third(_ end: CGPoint) -> CGPoint {
+                    CGPoint(x: (end.x + 2 * c.x) / 3, y: (end.y + 2 * c.y) / 3)
+                }
+                curve(a, third(a), third(d), d)
+            case .addCurveToPoint: curve(at, q[0], q[1], q[2])
+            case .closeSubpath: line(to: start)
+            @unknown default: break
+            }
+        }
+        return best
+    }
+
     package static func withLine(_ r: Relationship, _ line: String) -> Relationship {
         var x = r
         x.line = line

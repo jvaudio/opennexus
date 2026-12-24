@@ -117,17 +117,56 @@ import Testing
 
     // MARK: Which lines
 
+    /// Straight, Zigzag and Curved are the person's choice on every routed type (D865).
     @Test func aStraightLineChosenByHandStaysStraight() throws {
-        for line in ["straight", "zigzag"] {
-            var c = RouteSamples.classDiagram()
+        for (line, sample) in ["straight", "zigzag", "curved"].flatMap({ l in RouteSamples.all.map { (l, $0.canvas) } })
+        {
+            var c = sample
             let id = c.relationships[1].id
             c = Self.edit(c) { e in e.updateRelationship(id) { $0.line = line } }
             let s = Self.scene(c)
             let r = try #require(s.relationships.first { $0.relationship.id == id })
             #expect(r.route == nil && r.relationship.line == line)
             let (a, b) = (s.rect(of: r.relationship.from)!, s.rect(of: r.relationship.to)!)
-            #expect(Self.drawn(s, r).path == RelationshipGeometry.make(r.relationship, from: a, to: b).path)
-            #expect(s.relationships.filter { $0.route != nil }.count == c.relationships.count - 1, "the others are")
+            let obstacles = s.topicFrames.filter { !$0.intersects(a) && !$0.intersects(b) }
+            #expect(
+                Self.drawn(s, r).path
+                    == RelationshipGeometry.make(r.relationship, from: a, to: b, obstacles: obstacles).path)
+            let others = c.relationships.filter { $0.from != $0.to }.count - 1
+            #expect(s.relationships.filter { $0.route != nil }.count == others, "\(line): the others are routed")
+        }
+    }
+
+    /// A line nobody gave a style is its type's: an elbow, and so routed, on these types and a
+    /// curve elsewhere; the canvas's own default comes before the type's (D865).
+    @Test func aLineWithNoStyleTakesItsTypes() throws {
+        func made(_ type: DiagramType, canvasLine: String? = nil) -> Canvas {
+            var c = Canvas(id: "c1", title: "Two", type: type, rootText: "Two")
+            c.style.elements.relationship.line = canvasLine
+            return Self.edit(c) { e in
+                let a = try! e.addChild(of: e.canvas.root, text: "A")
+                let b = try! e.addChild(of: e.canvas.root, text: "B")
+                e.connect(a, to: b)
+            }
+        }
+        for type in [RouteSamples.classType, RouteSamples.erType, RouteSamples.stateType] {
+            let c = made(type)
+            #expect(c.relationships[0].line == "elbow", "\(type.rawValue)")
+            #expect(Self.scene(c).relationships[0].route != nil, "\(type.rawValue)")
+            #expect(made(type, canvasLine: "straight").relationships[0].line == "straight")
+            // A file that leaves the line out.
+            func reread(_ change: (inout [String: JSONValue]) -> Void) throws -> String {
+                var o = try #require(c.json.objectValue)
+                var r = try #require(o["relationships"]?.arrayValue?.first?.objectValue)
+                change(&r)
+                o["relationships"] = .array([.object(r)])
+                return try Canvas(json: .object(o), path: "canvas").relationships[0].line
+            }
+            #expect(try reread { $0["line"] = nil } == "elbow", "\(type.rawValue)")
+            #expect(try reread { $0["line"] = "curved" } == "curved", "\(type.rawValue)")
+        }
+        for type in [DiagramType.mindmap, .architecture, .flowchart] {
+            #expect(made(type).relationships[0].line == "curved", "\(type.rawValue)")
         }
     }
 
@@ -261,6 +300,42 @@ import Testing
             }
         }
         #expect(near.nodes[b]?.frame == s.nodes[b]?.frame, "the loops move nothing")
+    }
+
+    /// Several loops on one state, over it and under it, and lines on the same sides of it:
+    /// passing it both ways, and into and out of it.
+    @Test func manyLoopsAndLinesShareAState() throws {
+        for count in [3, 5] {
+            var lines = [
+                ("A", "B", "transition", "go"), ("B", "C", "transition", ""), ("A", "C", "transition", "skip"),
+                ("C", "A", "transition", "again"), ("A", "C", "transition", ""), ("C", "B", "transition", "back"),
+            ]
+            for i in 0..<count { lines.append(("B", "B", "transition", "loop \(i)")) }
+            let c = RouteSamples.build(
+                "Loops", RouteSamples.stateType, [("A", []), ("B", []), ("C", [])], lines)
+            let s = Self.scene(c)
+            let loops = s.relationships.filter(Self.isLoop)
+            let routed = s.relationships.filter { $0.route != nil }
+            #expect(loops.count == count && routed.count == 6)
+            for (i, l) in loops.enumerated() {
+                let g = Self.drawn(s, l)
+                let box = s.rect(of: l.relationship.from)!
+                #expect(g.path == RelationshipGeometry.loop(l.relationship, on: box, place: i).path)
+                let taken = g.path.boundingBoxOfPath
+                for r in routed {
+                    let p = try #require(r.route?.points)
+                    for (a, b) in zip(p, p.dropFirst()) {
+                        let segment = CGRect(
+                            x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+                        #expect(
+                            !taken.intersects(segment.insetBy(dx: -1, dy: -1)),
+                            "\(count) loops: \(r.relationship.id) and loop \(i)")
+                    }
+                }
+            }
+            #expect(
+                Set(loops.map { "\(Self.drawn(s, $0).path.boundingBoxOfPath)" }).count == count, "each its own loop")
+        }
     }
 
     // MARK: Bounds, moves, exports
