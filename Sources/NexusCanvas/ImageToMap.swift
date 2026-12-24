@@ -138,6 +138,9 @@ public final class ImageImportProgress: Identifiable {
     @ObservationIgnored public var onShow: (() -> Void)?
     @ObservationIgnored public var showAfter = ImageImportProgress.showAfter
     @ObservationIgnored private var shown = false
+    /// The reader is done, whatever is still to be shown: too late to ask for a window for
+    /// taking long.
+    @ObservationIgnored private var readerDone = false
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let read: Reader
 
@@ -187,6 +190,7 @@ public final class ImageImportProgress: Identifiable {
             } catch {
                 result = .failure(error)
             }
+            self?.readerDone = true
             // Every step is shown before the outcome, whatever order the main actor would run
             // tasks in (OPN-331). A step can still cancel here (`onShow`), so ask after it.
             reported.finish()
@@ -204,7 +208,7 @@ public final class ImageImportProgress: Identifiable {
         let delay = showAfter
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
-            self?.show()
+            if let self, !self.readerDone { self.show() }
         }
         return t
     }
