@@ -31,6 +31,15 @@ public enum FileSeal: Sendable {
         }
     }
 
+    /// How the session's own files are written for a document kept at `url`. A single-file
+    /// document (`.nexusjson`) is written in the clear whatever its password, and opens without
+    /// one, so sealed files beside it would protect nothing and couldn't be opened next time:
+    /// they're plain, as the document is.
+    func forSession(at url: URL?) -> FileSeal {
+        guard sealingKey != nil, url?.pathExtension.lowercased() == "nexusjson" else { return self }
+        return .plain
+    }
+
     var isWithheld: Bool {
         if case .withheld = self { true } else { false }
     }

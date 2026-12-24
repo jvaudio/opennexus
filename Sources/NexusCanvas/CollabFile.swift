@@ -115,7 +115,9 @@ public enum SessionFile {
             s.center?.reseal(s, from: old)
         } else if case .string(let id)? = store.model.manifestExtra["documentID"] {
             let center = center ?? .shared
-            if center.isSessionsFile(fileURL, id) { center.convertFiles(id, to: store.seal, from: old) }
+            if center.isSessionsFile(fileURL, id) {
+                center.convertFiles(id, to: store.seal.forSession(at: fileURL), from: old)
+            }
         }
     }
 

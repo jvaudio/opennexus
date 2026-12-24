@@ -196,8 +196,9 @@ public final class CollabCenter {
         guard !store.seal.isWithheld else { return nil }
         // An encrypted document's session files from before 0.5 are plain: sealed now, also
         // when the session can't be joined (D730).
-        if store.seal.sealingKey != nil, isSessionsFile(fileURL, documentID) {
-            convertFiles(documentID, to: store.seal)
+        let seal = store.seal.forSession(at: fileURL)
+        if seal.sealingKey != nil, isSessionsFile(fileURL, documentID) {
+            convertFiles(documentID, to: seal)
         }
         guard networkOn, let record = record(documentID),
             let data = share.secrets.secret(Self.account(documentID)),
@@ -225,7 +226,7 @@ public final class CollabCenter {
         var saved = record.saved
         let replica: Replica
         let lost: Bool
-        if saved.lastSeq > 0, let d = content(documentID, "replica", store.seal),
+        if saved.lastSeq > 0, let d = content(documentID, "replica", seal),
             let r = try? Replica(decoding: d)
         {
             replica = r
@@ -248,8 +249,8 @@ public final class CollabCenter {
         // What the session last knew was in the file: edits made to it while it was closed
         // are what differs from this (OPN-63).
         let base = Reopening.chooseBase(
-            file: store.model, base: content(documentID, "base", store.seal).flatMap(Reopening.decodeBase),
-            next: content(documentID, "base-next", store.seal).flatMap(Reopening.decodeBase))
+            file: store.model, base: content(documentID, "base", seal).flatMap(Reopening.decodeBase),
+            next: content(documentID, "base-next", seal).flatMap(Reopening.decodeBase))
         if lost {
             // Nothing is kept on disk for it until the session's state has arrived and the
             // file's version is merged with it (`reconcilePending`).
@@ -441,7 +442,7 @@ public final class CollabCenter {
     /// The document's password changed: what's on disk is written again, then what the session
     /// has now.
     func reseal(_ s: CollabSession, from old: PackageCrypto.Key?) {
-        convertFiles(s.documentID, to: s.seal, from: old)
+        convertFiles(s.documentID, to: s.sessionSeal, from: old)
         if s.fileBase != nil { s.baseDirty = true }
         s.saveNow()
     }
@@ -452,7 +453,7 @@ public final class CollabCenter {
         // what arrives then is written at the unlock (D730). The record goes with the replica,
         // whose place in the session it holds, so neither is written without the other.
         guard let directory, s.pending == nil, !s.detached, !s.locked,
-            let replica = (try? s.client.replica.encoded()).flatMap({ s.seal.seal($0) })
+            let replica = (try? s.client.replica.encoded()).flatMap({ s.sessionSeal.seal($0) })
         else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let r = CollabRecord(
@@ -462,7 +463,7 @@ public final class CollabCenter {
         if let d = try? ShareStore.encoder.encode(r) { try? d.write(to: file(s.documentID, "json"), options: .atomic) }
         try? replica.write(to: file(s.documentID, "replica"), options: .atomic)
         // Only when it changed: a save of the file, or the file's edits merged or kept.
-        if s.baseDirty, let base = s.fileBase, let data = s.seal.seal(Reopening.encodeBase(base)),
+        if s.baseDirty, let base = s.fileBase, let data = s.sessionSeal.seal(Reopening.encodeBase(base)),
             (try? data.write(to: file(s.documentID, "base"), options: .atomic)) != nil
         {
             s.baseDirty = false
@@ -474,7 +475,7 @@ public final class CollabCenter {
     /// known to be done, so a crash in between can still tell its own save from an edit made
     /// elsewhere.
     func saveNext(_ s: CollabSession, _ model: DocumentModel) {
-        guard let directory, !s.locked, let data = s.seal.seal(Reopening.encodeBase(model)) else { return }
+        guard let directory, !s.locked, let data = s.sessionSeal.seal(Reopening.encodeBase(model)) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: file(s.documentID, "base-next"), options: .atomic)
     }
@@ -536,6 +537,9 @@ public final class CollabSession: CollabBinding {
     /// How what's kept on disk is written: the store's (`DocumentStore.seal`), kept here too so
     /// a last save after the window is gone is still sealed (D730).
     @ObservationIgnored var seal: FileSeal = .plain
+    /// The same for the session's own files, which are plain when the document's file is
+    /// (`FileSeal.forSession`).
+    var sessionSeal: FileSeal { seal.forSession(at: fileURL) }
     /// The window is closing (the iPad's close finishes later): reopening may take over.
     @ObservationIgnored var closing = false
     /// Something to say when the window attaches (the file may be a copy of the session's).
@@ -739,9 +743,17 @@ public final class CollabSession: CollabBinding {
         if pending == nil, !detached { saveNow() }
     }
 
+    /// The document's file is at `url` now. Saved as the other kind of file (a package, which its
+    /// password encrypts, or a single file, which it doesn't), what's kept on disk follows it.
+    func moved(to url: URL) {
+        let old = sessionSeal.sealingKey
+        fileURL = url
+        if (old == nil) != (sessionSeal.sealingKey == nil) { center?.reseal(self, from: old) }
+    }
+
     /// The window's document is at `url` (a session started or joined here).
     public func documentIsAt(_ url: URL?) {
-        if let url { fileURL = url }
+        if let url { moved(to: url) }
     }
 
     /// A save of the document's own file is starting, with `model`: kept until it's done.
@@ -756,7 +768,7 @@ public final class CollabSession: CollabBinding {
     /// since, so `nextBase` may be its version, not this one's).
     public func fileSaved(to url: URL?, written: DocumentModel? = nil) {
         guard pending == nil, !detached, let model = written ?? nextBase else { return }
-        if let url { fileURL = url }
+        if let url { moved(to: url) }
         // A later save still under way keeps its pending version.
         var later: DocumentModel?
         if let n = nextBase, let written, !Reopening.sameShared(n, written) { later = n }
