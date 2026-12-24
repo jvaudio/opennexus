@@ -607,8 +607,10 @@ extension CanvasController {
     // MARK: Relationship kinds
 
     /// The edge kinds a relationship on this canvas can be (`DiagramChrome.relationshipKinds`).
-    public var relationshipKinds: [DiagramTypePackage.EdgeKind] {
-        diagramChrome.relationshipKinds ? DiagramDescriptor[canvas.type].kit?.edgeKinds ?? [] : []
+    public var relationshipKinds: [DiagramTypePackage.EdgeKind] { Self.relationshipKinds(on: canvas.type) }
+
+    static func relationshipKinds(on type: DiagramType) -> [DiagramTypePackage.EdgeKind] {
+        DiagramChrome.of(type).relationshipKinds ? DiagramDescriptor[type].kit?.edgeKinds ?? [] : []
     }
 
     /// The edge kinds a relationship on this canvas is drawn as, chosen or not: those above, and
@@ -670,13 +672,17 @@ extension CanvasController {
     /// colour stays as it is (a new relationship's is set when it's drawn). `dash`, where the
     /// kind leaves it open, is the one typed (an entity relationship's `..`).
     func setRelationshipKind(_ id: String, _ kind: DiagramTypePackage.EdgeKind, label: String?, dash: String? = nil) {
-        perform(Loc.t("Relationship Kind")) { e in
-            e.updateRelationship(id) {
-                kind.apply(to: &$0)
-                $0.kind = kind.id
-                if kind.dash == nil, let dash { $0.dash = dash }
-                if let label { $0.label = label }
-            }
+        perform(Loc.t("Relationship Kind")) { Self.setKind(id, kind, label: label, dash: dash, in: &$0) }
+    }
+
+    static func setKind(
+        _ id: String, _ kind: DiagramTypePackage.EdgeKind, label: String?, dash: String?, in e: inout CanvasEditor
+    ) {
+        e.updateRelationship(id) {
+            kind.apply(to: &$0)
+            $0.kind = kind.id
+            if kind.dash == nil, let dash { $0.dash = dash }
+            if let label { $0.label = label }
         }
     }
 

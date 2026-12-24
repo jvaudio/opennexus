@@ -15,7 +15,8 @@ public struct ImageImport: Sendable {
     /// Page numbers and running headers or footers left out.
     public var furniture = 0
     /// Pages read with the fast recogniser, the accurate one having failed (D733).
-    public var fast = 0
+    public var fastPages: [Int] = []
+    public var fast: Int { fastPages.count }
     /// The pages were read as one document, one after another.
     public var continuous = false
 
@@ -34,10 +35,28 @@ public struct ImageImport: Sendable {
         report.skip("Shapes, lines, colours and pictures (text only)")
         if furniture > 0 { report.skip("Page numbers, headers and footers", furniture) }
         if blank > 0 { report.skip("Pages with no text", blank) }
-        if fast > 0 { report.approximate("Text read with the faster recogniser, which can be rougher", fast) }
+        if fast > 0 {
+            // Which pages, when there are several to look at (OPN-360).
+            let text = pages > 1 ? "Text on \(Self.named(fastPages))" : "Text"
+            report.approximate("\(text) read with the faster recogniser, which can be rougher")
+        }
         if unread > 0 { report.skip("Pages after page \(ImageText.maxPages)", unread) }
         let list = canvases ?? outlines.map(\.canvas)
         return Imported(canvases: CanvasBuilder.build(list, report: &report), report: report)
+    }
+
+    /// "page 2", "pages 1–3, 5".
+    static func named(_ pages: [Int]) -> String {
+        var runs: [ClosedRange<Int>] = []
+        for p in Set(pages).sorted() {
+            if let last = runs.last, last.upperBound == p - 1 {
+                runs[runs.count - 1] = last.lowerBound...p
+            } else {
+                runs.append(p...p)
+            }
+        }
+        let list = runs.map { $0.count == 1 ? "\($0.lowerBound)" : "\($0.lowerBound)–\($0.upperBound)" }
+        return (Set(pages).count == 1 ? "page " : "pages ") + list.joined(separator: ", ")
     }
 }
 
@@ -50,7 +69,7 @@ extension ImageOutline {
     public static func build(pages: [RecognisedImage], title: String) -> ImageImport {
         var result = ImageImport(outlines: [], pages: max(pages.first?.pages ?? 1, pages.count))
         result.unread = result.pages - pages.count
-        result.fast = pages.filter(\.fast).count
+        result.fastPages = pages.filter(\.fast).map(\.page)
         var pages = pages
         if pages.count > 1 { result.furniture = removeFurniture(&pages) }
         let read = pages.filter { $0.boxes.contains { $0.text.rangeOfCharacter(from: .alphanumerics) != nil } }

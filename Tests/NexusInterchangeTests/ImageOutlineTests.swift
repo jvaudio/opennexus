@@ -1128,8 +1128,37 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
             im.canvases.map(texts) == [
                 ["Kickoff", "First point"], ["Kickotf", "First point"], ["Kickotf", "First point"],
             ])
-        #expect(im.report.approximationLines == ["Text read with the faster recogniser, which can be rougher ×2"])
+        #expect(
+            im.report.approximationLines == [
+                "Text on pages 2–3 read with the faster recogniser, which can be rougher"
+            ])
         #expect(r.calls == [.accurate, .accurate, .fast, .fast])
+    }
+
+    /// OPN-360: which pages to look at again.
+    @Test(arguments: [([2], "page 2"), ([1, 2, 3, 5], "pages 1–3, 5"), ([4, 1], "pages 1, 4"), ([7, 7], "page 7")])
+    func pagesAreNamedByTheirNumbers(_ pages: [Int], _ said: String) {
+        #expect(ImageImport.named(pages) == said)
+    }
+
+    /// OPN-360: several files' reports as one, each line saying which file it's about.
+    @Test func reportsOfFilesMergedTogetherBecomeOne() throws {
+        var a = ImportReport(source: "a.xmind", format: "Xmind")
+        a.topics = 3
+        a.skip("Audio note", 2)
+        var b = ImportReport(source: "b.pdf", format: "Image")
+        b.topics = 4
+        b.canvases = 1
+        b.approximate("Text on page 2 read with the faster recogniser, which can be rougher")
+        #expect(ImportReport.merged([]) == nil)
+        #expect(ImportReport.merged([a]) == a, "one file's report is as File › Import… shows it")
+        let both = try #require(ImportReport.merged([a, b]))
+        #expect(both.source == "a.xmind, b.pdf" && both.topics == 7 && both.canvases == 1)
+        #expect(both.lines == ["a.xmind: Audio note ×2"])
+        #expect(
+            both.approximationLines == [
+                "b.pdf: Text on page 2 read with the faster recogniser, which can be rougher"
+            ])
     }
 
     @Test func theReportSaysNothingWhileTheAccurateRecogniserWorks() throws {

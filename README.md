@@ -106,7 +106,15 @@ Build the shared modules, NexusCanvas included, for the iOS Simulator:
 scripts/build-ios.sh
 ```
 
-Build the iPad and iPhone app and run its tests (the goldens, text and timing checks, the
+Run the iPad app's hosted tests as CI does, in a simulator of their own ("OpenNexus CI iPad", made
+the first time) and within six minutes; it reports every test and leaves the UI tests out:
+
+```bash
+xcodebuild -project App/OpenNexusiOS.xcodeproj -scheme "OpenNexus iOS" -destination "platform=iOS Simulator,name=iPad Pro 13-inch (M5)" -derivedDataPath .build/ipad-dd build-for-testing
+scripts/test-ios.py
+```
+
+Build the iPad and iPhone app and run all its tests (the goldens, text and timing checks, the
 compact layout, then F1 and the accessibility audits in XCUITest) on the iPad Pro 13-inch
 (M5) simulator, then on the iPhone 17 Pro:
 
@@ -261,7 +269,8 @@ document's password too, except a single-file document's.
 A session file that the document's password can't open is kept rather than deleted, the latest
 five of each kind, also after you leave the session or it ends. So are chats and snapshots sealed
 with a password the document had before. The window says so once for each new set; OpenNexus never tries a
-password it remembers on them, and has no way to open them yet.
+password it remembers on them, and has no way to open them yet. Removing a password leaves it in the
+Keychain, if it was remembered, as those files still need it.
 
 ### AI and your data
 

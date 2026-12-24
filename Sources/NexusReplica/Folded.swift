@@ -78,6 +78,28 @@ extension Replica {
         return (back, group.ops.map(\.op))
     }
 
+    /// An edit that was still being typed when its copy canvas was folded away (OPN-382), made on
+    /// what the state holds of the canvas. It then holds something it didn't when it was folded,
+    /// so it's placed again, here and wherever the ops arrive, as for an edit that comes late.
+    /// Like that one, it isn't an undo step. Nil when the canvas wasn't folded, or nothing changed.
+    mutating func editFolded(_ c: CanvasID, _ edit: (inout CanvasEditor) throws -> Void) -> Changes? {
+        guard let mark = folded(c), state.canvasPlaces[c]?.position == nil,
+            let before = buildCanvas(c, cache: nil, rebuild: [])
+        else { return nil }
+        var editor = CanvasEditor(before)
+        do { try edit(&editor) } catch { return nil }
+        guard editor.canvas != before else { return nil }
+        var group = Group(canvas: c, actionName: "")
+        diffCanvas(c, before: before, after: editor.canvas, nodes: nil, meta: true, &group)
+        emit(.place(.canvas(c), position(beside: mark.into)), &group)
+        // `diffCanvas` clears the mark with the settings, as it isn't one of the canvas's.
+        if folded(c) != nil { emit(.set(.canvas(c, Self.foldedKey), nil), &group) }
+        var out = materialize()
+        out.back = [c]
+        out.ops = group.ops.map(\.op)
+        return out
+    }
+
     /// A place in the tab order right after `canvas`, or after the one that took its place in
     /// turn; at the end when neither is there.
     private mutating func position(beside canvas: CanvasID) -> String {

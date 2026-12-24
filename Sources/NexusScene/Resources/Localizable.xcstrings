@@ -1193,8 +1193,16 @@
       "comment" : "UI text (ProvidersCard.swift)",
       "extractionState" : "migrated"
     },
+    "Copied your text" : {
+      "comment" : "UI text (CanvasController+TypedText.swift)",
+      "extractionState" : "migrated"
+    },
     "Couldn’t reach %@: %@" : {
       "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
+    "Decide Later" : {
+      "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
     "Each provider is off until you turn it on. Keys are kept in the Keychain." : {
@@ -1237,8 +1245,24 @@
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
+    "It was in a live session, but this Mac has no record of it to rejoin with. To start another session, make this a separate document. If you didn’t remove the password, someone may have replaced the file." : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "It’s in a live session. If you rejoin, the session’s content is kept on this Mac without a password. If you didn’t remove the password, someone may have replaced the file." : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "It’s in a live session. If you rejoin, this file’s content goes into the session. If you didn’t remove the old password, someone may have replaced the file." : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
     "Local AI servers are on: the network service connects to a server on this Mac (Ollama or LM Studio), even with the network off. OpenNexus can’t see whether that server forwards requests." : {
       "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "Make It a Separate Document" : {
+      "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
     "Maps save as .nexus files as you work. To send one back, export it as .xmind (%@)." : {
@@ -1273,6 +1297,14 @@
       "comment" : "Settings section",
       "extractionState" : "migrated"
     },
+    "Rejoin" : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "Rejoin Without a Password" : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
     "Relationships are drawn in Connect mode: %@, then a hint letter." : {
       "comment" : "Text with values filled in (XmindSwitch.swift)",
       "extractionState" : "migrated"
@@ -1299,6 +1331,10 @@
     },
     "Sheets become canvases." : {
       "comment" : "UI text (XmindSwitch.swift)",
+      "extractionState" : "migrated"
+    },
+    "Some of your edits were never sent to the session. They stay sealed with the old password, and rejoining doesn’t send them." : {
+      "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
     "Swimlane (columns)" : {
@@ -1385,8 +1421,20 @@
       "comment" : "Text with values filled in (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
+    "The place you were typing in was removed. Copy your text to use it somewhere else." : {
+      "comment" : "UI text (CanvasController+TypedText.swift)",
+      "extractionState" : "migrated"
+    },
     "The same service also connects for %@, only to the servers and buckets you set up." : {
       "comment" : "Text with values filled in (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document had a password, and now it doesn’t" : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document lost its password, and has a new one" : {
+      "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
     "Use the Xmind key profile" : {
@@ -1399,6 +1447,18 @@
     },
     "Your keys work the same: %@. %@ adds a child, %@ a sibling." : {
       "comment" : "Text with values filled in (XmindSwitch.swift)",
+      "extractionState" : "migrated"
+    },
+    "Your text" : {
+      "comment" : "UI text (CanvasController+TypedText.swift)",
+      "extractionState" : "migrated"
+    },
+    "Your text was added as a new topic" : {
+      "comment" : "UI text (CanvasController+TypedText.swift)",
+      "extractionState" : "migrated"
+    },
+    "Your text was kept" : {
+      "comment" : "UI text (CanvasController+TypedText.swift)",
       "extractionState" : "migrated"
     },
     "Zones, audio notes and markers with no match here don’t import." : {
@@ -1430,6 +1490,10 @@
       "extractionState" : "migrated"
     },
     "“%@” is open in another window that couldn’t be brought forward" : {
+      "comment" : "Text with values filled in (TouchScene.swift)",
+      "extractionState" : "migrated"
+    },
+    "“%@” is ready · open it from Home" : {
       "comment" : "Text with values filled in (TouchScene.swift)",
       "extractionState" : "migrated"
     },
