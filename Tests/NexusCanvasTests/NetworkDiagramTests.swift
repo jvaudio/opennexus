@@ -262,6 +262,70 @@ import Testing
         h.press("esc")
     }
 
+    /// The built network exports to Mermaid, imports back as the same devices, links, subnet and
+    /// zone, drawn the same, and exports again to the same text (D864).
+    @Test func roundTripsThroughMermaid() throws {
+        let h = build()
+        let text = MermaidFormat.export(h.canvas)
+        #expect(
+            text == """
+                ---
+                title: Office
+                ---
+                flowchart TD
+                    classDef openNexusNetwork stroke-width:1px
+                    Internet((("Internet"))):::openNexus-cloud
+                    subgraph Secure["Secure"]
+                        EdgeFirewall{{"Edge firewall"}}:::openNexus-firewall
+                        CoreSwitch[["Core switch"]]:::openNexus-switch
+                    end
+                    class Secure openNexus-zone
+                    Branch(("Branch")):::openNexus-router
+                    subgraph Group10020024["10.0.20.0/24"]
+                        AccessSwitch[["Access switch"]]:::openNexus-switch
+                        FileServer["File server"]:::openNexus-host
+                    end
+                    class Group10020024 openNexus-subnet
+                    Laptop(["Laptop"]):::openNexus-client
+                    Internet ---|"WAN 203.0.113.0/30"| EdgeFirewall
+                    EdgeFirewall --- CoreSwitch
+                    CoreSwitch === AccessSwitch
+                    AccessSwitch -.- Laptop
+                    AccessSwitch --- FileServer
+                    Branch o-.-o EdgeFirewall
+
+                """)
+        let imported = try Interchange.importFile(name: "n.mmd", data: Data(text.utf8))
+        let back = try #require(imported.canvases.first)
+        #expect(back.type == Self.type && back.nodes[back.root]?.text == "Office")
+        #expect(Set(devices(back)) == Set(devices(h.canvas)))
+        #expect(links(back) == links(h.canvas))
+        func boundaries(_ c: Canvas) -> Set<String> {
+            Set(
+                c.boundaries.map { b in
+                    "\(b.meaning) \(b.title) \(b.nodes.compactMap { c.nodes[$0]?.text }.sorted())"
+                })
+        }
+        #expect(boundaries(back) == boundaries(h.canvas))
+        #expect(imported.report.notConverted == 0 && imported.report.approximations == 0)
+        #expect(MermaidFormat.export(back) == text)
+    }
+
+    /// Copy as Mermaid on one network and paste on the title of another: the devices, their
+    /// links, the subnet and the zone, and not the first one's title.
+    @Test func aCopiedNetworkPastes() throws {
+        let from = build()
+        let pasteboard = MemoryPasteboard()
+        from.controller.pasteboard = pasteboard
+        #expect(from.controller.perform(.copyMermaid))
+        let h = CanvasHarness(model: .blank(type: Self.type, title: "Branch"), width: 1200, height: 800)
+        h.controller.pasteboard = pasteboard
+        h.controller.paste()
+        #expect(Set(devices(h.canvas)) == Set(devices(from.canvas)))
+        #expect(links(h.canvas) == links(from.canvas))
+        #expect(Set(h.canvas.boundaries.map(\.meaning)) == ["subnet", "zone"])
+    }
+
     /// draw.io gets the network as drawn: a cell a device, each link once with its label and look
     /// and no arrow, every subnet and zone behind its devices, and the title joined to nothing.
     @Test func exportsToDrawIO() throws {
