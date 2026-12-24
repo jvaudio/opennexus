@@ -167,57 +167,31 @@ import Testing
 
     static func wait(_ d: Duration) async throws { try await Task.sleep(for: d, clock: .suspending) }
 
-    @Test(.enabled(if: AppleEngine().availability == .ready)) func rows() async throws {
-        // The latency test as it is (prewarm, 2 s), then seven more on the same engine at once.
-        let a = AppleEngine()
-        a.prewarm()
-        try await Self.wait(.seconds(2))
-        await Self.row("A-wait2-then-row") { _ in await Self.engineAsk(a) }
-
-        let b = AppleEngine()
-        b.prewarm()
-        await Self.row("B-now-then-row") { _ in await Self.engineAsk(b) }
-
-        let c = AppleEngine()
-        c.prewarm()
-        try await Self.row("C-same-engine-2s-idle-each") { _ in
+    /// Straight after what ci.yml runs before the latency test: is the slow state only the first
+    /// request, does it pass, and does the reference slow down with the engine?
+    @Test(.enabled(if: AppleEngine().availability == .ready)) func afterTheSuites() async throws {
+        for block in 1...2 {
+            let a = AppleEngine()
+            a.prewarm()
             try await Self.wait(.seconds(2))
-            return await Self.engineAsk(c)
-        }
+            await Self.row("A\(block)-wait2-then-row") { _ in await Self.engineAsk(a) }
 
-        await Self.row("D-fresh-engine-each-now") { _ in
-            let e = AppleEngine()
-            e.prewarm()
-            return await Self.engineAsk(e)
+            Self.machine("G\(block)-triples")
+            var engine: [Sample] = []
+            var raw: [Sample] = []
+            var short: [Sample] = []
+            for i in 1...14 {
+                engine.append(await Self.engineAsk(a))
+                Self.report("G\(block)-engine", i, engine[i - 1])
+                raw.append(await Self.rawAsk(Self.fresh()))
+                Self.report("G\(block)-raw", i, raw[i - 1])
+                short.append(await Self.shortAsk())
+                Self.report("G\(block)-short", i, short[i - 1])
+            }
+            Self.summary("G\(block)-engine", engine)
+            Self.summary("G\(block)-raw", raw)
+            Self.summary("G\(block)-short", short)
         }
-
-        await Self.row("E-fresh-engine-each-noprewarm") { _ in await Self.engineAsk(AppleEngine()) }
-
-        // One session kept across requests, which the engine never does.
-        let kept = Self.fresh()
-        await Self.row("F-one-session-reused", 4) { i in
-            await Self.rawAsk(kept, anchor: i % 2 == 0 ? "Pricing" : "Risks")
-        }
-
-        // The engine beside the same request sent straight to Foundation Models, and a short one.
-        let g = AppleEngine()
-        g.prewarm()
-        try await Self.wait(.seconds(2))
-        Self.machine("G-pairs")
-        var engine: [Sample] = []
-        var raw: [Sample] = []
-        var short: [Sample] = []
-        for i in 1...12 {
-            engine.append(await Self.engineAsk(g))
-            Self.report("G-engine", i, engine[i - 1])
-            raw.append(await Self.rawAsk(Self.fresh()))
-            Self.report("G-raw", i, raw[i - 1])
-            short.append(await Self.shortAsk())
-            Self.report("G-short", i, short[i - 1])
-        }
-        Self.summary("G-engine", engine)
-        Self.summary("G-raw", raw)
-        Self.summary("G-short", short)
         Self.machine("end")
     }
 }
