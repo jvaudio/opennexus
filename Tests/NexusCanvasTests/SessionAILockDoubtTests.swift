@@ -258,6 +258,124 @@ extension CollabFileTests {
         #expect(try b.readFile().manifestExtra["ai"] == nil)
     }
 
+    // MARK: Been in the session (D884)
+
+    enum Ending: CaseIterable { case left, ended }
+
+    /// Ben joined today. The relay is restored from an earlier copy, so his client starts over, and
+    /// before it's welcomed again he leaves, or the session is gone. He was in it, whatever the
+    /// relay's numbers say now: his copy is locked, and he's told.
+    @Test(arguments: Ending.allCases) func aRollbackDoesntForgetSomeoneWasInTheSession(_ how: Ending) async throws {
+        let (a, b) = try await unlockedSession()
+        let risks = try topic(a, "Risks")
+        let bens = try #require(b.session)
+        let room = bens.invite.room
+        for i in 1...3 { a.rename(risks, "Risks \(i)") }
+        await whenChanged(b.store) { b.text(risks) == "Risks 3" }
+        try await disconnect(b)
+        relay.queue.sync {
+            relay.rooms[room]?.tail.removeLast(2)
+            relay.rooms[room]?.seq -= 2
+        }
+        relay.offline = false
+        await whenSaved(bens) { $0.wentBack == true }
+        relay.offline = true
+        #expect(b.store.ai.lock.read() == true)
+        var told = ""
+        switch how {
+        case .left:
+            b.controller.leaveCollab()
+            told = toast(b)
+        case .ended:
+            bens.onEnded = { told = $0 }
+            relay.end(room)
+            relay.queue.sync {
+                relay.saysGone = true
+                relay.offline = false
+            }
+            await whenReplica(bens) { b.store.collab == nil }
+        }
+        #expect(b.store.collab == nil && isLocked(b), "it read unlocked, as if he had never been there")
+        #expect(told.hasSuffix("so its AI requests now use only on-device models. You can turn this off."))
+    }
+
+    /// Ana started the session today, and her lock hasn't reached the relay. The relay then has a gap
+    /// for her, so her client starts over, and before it's welcomed again she ends the session (and
+    /// quits, or not). The lock is kept and sent, and then the session ends.
+    @Test(arguments: [false, true]) func aGapDoesntThrowAwayAnUnsentLock(quits: Bool) async throws {
+        let (a, b) = try await unlockedSession()
+        let risks = try topic(a, "Risks")
+        let (anas, bens) = (try #require(a.session), try #require(b.session))
+        let room = anas.invite.room
+        try await lockUnheard(a)
+        for i in 1...2 { b.rename(risks, "Risks \(i)") }
+        await whenSaved(bens) { $0.outbox.isEmpty }
+        relay.queue.sync { _ = relay.rooms[room]!.tail.remove(at: relay.rooms[room]!.tail.count - 2) }
+        relay.offline = false
+        await whenSaved(anas) { $0.lastSeq == 0 }
+        relay.offline = true
+        await a.controller.endCollab()
+        try #require(a.store.collab != nil, "the lock would be lost with the session")
+        #expect(!b.store.model.aiLocalOnly)
+        var last = anas
+        if quits { try a.closeFile() }
+        relay.offline = false
+        if quits { last = try #require(try a.openFile()) }
+        await whenLocked(b.store) { isLocked(b) }
+        await whenReplica(last) { a.store.collab == nil }
+        #expect(isLocked(a))
+    }
+
+    /// Ana's window was sealed when Ben's lock came and the session ended. She enters the password,
+    /// and the app stops before her document is saved: opened again, it's still locked. What was
+    /// remembered goes once the file has the lock.
+    @Test func aLockThatCameWhileSealedIsRememberedUntilItsSaved() async throws {
+        let (a, b, key, _) = try await sealedSession()
+        let s = try #require(a.session)
+        try a.save()
+        let files = try a.lock()
+        try #require(b.store.setAILocalOnly(true))
+        await whenReplica(s) { s.client.replica.aiLocalOnly == true }
+        relay.end(s.invite.room)
+        await whenReplica(s) { a.store.collab == nil }
+        #expect(try a.unlock(files, key: key) == nil)
+        #expect(isLocked(a))
+        #expect(try !a.read(key: key).aiLocalOnly, "not saved yet")
+        a.relaunch()
+        #expect(try a.open(key: key) == nil)
+        try #require(isLocked(a), "forgotten before the file had it")
+        try a.save()
+        #expect(try a.read(key: key).aiLocalOnly)
+        #expect(a.share.secrets.secret("collab-lock:\(a.documentID)") == nil)
+    }
+
+    /// Ben's lock hadn't been sent when he closed his document. He opens it with live co-editing off,
+    /// turns that on, and starts a new session: the old one still has his lock, so it isn't written
+    /// over, and he's told. Opened again, the document sends it.
+    @Test func aNewSessionDoesntThrowAwayAnOldOnesUnsentLock() async throws {
+        let (a, b) = try await unlockedSession()
+        try await lockUnheard(b)
+        try b.closeFile()
+        b.prefs.set("network.collab", false)
+        #expect(try b.openFile() == nil)
+        b.prefs.set("network.collab", true)
+        let server = try #require(b.center.servers.first)
+        var why = ""
+        do {
+            _ = try await b.center.start(store: b.store, documentID: b.documentID, server: server)
+        } catch { why = "\(error)" }
+        try #require(b.center.record(b.documentID)?.saved.unsentLock != nil, "the old session was written over")
+        #expect(
+            why
+                == "This document is still in an earlier live session, which hasn’t had its on-device AI setting yet. Close the document and open it again to send it."
+        )
+        #expect(b.store.collab == nil)
+        try b.closeFile()
+        relay.offline = false
+        #expect(try b.openFile() != nil)
+        await whenLocked(a.store) { isLocked(a) }
+    }
+
     // MARK: Follow-ups
 
     /// When the session is over, the document is saved, and only then do the session's files go.
