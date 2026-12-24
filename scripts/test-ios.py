@@ -15,6 +15,11 @@ log and a picture of the screen are kept in .build/ios-tests, and the suites tha
 run without it, so one stall can't hide the others. A crash is treated the same way. The whole
 script ends within BUDGET seconds whatever happens.
 
+Three tests read a picture with Vision's accurate recogniser, which is sometimes down on the CI
+Mac (D752). They are skipped when the app's first question to it fails, and one that fails with
+the recogniser's own error runs once more in a new launch of the app, by the same rules as the
+Mac's in scripts/test-vision.py.
+
 As in ci.yml, a timing budget missed is a warning on the run (D754). Anything else that fails,
 a suite that never ran included, fails the script.
 """
@@ -29,6 +34,8 @@ import subprocess
 import sys
 import threading
 import time
+
+from vision_down import PROBE_FAILED, SKIPPED, own_failures, recogniser_broke, tests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, ".build/ios-tests")
@@ -51,6 +58,9 @@ BUDGETS = {
     "panAndZoom5000NodesAt120fps()": r"(pan|zoom) [\d.]+ ms",
     "warmRenderIsFast()": r"median.*< 5",
 }
+
+# A quick test that needs Vision, run to make a new app ask it.
+ASKS = ("GoldenTests", "exportsAndSlidesAreUpright()")
 
 SUITE = re.compile(r"[◇✔✘➜] Suite (\w+) (started|passed|failed|skipped)\b")
 STARTED = re.compile(r"◇ Test (?!run |case )(\w+\(.*?\)) started\.")
@@ -104,9 +114,14 @@ class Results:
         self.running = None  # the test that has started and not ended
         self.stopped = {}  # (suite, test): how it stopped a run, whatever a later run says
         self.last = None  # the issue whose comment may follow
+        self.down = []  # tests skipped because Vision's recogniser is down
+        self.why = []  # what it said
 
     def read(self, line):
         """Takes one line in; true if it shows progress."""
+        if m := PROBE_FAILED.search(line):
+            self.why.append(m[1])
+            return False
         if m := SUITE.search(line):
             self.last = None
             if m[2] == "started":
@@ -128,6 +143,8 @@ class Results:
             return True
         if m := ENDED.search(line):
             self.last = None
+            if SKIPPED.search(line):
+                self.down.append((self.suite, m[1]))
             if m[2] != "skipped":
                 self.tests[self.suite, m[1]] = [m[2], float(m[3]) if m[3] else None]
             self.running = None
@@ -165,7 +182,7 @@ def stop(process):
             return
 
 
-def run(device, results, skipped, number, end):
+def run(device, results, skipped, number, end, only=TARGET):
     """One `xcodebuild` run. Its exit status, or why it was stopped."""
     args = [
         "xcodebuild", "-project", "App/OpenNexusiOS.xcodeproj", "-scheme", "OpenNexus iOS",
@@ -174,7 +191,7 @@ def run(device, results, skipped, number, end):
         "-parallel-testing-enabled", "NO",
         # After a failure xcodebuild otherwise gathers a sysdiagnose, for minutes, saying nothing.
         "-collect-test-diagnostics", "never",
-        f"-only-testing:{TARGET}",
+        f"-only-testing:{only}",
     ] + [f"-skip-testing:{TARGET}/{s}" for s in skipped] + ["test-without-building"]
     print("test-ios:", " ".join(args), flush=True)
     process = subprocess.Popen(
@@ -222,7 +239,48 @@ def annotate(level, title, text):
     print(f"::{level} title={title}::{text}")
 
 
-def report(results, wrong, seconds):
+def broke(results):
+    """The tests that failed only because Vision's recogniser did."""
+    return [
+        key for key, (result, _) in results.tests.items()
+        if result == "failed" and key not in results.stopped and recogniser_broke(results.issues.get(key, []))
+        and not own_failures(results.issues[key])
+    ]
+
+
+def second_runs(device, results, end):
+    """Runs each test the recogniser failed in once more, in an app of its own (D752). Returns the
+    tests that passed then; those not run go to `results.down`. The rest keep a failure."""
+    waiting, passed, number = broke(results), [], 10
+
+    def launch(test):
+        nonlocal number
+        number += 1
+        command("xcrun", "simctl", "terminate", device, APP)
+        said = Results()
+        run(device, said, [], number, end, only=f"{TARGET}/HostedTests/{'/'.join(test)}")
+        results.why += said.why
+        return said
+
+    while waiting and time.monotonic() < end:
+        key = waiting[0]
+        again = launch(key)
+        # Failed by the recogniser again: a new app asks Vision once more, whatever its test does.
+        if again.down or (broke(again) and launch(ASKS).down):
+            for k in waiting:
+                del results.tests[k]
+            results.down += waiting
+            break
+        if key in again.tests:
+            results.tests[key] = again.tests[key]
+            results.issues[key] = again.issues.get(key, [])
+            if again.tests[key][0] == "passed":
+                passed.append(key)
+        waiting.pop(0)
+    return passed
+
+
+def report(results, wrong, seconds, second):
     rows, misses = [], 0
     for key, (result, took) in results.tests.items():
         issues = results.issues.get(key, [])
@@ -238,10 +296,23 @@ def report(results, wrong, seconds):
             wrong.append(f"{name} {result}: " + ("; ".join(real) or "no message"))
         rows.append((name, result, took))
     passed = sum(r[1] == "passed" for r in rows)
+    vision = []
+    results.down = list(dict.fromkeys(results.down))
+    if results.down:
+        why = "; ".join(dict.fromkeys(results.why)) or "see the log"
+        vision.append(
+            f"{tests(len(results.down))} skipped: Vision's accurate recogniser isn't working on this Mac ({why}). "
+            f"Not run: {', '.join('/'.join(k) for k in results.down)}")
+        annotate("warning", "Vision tests skipped", vision[-1])
+    if second:
+        vision.append(
+            f"Vision's accurate recogniser stopped partway through a run. {tests(len(second))} passed on a second "
+            f"run, in an app of its own: {', '.join('/'.join(k) for k in second)}")
+        annotate("warning", "Vision tests run twice", vision[-1])
     text = [
         "### iPad and iPhone hosted tests", "",
         f"{passed} of {len(rows)} passed, {misses} timing budgets missed, {seconds:.0f} s in all.", "",
-    ] + [f"- ✘ {w}" for w in wrong] + ["", "| Test | Result | Seconds |", "| --- | --- | ---: |"]
+    ] + [f"- {v}" for v in vision] + [f"- ✘ {w}" for w in wrong] + ["", "| Test | Result | Seconds |", "| --- | --- | ---: |"]
     text += [f"| {n} | {r} | {'–' if t is None else f'{t:.2f}'} |" for n, r, t in rows]
     print("\n".join(text))
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -257,7 +328,7 @@ def main():
     end = begun + BUDGET
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(OUT)
-    results, wrong, skipped = Results(), [], []
+    results, wrong, skipped, second = Results(), [], [], []
     device, was_running = simulator()
     try:
         command("xcrun", "simctl", "bootstatus", device, "-b", seconds=180, check=True)
@@ -285,10 +356,11 @@ def main():
             command("xcrun", "simctl", "terminate", device, APP)
         for s in sorted(suites_in_source() - results.done):
             wrong.append(f"{s} didn't run to its end")
+        second = second_runs(device, results, end)
     finally:
         if not was_running:
             command("xcrun", "simctl", "shutdown", device, seconds=60)
-    report(results, wrong, time.monotonic() - begun)
+    report(results, wrong, time.monotonic() - begun, second)
     return 1 if wrong else 0
 
 
