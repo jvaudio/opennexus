@@ -488,6 +488,32 @@ import Testing
         _ = try Interchange.importFile(name: "n.drawio", data: Data(text.utf8))
     }
 
+    /// The network starters in draw.io (OPN-143): a cell a device, a line a link with its label,
+    /// and a box a subnet or zone, all with their names.
+    @Test func startersExportToDrawIO() throws {
+        let starters = StarterLibrary.templates.filter { $0.type == Self.type }
+        #expect(starters.count >= 3)
+        for s in starters {
+            let h = CanvasHarness(model: s.document())
+            let c = h.canvas
+            let text = DrawIOFormat.export(c, frames: h.controller.drawioFrames())
+            let doc = try XMLDocument(data: Data(text.utf8))
+            func cells(_ path: String) throws -> [[String]] {
+                try doc.nodes(forXPath: "//mxCell[\(path)]").compactMap { $0 as? XMLElement }.map { e in
+                    ["id", "value", "source", "target"].map { e.attribute(forName: $0)?.stringValue ?? "" }
+                }
+            }
+            let names = Dictionary(uniqueKeysWithValues: try cells("@vertex='1'").map { ($0[0], $0[1]) })
+            for (id, n) in c.nodes { #expect(names[id.rawValue] == n.text, "\(s.id): \(n.text)") }
+            for b in c.boundaries { #expect(names["boundary_\(b.id)"] == b.title, "\(s.id): \(b.title)") }
+            #expect(names.count == c.nodes.count + c.boundaries.count, "\(s.id)")
+            #expect(
+                try cells("@edge='1'").map { Array($0[1...]) }
+                    == c.relationships.map { [$0.label, $0.from.topic!.rawValue, $0.to.topic!.rawValue] }, "\(s.id)")
+            _ = try Interchange.importFile(name: "n.drawio", data: Data(text.utf8))
+        }
+    }
+
     /// A subnet inside a zone: the zone's box is around the subnet's, and behind it. A link that
     /// ends on a subnet ends on its box, and a device under another is linked to it.
     @Test func nestedSubnetsNestInDrawIO() throws {

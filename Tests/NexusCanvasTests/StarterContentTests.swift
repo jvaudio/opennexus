@@ -32,7 +32,7 @@ import Testing
     ]
 
     static var templates: [Starter] { StarterLibrary.templates }
-    /// The 75 written for M50, and those added since.
+    /// The 75 written for M50, and those added since (OPN-143's fifteen).
     static var added: [Starter] { templates.filter { $0.order > 25 } }
 
     /// An outline line's text, depth and node type.
@@ -106,14 +106,7 @@ import Testing
     static func stocked(_ kit: KitInventory) {
         #expect(Self.templates.map(\.id) == kit.starters)
         #expect(Self.added.count == kit.starters.count - 25, "Home's shelves keep their 25")
-        // The 0.6 types bring their starters in their own stories: the class, entity
-        // relationship, state machine, network and C4 diagrams' are OPN-143.
-        let stockedLater: Set<DiagramType> = [
-            DiagramType(rawValue: "classDiagram"), DiagramType(rawValue: "erDiagram"),
-            DiagramType(rawValue: "stateDiagram"), DiagramType(rawValue: "networkDiagram"),
-            DiagramType(rawValue: "c4Diagram"),
-        ]
-        for d in DiagramDescriptor.all where !stockedLater.contains(d.type) {
+        for d in DiagramDescriptor.all {
             #expect(Self.templates.count { $0.type == d.type } >= 3, "\(d.type.rawValue)")
         }
         for c in StarterCollection.allCases {
@@ -180,7 +173,7 @@ import Testing
     }
 
     /// No two topics overlap in any starter's laid-out canvas (a matrix cell holds its
-    /// topics, so a cell and what's in it don't count).
+    /// topics, and a class or an entity its rows, so a cell and what's in it don't count).
     @Test func noTopicsOverlap() {
         for s in Self.templates {
             let h = CanvasHarness(model: s.document(today: Self.today), width: 880, height: 560)
@@ -195,10 +188,11 @@ import Testing
                 return false
             }
             let nodes = h.controller.scene.nodes.map { ($0.key, $0.value.frame.rect.insetBy(dx: 1, dy: 1)) }
+            let holds = s.type == .matrix || !DiagramDescriptor[s.type].compartments.isEmpty
             var overlaps: [String] = []
             for (i, a) in nodes.enumerated() {
                 for b in nodes[(i + 1)...] where a.1.intersects(b.1) {
-                    if s.type == .matrix && (ancestor(a.0, of: b.0) || ancestor(b.0, of: a.0)) { continue }
+                    if holds && (ancestor(a.0, of: b.0) || ancestor(b.0, of: a.0)) { continue }
                     overlaps.append("“\(c.nodes[a.0]?.text ?? "")” and “\(c.nodes[b.0]?.text ?? "")”")
                 }
             }
