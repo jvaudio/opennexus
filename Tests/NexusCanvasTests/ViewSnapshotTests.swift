@@ -14,7 +14,7 @@ import Testing
     }
 
     func shoot(_ h: CanvasHarness, _ name: String) {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        runMainLoop(for: 0.4)
         h.snapshot(to: Self.dir!.appendingPathComponent("m5-\(name).png"))
         h.window.orderOut(nil)
     }

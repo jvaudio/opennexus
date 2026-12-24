@@ -35,7 +35,7 @@ func ms(_ d: Duration) -> Double {
     /// Key press to a new node with a live caret: under 16 ms (one frame at 60 Hz).
     @Test func keyToCaretUnder16ms() throws {
         let h = CanvasHarness(model: bigDocument(mains: 8, subs: 5, leaves: 4))  // 209 topics
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var samples: [Duration] = []
         for i in 0..<30 {
             let main = h.canvas.nodes[h.canvas.root]!.children[i % 8]
@@ -57,7 +57,7 @@ func ms(_ d: Duration) -> Double {
     @Test func keyToCaretUnder16msWithTheGuideOpen() throws {
         let h = CanvasHarness(model: bigDocument(mains: 8, subs: 5, leaves: 4))
         h.controller.guideVisible = true
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var samples: [Duration] = []
         for i in 0..<30 {
             let main = h.canvas.nodes[h.canvas.root]!.children[i % 8]
@@ -79,7 +79,7 @@ func ms(_ d: Duration) -> Double {
         let store = DocumentStore(model: doc)
         let controller = CanvasController(store: store)
         #expect(controller.scene.nodes.count == 1011)
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         let target = controller.canvas.nodes[controller.canvas.root]!.children[3]
         var samples: [Duration] = []
         for i in 0..<20 {
@@ -118,7 +118,7 @@ func ms(_ d: Duration) -> Double {
                 rootKids.append(m)
             }
             nodes["n1"] = LayoutNode(size: CGSize(width: 160, height: 52), children: rootKids)
-            let d = ContinuousClock().measure {
+            let d = SuspendingClock().measure {
                 _ = TreeLayout.layout(root: "n1", nodes: nodes, structure: .mindmapBalanced)
             }
             print("pure layout \(nodes.count) nodes: \(ms(d)) ms")
@@ -174,7 +174,7 @@ func ms(_ d: Duration) -> Double {
         v.reduceMotionOverride = true
         h.window.orderFrontRegardless()
         CATransaction.flush()
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var pan: [Duration] = []
         var zoom: [Duration] = []
         for i in 0..<60 {
@@ -210,7 +210,7 @@ func ms(_ d: Duration) -> Double {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appending(path: "Benchmark 1k.nexus")
         try NexusPackage.write(bigDocument(mains: 10, subs: 10, leaves: 9), to: url)
-        let d = ContinuousClock().measure {
+        let d = SuspendingClock().measure {
             let doc = try! NexusPackage.read(from: url)
             let h = CanvasHarness(model: doc)
             h.host.layoutSubtreeIfNeeded()

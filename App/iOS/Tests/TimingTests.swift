@@ -53,7 +53,7 @@ extension HostedTests {
             defer { window.isHidden = true }
             // A hardware keyboard's session: keys arrive through `pressesBegan`.
             h.view.keyboardDriven = true
-            let clock = ContinuousClock()
+            let clock = SuspendingClock()
             var samples: [Duration] = []
             for i in 0..<30 {
                 let main = h.canvas.nodes[h.canvas.root]!.children[i % 8]
@@ -78,7 +78,7 @@ extension HostedTests {
             controller.host = MemoryCanvasHost()
             #expect(controller.scene.nodes.count == 1011)
             func run(_ c: CanvasController) -> Duration {
-                let clock = ContinuousClock()
+                let clock = SuspendingClock()
                 let target = c.canvas.nodes[c.canvas.root]!.children[3]
                 var samples: [Duration] = []
                 for i in 0..<20 {
@@ -101,7 +101,7 @@ extension HostedTests {
             defer { window.isHidden = true }
             let v = h.view
             CATransaction.flush()
-            let clock = ContinuousClock()
+            let clock = SuspendingClock()
             var pan: [Duration] = []
             var zoom: [Duration] = []
             for i in 0..<60 {

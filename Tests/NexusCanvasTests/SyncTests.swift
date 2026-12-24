@@ -210,7 +210,7 @@ import Testing
         }
         let h = CanvasHarness(model: bigDocument(mains: 8, subs: 5, leaves: 4))
         let topics = h.canvas.nodes.count
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         func sample() -> Duration {
             let main = h.canvas.nodes[h.canvas.root]!.children[Int.random(in: 0..<8)]
             h.controller.select(main)

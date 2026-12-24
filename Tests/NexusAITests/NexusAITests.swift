@@ -141,18 +141,18 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
         {
             let engine = AppleEngine()
             engine.prewarm()
-            try await Task.sleep(for: .seconds(2))
+            try await Task.sleep(for: .seconds(2), clock: .suspending)
             let c = canvas([("Pricing", ["Free tier", "Pro"]), ("Risks", ["Competitor response"])])
             let risks = c.nodes.first { $0.value.text == "Risks" }!.key
             let req = AIRequest(
                 action: .ideas, outline: MapContext.outline(c), anchorPath: MapContext.path(c, to: risks),
                 anchorText: "Risks",
                 existingChildren: ["Competitor response"])
-            let start = ContinuousClock.now
+            let start = SuspendingClock.now
             var first: Duration?
             var count = 0
             for try await idea in engine.ideas(req) {
-                if first == nil { first = ContinuousClock.now - start }
+                if first == nil { first = SuspendingClock.now - start }
                 #expect(!idea.text.isEmpty)
                 count += 1
             }

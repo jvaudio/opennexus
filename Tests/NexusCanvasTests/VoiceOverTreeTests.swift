@@ -144,7 +144,7 @@ import Testing
     @Test func largeMapsCostNothingUntilRead() {
         let h = CanvasHarness(model: bigDocument(mains: 20, subs: 25, leaves: 9))
         let v = h.host.canvasView
-        let d = ContinuousClock().measure {
+        let d = SuspendingClock().measure {
             let roots = v.accessibilityChildren() ?? []
             let mains = (roots.first as? TopicElement)?.accessibilityChildren() ?? []
             #expect(mains.count == 20)

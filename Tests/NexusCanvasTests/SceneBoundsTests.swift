@@ -86,7 +86,7 @@ import Testing
         let scene = h.controller.scene
         let elements = h.host.canvasView.elements
         #expect(scene.relationships.count == 100 && elements.relLayers.count == 100)
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var bounds: [Duration] = []
         var layout: [Duration] = []
         for _ in 0..<9 {

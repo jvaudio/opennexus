@@ -19,7 +19,7 @@ extension HostedTests {
     @Suite(.serialized) struct IntegrationTests {
         /// The Inbox's topics, once `text` is among them (or after `seconds`).
         func inbox(waitingFor text: String, seconds: Double = 10) async -> [String] {
-            let end = Date().addingTimeInterval(seconds)
+            let end = SuspendingClock.now + .seconds(seconds)
             var topics: [String] = []
             repeat {
                 // The Inbox as a window shows it, or as its file says.
@@ -29,7 +29,7 @@ extension HostedTests {
                     if topics.contains(text) { return topics }
                 }
                 try? await Task.sleep(for: .milliseconds(100))
-            } while Date() < end
+            } while SuspendingClock.now < end
             return topics
         }
 
@@ -140,8 +140,8 @@ extension HostedTests {
             try await LiveTests.waitFor("the change merges", seconds: 10) { merged != nil }
             // `UIDocument` asks to revert once the writer is done; wait for it to be handled.
             let written = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            let end = ContinuousClock.now + .seconds(3)
-            while doc.fileModificationDate != written, ContinuousClock.now < end {
+            let end = SuspendingClock.now + .seconds(3)
+            while doc.fileModificationDate != written, SuspendingClock.now < end {
                 try await Task.sleep(for: .milliseconds(20))
             }
             let both: Set = ["Unsaved idea", "Elsewhere idea"]

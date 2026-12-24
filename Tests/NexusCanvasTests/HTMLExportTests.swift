@@ -118,9 +118,9 @@ import Testing
         let doc = Self.largeDocument()
         #expect(doc.canvases["c1"]!.nodes.count == 1000)
         _ = HTMLExporter.export(launchPlanDocument(), ViewerBundleTests.options())  // warm caches
-        let start = Date()
+        let start = SuspendingClock.now
         let html = HTMLExporter.export(doc, ViewerBundleTests.options())
-        let t = Date().timeIntervalSince(start)
+        let t = (SuspendingClock.now - start) / .seconds(1)
         #expect(t < 1, "took \(t) s")
         #expect(html.utf8.count < 8_000_000)
     }

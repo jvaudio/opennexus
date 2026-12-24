@@ -166,7 +166,7 @@ import Testing
         }
         #expect(gallery(mine: mine).visible.count == 150)
         func open() -> Double {
-            let start = ContinuousClock.now
+            let start = SuspendingClock.now
             let w = NSWindow(
                 contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered,
                 defer: false)
@@ -174,7 +174,7 @@ import Testing
             w.contentView = v
             w.layoutIfNeeded()
             v.layoutSubtreeIfNeeded()
-            let d = ContinuousClock.now - start
+            let d = SuspendingClock.now - start
             w.contentView = nil
             return Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000
         }
@@ -189,11 +189,11 @@ import Testing
         h.controller.prefs = .isolated()
         let big = try #require(
             StarterLibrary.templates.filter { $0.order <= 25 }.max { $0.outline.count < $1.outline.count })
-        let start = ContinuousClock.now
+        let start = SuspendingClock.now
         h.controller.addCanvas(from: big)
         h.window.layoutIfNeeded()
         h.host.canvasView.layoutSubtreeIfNeeded()
-        let d = ContinuousClock.now - start
+        let d = SuspendingClock.now - start
         let ms = Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000
         #expect(ms < 150, "\(big.id) appeared in \(ms) ms")
     }

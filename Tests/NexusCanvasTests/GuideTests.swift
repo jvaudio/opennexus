@@ -92,11 +92,11 @@ import Testing
         h.type("Goals")
         h.press("return")
         #expect(h.controller.guideUpdatePending, "matching waits for the next turn")
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50), clock: .suspending)
         let p = try #require(h.controller.guideProgress)
         #expect(p.steps[0].met && p.steps[1].count == 1 && p.current == 1, "the selected main topic's step")
         h.controller.select(h.canvas.root)
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50), clock: .suspending)
         #expect(h.controller.guideProgress?.current == 0)
         // A step with a match selects it; one without says so.
         #expect(h.controller.selectGuideStep(1) && h.canvas.nodes[h.controller.selection.primary]?.text == "Goals")
@@ -173,7 +173,7 @@ import Testing
     /// the scene's node types: under 2 ms for a mind map, and under a quarter of the scene
     /// rebuild it follows for the rest (the data flow guide also runs the rule checks).
     @Test func matchingBudgets() throws {
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         let base = bigDocument(mains: 10, subs: 10, leaves: 9).orderedCanvases[0]  // 1,011 topics
         for g in GuideLibrary.all {
             var c = base
@@ -234,7 +234,7 @@ import Testing
             w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             w.contentView = NSHostingView(rootView: view)
             w.layoutIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            runMainLoop(for: 0.6)
             guard let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
             v.cacheDisplay(in: v.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appending(path: "m41-\(name).png"))

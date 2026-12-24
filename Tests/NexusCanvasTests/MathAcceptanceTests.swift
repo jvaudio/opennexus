@@ -279,7 +279,7 @@ import Testing
         try NexusPackage.write(bigDocument(mains: 8, subs: 5, leaves: 4), to: plain)
         try NexusPackage.write(Self.formulaDocument(nonce), to: maths)
         func open(_ url: URL) -> Duration {
-            ContinuousClock().measure {
+            SuspendingClock().measure {
                 let h = CanvasHarness(model: try! NexusPackage.read(from: url))
                 h.host.layoutSubtreeIfNeeded()
                 CATransaction.flush()
@@ -296,7 +296,7 @@ import Testing
     /// Key press to a new topic with a live caret, in a map where every topic has a formula.
     @Test func keyToCaretWithFormulasUnder16ms() throws {
         let h = CanvasHarness(model: Self.formulaDocument(Int.random(in: 1_000...999_999)))
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var samples: [Duration] = []
         for i in 0..<30 {
             let main = h.canvas.nodes[h.canvas.root]!.children[i % 8]
@@ -319,7 +319,7 @@ import Testing
         h.press("tab")
         h.type("$x$")
         h.press("left")
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var samples: [Duration] = []
         for ch in "+abcdefghijklmnopqrstuvwxyz+abc" {
             samples.append(clock.measure { h.type(String(ch)) })

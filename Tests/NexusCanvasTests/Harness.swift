@@ -6,6 +6,16 @@ import NexusKeys
 @testable import NexusCanvas
 @testable import NexusScene
 
+/// Runs the main run loop for `seconds` of the time the Mac is awake: a sleep in the middle
+/// doesn't use the wait up, as a deadline on the wall clock would (D734).
+@MainActor
+func runMainLoop(for seconds: Double) {
+    let end = SuspendingClock.now + .seconds(seconds)
+    while SuspendingClock.now < end {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: (end - SuspendingClock.now) / .seconds(1)))
+    }
+}
+
 /// A real canvas in an offscreen window, driven by synthesized key events through the
 /// same `keyDown` path the app uses (minus the menu bar, so the registry fallback is
 /// exercised too).
@@ -88,7 +98,7 @@ final class CanvasHarness {
     func snapshot(to url: URL) {
         window.setFrameOrigin(NSPoint(x: 40, y: 40))
         window.orderFrontRegardless()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        runMainLoop(for: 0.6)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", url.path]
