@@ -6,13 +6,13 @@ import Testing
 @testable import NexusCanvas
 @testable import NexusTheme
 
-/// OPN-287: a measurement, not a gate. The Mac's secondary chrome text (`.chromeSecondary`,
-/// the system's `.secondary`) and the opaque backgrounds it sits on, in light and dark. Apple
-/// documents no values for the macOS label and background colours, so they're read from AppKit
-/// on the machine that runs the test, and the style itself is drawn with `ImageRenderer` to see
-/// what it resolves to. Every value and ratio goes to the log as a `SECONDARY-CONTRAST` line;
-/// the plan (docs/plans/0.5-small-fixes-09.md) reads them from there. Materials and Liquid
-/// Glass take their colour from what's behind them, so they aren't measured here.
+/// OPN-287: the Mac's secondary chrome text (`.chromeSecondary`) on the opaque backgrounds it
+/// sits on, in light and dark: as drawn, at least 4.5:1 on each (D732). Apple documents no
+/// values for the macOS label and background colours, so they're read from AppKit on the
+/// machine that runs the test, and the style itself is drawn with `ImageRenderer` to see what
+/// it resolves to. Every value and ratio also goes to the log as a `SECONDARY-CONTRAST` line
+/// (docs/plans/0.5-small-fixes-09.md has the first ones). Materials and Liquid Glass take
+/// their colour from what's behind them, so they aren't measured here.
 @MainActor
 @Suite struct SecondaryTextContrastTests {
     static let appearances: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
@@ -101,9 +101,37 @@ import Testing
                 Self.log("\(mode) drawn \(bgName): \(Self.text(ground))")
                 Self.log("\(mode) drawn chromeSecondary on \(bgName): \(Self.text(ink))")
                 Self.log("\(mode) ratio drawn chromeSecondary on \(bgName): \(Self.ratio(ink, ground))")
+                #expect(
+                    Contrast.ratio(ink, ground) >= 4.5,
+                    "chromeSecondary on \(bgName) in \(mode): \(Self.ratio(ink, ground))")
             }
         }
         // The appearances really differ, so the dark lines are Dark Mode's.
         #expect(Self.resolved(.windowBackgroundColor, .aqua) != Self.resolved(.windowBackgroundColor, .darkAqua))
+    }
+
+    /// The canvas's overlays take the canvas theme's scheme, not the window's: a dark theme in
+    /// a light window, and the other way round. The text goes by the scheme it's drawn in.
+    @Test func secondaryTextFollowsTheSchemeItsDrawnIn() throws {
+        let surfaces: [(NSAppearance.Name, Bool, Color)] = [
+            (.aqua, true, Color(white: 0.12)), (.darkAqua, false, .white),
+        ]
+        for (name, dark, ground) in surfaces {
+            let b = try #require(Self.drawn(Rectangle().fill(ground), name, dark: dark))
+            let ink = try #require(Self.drawn(Swatch(ground: ground), name, dark: dark))
+            #expect(
+                Contrast.ratio(ink, b) >= 4.5,
+                "a \(dark ? "dark" : "light") surface in \(name.rawValue): \(Self.ratio(ink, b))")
+        }
+    }
+
+    /// D732 is about the secondary text only: the tertiary still draws as the system's.
+    @Test func tertiaryTextIsStillTheSystems() throws {
+        for (mode, name) in Self.appearances {
+            let dark = name == .darkAqua
+            let ours = try #require(Self.drawn(Rectangle().fill(.chromeTertiary), name, dark: dark))
+            let system = try #require(Self.drawn(Rectangle().fill(.tertiary), name, dark: dark))
+            #expect(ours == system, "\(mode): \(Self.text(ours)), the system's \(Self.text(system))")
+        }
     }
 }
