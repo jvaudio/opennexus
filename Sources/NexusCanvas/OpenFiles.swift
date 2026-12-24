@@ -39,21 +39,70 @@ public final class OpenFiles<Window: FileWindow> {
 
     /// Whether `window` may open `url`, or which window has it.
     public func ask(_ url: URL, from window: Window) -> Answer {
-        if window.heldFiles.contains(where: { FileIdentity.isSame($0, url) }) { return .here }
-        return .open
+        if holds(window, url) { return .here }
+        let other = entries.compactMap(\.window).first { $0 !== window && $0.isConnected && self.holds($0, url) }
+        return other.map(Answer.elsewhere) ?? .open
+    }
+
+    private func holds(_ window: Window, _ url: URL) -> Bool {
+        window.heldFiles.contains { FileIdentity.isSame($0, url) }
     }
 }
 
-/// Whether two URLs are one file.
+/// Whether two URLs are one file, for a window that has one of them open (D731).
 public enum FileIdentity {
-    /// Whether `url` is the file a window has open at `held`.
+    /// Whether `url` is the file a window has open at `held`: by identity, as live sessions tell
+    /// their file (`CollabCenter.match`), whatever the paths' spelling. Both are compared inside
+    /// their security-scoped access, without which a file outside the app's folder has no
+    /// identity to read.
     public static func isSame(_ held: URL, _ url: URL) -> Bool {
-        held.standardizedFileURL == url.standardizedFileURL
+        let accessed = [held, url].filter { $0.startAccessingSecurityScopedResource() }
+        defer { for u in accessed { u.stopAccessingSecurityScopedResource() } }
+        // A save replaces the package, and with it the identity a URL may have cached.
+        var (a, b) = (held, url)
+        a.removeAllCachedResourceValues()
+        b.removeAllCachedResourceValues()
+        let sameName = a.lastPathComponent.caseInsensitiveCompare(b.lastPathComponent) == .orderedSame
+        switch CollabCenter.match(a, b) {
+        case .different: return false
+        case .same:
+            // `match` also says so when the first file can't be found, which for a session means
+            // it moved. An open document follows its file, so here it was deleted, and only its
+            // own path is still its own.
+            if path(a) == path(b) { return true }
+            switch presence(a) {
+            case .there: return true
+            case .gone: return false
+            case .unknown: return sameName
+            }
+        // Nothing to compare: a second window would lose edits, so the name decides.
+        case .unknown: return sameName
+        }
+    }
+
+    private enum Presence { case there, gone, unknown }
+
+    private static func presence(_ url: URL) -> Presence {
+        do {
+            return try url.checkResourceIsReachable() ? .there : .unknown
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return .gone
+        } catch {
+            return .unknown
+        }
+    }
+
+    private static func path(_ url: URL) -> String {
+        url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
     }
 }
 
 /// Names for new documents that are free in their folder ("Untitled", "Untitled 2"…).
+/// A name is taken from when it's given out, not from when its file is written, so two windows
+/// importing at once never make one file between them (OPN-305).
 public struct NewFileNames {
+    private var taken: Set<String> = []
+
     public init() {}
 
     /// A free name for a document called `base` in `folder`, taken until `release`.
@@ -63,13 +112,17 @@ public struct NewFileNames {
         let name = clean.isEmpty ? Loc.t("Untitled") : String(clean.prefix(60))
         var url = folder.appending(path: "\(name).\(ext)")
         var i = 2
-        while FileManager.default.fileExists(atPath: url.path) {
+        while taken.contains(Self.key(url)) || FileManager.default.fileExists(atPath: url.path) {
             url = folder.appending(path: "\(name) \(i).\(ext)")
             i += 1
         }
+        taken.insert(Self.key(url))
         return url
     }
 
     /// The document at `url` is written, or never will be.
-    public mutating func release(_ url: URL) {}
+    public mutating func release(_ url: URL) { taken.remove(Self.key(url)) }
+
+    /// Letter case doesn't tell files apart everywhere the folder may sync to.
+    private static func key(_ url: URL) -> String { url.standardizedFileURL.path.lowercased() }
 }

@@ -3,7 +3,7 @@ import NexusFormat
 import NexusInterchange
 
 /// Reads a file another app made, for the iPad's Import… and Open Xmind File… (OPN-350): the
-/// file's bytes and their conversion, inside its security-scoped access. The steps can be
+/// file's bytes and their conversion, off the main actor, inside its security-scoped access. The steps can be
 /// replaced, so tests see where and when each runs.
 public struct FileImport: Sendable {
     /// A file's bytes, or a folder's files (`.mindnode`, `.textbundle`).
@@ -34,10 +34,14 @@ public struct FileImport: Sendable {
     public func start(
         _ url: URL, onlyXmind: Bool = false, done: @escaping @MainActor (Result<Found, any Error>) -> Void
     ) -> Task<Void, Never> {
+        // The access opens here, while the picker's URL is fresh, and is held until the file has
+        // been read, however long a Files provider takes over it.
         let scoped = begin(url)
         return Task { @MainActor in
-            let result = found(url, onlyXmind: onlyXmind)
-            if scoped { end(url) }
+            let result = await Task.detached(priority: .userInitiated) {
+                defer { if scoped { end(url) } }
+                return found(url, onlyXmind: onlyXmind)
+            }.value
             done(result)
         }
     }
