@@ -107,7 +107,7 @@ import Testing
             // Exports to text: its Mermaid flavour, its PlantUML element, a task list as CSV.
             #expect(MermaidFormat.flavour(for: c) == .flowchart)
             let mermaid = MermaidFormat.export(c)
-            #expect(mermaid.hasPrefix("flowchart") && mermaid.contains("Order status"), "\(mermaid)")
+            #expect(mermaid.contains("\nflowchart TD\n") && mermaid.contains("Order status"), "\(mermaid)")
             let uml = PlantUMLFormat.export(c)
             #expect(uml.contains("entity \"Customers\""), "\(uml)")
             #expect(CSVFormat.export(c).hasPrefix("Topic,Path,"))

@@ -266,7 +266,7 @@ import Testing
                 state "wait #60;#60;fork#62;#62; [#91;join]]" as WaitForkJoin
                 state "line one<br/>line two" as LineOneLineTwo
                 state "#32;padded#32;" as Padded
-                constructor
+                state "constructor" as Constructor
                 state "root_start" as RootStart
                 state "2nd try" as State2ndTry
                 state "#92;n #38; #36;#36;x#36;#36; #96;#42;_#126;#124;#94;" as NX
@@ -291,8 +291,8 @@ import Testing
                 GoDirectionLRNow --> WaitForkJoin : go direction#32;LR now
                 WaitForkJoin --> LineOneLineTwo : wait #60;#60;fork#62;#62; [#91;join]]
                 LineOneLineTwo --> Padded : line one<br/>line two
-                Padded --> constructor : #32;padded#32;
-                constructor --> RootStart : constructor
+                Padded --> Constructor : #32;padded#32;
+                Constructor --> RootStart : constructor
                 RootStart --> State2ndTry : root_start
                 State2ndTry --> NX : 2nd try
                 NX --> State5 : #92;n #38; #36;#36;x#36;#36; #96;#42;_#126;#124;#94;
@@ -316,7 +316,7 @@ import Testing
                 note right of WaitForkJoin : wait #60;#60;fork#62;#62; [#91;join]]
                 note right of LineOneLineTwo : line one<br/>line two
                 note right of Padded : padded
-                note right of constructor : constructor
+                note right of Constructor : constructor
                 note right of RootStart : root_start
                 note right of State2ndTry : 2nd try
                 note right of NX : #92;n #38; #36;#36;x#36;#36; #96;#42;_#126;#124;#94;

@@ -360,6 +360,24 @@ import Testing
         #expect(report.skipped.first?.1 == 4)
     }
 
+    /// A space before an alias's bracket, which Mermaid allows (OPN-376).
+    @Test func anAliasAfterASpace() throws {
+        let (c, report) = try load(
+            """
+            erDiagram
+                A [Alias] {
+                    int id PK
+                }
+                B  ["Order line"]
+                "C d"\t[See]
+                A ||--o{ B : has
+            """)
+        let tops = (c.nodes[c.root]?.children ?? []).compactMap { c.nodes[$0] }
+        #expect(tops.map(\.text) == ["Alias", "Order line", "See"])
+        #expect(tops.first?.children.compactMap { c.nodes[$0]?.text } == ["int id PK"])
+        #expect(c.relationships.map(\.label) == ["has"] && report.notConverted == 0, "\(report.lines)")
+    }
+
     /// Any canvas exports as `erDiagram` when asked: main topics as entities.
     @Test func otherTypesExportAsEntities() throws {
         var e = CanvasEditor(Canvas(id: "c1", title: "Map", type: .mindmap))
