@@ -89,7 +89,7 @@ import TimingBudget
         }
         let options = RankRouter.Options(direction: .down, rankGap: 96)
         var times: [Double] = []
-        for _ in 0..<9 {
+        for _ in 0..<15 {
             let clock = SuspendingClock()
             var plan: RankRouter.Plan?
             var routes: [String: Route] = [:]

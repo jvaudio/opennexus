@@ -73,10 +73,9 @@ extension RankRouter {
         size == whole || whole <= 0 ? x : x * size / whole
     }
 
-    /// Where along the flow a label's middle is.
-    static func labelPosition(_ plan: Plan, _ label: Label, near: Int, far: Int) -> Int {
+    /// Where along the flow the middle of a label in a column is. One on a run is on its track.
+    static func labelPosition(_ plan: Plan, _ label: Label, _ near: Int, _ far: Int) -> Int {
         let c = label.channel
-        if label.side < 0 { return trackPosition(plan, label.at, channel: c, near: near, far: far) }
         let room = plan.rooms[c]
         let z = zones(room, near: near, far: far, stub: plan.channelStubs[c])
         let at =
@@ -174,7 +173,7 @@ extension RankPlanner {
 
     /// How many lines on each side a label looks at for a place between them. More than that many
     /// under one label can't be cleared by moving it.
-    static let closest = 2_000
+    static let closest = 8
 
     /// Where a label on a run from `a` to `b` may have its middle, and where path `l` wants it, on
     /// its step `k`. Whole on its run where that is long enough; it may stand past the run's ends,
@@ -274,8 +273,9 @@ extension RankPlanner {
             let p = first[stepPath[i]] + stepIndex[i]
             ends[i * 2] = place[p]
             ends[i * 2 + 1] = place[p + 1]
-            owners[i * 2] = stepPath[i]
-            owners[i * 2 + 1] = stepPath[i]
+            // As `gather` reads them: every line counts, whatever its track.
+            owners[i * 2] = stepPath[i] * 3 + 2
+            owners[i * 2 + 1] = stepPath[i] * 3 + 2
             i += 1
         }
         var c = 0
@@ -295,7 +295,7 @@ extension RankPlanner {
                 let wanted = min(labelWant[l] * steps[l] / 1000, steps[l] - 1)
                 step = wanted
                 var turn = 0
-                while turn < 1 && steps[l] > 1 {
+                while turn < steps[l] && steps[l] > 1 {
                     let k = turn == 0 ? wanted : turn <= wanted ? turn - 1 : turn
                     turn += 1
                     let off = distance((1000 * k + 500) / steps[l], labelWant[l])
@@ -304,8 +304,8 @@ extension RankPlanner {
                     let s = span(l, k)
                     let base = start[c] * 2
                     let known = gather(
-                        ends + base, (start[c + 1] - start[c]) * 2, round: s.want, into: close
-                    ) { owners[base + $0] != l }
+                        ends + base, owners + base, (start[c + 1] - start[c]) * 2, base: 1, own: l, mine: 0,
+                        round: s.want, into: close)
                     let (_, covers) = clearest(
                         close, known.count, half: labelAcross[l] / 2, low: s.low, high: s.high, want: s.want,
                         from: known.from, to: known.to)
@@ -323,23 +323,31 @@ extension RankPlanner {
         }
     }
 
-    /// The lines nearest `v` in a sorted list, `closest` at most each way, that `crosses` says
-    /// count; and between which places those are all there are.
-    func gather(_ list: Ints, _ n: Int, round v: Int, into close: Ints, _ crosses: (Int) -> Bool)
-        -> (count: Int, from: Int, to: Int)
-    {
+    /// The lines nearest `v` in a sorted list, `closest` at most each way, that cross track `mine`
+    /// and aren't path `own`'s; and between which places those are all there are. Each entry of
+    /// `by` is its path and its track, in a number of `base`, and 0 for the near side of its
+    /// channel, 1 for the far, 2 for both.
+    func gather(
+        _ list: Ints, _ by: Ints, _ n: Int, base: Int, own: Int, mine: Int, round v: Int, into close: Ints
+    ) -> (count: Int, from: Int, to: Int) {
+        let most = Self.closest
         let middle = firstOver(v, list, n)
-        var i = middle
-        while i > 0 && middle - i < Self.closest { i -= 1 }
-        var end = middle
-        while end < n && end - middle < Self.closest { end += 1 }
+        var i = middle > most ? middle - most : 0
+        let end = middle + most < n ? middle + most : n
         let from = i > 0 ? list[i] : -RankRouter.anywhere
         let to = end < n ? list[end - 1] : RankRouter.anywhere
         var count = 0
         while i < end {
-            if crosses(i) {
-                close[count] = list[i]
-                count += 1
+            let entry = by[i]
+            let code = entry / 3
+            let path = code / base
+            if path != own {
+                let side = entry - code * 3
+                let track = code - path * base
+                if side == 2 || side == 0 && track > mine || side == 1 && track < mine {
+                    close[count] = list[i]
+                    count += 1
+                }
             }
             i += 1
         }
@@ -382,14 +390,10 @@ extension RankPlanner {
     func placeOnRun(_ at: Int, _ w: Channel) -> Int {
         let run = w.order[at]
         let l = w.path[run]
-        let mine = w.height[at] - 1
         let s = span(l, w.step[run])
-        let (by, base) = (w.crossBy, w.steps + 1)
-        let known = gather(w.crossAt, w.crossings, round: s.want, into: w.close) { i in
-            let (side, code) = (by[i] % 3, by[i] / 3)
-            let theirs = code % base
-            return code / base != l && (side == 2 || (side == 0 ? theirs > mine : theirs < mine))
-        }
+        let known = gather(
+            w.crossAt, w.crossBy, w.crossings, base: w.steps + 1, own: l, mine: w.height[at] - 1, round: s.want,
+            into: w.close)
         return clearest(
             w.close, known.count, half: labelAcross[l] / 2, low: s.low, high: s.high, want: s.want, from: known.from,
             to: known.to

@@ -71,7 +71,7 @@ package final class CanvasPointer {
 
     /// A `lineSlop` in canvas points: as far as it says on screen, and no more than that on the
     /// canvas, where zoomed out it would reach over half a diagram (D881).
-    private func reach(_ lineSlop: CGFloat) -> CGFloat { lineSlop / camera.zoom }
+    private func reach(_ lineSlop: CGFloat) -> CGFloat { lineSlop / max(camera.zoom, 1) }
 
     var camera: Camera { surface.camera }
     var elements: ElementRenderer { renderer.elements }
@@ -283,7 +283,7 @@ package final class CanvasPointer {
             return
         }
         // A double tap beside a line adds a topic; only one on the line itself is the line's.
-        if let el = elements.hitTest(w, slop: reach(lineSlop)) {
+        if let el = elements.hitTest(w, slop: clickCount == 2 ? 0 : reach(lineSlop)) {
             if clickCount == 2 {
                 controller.selectElement(el)
                 controller.beginEditingElement(el)

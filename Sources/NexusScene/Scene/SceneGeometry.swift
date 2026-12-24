@@ -204,6 +204,7 @@ package enum RelationshipGeometry {
             path: p, start: s, end: e, startAngle: atan2(s.y - c1.y, s.x - c1.x),
             endAngle: atan2(e.y - c2.y, e.x - c2.x),
             control: CGPoint(x: 2 * mid.x - (s.x + e.x) / 2, y: 2 * mid.y - (s.y + e.y) / 2))
+        guard clearsCaps else { return g }
         var at = g.point(at: Scene.labelAt(r))
         if r.bend == nil {
             // Start, middle and end are each at their own place across the loop, as far out as
@@ -214,10 +215,7 @@ package enum RelationshipGeometry {
             ].compactMap { $0?.boundingBoxOfPath }
             let reached = caps.map { under ? $0.maxY - edge : edge - $0.minY }.max() ?? 0
             let clear = reached + CGFloat(r.width) / 2 + 2 + Scene.labelHeight / 2
-            if out * (at.y - edge) < clear {
-                at = mid
-                at.y = edge + out * max(out * (mid.y - edge), clear)
-            }
+            at.y = edge + out * max(out * (at.y - edge), clear)
         }
         g.label = at
         return g

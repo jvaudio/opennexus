@@ -210,6 +210,16 @@ final class RankScratch {
         return p
     }
 
+    /// The numbers of `list`, or none.
+    func copy(_ list: [Int]) -> UnsafeMutablePointer<Int> {
+        let p = UnsafeMutablePointer<Int>.allocate(capacity: list.count + 1)
+        list.withUnsafeBufferPointer { b in
+            if let from = b.baseAddress { p.initialize(from: from, count: b.count) }
+        }
+        blocks.append(p)
+        return p
+    }
+
     deinit { for p in blocks { p.deallocate() } }
 }
 
@@ -1063,7 +1073,11 @@ final class RankPlanner {
         sort(key + lower, order + lower, runs - lower, spareKey, spare)
         if constrained { putBefore(runs, w) }
 
-        // One more than the highest track among earlier runs it touches.
+        // One more than the highest track among earlier runs it touches. Looked for from the
+        // highest down, through each track's runs, so a crowded channel soon has its answer.
+        let (lastOn, earlier) = (w.flags, w.state)
+        let (hold, gap) = (RankRouter.labelHold, RankRouter.labelGap / 2)
+        var highestTrack = 0
         var span = 0
         i = 0
         while i < runs {
@@ -1074,16 +1088,24 @@ final class RankPlanner {
             var high = a < b ? b : a
             // A label may stand past either end of its run.
             if labels > 0 && labelStep[runPath[run]] == runStep[run] {
-                let past = max(labelAcross[runPath[run]] - RankRouter.labelHold, labelAcross[runPath[run]] / 2)
-                low -= past + RankRouter.labelGap / 2
-                high += past + RankRouter.labelGap / 2
+                let across = labelAcross[runPath[run]]
+                let past = across - hold > across / 2 ? across - hold : across / 2
+                low -= past + gap
+                high += past + gap
             }
-            var t = 0
-            j = 0
-            while j < i {
-                if heights[j] > t && lows[j] <= high && highs[j] >= low { t = heights[j] }
-                j += 1
+            var t = highestTrack
+            while t > 0 {
+                j = lastOn[t - 1]
+                while j >= 0 && (lows[j] > high || highs[j] < low) { j = earlier[j] }
+                if j >= 0 { break }
+                t -= 1
             }
+            if t == highestTrack {
+                highestTrack += 1
+                lastOn[t] = -1
+            }
+            earlier[i] = lastOn[t]
+            lastOn[t] = i
             lows[i] = low
             highs[i] = high
             heights[i] = t + 1
@@ -1405,6 +1427,8 @@ extension RankRouter {
                 i += 1
             }
         }
+        let tracks = PlacedTracks(plan, near: near, far: far, scratch)
+        let places = scratch.copy(plan.places)
         let us = scratch.take(2 * most + 6)
         let vs = scratch.take(2 * most + 6)
         let down = plan.direction == .down
@@ -1432,17 +1456,22 @@ extension RankRouter {
             }
 
             let u = half(start)
-            var v = plan.places[path.first]
+            let labelled = labelOf?[i - 1] ?? -1
+            let label = labelled >= 0 ? plan.labels[labelled] : nil
+            // The step its label sits on, where labels sit on runs, and how far along that is.
+            let labelStep = label.map { $0.side < 0 ? $0.at - path.first : -1 } ?? -1
+            var labelAt = 0
+            var v = places[path.first]
             add(u, v)
             var c = path.channel
             var k = 0
             var isRouted = true
             while k < path.steps {
-                let next = plan.places[path.first + k + 1]
+                let next = places[path.first + k + 1]
                 if usable[c] == 0 { isRouted = false }
-                let cluster = plan.clusters[path.first + k]
-                if cluster > 0 {
-                    let at = trackPosition(plan, path.first + k, channel: c, near: near[c], far: far[c])
+                if tracks.clusters[path.first + k] > 0 {
+                    let at = tracks.position(path.first + k, channel: c)
+                    if k == labelStep { labelAt = at }
                     add(at, v)
                     add(at, next)
                 }
@@ -1473,11 +1502,12 @@ extension RankRouter {
             if out[id] == nil {
                 var route = Route(
                     points: line, startSide: path.reversed ? behind : ahead, endSide: path.reversed ? ahead : behind)
-                if let at = labelOf?[i - 1], at >= 0 {
-                    let label = plan.labels[at]
-                    let c = label.channel
-                    let along = CGFloat(labelPosition(plan, label, near: near[c], far: far[c])) / 2
+                if let label {
+                    let at =
+                        labelStep >= 0 ? labelAt : labelPosition(plan, label, near[label.channel], far[label.channel])
+                    let along = CGFloat(at) / 2
                     let across = CGFloat(label.across) / 2
+                    route.labelIsCrowded = label.isCrowded
                     route.label = down ? CGPoint(x: across, y: along) : CGPoint(x: along, y: across)
                 }
                 out[id] = route
@@ -1485,21 +1515,51 @@ extension RankRouter {
         }
         return out
     }
+}
+
+/// A plan's tracks and the channels they are placed in, read through pointers as the planner's
+/// lists are.
+struct PlacedTracks {
+    let clusters, tracks, stubs, near, far: Ints
+    /// Nil when no label sits on a run.
+    let shifts, spreads: Ints?
+    /// Nil when no label has a column.
+    let rooms: [RankRouter.LabelRoom]?
+
+    init(_ plan: RankRouter.Plan, near: Ints, far: Ints, _ scratch: RankScratch) {
+        clusters = scratch.copy(plan.clusters)
+        tracks = scratch.copy(plan.tracks)
+        stubs = scratch.copy(plan.channelStubs)
+        shifts = plan.shifts.isEmpty ? nil : scratch.copy(plan.shifts)
+        spreads = plan.spreads.isEmpty ? nil : scratch.copy(plan.spreads)
+        rooms = plan.rooms.isEmpty ? nil : plan.rooms
+        self.near = near
+        self.far = far
+    }
 
     /// Where along the flow the track of the step starting at `place` lies: its cluster in the
     /// middle of the channel (of what labels leave of it), its tracks a pitch apart, or closer in
     /// a channel too narrow for that.
-    static func trackPosition(_ plan: Plan, _ place: Int, channel c: Int, near: Int, far: Int) -> Int {
-        let count = plan.clusters[place]
-        let track = plan.tracks[place]
-        let stub = plan.channelStubs[c]
-        let hasShift = !plan.shifts.isEmpty
-        let span = (count - 1) * trackPitch + (hasShift ? plan.spreads[place] : 0)
-        let at = track * trackPitch + (hasShift ? plan.shifts[place] : 0)
-        if !plan.rooms.isEmpty && plan.rooms[c].near + plan.rooms[c].far > 0 {
-            let z = zones(plan.rooms[c], near: near, far: far, stub: stub)
-            let middle = z.tracks + (z.span - scaled(span, z.span, plan.rooms[c].span)) / 2
-            return middle + scaled(at, z.span, plan.rooms[c].span)
+    func position(_ place: Int, channel c: Int) -> Int {
+        let count = clusters[place]
+        let track = tracks[place]
+        let stub = stubs[c]
+        let near = self.near[c]
+        let far = self.far[c]
+        let pitch = RankRouter.trackPitch
+        var span = (count - 1) * pitch
+        var at = track * pitch
+        if let shifts, let spreads {
+            span += spreads[place]
+            at += shifts[place]
+        }
+        if let rooms {
+            let room = rooms[c]
+            if room.near + room.far > 0 {
+                let z = RankRouter.zones(room, near: near, far: far, stub: stub)
+                let middle = z.tracks + (z.span - RankRouter.scaled(span, z.span, room.span)) / 2
+                return middle + RankRouter.scaled(at, z.span, room.span)
+            }
         }
         let width = far - near
         // A rank's own rounding may take half a point off each side.

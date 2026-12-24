@@ -296,5 +296,5 @@ extension MermaidFormat.Flavour {
         "class", opens: { $0.hasPrefix("classdiagram") }, write: { MermaidFormat.classDiagram($0) },
         read: {
             MermaidClass.parse($0, title: $1, report: &$2) ?? MermaidFormat.classParse($0, title: $1, report: &$2)
-        })
+        }, losses: { MermaidClass.losses($0, into: &$1) })
 }

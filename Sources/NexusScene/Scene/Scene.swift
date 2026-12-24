@@ -1208,7 +1208,7 @@ public struct SceneBuilder {
             where scene.nodes[end] == nil && owners[end] != nil {
                 var up = end
                 while scene.nodes[up] == nil, let parent = parents[up] { up = parent }
-                if up != canvas.root, scene.nodes[up] != nil { _ = up }
+                if up != canvas.root, scene.nodes[up] != nil { scene.foldedRows[end] = up }
             }
         }
         for r in canvas.relationships where scene.rect(of: r.from) != nil && scene.rect(of: r.to) != nil {
