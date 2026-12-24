@@ -351,7 +351,7 @@ the only key a type needs, on a technical type laid out as a graph.
   such as a diamond, one of several lines on a side stops short of the shape (OPN-145).
 
 Write the names in `DiagramKit.routerIDs` and `feedbackIDs`; `Tests/kit-inventory.json` lists the
-types that have a router.
+types that have a router, and so does `RouteSceneTests.onlyATypeWithARouterIsRouted`, by hand.
 
 ### A technical type with no edge kinds (OPN-327)
 
@@ -815,6 +815,7 @@ These files, and no others, whatever the type is:
 | Edit | When | What fails without it |
 | --- | --- | --- |
 | `StarterContentTests.stocked` (`stockedLater`) | the type has fewer than three starters | `StarterContentTests.everyTypeAndCollectionIsStocked` |
+| The type's id in `RouteSceneTests.onlyATypeWithARouterIsRouted` | the type names a router | that test |
 | A new inference provider: `DiagramInferenceProvider` (`Diagram.swift`), `DiagramKit.inferenceProviders`, the schema's `inference.provider` enum, the set in `ArchitectureSequencePackageTests`, and `KitKindCheckTests.texts` if no sample gets one of its kinds | no provider or `byText` fits | the loader, `KitLookupTests.namedCodeMatchesItsLists`, `ArchitectureSequencePackageTests.inferenceProvidersReturnOnlyTheirKinds`, `KitKindCheckTests.everyInferenceProviderReturnsExactlyItsKinds` |
 | A new drawing: `SceneBuilder.drawings` (`TechDrawing.swift`), `DiagramKit.drawingIDs` (and `flowDrawingIDs`), the schema's `drawing` enum (and its `drawingDrawsFlows` rule) | no drawing fits | the loader, `KitLookupTests.namedCodeMatchesItsLists`, `FlowPackageTests.onlyAFlowDrawingStandsInForAnEdgeKind` |
 | New chrome: `DiagramChrome.providers` and a flag where the behaviour lives, `DiagramKit.chromeIDs`, the schema's `chrome` enum | no chrome fits | the loader, `KitChromeTests.namedInterfaceMatchesItsLists` |
