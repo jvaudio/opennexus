@@ -118,7 +118,7 @@ import Testing
             save(store)
             SessionFile.passwordChanged(store, to: second, fileURL: package)
             save(store)
-            #expect(try chatsSurvive(second))
+            #expect(chatsSurvive(second))
             SessionFile.passwordChanged(store, to: nil, fileURL: package)
             #expect(leaks().isEmpty, "the file is still the encrypted one")
             // Kept in the document from now on: the save doesn't write them, but they follow.
@@ -190,8 +190,8 @@ import Testing
             }
             try remembering(first) { #expect(reopened(second) == [chat]) }
             #expect(leaks().isEmpty)
-            #expect(try chatsSurvive(second))
-            #expect(try chatsSurvive(first))
+            #expect(chatsSurvive(second))
+            #expect(chatsSurvive(first))
         }
         // Removed there: this document is known to be the one that kept them.
         try inFolder {
@@ -249,12 +249,12 @@ import Testing
     }
 
     /// Whether the chat is still on the disk, in some file that `key` opens.
-    func chatsSurvive(_ key: PackageCrypto.Key) throws -> Bool {
-        try FileManager.default.contentsOfDirectory(at: ChatStore.directory, includingPropertiesForKeys: nil)
-            .contains { url in
-                let content = (try? Data(contentsOf: url)).flatMap { try? PackageCrypto.open($0, with: key) }
-                return content?.range(of: Data(Self.marker.utf8)) != nil
-            }
+    func chatsSurvive(_ key: PackageCrypto.Key) -> Bool {
+        let all = try? FileManager.default.contentsOfDirectory(at: ChatStore.directory, includingPropertiesForKeys: nil)
+        return (all ?? []).contains { url in
+            let content = (try? Data(contentsOf: url)).flatMap { try? PackageCrypto.open($0, with: key) }
+            return content?.range(of: Data(Self.marker.utf8)) != nil
+        }
     }
 
     /// A document's own file, which is only looked at to tell it from its copy.
@@ -279,10 +279,10 @@ import Testing
             let url = try place("Plan.nexus")
             let first = CollabMac.key()
             save(window(first), to: url)
-            #expect(try chatsSurvive(first))
+            #expect(chatsSurvive(first))
             for password in ["Battery staple", "Third time lucky"] {
                 save(opened(CollabMac.key(password), at: url), to: url)
-                #expect(try chatsSurvive(first), "\(password)")
+                #expect(chatsSurvive(first), "\(password)")
                 #expect(leaks().isEmpty)
             }
             #expect(opened(first, at: url).model.chats == [chat], "and its own password still shows them")
@@ -304,12 +304,12 @@ import Testing
             SessionFile.passwordChanged(copy, to: new, fileURL: duplicate)
             save(copy, to: duplicate)
             save(copy, to: duplicate)
-            #expect(try chatsSurvive(first))
+            #expect(chatsSurvive(first))
             if new != nil { #expect(leaks().isEmpty) }
             let again = opened(first, at: original)
             #expect(again.model.chats == [chat])
             save(again, to: original)
-            #expect(try chatsSurvive(first))
+            #expect(chatsSurvive(first))
         }
     }
 
@@ -321,13 +321,13 @@ import Testing
             let store = window(first)
             save(store)
             SessionFile.passwordChanged(store, to: second, fileURL: package)
-            #expect(try chatsSurvive(first), "not saved yet")
+            #expect(chatsSurvive(first), "not saved yet")
             let ticket = SessionFile.willSave(store, inPlace: true)
             _ = SessionFile.modelForSaving(store, documentID: id, fileURL: package, prefs: prefs)
             SessionFile.wrote(store, ok: false, ticket: ticket, fileURL: package)
-            #expect(try chatsSurvive(first), "the save failed")
+            #expect(chatsSurvive(first), "the save failed")
             save(store)
-            #expect(try chatsSurvive(second))
+            #expect(chatsSurvive(second))
         }
     }
 

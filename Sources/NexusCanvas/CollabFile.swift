@@ -230,10 +230,19 @@ public enum SessionFile {
         let keys = RememberedPasswords.current.ring(key, change?.old)
         let source = store.idBeforePassword
         store.idBeforePassword = nil
-        let chats = ChatStore.settle(documentID: id, key: key, keys: keys, owner: owner, change: change, from: source)
+        var chats = ChatStore.settle(documentID: id, key: key, keys: keys, owner: owner, change: change)
+        var left = SnapshotStore.settle(documentID: id, key: key, keys: keys, owner: owner, change: change)
+        if let source {
+            // A copy with a new id: what it kept under it until the save, above, and now what it had.
+            if chats == .nothingToTake {
+                chats = ChatStore.settle(
+                    documentID: id, key: key, keys: keys, owner: owner, change: change, from: source)
+            }
+            let copied = SnapshotStore.settle(
+                documentID: id, key: key, keys: keys, owner: owner, change: change, from: source)
+            left.unwritten += copied.unwritten
+        }
         if chats == .taken { putBackChats(store, nil) }
-        let left = SnapshotStore.settle(
-            documentID: id, key: key, keys: keys, owner: owner, change: change, from: source)
         sayUnconverted(store, left)
         return chats != .failed && left == .init()
     }
