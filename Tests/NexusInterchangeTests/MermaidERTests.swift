@@ -198,7 +198,7 @@ import Testing
                 ---
                 erDiagram
                     E\(String(o))["Order line"] {
-                        string decimal_10_2__total "decimal(10,2) total"
+                        decimal(10,2) total
                         string notes "notes"
                     }
                     E\(String(t))["Order line"]

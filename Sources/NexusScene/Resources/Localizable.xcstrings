@@ -1,6 +1,14 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "ER diagram statement" : {
+      "comment" : "UI text (ERDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
+    "ER diagram subgraphs (their entities are kept)" : {
+      "comment" : "UI text (ERDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
     "OpenNexus couldn’t check which %@ models run in the cloud, so it treats them all as cloud models." : {
       "comment" : "Text with values filled in (ProviderSettings.swift)",
       "extractionState" : "migrated"

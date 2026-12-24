@@ -16,6 +16,9 @@ public enum MermaidER {
         DiagramDescriptor.all.first { !$0.compartments.isEmpty && $0.export.mermaid == "er" }?.type
     }
 
+    /// What a name and a text may be, as every flavour's are decided (OPN-351).
+    static let rule = MermaidNames.er
+
     // MARK: Export
 
     /// Any canvas: its main and floating topics are entities, everything under one its
@@ -30,37 +33,25 @@ public enum MermaidER {
         let tops = (c.nodes[c.root]?.children ?? []) + c.floating
         var owners: [NodeID: NodeID] = [:]
         for top in tops { for id in c.subtree(top) { owners[id] = top } }
-        // Every name is unique: an entity whose name is taken, or isn't one Mermaid reads,
-        // gets `E` and its id (other characters as `_`), with a number when an entity is
-        // called that too; its text is then its alias, `E1["Order line"]`.
-        var names: [NodeID: String] = [:]
-        var used = Set<String>()
-        let literal = Set(tops.compactMap { c.nodes[$0]?.text }.filter(isName))
-        for top in tops {
-            let text = c.nodes[top]?.text ?? ""
-            var name = isName(text) ? text : ""
-            if name.isEmpty || used.contains(name) {
-                let safe = String(top.rawValue.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "_" })
-                name = "E\(safe)"
-                var n = 2
-                while used.contains(name) || literal.contains(name) {
-                    name = "E\(safe)_\(n)"
-                    n += 1
-                }
-            }
-            names[top] = name
-            used.insert(name)
-        }
+        // Every name is unique: an entity whose name is taken, or isn't one Mermaid reads, gets
+        // `E` and its id, with a number when an entity is called that too; its text is then its
+        // alias, `E1["Order line"]`.
+        let names: [NodeID: String] = rule.names(
+            tops.map { (key: $0, name: c.nodes[$0]?.text, base: MermaidNames.base("E", $0)) })
         for top in tops {
             guard let node = c.nodes[top], let name = names[top] else { continue }
-            let head = node.text == name ? name : "\(name)[\"\(quoted(node.text))\"]"
+            let head = node.text == name ? name : "\(name)[\"\(rule.escaped(node.text))\"]"
             let columns = c.subtree(top).filter { $0 != top }
             if columns.isEmpty {
                 out += "    \(head)\n"
                 continue
             }
             out += "    \(head) {\n"
-            for col in columns { out += "        \(attribute(c.nodes[col]?.text ?? ""))\n" }
+            for col in columns {
+                // A row picked as a primary key is one, whether its text says so or not.
+                let picked = c.nodes[col]?.nodeType == .primaryKey
+                out += "        \(attribute(c.nodes[col]?.text ?? "", key: picked))\n"
+            }
             out += "    }\n"
         }
         for r in c.relationships {
@@ -72,49 +63,98 @@ public enum MermaidER {
         return out
     }
 
-    /// An entity name Mermaid reads without quotes.
-    static func isName(_ s: String) -> Bool { s.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_\-]*/) != nil }
+    /// Whether a column's type or name is a word to Mermaid as it is. One of its keys isn't,
+    /// alone or before anything but a letter, a digit or `_`.
+    static func isWord(_ s: String) -> Bool {
+        let u = Array(s.unicodeScalars)
+        guard let first = u.first, first == "*" || isWordScalar(first), !("0"..."9").contains(first), !isKey(s)
+        else { return false }
+        return u.allSatisfy { isWordScalar($0) || "-[]().,*".unicodeScalars.contains($0) }
+    }
 
-    /// A type or a column name as Mermaid reads it.
-    static func isWord(_ s: String) -> Bool { s.wholeMatch(of: /[*A-Za-z_][A-Za-z0-9_\-\[\]()]*/) != nil }
+    private static func isWordScalar(_ u: Unicode.Scalar) -> Bool {
+        u.isASCII ? MermaidNames.isWord(u) : u.value >= 0xC0 && !u.properties.isWhitespace
+    }
 
-    /// A column's line: as typed when it is Mermaid's (`int id PK "comment"`, keys written
-    /// `PK, FK`); otherwise a string column named after it, the text kept as its comment.
-    static func attribute(_ text: String) -> String {
-        let line = oneLine(text)
-        if var col = ERColumn(line), isWord(col.type), isWord(col.name) {
+    private static func isKey(_ s: String) -> Bool {
+        let u = Array(s.unicodeScalars)
+        return ERColumn.keyWords.contains(s.prefix(2).uppercased()) && (u.count == 2 || !MermaidNames.isWord(u[2]))
+    }
+
+    /// Whether a type is one to Mermaid as it is: a word, one that may be missing (`string?`),
+    /// or a generic (`List~int~`).
+    static func isType(_ s: String) -> Bool {
+        if isWord(s) || (s.hasSuffix("?") && isWord(String(s.dropLast()))) { return true }
+        return s.count(where: { $0 == "~" }) > 1 && !isKey(s)
+            && s.unicodeScalars.allSatisfy { MermaidNames.isWord($0) || $0 == "~" }
+    }
+
+    /// A column's line: as typed when it is a type, a name, keys (written `PK, FK`) and a
+    /// comment, a type or name Mermaid doesn't read as a word in backticks; otherwise a string
+    /// column named after it, the text kept as its comment. `key`: a primary key even if the
+    /// text doesn't say so.
+    static func attribute(_ text: String, key: Bool = false) -> String {
+        // Line breaks are spaces but in the comment.
+        let quote = text.firstIndex(of: "\"") ?? text.endIndex
+        let line = oneLine(String(text[..<quote])) + String(text[quote...])
+        var col: ERColumn
+        if let read = ERColumn(line) {
+            col = read
+            if !isType(col.type) { col.type = "`\(rule.escaped(col.type, .word))`" }
+            if !isWord(col.name) { col.name = "`\(rule.escaped(col.name, .word))`" }
             col.comment = col.comment.map(quoted)
-            return col.text
+        } else {
+            var name = String(oneLine(text).map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") ? $0 : "_" })
+            if name.isEmpty { name = "column" }
+            if let f = name.first, (!f.isLetter && f != "_") || isKey(name) { name = "_" + name }
+            col = ERColumn(type: "string", name: name, comment: quoted(text))
         }
-        var name = String(line.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") ? $0 : "_" })
-        if name.isEmpty { name = "column" }
-        if let f = name.first, !f.isLetter, f != "_" { name = "_" + name }
-        return ERColumn(type: "string", name: name, comment: quoted(line)).text
+        if key, !col.isPrimaryKey { col.keys.insert("PK", at: 0) }
+        return col.text
     }
 
     /// A relationship's label: a word as it is, anything else quoted (`""` when empty).
-    static func role(_ label: String) -> String {
-        let l = oneLine(label)
-        return isName(l) ? l : "\"\(quoted(l))\""
-    }
+    static func role(_ label: String) -> String { rule.isName(label) ? label : "\"\(quoted(label))\"" }
 
     static func oneLine(_ s: String) -> String {
         s.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ")
     }
 
-    static func quoted(_ s: String) -> String { oneLine(s).replacingOccurrences(of: "\"", with: "#quot;") }
+    /// A label or a comment, which Mermaid lets be empty.
+    static func quoted(_ s: String) -> String { s.isEmpty ? "" : rule.escaped(s) }
 
     // MARK: Import
 
-    /// An entity at the start of `s`: its name (a word, or quoted), its alias (`p[Person]`,
-    /// `a["Customer Account"]`) and the text after them.
+    /// An entity at the start of `s`: its name (a word, dots included, or quoted), its alias
+    /// (`p[Person]`, `a["Customer Account"]`) and the text after them.
     static func entity(at s: Substring) -> (name: String, alias: String?, rest: Substring)? {
-        let pattern =
-            /^(?:"(?<q>[^"]+)"|(?<w>[\p{L}\p{N}_\-]+))(?:\[\s*(?:"(?<aq>[^"]*)"|(?<a>[^\]"]*?))\s*\])?/
-        guard let m = s.prefixMatch(of: pattern) else { return nil }
-        let name = String(m.q ?? m.w ?? "")
-        let alias = (m.aq ?? m.a).map { decode(String($0)) }
-        return (name, alias, s[m.range.upperBound...])
+        let name: String
+        var rest: Substring
+        if let m = s.prefixMatch(of: /"([^"]+)"/) {
+            name = String(m.1)
+            rest = s[m.range.upperBound...]
+        } else {
+            let word = s.prefix { c in
+                c.isASCII ? c.isLetter || c.isNumber || "_-*.".contains(c) : !c.isWhitespace
+            }
+            guard let first = word.first, first != "." else { return nil }
+            name = String(word)
+            rest = s[word.endIndex...]
+        }
+        guard let m = rest.prefixMatch(of: /\[\s*(?:"(?<aq>[^"]*)"|(?<a>[^\]"]*?))\s*\]/) else {
+            return (name, nil, rest)
+        }
+        rest = rest[m.range.upperBound...]
+        return (name, (m.aq ?? m.a).map { rule.decoded(String($0)) }, rest)
+    }
+
+    /// The name of the subgraph a line opens (`subgraph sales`, `subgraph sales [Sales team]`).
+    static func subgraph(_ line: String) -> String? {
+        guard let m = line.prefixMatch(of: /(?i)subgraph[ \t]+/),
+            let head = entity(at: line[m.range.upperBound...])
+        else { return nil }
+        let after = head.rest.trimmed
+        return after.isEmpty || after == ";" || (after.hasPrefix("[") && after.hasSuffix("]")) ? head.name : nil
     }
 
     /// Reads `erDiagram` text (its header line already read) as an entity relationship
@@ -133,6 +173,11 @@ public enum MermaidER {
         // Whether the open block is inside a quoted comment, which may hold `}` and line breaks.
         var quoted = false
         var inDescription = false
+        // Subgraphs: the names of all, how many are open here, and the entities that have a
+        // statement of their own and so aren't a subgraph's name in a relationship.
+        var subgraphs = Set<String>()
+        var depth = 0
+        var own = Set<String>()
         func declare(_ name: String, _ alias: String? = nil) {
             if !order.contains(name) { order.append(name) }
             if let alias { text[name] = alias }
@@ -141,7 +186,7 @@ public enum MermaidER {
         func body(_ entity: String, _ s: Substring) {
             let s = s.trimmed
             guard !s.isEmpty else { return }
-            columns[entity, default: []] += attributes(s)?.map(\.text) ?? [decode(s)]
+            columns[entity, default: []] += attributes(s)?.map(\.text) ?? [rule.decoded(s)]
         }
         // A block's lines: their columns read as one text, or line by line when they aren't
         // columns together (each line's text kept as it is when it isn't columns).
@@ -157,7 +202,7 @@ public enum MermaidER {
             quoted = false
         }
         for raw in lines {
-            let l = raw.trimmed
+            var l = raw.trimmed
             if inDescription {
                 if l.hasSuffix("}") { inDescription = false }
                 continue
@@ -172,10 +217,23 @@ public enum MermaidER {
                 }
                 continue
             }
+            if let name = subgraph(l) {
+                report.skip(ERDiagramReport.subgraph)
+                subgraphs.insert(name)
+                depth += 1
+                continue
+            }
+            // `end` closes a subgraph, after a statement on its line too. One that closes
+            // nothing isn't Mermaid's, and no entity.
+            if let m = l.wholeMatch(of: /(?i)(?:(.*)[ \t])?end/), depth > 0 || m.1 == nil {
+                if depth == 0 { report.skip(ERDiagramReport.statement) } else { depth -= 1 }
+                l = m.1.map { $0.trimmed } ?? ""
+                if l.isEmpty { continue }
+            }
             // `accTitle: …`, `accDescr: …` and `accDescr { … }` over any number of lines.
             // Only with its `:` or `{`: `accTitle-log` is an entity.
             if let acc = l.prefixMatch(of: /^(?:accTitle\s*:|accDescr\s*(?::|(?<brace>\{)))/) {
-                report.skip("Mermaid accessibility title and description")
+                report.skip(ERDiagramReport.accessibility)
                 if acc.brace != nil, !l.hasSuffix("}") { inDescription = true }
                 continue
             }
@@ -183,16 +241,18 @@ public enum MermaidER {
                 var rest = following
                 // `CUSTOMER:::important`: a style class.
                 if let css = rest.prefixMatch(of: /\s*:::\s*[\w\-]+/) {
-                    report.skip("Mermaid styling and direction")
+                    report.skip(ERDiagramReport.styling)
                     rest = rest[css.range.upperBound...]
                 }
                 let after = rest.trimmed
                 if after.isEmpty {
+                    own.insert(name)
                     declare(name, alias)
                     continue
                 }
                 // `NAME {`, `NAME {}` or `NAME { int id PK }`: columns may share the brace's line.
                 if after.hasPrefix("{") {
+                    own.insert(name)
                     declare(name, alias)
                     let inside = Substring(after).dropFirst()
                     open = name
@@ -212,7 +272,7 @@ public enum MermaidER {
                     var label = other.rest
                     // `B:::vip : owns`: the target's style class isn't its label.
                     if let css = label.prefixMatch(of: /\s*:::\s*[\w\-]+/) {
-                        report.skip("Mermaid styling and direction")
+                        report.skip(ERDiagramReport.styling)
                         label = label[css.range.upperBound...]
                     }
                     var role = label.trimmed
@@ -221,7 +281,7 @@ public enum MermaidER {
                         role = String(role.dropFirst().dropLast())
                     }
                     let kind = edgeKinds.first { $0.ends == notation.ends }
-                    var link = ICanvas.Link(from: name, to: other.name, label: decode(role), kind: kind?.id)
+                    var link = ICanvas.Link(from: name, to: other.name, label: rule.decoded(role), kind: kind?.id)
                     link.ends = notation.ends
                     link.dash = notation.dash
                     link.line = kind?.line ?? "straight"
@@ -234,16 +294,23 @@ public enum MermaidER {
             }
             let word = l.split(separator: " ").first.map(String.init) ?? l
             if ["direction", "style", "classDef", "class"].contains(word) {
-                report.skip("Mermaid styling and direction")
+                report.skip(ERDiagramReport.styling)
             } else {
-                report.skip("ER diagram statement")
+                report.skip(ERDiagramReport.statement)
             }
         }
         // A block the text never closed.
         if let entity = open { close(entity) }
+        // A relationship to a subgraph has nothing here to end on.
+        subgraphs.subtract(own)
+        links.removeAll { link in
+            guard subgraphs.contains(link.from) || subgraphs.contains(link.to) else { return false }
+            report.skip(ERDiagramReport.statement)
+            return true
+        }
         var root = ITopic(title)
-        root.children = order.map { name in
-            var t = ITopic(text[name] ?? name, ref: name)
+        root.children = order.filter { !subgraphs.contains($0) }.map { name in
+            var t = ITopic(text[name] ?? rule.decoded(name), ref: name)
             t.children = (columns[name] ?? []).map { ITopic($0) }
             return t
         }
@@ -256,10 +323,13 @@ public enum MermaidER {
     /// The attributes in an entity body's text, as Mermaid's grammar reads them: each a type,
     /// a name, keys and a quoted comment, separated by spaces or line breaks, so one line may
     /// hold several (`int id PK "who" string name`). Comments are read, then decoded, so an
-    /// encoded quote stays in the comment. Nil when the text isn't attributes.
+    /// encoded quote stays in the comment. A type or name in backticks may be anything (one of
+    /// Mermaid's keys, `2nd`), but nil when a column's text couldn't hold it, a space in it for
+    /// one, and nil when the text isn't attributes.
     static func attributes(_ s: String) -> [ERColumn]? {
-        // Words and quoted comments, each marked when a comma came before it.
-        var tokens: [(text: String, quoted: Bool, comma: Bool)] = []
+        // Words, words in backticks and quoted comments, each marked when a comma came before it.
+        enum Mark { case word, ticked, quoted }
+        var tokens: [(text: String, mark: Mark, comma: Bool)] = []
         var i = s.startIndex
         var comma = false
         while i < s.endIndex {
@@ -271,12 +341,16 @@ public enum MermaidER {
                 i = s.index(after: i)
             } else if ch == "\"" {
                 guard let close = s[s.index(after: i)...].firstIndex(of: "\"") else { return nil }
-                tokens.append((String(s[s.index(after: i)..<close]), true, comma))
+                tokens.append((String(s[s.index(after: i)..<close]), .quoted, comma))
+                comma = false
+                i = s.index(after: close)
+            } else if ch == "`", let close = s[s.index(after: i)...].firstIndex(of: "`") {
+                tokens.append((rule.decoded(String(s[s.index(after: i)..<close])), .ticked, comma))
                 comma = false
                 i = s.index(after: close)
             } else {
-                let end = s[i...].firstIndex { $0 == " " || $0 == "\t" || $0 == "," || $0 == "\"" } ?? s.endIndex
-                tokens.append((String(s[i..<end]), false, comma))
+                let end = min(ERColumn.wordEnd(s[i...]), s[i...].firstIndex(of: "\"") ?? s.endIndex)
+                tokens.append((String(s[i..<end]), .word, comma))
                 comma = false
                 i = end
             }
@@ -286,21 +360,22 @@ public enum MermaidER {
         while t < tokens.count {
             guard t + 1 < tokens.count else { return nil }
             let (type, name) = (tokens[t], tokens[t + 1])
-            guard !type.quoted, !name.quoted, !type.comma, !name.comma else { return nil }
+            guard type.mark != .quoted, name.mark != .quoted, !type.comma, !name.comma else { return nil }
             var col = ERColumn(type: type.text, name: name.text)
             t += 2
             // Keys follow the name, commas only between them.
-            while t < tokens.count, !tokens[t].quoted, !(col.keys.isEmpty && tokens[t].comma),
+            while t < tokens.count, tokens[t].mark == .word, !(col.keys.isEmpty && tokens[t].comma),
                 ERColumn.keyWords.contains(tokens[t].text.uppercased())
             {
                 col.keys.append(tokens[t].text.uppercased())
                 t += 1
             }
-            if t < tokens.count, tokens[t].quoted, !tokens[t].comma {
-                col.comment = decode(tokens[t].text)
+            if t < tokens.count, tokens[t].mark == .quoted, !tokens[t].comma {
+                col.comment = rule.decoded(tokens[t].text)
                 t += 1
             }
             if t < tokens.count, tokens[t].comma { return nil }
+            if type.mark == .ticked || name.mark == .ticked, ERColumn(col.text) != col { return nil }
             out.append(col)
         }
         return out
@@ -317,9 +392,5 @@ public enum MermaidER {
             }
         }
         return nil
-    }
-
-    static func decode(_ s: String) -> String {
-        s.replacingOccurrences(of: "#quot;", with: "\"").replacingOccurrences(of: "<br/>", with: " ")
     }
 }
