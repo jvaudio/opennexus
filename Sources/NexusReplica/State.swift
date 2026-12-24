@@ -131,6 +131,8 @@ struct CanvasState: Sendable {
 
 /// The whole replicated state: what every replica agrees on once it has the same ops.
 struct ReplicaState: Sendable {
+    /// The document's own settings: its AI lock (`Slot.aiLocalOnly`).
+    var document: [String: Register] = [:]
     var theme: [String: Register] = [:]
     var canvasPlaces: [CanvasID: Place] = [:]
     var canvases: [CanvasID: CanvasState] = [:]
@@ -153,6 +155,7 @@ struct ReplicaState: Sendable {
     /// The register's current value and stamp.
     func register(_ slot: Slot) -> Register? {
         switch slot {
+        case .document(let k): document[k]
         case .theme(let k): theme[k]
         case .canvas(let c, let k): canvases[c]?.meta[k]
         case .part(let c, let p, let k): canvases[c]?.parts[p]?[k]
@@ -172,12 +175,29 @@ struct ReplicaState: Sendable {
 
     func entry(_ c: CanvasID, _ n: NodeID) -> TreeEntry? { canvases[c]?.tree.entries[n] }
 
+    /// Whether a value of the AI lock's entry locks: anything but a plain `false` does, a
+    /// removal too, as in the document's file (`DocumentModel.aiLocalOnly`).
+    static func locks(_ value: JSONValue?) -> Bool { value != .bool(false) }
+
+    /// Whether `op` takes the place of `r`. The last writer wins, except for the AI lock
+    /// (D741): there a value that locks wins over one that doesn't, whatever the stamps, so no
+    /// op that comes later, or came earlier and arrives late, unlocks a document someone
+    /// locked. The order is total either way, so replicas still agree whatever order ops
+    /// come in.
+    static func replaces(_ r: Register, _ slot: Slot, _ value: JSONValue?, _ stamp: Stamp) -> Bool {
+        if slot == .aiLocalOnly, locks(r.value) != locks(value) { return locks(value) }
+        return r.stamp < stamp
+    }
+
     mutating func apply(_ op: Op) {
         switch op.change {
         case .set(let slot, let value):
-            if let r = register(slot), !(r.stamp < op.stamp) { return }
+            if let r = register(slot), !Self.replaces(r, slot, value, op.stamp) { return }
             let r = Register(value: value, stamp: op.stamp)
             switch slot {
+            case .document(let k):
+                // Nothing to materialise: the store takes it (`Replica.aiLocalOnly`).
+                document[k] = r
             case .theme(let k):
                 theme[k] = r
                 dirty.theme = true

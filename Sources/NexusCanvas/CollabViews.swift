@@ -344,7 +344,7 @@ struct CollabStatusPill: View {
     var colour: Color {
         switch session.status {
         case .live: .green
-        case .connecting, .reconnecting: .orange
+        case .connecting, .reconnecting, .outdated: .orange
         default: .secondary
         }
     }

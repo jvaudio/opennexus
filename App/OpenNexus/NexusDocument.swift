@@ -39,6 +39,12 @@ final class NexusDocument: FileBaseDocument {
         store.onEditedOutsideUndo = { [weak self] in
             Task { @MainActor in self?.updateChangeCount(.changeDone) }
         }
+        // A live session that's over has the document saved before its own files go (D878).
+        store.onSaveNow = { [weak self] done in
+            guard let self, fileURL != nil else { return done(false) }
+            updateChangeCount(.changeDone)
+            autosave(withImplicitCancellability: false) { error in done(error == nil) }
+        }
         // A new document takes Settings › Editing › New documents and Appearance › Default look.
         // NSDocument makes every document this way, opened ones too: until a file is read
         // (`read(from:)`) or the window opens on a new document, its AI lock reads as locked.
@@ -493,12 +499,13 @@ final class NexusDocument: FileBaseDocument {
     }
 
     override func close() {
+        // A closed document's AI lock reads as locked from now on (OPN-315), before its session goes,
+        // so a lock that isn't known never reads as the file's flag (D878).
+        store.ai.close()
         suspendSession()
         writeSnapshot()
         snapshotTimer?.invalidate()
         snapshotTimer = nil
-        // A closed document's AI lock reads as locked from now on (OPN-315).
-        store.ai.close()
         super.close()
     }
 }

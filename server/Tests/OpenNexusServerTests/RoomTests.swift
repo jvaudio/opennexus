@@ -299,6 +299,74 @@ func frame(_ o: [String: Any]) -> String { Frames.text(o) }
         #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent(id).path))
     }
 
+    // MARK: The protocol's version (D741)
+
+    /// An app from before a session carried the AI lock is turned away, whatever its capability
+    /// lets it do, and leaves no trace: nobody hears of it. One joining gets the code it stops
+    /// at; one that was in the session gets one that leaves what it keeps alone. Both are told
+    /// to update. A stranger isn't told anything more than before.
+    @Test func anOlderAppCantJoin() async throws {
+        let h = hub()
+        let caps = Caps()
+        let id = try await room(h, caps)
+        let a = Probe()
+        _ = try await h.join(id, cap: caps.write, since: 0, version: 2, out: a.out)
+        #expect(await a.next()?["v"] as? Int == 2, "the welcome says the relay's version")
+        for cap in [caps.read, caps.write] {
+            await #expect(throws: RoomHub.Refusal.outdated(joining: true)) {
+                try await h.join(id, cap: cap, since: 0, version: 1, out: Probe().out)
+            }
+            await #expect(throws: RoomHub.Refusal.outdated(joining: false)) {
+                try await h.join(id, cap: cap, since: 7, version: 1, out: Probe().out)
+            }
+        }
+        await #expect(throws: RoomHub.Refusal.unauthorized) {
+            try await h.join(id, cap: "guess", since: 0, version: 1, out: Probe().out)
+        }
+        #expect(RoomHub.Refusal.outdated(joining: true).code == "unauthorized")
+        #expect(RoomHub.Refusal.outdated(joining: false).code == "version")
+        #expect(RoomHub.Refusal.outdated(joining: true).message.contains("Update OpenNexus"))
+        #expect(await h.stats(id)?.members == 1)
+        // A later app may join: it decides whether this relay is new enough for it.
+        _ = try await h.join(id, cap: caps.read, since: 0, version: 3, out: Probe().out)
+        #expect(await a.next()?["t"] as? String == "joined", "the first thing heard since the welcome")
+    }
+
+    /// A room kept on disk (from before the update, or since) still turns an older app away
+    /// after a restart, and gives a newer one every sealed byte as it was sent: the batch with
+    /// the lock is among them, and nothing on disk tells it from the others.
+    @Test func aRestartedRelayKeepsTheLocksBatchAndTurnsOlderAppsAway() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rooms-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var c = ServerConfig(uploadToken: Server.token)
+        c.roomsDirectory = dir.path
+        let caps = Caps()
+        var h = try RoomHub(config: c)
+        let id = try await room(h, caps)
+        let a = Probe()
+        let am = try await h.join(id, cap: caps.write, since: 0, out: a.out)
+        // The seed, an edit, and the batch that holds the lock: all sealed alike.
+        for i in 1...3 { await h.receive(id, member: am, frame(["t": "ops", "id": i, "data": sealedText(UInt8(i))])) }
+        h = try RoomHub(config: c)
+        await #expect(throws: RoomHub.Refusal.outdated(joining: true)) {
+            try await h.join(id, cap: caps.write, since: 0, version: 1, out: Probe().out)
+        }
+        let b = Probe()
+        let bm = try await h.join(id, cap: caps.write, since: 0, out: b.out)
+        let w = await b.next()
+        #expect(
+            (w?["ops"] as? [[String: Any]])?.compactMap { $0["data"] as? String } == (1...3).map { sealedText($0) })
+        // The same once a snapshot has taken their place.
+        await h.receive(id, member: bm, frame(["t": "snapshot", "seq": 3, "data": sealedText(9)]))
+        h = try RoomHub(config: c)
+        let d = Probe()
+        _ = try await h.join(id, cap: caps.read, since: 0, out: d.out)
+        #expect((await d.next()?["snapshot"] as? [String: Any])?["data"] as? String == sealedText(9))
+        let record = try Data(contentsOf: dir.appendingPathComponent(id).appendingPathComponent("room.json"))
+        let keys = try #require(try JSONSerialization.jsonObject(with: record) as? [String: Any]).keys.sorted()
+        #expect(keys == ["active", "created", "end", "read", "write"], "nothing new is kept about a room")
+    }
+
     /// Counts are whole numbers from 0; `true` isn't one (the same on Linux as on a Mac).
     @Test func framesReadCountsStrictly() {
         #expect(
@@ -370,7 +438,7 @@ func frame(_ o: [String: Any]) -> String { Frames.text(o) }
                 #expect(t.contains("\"unauthorized\""))
             }
             try await WebSocketClient.connect(url: url, logger: Self.logger) { inbound, outbound, _ in
-                try await outbound.write(.text(frame(["t": "hello", "cap": live.caps.write, "since": 0])))
+                try await outbound.write(.text(frame(["t": "hello", "v": 2, "cap": live.caps.write, "since": 0])))
                 var it = inbound.messages(maxSize: 1 << 20).makeAsyncIterator()
                 guard case .text(let t)? = try await it.next() else { Issue.record("no welcome"); return }
                 #expect(t.contains("\"welcome\"") && t.contains("\"edit\""))
@@ -382,12 +450,40 @@ func frame(_ o: [String: Any]) -> String { Frames.text(o) }
         }
     }
 
+    /// Over a socket: a `hello` that says version 1, or none, gets the line and the socket
+    /// closes, as `NexusReplica`'s client of version 1 expects.
+    @Test func anOlderHelloIsToldToUpdate() async throws {
+        let live = try await Live()
+        try await live.run { port in
+            let url = "ws://localhost:\(port)/v1/rooms/\(live.id)"
+            let hellos: [(Int?, Int, String)] = [
+                (1, 0, "unauthorized"), (nil, 0, "unauthorized"), (1, 5, "version"),
+            ]
+            for (version, since, code) in hellos {
+                try await WebSocketClient.connect(url: url, logger: Self.logger) { inbound, outbound, _ in
+                    var hello: [String: Any] = ["t": "hello", "cap": live.caps.write, "since": since]
+                    if let version { hello["v"] = version }
+                    try await outbound.write(.text(frame(hello)))
+                    var it = inbound.messages(maxSize: 1 << 20).makeAsyncIterator()
+                    guard case .text(let t)? = try await it.next() else { Issue.record("no reply"); return }
+                    // Let in instead, it would stay connected: nothing more to wait for.
+                    guard t.contains("\"\(code)\""), t.contains("Update OpenNexus") else {
+                        Issue.record("answered \(t)")
+                        return
+                    }
+                    #expect(try await it.next() == nil, "the socket closes")
+                }
+            }
+            #expect(await live.api.rooms.stats(live.id)?.members == 0)
+        }
+    }
+
     @Test func aFloodIsCutOff() async throws {
         let live = try await Live { $0.roomMessagesPerSecond = 5 }
         try await live.run { port in
             try await WebSocketClient.connect(url: "ws://localhost:\(port)/v1/rooms/\(live.id)", logger: Self.logger) {
                 inbound, outbound, _ in
-                try await outbound.write(.text(frame(["t": "hello", "cap": live.caps.write, "since": 0])))
+                try await outbound.write(.text(frame(["t": "hello", "v": 2, "cap": live.caps.write, "since": 0])))
                 for i in 1...40 { try await outbound.write(.text(frame(["t": "ops", "id": i, "data": sealedText()]))) }
                 var sawRate = false
                 for try await m in inbound.messages(maxSize: 1 << 20) {
@@ -413,7 +509,8 @@ func frame(_ o: [String: Any]) -> String { Frames.text(o) }
                 for e in 0..<editors {
                     group.addTask {
                         try await WebSocketClient.connect(url: url, logger: Self.logger) { inbound, outbound, _ in
-                            try await outbound.write(.text(frame(["t": "hello", "cap": live.caps.write, "since": 0])))
+                            try await outbound.write(
+                                .text(frame(["t": "hello", "v": 2, "cap": live.caps.write, "since": 0])))
                             var it = inbound.messages(maxSize: 1 << 22).makeAsyncIterator()
                             _ = try await it.next()  // welcome
                             await ready.arrive()

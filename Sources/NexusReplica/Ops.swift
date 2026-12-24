@@ -3,6 +3,8 @@ import NexusCore
 
 /// A register: one value that the last writer (by stamp) sets.
 public enum Slot: Hashable, Sendable {
+    /// A setting of the document itself. The only one is its AI lock (`aiLocalOnly`, D741).
+    case document(String)
     /// A top-level key of the document theme (`theme.json`).
     case theme(String)
     /// A top-level key of a canvas's settings (`title`, `type`, `root`, `legend`, …).
@@ -15,6 +17,10 @@ public enum Slot: Hashable, Sendable {
     case element(CanvasID, String, String, String)
     /// A comment's whole value, by the key its place has.
     case comment(CanvasID, NodeID, String)
+
+    /// Whether AI for the document uses only on-device models (D741). Not last-writer-wins:
+    /// see `ReplicaState.apply`.
+    public static let aiLocalOnly = Slot.document("aiLocalOnly")
 }
 
 /// A member of an ordered set, with its position (nil: removed).
@@ -162,6 +168,7 @@ extension Op {
 extension Slot {
     var json: [JSONValue] {
         switch self {
+        case .document(let k): [.string("d"), .string(k)]
         case .theme(let k): [.string("t"), .string(k)]
         case .canvas(let c, let k): [.string("c"), .string(c.rawValue), .string(k)]
         case .part(let c, let p, let k): [.string("pt"), .string(c.rawValue), .string(p), .string(k)]
@@ -176,6 +183,7 @@ extension Slot {
         let s = json.compactMap(\.stringValue)
         guard s.count == json.count, let tag = s.first else { return nil }
         switch (tag, s.count) {
+        case ("d", 2): self = .document(s[1])
         case ("t", 2): self = .theme(s[1])
         case ("c", 3): self = .canvas(CanvasID(s[1]), s[2])
         case ("pt", 4): self = .part(CanvasID(s[1]), s[2], s[3])

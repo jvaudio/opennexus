@@ -48,6 +48,12 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
     var snapshotAfter = 200
     /// Refuses connections, as if the network were down.
     var offline = false
+    /// Loses every batch it's sent, saying nothing, as a connection about to drop does.
+    var losing = false
+    /// Says that a room is gone, as the server does, rather than being unreachable.
+    var saysGone = false
+    /// The version the relay speaks (`RoomProtocol`). One of version 1 lets any client in.
+    var version = RoomProtocol.version
     /// Every frame's text, both ways, for the plaintext check.
     var traffic: [String] = []
 
@@ -64,7 +70,7 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
     func open(_ url: URL, events: @escaping @Sendable (SocketEvent) -> Void) -> any RoomSocket {
         let c = Conn(relay: self, room: url.lastPathComponent, events: events)
         queue.async { [self] in
-            if offline || rooms[c.room] == nil {
+            if offline || (rooms[c.room] == nil && !saysGone) {
                 c.open = false
                 c.events(.closed("unreachable"))
             } else {
@@ -82,14 +88,25 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
     }
 
     func receive(_ c: Conn, _ text: String) {
+        if c.open, saysGone, rooms[c.room] == nil {
+            return out(c, .error(code: "not-found", message: "This session has ended."))
+        }
         guard c.open, var room = rooms[c.room], let f = ClientFrame(text: text) else { return }
         traffic.append(text)
         defer { rooms[c.room] = room }
         switch f {
-        case .hello(let cap, let since):
+        case .hello(let cap, let since, let theirs):
             let d = Invite.digest(cap)
             guard d == room.write || d == room.read else {
                 return out(c, .error(code: "unauthorized", message: "That invite isn’t valid for this session."))
+            }
+            // As `RoomHub.join`, since version 2.
+            guard version < 2 || theirs >= version else {
+                return out(
+                    c,
+                    .error(
+                        code: theirs < 2 && since == 0 ? "unauthorized" : "version",
+                        message: "This live session needs a newer version of OpenNexus."))
             }
             c.role = d == room.write ? .edit : .view
             let m = "m\(room.nextMember)"
@@ -106,10 +123,11 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
                 .welcome(
                     .init(
                         role: c.role!, member: m, members: room.members.keys.sorted(), snapshot: snapshot, ops: ops,
-                        seq: room.seq)))
+                        seq: room.seq, version: version)))
             for o in room.members.values { out(o, .joined(m)) }
             room.members[m] = c
         case .ops(let id, let data):
+            if losing { return }
             guard c.role == .edit, let m = c.member else {
                 return out(c, .error(code: "read-only", message: "You can view this session but not edit it."))
             }

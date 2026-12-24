@@ -727,6 +727,10 @@
             "localOnly": {
               "description": "AI requests for this document use only on-device models (OPN-126). Absent when false.",
               "type": "boolean"
+            },
+            "localOnlyReason": {
+              "description": "Why localOnly is on, when nobody chose it on this copy: \"session\" (someone in its live session did) or \"sessionUnknown\" (the copy couldn't tell). Absent otherwise.",
+              "type": "string"
             }
           },
           "type": "object"

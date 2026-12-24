@@ -44,6 +44,8 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
     var snapshotAfter = 200
     /// Refuses connections, as if the network were down.
     var offline = false
+    /// The version the relay speaks (`RoomProtocol`). One of version 1 lets any client in.
+    var version = RoomProtocol.version
     /// Every frame's text, both ways, for the plaintext check.
     var traffic: [String] = []
 
@@ -78,10 +80,18 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
         traffic.append(text)
         defer { rooms[c.room] = room }
         switch f {
-        case .hello(let cap, let since):
+        case .hello(let cap, let since, let theirs):
             let d = Invite.digest(cap)
             guard d == room.write || d == room.read else {
                 return out(c, .error(code: "unauthorized", message: "That invite isn’t valid for this session."))
+            }
+            // As `RoomHub.join`, since version 2.
+            guard version < 2 || theirs >= version else {
+                return out(
+                    c,
+                    .error(
+                        code: theirs < 2 && since == 0 ? "unauthorized" : "version",
+                        message: "This live session needs a newer version of OpenNexus."))
             }
             c.role = d == room.write ? .edit : .view
             let m = "m\(room.nextMember)"
@@ -98,7 +108,7 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
                 .welcome(
                     .init(
                         role: c.role!, member: m, members: room.members.keys.sorted(), snapshot: snapshot, ops: ops,
-                        seq: room.seq)))
+                        seq: room.seq, version: version)))
             for o in room.members.values { out(o, .joined(m)) }
             room.members[m] = c
         case .ops(let id, let data):
