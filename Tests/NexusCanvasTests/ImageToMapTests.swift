@@ -376,6 +376,56 @@ import Vision
         #expect(pages.lock.withLock { pages.read.last ?? 0 } < 3, "the reader stops between pages: \(pages.read)")
     }
 
+    /// OPN-331: every step a reader reports is shown before the outcome comes, whichever
+    /// thread it reports from: here the main actor's own, which hands over without a pause.
+    @Test func everyStepShowsBeforeTheOutcome() async {
+        let progress = ImageImportProgress(name: "deck.pdf") { @MainActor _, _, _, report in
+            for i in 0...20 { report(.pages(i, 20)) }
+            report(.grouping)
+            return Self.imported()
+        }
+        var shown: (done: Int, total: Int, grouping: Bool) = (0, 0, false)
+        await progress.start(Data(), refine: false) { _ in
+            shown = (progress.done, progress.total, progress.grouping)
+        }.value
+        #expect(shown.done == 20 && shown.total == 20 && shown.grouping)
+    }
+
+    /// D733: the app's import with an accurate recogniser that fails says in its report that
+    /// the fast one read the text; when both fail, the error says what to do.
+    @Test func fileImportFallsBackToTheFastRecogniser() async throws {
+        struct Broken: Error {}
+        func run(fastWorks: Bool) async throws -> ImageImportProgress.Outcome? {
+            let progress = ImageImportProgress(name: "deck.pdf") { data, name, refine, report in
+                try await ImageToMap.importImage(
+                    data, name: name, refine: refine, progress: { report(.pages($0, $1)) },
+                    recognise: { _, recogniser in
+                        guard recogniser == .fast, fastWorks else { throw Broken() }
+                        return [
+                            ImageText.Line("Kickoff", box: CGRect(x: 0.1, y: 0.7, width: 0.5, height: 0.14)),
+                            ImageText.Line("First point", box: CGRect(x: 0.2, y: 0.5, width: 0.4, height: 0.07)),
+                        ]
+                    })
+            }
+            var outcome: ImageImportProgress.Outcome?
+            await progress.start(try Self.deck(), refine: false) { outcome = $0 }.value
+            return outcome
+        }
+        let read = try await run(fastWorks: true)
+        if case .imported(let im) = read {
+            #expect(im.canvases.map(\.title) == ["Kickoff", "Kickoff", "Kickoff"])
+            #expect(im.report.approximationLines == ["Text read with the faster recogniser, which can be rougher ×3"])
+        } else {
+            Issue.record("\(String(describing: read))")
+        }
+        let failed = try await run(fastWorks: false)
+        if case .failed(let error) = failed {
+            #expect("\(error)".hasSuffix("Quit and reopen OpenNexus, then try again."), "\(error)")
+        } else {
+            Issue.record("\(String(describing: failed))")
+        }
+    }
+
     /// M29: the real path, the app's reader with Vision on the three-page PDF: every page is
     /// read, in order, with its progress. When Vision fails it says how, and what Vision
     /// says now. In ci.yml's serial step (OPN-296): late in the parallel run on the CI Mac,

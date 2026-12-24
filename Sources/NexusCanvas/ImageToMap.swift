@@ -22,13 +22,15 @@ public enum ImageToMap {
     /// with the report. `progress` gets (pages read, pages to read) after each page, and
     /// `grouping` is called once the reading is done if the on-device model then groups a
     /// flat list (D272). Cancelling the calling task stops the reading between pages.
-    /// `page` stands in for Vision on each page, for tests (`ImageText.recognize`).
+    /// `page` stands in for Vision on each page, and `recognise` for its recognisers, for
+    /// tests (`ImageText.recognize`).
     public static func importImage(
         _ data: Data, name: String, refine: Bool, progress: (@Sendable (Int, Int) -> Void)? = nil,
-        grouping: (@Sendable () -> Void)? = nil, page: (@Sendable (CGImage, Int) throws -> RecognisedImage)? = nil
+        grouping: (@Sendable () -> Void)? = nil, page: (@Sendable (CGImage, Int) throws -> RecognisedImage)? = nil,
+        recognise: ImageText.Recognise? = nil
     ) async throws -> Imported {
         let reading = Task.detached(priority: .userInitiated) {
-            try ImageOutline.read(data, name: name, progress: progress, page: page)
+            try ImageOutline.read(data, name: name, progress: progress, page: page, recognise: recognise)
         }
         let result = try await withTaskCancellationHandler {
             try await reading.value

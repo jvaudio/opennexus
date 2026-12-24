@@ -1030,3 +1030,113 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         #expect(calls.list == ["0/2", "1/2", "2/2"], "the page count comes before the first page (M29)")
     }
 }
+
+/// D733 (OPN-331): Vision's accurate recogniser can stop working until the app is relaunched
+/// (seen on the CI Mac, OPN-296). Recognisers made here stand in for Vision's.
+@Suite struct ImageFallbackTests {
+    struct Broken: Error, LocalizedError {
+        var errorDescription: String? { "recogniser error 1" }
+    }
+
+    /// Reads a title and a point off any picture. The accurate recogniser works `sound` times
+    /// and then fails for good; the fast one reads `fast`, or fails without it.
+    final class Recognisers: @unchecked Sendable {
+        private let lock = NSLock()
+        private var sound: Int
+        private let fast: [String]?
+        private var asked: [ImageText.Recogniser] = []
+
+        init(sound: Int, fast: [String]?) {
+            self.sound = sound
+            self.fast = fast
+        }
+
+        var calls: [ImageText.Recogniser] { lock.withLock { asked } }
+
+        func read(_ recogniser: ImageText.Recogniser) throws -> [ImageText.Line] {
+            try lock.withLock {
+                asked.append(recogniser)
+                switch recogniser {
+                case .accurate:
+                    guard sound > 0 else { throw Broken() }
+                    sound -= 1
+                    return Self.lines(["Kickoff", "First point"])
+                case .fast:
+                    guard let fast else { throw Broken() }
+                    return Self.lines(fast)
+                }
+            }
+        }
+
+        /// A large first line, and the rest smaller and set in under it.
+        static func lines(_ text: [String]) -> [ImageText.Line] {
+            text.enumerated().map { i, t in
+                ImageText.Line(
+                    t,
+                    box: i == 0
+                        ? CGRect(x: 0.1, y: 0.7, width: 0.5, height: 0.14)
+                        : CGRect(x: 0.2, y: 0.6 - 0.1 * Double(i), width: 0.4, height: 0.07))
+            }
+        }
+    }
+
+    /// Blank pages: the text comes from the recognisers.
+    static func pdf(pages: Int) throws -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 500, height: 300)
+        let pdf = try #require(CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil))
+        for _ in 0..<pages {
+            pdf.beginPDFPage(nil)
+            pdf.endPDFPage()
+        }
+        pdf.closePDF()
+        return data as Data
+    }
+
+    func read(_ r: Recognisers, pages: Int = 1) throws -> Imported {
+        let data = try Self.pdf(pages: pages)
+        return try ImageOutline.read(data, name: "deck.pdf", recognise: { try r.read($1) })
+            .imported(source: "deck.pdf")
+    }
+
+    func texts(_ c: Canvas) -> Set<String> { Set(c.nodes.values.map(\.text)) }
+
+    @Test func theFastRecogniserReadsWhatTheAccurateOneCant() throws {
+        let r = Recognisers(sound: 0, fast: ["Kickotf", "First point"])
+        let im = try read(r)
+        #expect(im.canvases.map(texts) == [["Kickotf", "First point"]])
+        #expect(im.report.approximationLines == ["Text read with the faster recogniser, which can be rougher"])
+        #expect(r.calls == [.accurate, .fast])
+    }
+
+    /// Breaking partway: the pages already read stay as they were, and the accurate
+    /// recogniser isn't asked again in this import.
+    @Test func anImportThatLosesTheAccurateRecogniserGoesOnWithTheFastOne() throws {
+        let r = Recognisers(sound: 1, fast: ["Kickotf", "First point"])
+        let im = try read(r, pages: 3)
+        #expect(
+            im.canvases.map(texts) == [
+                ["Kickoff", "First point"], ["Kickotf", "First point"], ["Kickotf", "First point"],
+            ])
+        #expect(im.report.approximationLines == ["Text read with the faster recogniser, which can be rougher ×2"])
+        #expect(r.calls == [.accurate, .accurate, .fast, .fast])
+    }
+
+    @Test func theReportSaysNothingWhileTheAccurateRecogniserWorks() throws {
+        let r = Recognisers(sound: 9, fast: nil)
+        let im = try read(r, pages: 2)
+        #expect(im.canvases.count == 2 && im.report.approximationLines.isEmpty)
+        #expect(r.calls == [.accurate, .accurate])
+    }
+
+    @Test func whenBothFailTheErrorSaysToReopen() throws {
+        let why = "text recognition failed (recogniser error 1). Quit and reopen OpenNexus, then try again."
+        #expect(throws: ImportError.invalid("deck.pdf", why)) { try read(Recognisers(sound: 0, fast: nil)) }
+        // The accurate one failed and the fast one saw no text: that isn't a picture without any.
+        let unread = "text recognition failed. Quit and reopen OpenNexus, then try again."
+        #expect(throws: ImportError.invalid("deck.pdf", unread)) { try read(Recognisers(sound: 0, fast: [])) }
+        #expect(throws: ImportError.invalid("deck.pdf", "no text found in the image")) {
+            try ImageOutline.read(try Self.pdf(pages: 1), name: "deck.pdf", recognise: { _, _ in [] })
+        }
+    }
+}
