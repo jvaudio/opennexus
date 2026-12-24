@@ -100,12 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             $0.url == url
         }
         guard let s else { return }
-        let key = AppPreferences.shared.frontDocument?.0.cryptoKey
         do {
-            let doc = try NexusPackage.read(files: try SnapshotStore.read(s, key: key))
             let nx =
                 try NSDocumentController.shared.makeUntitledDocument(ofType: "com.opennexus.document") as! NexusDocument
-            nx.store.replace(with: doc)
+            try SnapshotCopy.fill(nx.store, from: s, open: AppPreferences.shared.frontDocument?.0.store)
             nx.markImported()
             NSDocumentController.shared.addDocument(nx)
             nx.makeWindowControllers()

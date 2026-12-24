@@ -2,8 +2,9 @@ import Foundation
 import NexusFormat
 
 /// Set Password… and Remove Password, as the Mac's and the iPad's documents both do them: the
-/// Keychain item for the old key goes, the new key is derived, and it's remembered when asked
-/// and Settings › Files allows. Refused while the document is read-only (OPN-297), before
+/// new key is derived, and it's remembered when asked and Settings › Files allows. The old key's
+/// Keychain item stays until everything it opened has been written again (D788):
+/// `SessionFile.wrote` forgets it. Refused while the document is read-only (OPN-297), before
 /// anything changes: no save would write the file with the new key, so the file would keep the
 /// old password while the one remembered for it was gone.
 ///
@@ -18,7 +19,6 @@ public enum DocumentPassword {
         keychain: any SecretStore, prefs: Preferences = .shared
     ) -> PackageCrypto.Key? {
         guard store.passwordRefusal == nil else { return nil }
-        if let old = key { keychain.deleteSecret(old.info.keychainAccount) }
         let new = PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: hint))
         if remember && prefs.bool("files.keychain") {
             keychain.setSecret(Data(password.utf8), new.info.keychainAccount)
@@ -28,8 +28,6 @@ public enum DocumentPassword {
 
     /// Whether it applied; `key` is the one the document has now.
     public static func remove(key: PackageCrypto.Key?, store: DocumentStore, keychain: any SecretStore) -> Bool {
-        guard store.passwordRefusal == nil else { return false }
-        if let old = key { keychain.deleteSecret(old.info.keychainAccount) }
-        return true
+        store.passwordRefusal == nil
     }
 }

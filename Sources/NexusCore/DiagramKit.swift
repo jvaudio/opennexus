@@ -72,6 +72,14 @@ public enum DiagramKit {
         flowDrawingIDs.dropLast().joined(separator: ", ") + " or " + (flowDrawingIDs.last ?? "")
     }
 
+    /// The routers a package's `relationships.router` can name: `ranks` is NexusLayout's
+    /// `RankRouter`, right-angled lines through the strips between a graph's ranks (D777).
+    public static let routerIDs = ["ranks"]
+
+    /// How `relationships.feedback` can draw a line against the flow: straight back, or looping
+    /// round to come in from behind like any other (D781).
+    public static let feedbackIDs = ["direct", "loop"]
+
     /// The theme's colour modes a package's `colorMode` can name.
     public static let colorModes = ["branch", "type", "risk"]
 
@@ -666,6 +674,16 @@ public enum DiagramKit {
         need(
             !p.relationships.pillLabel.isEmpty && p.relationships.routedLine != "",
             "relationships name a label style and a line")
+        if let r = p.relationships.router {
+            need(routerIDs.contains(r), "no router is called “\(r)” (\(routerIDs.joined(separator: ", ")))")
+            need(
+                p.technical && p.layout.structure.family != DiagramDescriptor.lifelineFamily,
+                "a router needs a technical type laid out as a graph")
+        }
+        if let f = p.relationships.feedback {
+            need(feedbackIDs.contains(f), "feedback is \(feedbackIDs.joined(separator: " or ")), not “\(f)”")
+            need(p.relationships.router != nil, "feedback says how a router draws lines; name a router")
+        }
         need(p.export.plantuml != "", "export.plantuml names an element")
         // Written into drawn labels and PlantUML text as they are: one line, no control characters.
         let written: [(String, String?)] = [

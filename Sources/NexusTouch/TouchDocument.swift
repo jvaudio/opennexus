@@ -88,6 +88,7 @@ public final class TouchDocument: UIDocument {
 
     func contentsOnMain() throws -> Any {
         if let lockedFiles { return NexusPackage.directoryWrapper(from: lockedFiles) }
+        if isJSON { try SessionFile.checkSingleFile(store) }
         let doc = modelForSaving()
         diskBase = store.model
         // UIDocument writes only the document's own file (OPN-63). Its ticket goes to the
@@ -153,18 +154,7 @@ public final class TouchDocument: UIDocument {
     /// The model as written: AI chats go in the file, on this device, or nowhere
     /// (Settings › Privacy & Data › Keep AI chats), as on the Mac.
     func modelForSaving() -> DocumentModel {
-        _ = documentID
-        var doc = store.model
-        doc.encrypted = cryptoKey != nil
-        switch prefs.string("privacy.keepChats") {
-        case "mac":
-            ChatStore.save(doc.chats, documentID: documentID)
-            doc.chats = []
-        case "none":
-            doc.chats = []
-        default: break
-        }
-        return doc
+        SessionFile.modelForSaving(store, documentID: documentID, fileURL: fileURL, prefs: prefs)
     }
 
     /// Called on the main queue after a background read.
@@ -248,11 +238,11 @@ public final class TouchDocument: UIDocument {
     /// Document passwords in the Keychain (this app only), as on the Mac.
     static let passwords = KeychainSecrets(service: "org.opennexus.document-password")
 
-    /// Refused, with nothing changed, while the document is read-only (`passwordRefusal`):
-    /// returns whether it applied.
+    /// Refused, with nothing changed, while the document is read-only (`passwordRefusal`), and
+    /// for a single file, which can't have one (D787): returns whether it applied.
     @discardableResult
     public func setPassword(_ password: String, hint: String?, remember: Bool) -> Bool {
-        guard
+        guard !isJSON,
             let key = DocumentPassword.set(
                 password, hint: hint, remember: remember, key: cryptoKey, store: store, keychain: Self.passwords,
                 prefs: prefs)
@@ -282,15 +272,17 @@ public final class TouchDocument: UIDocument {
         lastSnapshotRevision = store.revision
         _ = try? SnapshotStore.write(
             NexusPackage.files(for: modelForSaving()), documentID: documentID, topics: store.model.topicCount,
-            key: cryptoKey)
+            key: store.fileSeal.sealingKey)
     }
 
-    public var snapshots: [RecoverySnapshot] { SnapshotStore.list(documentID: documentID) }
+    public var snapshots: [RecoverySnapshot] {
+        SnapshotStore.list(documentID: documentID, for: store.fileSeal.sealingKey)
+    }
 
     /// Restore is one undo step.
     public func restore(_ s: RecoverySnapshot, controller: CanvasController) {
         do {
-            let restored = try NexusPackage.read(files: try SnapshotStore.read(s, key: cryptoKey))
+            let restored = try NexusPackage.read(files: try SnapshotStore.read(s, key: store.fileSeal.sealingKey))
             let focus = restored.canvasOrder.first ?? controller.canvasID
             store.commitDocument(Loc.t("Restore Snapshot"), focus: focus) { d in
                 d.canvases = restored.canvases

@@ -328,6 +328,39 @@
           "threats"
         ]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "relationships": {
+            "required": [
+              "router"
+            ]
+          }
+        },
+        "required": [
+          "relationships"
+        ]
+      },
+      "then": {
+        "properties": {
+          "layout": {
+            "properties": {
+              "structure": {
+                "not": {
+                  "pattern": "^sequence\\."
+                }
+              }
+            }
+          },
+          "technical": {
+            "const": true
+          }
+        },
+        "required": [
+          "technical"
+        ]
+      }
     }
   ],
   "description": "A diagram type's package (OPN-134), as its type.json: what the type is called, its node and edge kinds, layout, allowed connections, rules, guide, starters, key hints, export mapping, and the traits the code reads instead of switching on the type (OPN-136): drawing, colour mode, lanes, threats, trust boundaries, relationship style. A package is a folder holding type.json and the files it names (a guide in the guide schema, starters in the starter schema). The built-ins live in Sources/NexusCore/Types/<id>/. Keys not listed here are refused as typos.",
@@ -769,7 +802,19 @@
     "relationships": {
       "additionalProperties": false,
       "description": "How relationships (not flows) draw on the type.",
+      "if": {
+        "required": [
+          "feedback"
+        ]
+      },
       "properties": {
+        "feedback": {
+          "description": "How a routed line against the flow is drawn: straight back (direct, the default), or leaving ahead and looping round to come in from behind (loop). Only with a router.",
+          "enum": [
+            "direct",
+            "loop"
+          ]
+        },
         "pillLabel": {
           "description": "What a pill label draws as (plain by default).",
           "minLength": 1,
@@ -781,7 +826,18 @@
           "minLength": 1,
           "pattern": "^\\P{Cc}+$",
           "type": "string"
+        },
+        "router": {
+          "description": "Routes the type's lines round its topics, right-angled and apart, by the router's id. Only on a technical type laid out as a graph. Absent, each line is drawn between its ends whatever lies there.",
+          "enum": [
+            "ranks"
+          ]
         }
+      },
+      "then": {
+        "required": [
+          "router"
+        ]
       },
       "type": "object"
     },

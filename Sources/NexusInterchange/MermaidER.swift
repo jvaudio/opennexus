@@ -298,7 +298,7 @@ public enum MermaidER {
                     var link = ICanvas.Link(from: name, to: other.name, label: rule.decoded(role), kind: kind?.id)
                     link.ends = notation.ends
                     link.dash = notation.dash
-                    link.line = kind?.line ?? "straight"
+                    link.line = kind?.line ?? "elbow"
                     link.width = kind?.width
                     link.labelStyle = kind?.labelStyle
                     link.color = "theme"

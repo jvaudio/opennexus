@@ -129,7 +129,7 @@ public struct TouchDocumentScreen: View {
             Text(verbatim: passwordMessage)
         }
         .alert(
-            Loc.t("Couldn’t save"),
+            model.errorTitle,
             isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })
         ) {
             Button(Loc.t("OK"), role: .cancel) { model.error = nil }

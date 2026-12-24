@@ -479,12 +479,13 @@ extension CanvasController {
     /// it has them (D245).
     public func resetElementStyle(_ ref: ElementRef) {
         let defaults = canvas.style.elements
+        let type = canvas.type
         switch ref {
         case .relationship(let id):
             let kinds = drawnRelationshipKinds
             updateRelationship(id) { r in
                 var fresh = Relationship(id: r.id, from: r.from, to: r.to, label: r.label)
-                fresh.adopt(defaults.relationship)
+                fresh.adopt(defaults.relationship, on: type)
                 // Its kind is meaning, not style: kept, with the look a diagram's kind has.
                 fresh.kind = r.kind
                 if let k = kinds.first(where: { $0.id == r.kind }) {

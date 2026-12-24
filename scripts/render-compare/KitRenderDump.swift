@@ -41,6 +41,13 @@ struct KitRenderDump {
             ("sample-architecture", TechSamples.architecture()), ("sample-sequence", TechSamples.sequence()),
         ]
         for (name, c) in samples { docs.append((name, DocumentModel(canvases: [c]), true)) }
+        // The types without starters (OPN-143), read from Mermaid so that each commit draws them
+        // with its own package's edge kinds.
+        for (name, text) in Self.mermaid {
+            let c = try #require(
+                try Interchange.importFile(name: "s.mmd", data: Data(text.utf8)).canvases.first, "\(name)")
+            docs.append((name, DocumentModel(canvases: [c]), true))
+        }
         for (name, doc, live) in docs {
             for (i, id) in doc.canvasOrder.enumerated() {
                 guard let c = doc.canvases[id] else { continue }
@@ -60,6 +67,55 @@ struct KitRenderDump {
             Self.write("\(name)-canvas.rgba", RenderDump.pixels(try #require(rep.cgImage)))
         }
     }
+
+    static let mermaid: [(String, String)] = [
+        (
+            "sample-classDiagram",
+            """
+            classDiagram
+                class Vehicle {
+                    +speed: int
+                    +move()
+                }
+                class Engine
+                class Garage
+                Vehicle <|-- Car
+                Car *-- Engine
+                Owner --> Car : drives
+                Garage o-- Car
+                Garage --> Owner
+                Engine ..> Vehicle
+            """
+        ),
+        (
+            "sample-erDiagram",
+            """
+            erDiagram
+                CUSTOMER {
+                    int id PK
+                }
+                CUSTOMER ||--o{ ORDER : places
+                ORDER ||--|{ LINE_ITEM : contains
+                PRODUCT ||--o{ LINE_ITEM : in
+                CUSTOMER ||--o{ ADDRESS : has
+                ADDRESS ||--o{ ORDER : "ships to"
+            """
+        ),
+        (
+            "sample-stateDiagram",
+            """
+            stateDiagram-v2
+                [*] --> Idle
+                Idle --> Loading : open
+                Loading --> Ready : loaded
+                Loading --> Failed : error
+                Failed --> Loading : retry
+                Ready --> Idle : close
+                Ready --> Ready : refresh
+                Ready --> [*]
+            """
+        ),
+    ]
 
     /// The types the interface knew before OPN-136 stage B.
     static let types: [DiagramType] = [

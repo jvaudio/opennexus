@@ -53,6 +53,7 @@ import Testing
         let kinds = DiagramDescriptor[t].kit?.edgeKinds ?? []
         #expect(kinds.map(\.id) == ["link", "trunk", "wireless", "vpn"])
         #expect(kinds.allSatisfy { $0.ends == ["none", "none"] }, "a link has no direction")
+        #expect(DiagramDescriptor[t].relationships.router == nil, "links are straight, not routed (D778)")
         for request in ["convert into a network diagram", "turn this into a network topology"] {
             #expect(CanvasController.conversionTarget(request) == t, "“\(request)”")
         }
@@ -188,6 +189,7 @@ import Testing
         // Laid out from the Internet down, nothing on top of anything else.
         let scene = h.controller.scene
         #expect(scene.refusals.isEmpty)
+        #expect(scene.relationships.count == 6 && scene.relationships.allSatisfy { $0.route == nil })
         let order = try ["Internet", "Edge firewall", "Core switch", "Access switch", "File server"].map {
             try #require(scene.nodes[try node(h, $0)]?.frame.rect)
         }

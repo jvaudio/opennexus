@@ -138,6 +138,11 @@ struct NoNetwork: ShareTransport, RoomConnector {
 public protocol SecretStore: Sendable {
     func secret(_ account: String) -> Data?
     func setSecret(_ data: Data, _ account: String)
+    /// `setSecret` for one that's written often: what was there stays until it's replaced.
+    /// False when it couldn't be written.
+    @discardableResult func updateSecret(_ data: Data, _ account: String) -> Bool
+    /// `secret`, telling one that isn't there from a store that can't be read now.
+    func lookUp(_ account: String) -> SecretLookup
     func deleteSecret(_ account: String)
     /// Writes a secret, keeping the one there if the write fails; whether it was written.
     func storeSecret(_ data: Data, _ account: String) -> Bool
@@ -145,7 +150,19 @@ public protocol SecretStore: Sendable {
     func hasSecret(_ account: String) -> Bool
 }
 
+public enum SecretLookup: Equatable, Sendable {
+    case found(Data)
+    case missing
+    case failed
+}
+
 extension SecretStore {
+    @discardableResult public func updateSecret(_ data: Data, _ account: String) -> Bool {
+        setSecret(data, account)
+        return true
+    }
+    public func lookUp(_ account: String) -> SecretLookup { secret(account).map(SecretLookup.found) ?? .missing }
+
     public func storeSecret(_ data: Data, _ account: String) -> Bool {
         setSecret(data, account)
         return secret(account) == data

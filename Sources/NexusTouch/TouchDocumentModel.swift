@@ -52,6 +52,9 @@ public final class TouchDocumentModel {
     public var quickLook: URL?
     public var printing: PrintJob?
     public var error: String?
+    /// The title it's shown under.
+    public var errorTitle = TouchDocumentModel.couldntSave
+    static var couldntSave: String { Loc.t("Couldn’t save") }
 
     /// Closes the document (Home comes back).
     @ObservationIgnored public var onClose: () -> Void = {}
@@ -163,10 +166,12 @@ public final class TouchDocumentModel {
         controller.onChooseMergeFiles = { [weak self] in self?.chooseMergeFiles() }
         controller.onSetPassword = { [weak self] pw, hint, remember in
             guard let self else { return }
-            guard self.document.setPassword(pw, hint: hint, remember: remember) else {
-                return self.controller.showToast(self.document.store.passwordRefusal ?? "")
-            }
+            // First, so a line about snapshots that couldn't follow takes its place, or the refusal.
             self.controller.showToast(Loc.t("Encrypted · recovery snapshots use the same key"))
+            guard self.document.setPassword(pw, hint: hint, remember: remember) else {
+                return self.controller.showToast(
+                    self.document.store.passwordRefusal ?? SessionFile.noPasswordForSingleFile)
+            }
         }
         controller.onRemovePassword = { [weak self] in
             guard let self else { return }
@@ -184,6 +189,7 @@ public final class TouchDocumentModel {
             self.document.restore(s, controller: self.controller)
         }
         document.onLocked = { [weak self] in self?.needsPassword = true }
+        document.store.onNotice = { [weak self] text in self?.controller.showToast(text) }
         document.onNotice = { [weak self] text in self?.controller.showToast(text) }
         document.onMerged = { [weak self] conflicts in
             guard let self else { return }
@@ -194,7 +200,10 @@ public final class TouchDocumentModel {
                         "Merged changes made elsewhere · %lld conflict kept both ways",
                         "Merged changes made elsewhere · %lld conflicts kept both ways", conflicts.count))
         }
-        document.onError = { [weak self] text in self?.error = text }
+        document.onError = { [weak self] text in
+            self?.errorTitle = Self.couldntSave
+            self?.error = text
+        }
     }
 
     /// A session starting here: undo history starts over (undo is selective from now on), and
@@ -379,6 +388,11 @@ public final class TouchDocumentModel {
         case .importFile: onImport()
         case .openXmind: onOpenXmind()
         case .setPassword:
+            guard !document.isJSON else {
+                errorTitle = Loc.t("This document can’t have a password")
+                error = SessionFile.noPasswordForSingleFile
+                return
+            }
             // A read-only document's password can't change (OPN-297): said before the sheet.
             if let why = document.store.passwordRefusal { return controller.showToast(why) }
             controller.documentEncrypted = document.isEncrypted

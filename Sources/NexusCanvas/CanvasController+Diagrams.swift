@@ -445,7 +445,8 @@ extension CanvasController {
 
     /// Tab on a state (`DiagramChrome.transitions`, OPN-140): a new state and the transition to
     /// it, one undo step, with the transition's label open (`event [guard] / action`) and the
-    /// state's name after it. On a network, the same with a device and its link (OPN-142). False on the title, whose Tab adds a state on its own.
+    /// state's name after it. On a network, the same with a device and its link (OPN-142). False
+    /// on the title, whose Tab adds a state on its own.
     func addTransition() -> Bool {
         let id = selection.primary
         let c = canvas

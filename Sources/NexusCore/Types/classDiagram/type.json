@@ -43,7 +43,7 @@
       ],
       "id": "association",
       "labelStyle": "plain",
-      "line": "straight",
+      "line": "elbow",
       "name": "Association",
       "width": 1.5
     },
@@ -55,7 +55,7 @@
       ],
       "id": "inheritance",
       "labelStyle": "plain",
-      "line": "straight",
+      "line": "elbow",
       "name": "Inheritance",
       "width": 1.5
     },
@@ -67,7 +67,7 @@
       ],
       "id": "realization",
       "labelStyle": "plain",
-      "line": "straight",
+      "line": "elbow",
       "name": "Realization",
       "width": 1.5
     },
@@ -79,7 +79,7 @@
       ],
       "id": "dependency",
       "labelStyle": "plain",
-      "line": "straight",
+      "line": "elbow",
       "name": "Dependency",
       "width": 1.5
     },
@@ -91,7 +91,7 @@
       ],
       "id": "aggregation",
       "labelStyle": "plain",
-      "line": "straight",
+      "line": "elbow",
       "name": "Aggregation",
       "width": 1.5
     },
@@ -103,7 +103,7 @@
       ],
       "id": "composition",
       "labelStyle": "plain",
-      "line": "straight",
+      "line": "elbow",
       "name": "Composition",
       "width": 1.5
     }
@@ -263,6 +263,9 @@
     }
   ],
   "order": 17,
+  "relationships": {
+    "router": "ranks"
+  },
   "root": {
     "isTitle": true,
     "text": "Classes"
