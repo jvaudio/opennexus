@@ -102,7 +102,7 @@ extension CanvasController {
         select(e.node)
     }
 
-    static func hasPlace(_ u: Unsaved, in canvas: Canvas?) -> Bool {
+    static func hasPlace(_ u: Unsaved, in canvas: NexusCore.Canvas?) -> Bool {
         guard let canvas else { return false }
         switch u {
         case .draft(.legend): return true
