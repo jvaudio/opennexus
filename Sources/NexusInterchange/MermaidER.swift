@@ -179,7 +179,8 @@ public enum MermaidER {
                 if acc.brace != nil, !l.hasSuffix("}") { inDescription = true }
                 continue
             }
-            if var (name, alias, rest) = entity(at: Substring(l)) {
+            if let (name, alias, following) = entity(at: Substring(l)) {
+                var rest = following
                 // `CUSTOMER:::important`: a style class.
                 if let css = rest.prefixMatch(of: /\s*:::\s*[\w\-]+/) {
                     report.skip("Mermaid styling and direction")
