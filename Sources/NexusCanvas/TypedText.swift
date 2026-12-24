@@ -13,6 +13,7 @@ public enum TypedText {
     /// `updateChangeCount`), be it this text or one made just before in the same turn.
     public static func keep(_ controller: CanvasController, undoManager: UndoManager?, count: () -> Void) {
         if controller.mode == .edit { controller.commitEdit() }
+        controller.savePopoverDraft()
         if let undoManager, undoManager.groupingLevel > 0 { count() }
     }
 }

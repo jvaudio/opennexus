@@ -130,7 +130,7 @@ public final class TouchLibrary {
                     switch outcome {
                     case .imported(let im): done(.success(im))
                     case .failed(let error): done(.failure(error))
-                    case .cancelled: break
+                    case .cancelled: done(.failure(CancellationError()))
                     }
                 }
             case .failure(let error): done(.failure(error))

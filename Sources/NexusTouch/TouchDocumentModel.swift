@@ -602,8 +602,7 @@ public final class TouchDocumentModel {
     /// The chosen files join the merge sheet, each read off the main actor (OPN-373).
     @discardableResult
     func addMergeFiles(_ urls: [URL]) -> [Task<Void, Never>] {
-        for url in urls { controller.addMergeSource(url) }
-        return []
+        urls.compactMap { controller.readMergeSource($0) }
     }
 
     /// Export: PDF · PowerPoint · Video (Keynote opens PowerPoint files).

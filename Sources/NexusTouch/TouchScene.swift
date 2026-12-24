@@ -272,7 +272,7 @@ public final class TouchScene: FileWindow {
     /// perhaps: it doesn't replace that one, as an import doesn't (D784, OPN-373). Having only
     /// closed the map that was here isn't going on to another.
     private func movedOn(since o: Opening) -> Bool {
-        false
+        !shown.isStill(o.asked) && (document != nil || openings.last !== o)
     }
 
     /// Activates the window that has the file; this one stays as it is and says why.
@@ -468,9 +468,10 @@ public final class TouchScene: FileWindow {
     /// the person has opened something else meanwhile (OPN-373).
     @discardableResult
     func openSharedMap(_ read: @escaping @MainActor () async throws -> Imported) -> Task<Void, Never> {
+        let started = shown.now
         return Task { @MainActor in
             do {
-                let landing = self.land(try await read(), since: self.shown.now)
+                let landing = self.land(try await read(), since: started)
                 self.landing = landing
                 await landing.value
             } catch {

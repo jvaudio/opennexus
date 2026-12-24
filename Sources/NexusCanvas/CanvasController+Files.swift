@@ -1160,7 +1160,7 @@ extension CanvasController {
             let native = InterchangeFormat.nexus.title
             let reports = m.sources.compactMap(\.report)
                 .filter { $0.format != native || !$0.lines.isEmpty || !$0.approximationLines.isEmpty }
-            _ = ImportReport.merged(reports)
+            if let report = ImportReport.merged(reports) { showImportReport(report) }
         }
         if m.intoThisCanvas {
             let target = canvas.root
@@ -1253,6 +1253,8 @@ extension CanvasController {
     /// Delete canvas…: one undo; the last canvas can't go.
     public func deleteCanvas(_ id: CanvasID? = nil) {
         let id = id ?? canvasID
+        // What's being typed goes with its canvas, and comes back with it on undo.
+        if id == canvasID, mode == .edit { commitEdit() }
         guard store.model.canvases.count > 1 else {
             showToast(Loc.t("A document keeps at least one canvas"))
             return

@@ -55,9 +55,10 @@ struct WidgetAndBadgeTests {
         let r = ImageRenderer(content: view.padding(8).background(Color.controlBackground))
         r.scale = 2
         let rep = NSBitmapImageRep(cgImage: try #require(r.cgImage))
+        let pixels = try #require(ImageDiff.rgba(rep))
         func rgba(_ x: Int, _ y: Int) -> RGBA {
-            let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) ?? .clear
-            return RGBA(r: c.redComponent, g: c.greenComponent, b: c.blueComponent, a: c.alphaComponent)
+            let c = pixels[((y * rep.pixelsWide + x) * 4)...].prefix(4).map { Double($0) / 255 }
+            return RGBA(r: c[0], g: c[1], b: c[2], a: c[3])
         }
         let bg = rgba(0, 0)
         var bands: [Double] = []

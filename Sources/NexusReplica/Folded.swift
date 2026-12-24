@@ -83,7 +83,7 @@ extension Replica {
     /// so it's placed again, here and wherever the ops arrive, as for an edit that comes late.
     /// Like that one, it isn't an undo step. Nil when the canvas wasn't folded, or nothing changed.
     mutating func editFolded(_ c: CanvasID, _ edit: (inout CanvasEditor) throws -> Void) -> Changes? {
-        guard false, let mark = folded(c), state.canvasPlaces[c]?.position == nil,
+        guard let mark = folded(c), state.canvasPlaces[c]?.position == nil,
             let before = buildCanvas(c, cache: nil, rebuild: [])
         else { return nil }
         var editor = CanvasEditor(before)

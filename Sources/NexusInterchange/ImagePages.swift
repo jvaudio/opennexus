@@ -36,7 +36,9 @@ public struct ImageImport: Sendable {
         if furniture > 0 { report.skip("Page numbers, headers and footers", furniture) }
         if blank > 0 { report.skip("Pages with no text", blank) }
         if fast > 0 {
-            report.approximate("Text read with the faster recogniser, which can be rougher", fast)
+            // Which pages, when there are several to look at (OPN-360).
+            let text = pages > 1 ? "Text on \(Self.named(fastPages))" : "Text"
+            report.approximate("\(text) read with the faster recogniser, which can be rougher")
         }
         if unread > 0 { report.skip("Pages after page \(ImageText.maxPages)", unread) }
         let list = canvases ?? outlines.map(\.canvas)

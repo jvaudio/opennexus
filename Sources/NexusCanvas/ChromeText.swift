@@ -146,7 +146,10 @@ public struct ChromeTextStyle: ShapeStyle {
 
     public func resolve(in environment: EnvironmentValues) -> some ShapeStyle {
         #if os(macOS)
-        level == 2 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.settingsSecondary)
+        if environment.backgroundProminence == .increased {
+            return Color(nsColor: .alternateSelectedControlTextColor)
+        }
+        return level == 2 ? Color(nsColor: .chromeTertiary) : Color.settingsSecondary
         #else
         Color(uiColor: level == 2 ? .chromeTertiary : .chromeSecondary)
         #endif

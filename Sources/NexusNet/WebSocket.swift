@@ -159,7 +159,10 @@ public final class NetSocket: NSObject, URLSessionWebSocketDelegate, @unchecked 
             beat = Task { [weak self, heartbeat] in
                 while true {
                     do { try await heartbeat.sleep(heartbeat.interval) } catch { return }
-                    guard self != nil else { return }
+                    guard let self else { return }
+                    guard await self.answers(t) else {
+                        return self.finish("\(self.host) stopped answering.")
+                    }
                 }
             }
         }

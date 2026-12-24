@@ -39,6 +39,10 @@ extension CanvasController {
         slash = nil
         // An empty patch is another document in this one's place (Revert To Saved, locking): what
         // was typed belonged to the one that's gone.
+        if e.typed, !patch.isEmpty {
+            let id = canvasID
+            store.afterChange { [weak self] in self?.keep(.edit(e), from: id) }
+        }
         return true
     }
 

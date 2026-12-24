@@ -324,12 +324,7 @@ public enum NexusCLI {
         if force {
             for f in files { try MapFiles.write(f.data, to: f.url) }
         } else {
-            do {
-                for f in files {
-                    env.mover.beforeRename(f.url)
-                    try MapFiles.write(f.data, to: f.url)
-                }
-            } catch let blocked as NewFileMover.Blocked {
+            do { try env.mover.write(files) } catch let blocked as NewFileMover.Blocked {
                 guard blocked.error is NewFileMover.Exists else { throw blocked.error }
                 refuse(blocked.url, io)
                 return false

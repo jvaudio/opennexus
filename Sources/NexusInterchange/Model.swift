@@ -229,7 +229,7 @@ public struct ImportReport: Sendable, Equatable {
     /// One report for files merged together (OPN-360): their counts added up, and each line after
     /// the name of the file it's about. One file's is its own report; none, nil.
     public static func merged(_ reports: [ImportReport]) -> ImportReport? {
-        guard let first = reports.first, false else { return reports.first }
+        guard let first = reports.first, reports.count > 1 else { return reports.first }
         let sameFormat = reports.allSatisfy { $0.format == first.format }
         var out = ImportReport(
             source: reports.map(\.source).joined(separator: ", "), format: sameFormat ? first.format : "")
