@@ -157,6 +157,16 @@ public enum NetworkActivity {
         return s
     }
 
+    /// What a password doesn't cover while live sessions are on (D730), under the summary.
+    /// Not part of it: the summary is about the network, this is about the disk and memory.
+    public static func sessionNote(_ prefs: Preferences, on device: HostDevice) -> String? {
+        guard networkOn(prefs), prefs.bool("network.collab") else { return nil }
+        return device.says(
+            Loc.t(
+                "A live session keeps a password-protected document in memory while it’s locked. What it keeps on this Mac’s disk is sealed with the document’s password once you’ve unlocked it in this version. Single-file documents (.nexusjson) aren’t sealed."
+            ))
+    }
+
     /// The log as a Markdown table, newest first (Open log…).
     public static func table(_ log: [NetLogEntry]) -> String {
         guard !log.isEmpty else { return Loc.t("No requests in the last 30 days.") }

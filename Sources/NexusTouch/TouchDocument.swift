@@ -26,8 +26,9 @@ public final class TouchDocument: UIDocument {
     let saves = DocumentSaves()
     /// An encrypted package waiting for its password.
     public private(set) var lockedFiles: [String: Data]?
-    /// The key while the document is password-protected (memory only).
-    var cryptoKey: PackageCrypto.Key?
+    /// The key while the document is password-protected and unlocked (memory only, kept by the
+    /// store, as on the Mac: D730).
+    var cryptoKey: PackageCrypto.Key? { store.fileSeal.key }
     /// The document was just made (it opens with the central topic in Edit mode).
     public var isFresh = false
     /// Changes made elsewhere that were merged ("Updated from iCloud · ⌘Z undoes").
@@ -89,7 +90,9 @@ public final class TouchDocument: UIDocument {
         let save = MainActor.assumeIsolated { me.saves.begin() }
         super.save(to: url, for: saveOperation) { ok in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { SessionFile.wrote(me.store, ok: ok, ticket: me.saves.ended(save)) }
+                MainActor.assumeIsolated {
+                    SessionFile.wrote(me.store, ok: ok, ticket: me.saves.ended(save), fileURL: me.fileURL)
+                }
             }
             done?(ok)
         }
@@ -139,10 +142,16 @@ public final class TouchDocument: UIDocument {
         switch doc {
         case .locked(let files):
             lockedFiles = files
+            // On screen already (read again): it locks, and the password is asked for. As it
+            // opens, the document's model asks.
+            guard diskBase != nil else { return SessionFile.openedLocked(store) }
+            SessionFile.openedLocked(
+                store, inWindow: DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")]))
+            onLocked?()
         case .open(let model):
             lockedFiles = nil
             // A revert in a live session goes to the others (OPN-63).
-            SessionFile.read(store, model)
+            SessionFile.read(store, model, key: cryptoKey)
             diskBase = model
             loadChatsFromDevice()
         }
@@ -174,10 +183,9 @@ public final class TouchDocument: UIDocument {
         let key = PackageCrypto.derive(password: password, info: info)
         let opened = try PackageCrypto.decrypt(files, with: key)
         let doc = try NexusPackage.read(files: opened)
-        cryptoKey = key
         lockedFiles = nil
         // Chats kept on this device come back with it (OPN-349).
-        SessionFile.unlocked(store, doc)
+        SessionFile.unlocked(store, doc, key: key)
         diskBase = doc
         if remember && prefs.bool("files.keychain") {
             Self.passwords.setSecret(Data(password.utf8), info.keychainAccount)
@@ -203,7 +211,7 @@ public final class TouchDocument: UIDocument {
     public func setPassword(_ password: String, hint: String?, remember: Bool) {
         if let old = cryptoKey { Self.passwords.deleteSecret(old.info.keychainAccount) }
         let key = PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: hint))
-        cryptoKey = key
+        SessionFile.passwordChanged(store, to: key, fileURL: fileURL)
         if remember && prefs.bool("files.keychain") {
             Self.passwords.setSecret(Data(password.utf8), key.info.keychainAccount)
         }
@@ -213,7 +221,7 @@ public final class TouchDocument: UIDocument {
 
     public func removePassword() {
         if let old = cryptoKey { Self.passwords.deleteSecret(old.info.keychainAccount) }
-        cryptoKey = nil
+        SessionFile.passwordChanged(store, to: nil, fileURL: fileURL)
         updateChangeCount(.done)
     }
 
@@ -339,6 +347,8 @@ public final class TouchDocument: UIDocument {
 
     /// Saving or reading failed (the screen shows it).
     public var onError: ((String) -> Void)?
+    /// The open document locked, and its password is needed.
+    public var onLocked: (() -> Void)?
     /// Something to tell the person that isn't an error (a toast).
     public var onNotice: ((String) -> Void)?
 

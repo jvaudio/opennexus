@@ -211,6 +211,14 @@ seconds behind. End Session deletes what the server kept; everyone keeps their c
 made to a session's document while it's closed are merged in when it reopens. Turn on "Live
 co-editing" in Settings › Privacy & Data › Network first.
 
+What a session keeps on your disk (its state, what it last saw in the file, and any "(edited
+while closed)" copy) is sealed with the document's password when it has one, and nothing is
+written for the session while the document is locked. Two things aren't sealed: what's kept for a
+single-file document (`.nexusjson`), and what an earlier version of OpenNexus kept, until you
+next open and unlock the document. A password has two more limits in a session: the session
+keeps the document in memory while it's locked, until you close it, and everyone you invite
+gets the content, in a copy that has no password unless they set one.
+
 ### Command-line tool
 
 The command-line tool is inside the app. To use it from Terminal:
