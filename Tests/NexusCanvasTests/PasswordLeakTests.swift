@@ -199,17 +199,22 @@ import Testing
         }
     }
 
-    /// The old password is forgotten once everything it opened has been written again.
-    @Test func theOldPasswordIsRememberedUntilTheSave() throws {
-        try inFolder {
-            let first = CollabMac.key()
-            try remembered(first) { secrets in
-                let store = window(first)
-                save(store)
-                SessionFile.passwordChanged(store, to: CollabMac.key("Battery staple"), fileURL: package)
-                #expect(secrets.secret(first.info.keychainAccount) != nil)
-                save(store)
-                #expect(secrets.secret(first.info.keychainAccount) == nil)
+    /// After a change the old password is forgotten, but only when no file that's kept is sealed with
+    /// it any more (OPN-385).
+    @Test func theOldPasswordIsRememberedWhileAFileHasIt() throws {
+        let (first, second) = (CollabMac.key(), CollabMac.key("Battery staple"))
+        for kept in ["nothing", "chats", "snapshots"] {
+            try inFolder {
+                try remembered(first) { secrets in
+                    let store = window(first)
+                    if kept != "chats" { prefs.set("privacy.keepChats", "document") }
+                    save(store)
+                    if kept == "snapshots" { try writeSnapshots(first) }
+                    SessionFile.passwordChanged(store, to: second, fileURL: package)
+                    #expect(secrets.secret(first.info.keychainAccount) != nil, "\(kept): not saved yet")
+                    save(store)
+                    #expect((secrets.secret(first.info.keychainAccount) == nil) == (kept == "nothing"), "\(kept)")
+                }
             }
         }
     }
@@ -490,6 +495,83 @@ import Testing
             #expect(store.model.chats == [chat], "the window keeps showing them")
             #expect(leaks() == ["\(id).json"], "and they're kept from there, in a file of their own")
             #expect(SnapshotStore.list(documentID: id, for: nil).isEmpty)
+        }
+    }
+
+    /// What's kept stays sealed with the password that was removed, and the encrypted original of a
+    /// copy still has it: it stays remembered (OPN-385).
+    @Test func aRemovedPasswordStaysRemembered() throws {
+        let key = CollabMac.key()
+        for copy in [false, true] {
+            try inFolder {
+                let (original, duplicate) = (try place("Plan.nexus"), try place("Plan copy.nexus"))
+                try remembered(key) { secrets in
+                    save(window(key), to: original)
+                    let url = copy ? duplicate : original
+                    let store = opened(key, at: url)
+                    SessionFile.passwordChanged(store, to: nil, fileURL: url)
+                    save(store, to: url)
+                    #expect(store.fileSeal.sealingKey == nil)
+                    // As the apps open an encrypted package: the password kept for its salt.
+                    let kept = try #require(secrets.secret(key.info.keychainAccount), "a copy: \(copy)")
+                    let again = PackageCrypto.derive(password: String(decoding: kept, as: UTF8.self), info: key.info)
+                    #expect(chatsSurvive(again))
+                }
+            }
+        }
+    }
+
+    /// The password is removed, a chat is added, and a version from before is restored. The newer
+    /// chats are the document's, sealed; the older ones are kept, and that's said (OPN-385).
+    @Test func restoringAnEncryptedVersionKeepsTheNewerChats() throws {
+        try inFolder {
+            let key = CollabMac.key()
+            let store = window(key)
+            save(store)
+            SessionFile.passwordChanged(store, to: nil, fileURL: package)
+            save(store)
+            let newer = AIChat(id: "newer", title: "Since then")
+            store.updateDocument { $0.chats.append(newer) }
+            save(store)
+            // In the open window, as Revert To does.
+            let restored = store
+            var said: [String] = []
+            restored.onNotice = { said.append($0) }
+            said = []
+            SessionFile.read(restored, document(), key: key, fileURL: package)
+            #expect(restored.model.chats == [chat, newer])
+            #expect(said == [SessionFile.keptNotShown])
+            #expect(leaks().isEmpty)
+            save(restored)
+            #expect(opened(key, at: package).model.chats == [chat, newer])
+            let all = try FileManager.default.contentsOfDirectory(
+                at: ChatStore.directory, includingPropertiesForKeys: nil)
+            #expect(all.count == 2 && all.allSatisfy { opens($0, key) }, "the older ones too")
+        }
+    }
+
+    /// Snapshots left sealed by a removal go when they're too old, all of them and no others, as
+    /// they would have with the password (OPN-385).
+    @Test func snapshotsLeftByARemovalAgeAsUsual() throws {
+        try inFolder {
+            let key = CollabMac.key()
+            let store = window(key)
+            save(store)
+            for n in 1...7 {
+                for days in [30.0, 1.0] {
+                    let date = Date().addingTimeInterval(-days * 86_400 - Double(n) * 300)
+                    try SnapshotStore.write(Self.snapshot, documentID: id, topics: n, date: date, key: key)
+                }
+            }
+            SessionFile.passwordChanged(store, to: nil, fileURL: package)
+            save(store)
+            _ = opened(nil, at: package)
+            #expect(sealedFiles().count == 14)
+            SnapshotStore.prune(olderThan: 7)
+            #expect(sealedFiles().count == 7)
+            let folder = SnapshotStore.directory(documentID: id)
+            let names = try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
+            #expect(names.filter { $0.contains(".nexuslock") }.count == 7, "none kept longer than the others")
         }
     }
 

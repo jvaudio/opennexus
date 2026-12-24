@@ -238,7 +238,9 @@ final class NexusDocument: FileBaseDocument {
             // Reverting an unlocked document whose password is the same: the key in memory opens
             // it, whatever Touch ID and the Keychain say.
             let reread = try MainActor.assumeIsolated {
-                guard let doc = try SessionFile.readWithKeyInMemory(store, files) else { return false }
+                guard let doc = try SessionFile.readWithKeyInMemory(store, files, fileURL: fileURL) else {
+                    return false
+                }
                 diskBase = doc
                 return true
             }
@@ -252,7 +254,8 @@ final class NexusDocument: FileBaseDocument {
                 let doc = try NexusPackage.read(files: opened)
                 MainActor.assumeIsolated {
                     isFreshBlank = false
-                    SessionFile.read(store, doc, key: PackageCrypto.derive(password: pw, info: info))
+                    SessionFile.read(
+                        store, doc, key: PackageCrypto.derive(password: pw, info: info), fileURL: fileURL)
                     diskBase = doc
                 }
                 return
