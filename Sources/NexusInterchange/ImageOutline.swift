@@ -85,6 +85,8 @@ public struct RecognisedImage: Sendable, Equatable {
     public var pages = 1
     /// The picture's lines and shapes, for tracing connectors (D193).
     public var ink: InkMap?
+    /// Read with the fast recogniser, the accurate one having failed (D733).
+    public var fast = false
 
     public init(
         width: Double, height: Double, boxes: [TextBox], page: Int = 1, pages: Int = 1, ink: InkMap? = nil

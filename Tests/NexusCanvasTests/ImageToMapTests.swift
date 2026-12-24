@@ -76,7 +76,9 @@ import Vision
     }
 
     /// M19: the merge sheet reads a picture off the main thread. Its row shows progress at
-    /// once, Merge waits for it, and removing the row stops the reading.
+    /// once, Merge waits for it, and removing the row stops the reading. Real Vision, so in
+    /// ci.yml's serial step (D656): CI run 51468934530 failed here in the parallel one, its row
+    /// gone after the reading.
     @Test func mergeSheetReadsPicturesInTheBackground() async throws {
         let h = harness(launchPlanDocument())
         var o = ImageExporter.Options()
@@ -100,7 +102,8 @@ import Vision
         h.controller.applyMerge()
         #expect(h.controller.mergeState != nil, "Merge waits for the reading")
         await task.value
-        let read = try #require(h.controller.mergeState?.sources.first)
+        let read = try #require(
+            h.controller.mergeState?.sources.first, "the reading failed: \(h.controller.toast?.text ?? "no message")")
         #expect(read.progress == nil && read.canvases.count == 1 && read.canvases[0].nodes.count == 16)
         h.controller.applyMerge()
         #expect(h.store.model.canvasOrder.count == 3, "the picture's canvas and the map of content")
@@ -134,7 +137,7 @@ import Vision
     /// Steps of an import as they come, with the time since the first, from any thread.
     nonisolated final class Steps: @unchecked Sendable {
         let lock = NSLock()
-        let start = ContinuousClock.now
+        let start = SuspendingClock.now
         private var steps: [String] = []
         func note(_ step: String) {
             let ms = Int(start.duration(to: .now) / .milliseconds(1))
@@ -180,8 +183,8 @@ import Vision
             case .failed(let error): run.outcome = "failed: \(error)"
             case .cancelled: run.outcome = "cancelled"
             }
-            // Each page's report reaches the main actor before the outcome does, so this is
-            // what the window shows as the import ends; nothing to wait for.
+            // `start` shows each page's report before it gives the outcome, so this is what
+            // the window shows as the import ends; nothing to wait for.
             run.shown = (progress.done, progress.total, progress.fraction)
         }.value
         return run
@@ -307,7 +310,7 @@ import Vision
         await settle { windows == 1 && slow.grouping }
         #expect(windows == 1 && slow.grouping && slow.indeterminate)
         #expect(slow.detail == "Grouping…" && slow.total == 1 && slow.done == 1)
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100), clock: .suspending)
         #expect(windows == 1, "the window is asked for once")
         slow.cancel()
         await task.value
@@ -321,7 +324,7 @@ import Vision
         var quickWindows = 0
         quick.onShow = { quickWindows += 1 }
         await quick.start(Data(), refine: false) { _ in }.value
-        try await Task.sleep(for: .milliseconds(700))
+        try await Task.sleep(for: .milliseconds(700), clock: .suspending)
         #expect(quickWindows == 0)
     }
 
@@ -358,7 +361,7 @@ import Vision
             // parallel run that was once more than the five seconds this used to poll for);
             // two minutes only stops a hang if it never does.
             report(.pages(0, 3))
-            try? await Task.sleep(for: .seconds(120))
+            try? await Task.sleep(for: .seconds(120), clock: .suspending)
             return try await ImageToMap.importImage(
                 data, name: name, refine: refine,
                 progress: { done, total in
@@ -461,7 +464,8 @@ import Vision
     }
 }
 
-/// Round trip: a map OpenNexus draws, read back from its PNG with real Vision.
+/// Round trip: a map OpenNexus draws, read back from its PNG with real Vision. In ci.yml's
+/// serial step (D656).
 @MainActor
 @Suite struct ImageRoundTripTests {
     func outline(_ c: Canvas, _ id: NodeID, _ depth: Int = 0) -> String {

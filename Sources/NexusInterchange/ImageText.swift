@@ -15,7 +15,8 @@ public enum ImageText {
     public static let maxPages = 100
 
     /// Vision's two text recognisers. The outline rules were tuned on the accurate one
-    /// (D482); the fast one reads more roughly.
+    /// (D482); the fast one reads more roughly, and stands in when the accurate one fails
+    /// (D733).
     public enum Recogniser: Sendable { case accurate, fast }
 
     /// A line of text as a recogniser gives it. Boxes are normalised, with the origin at the
@@ -47,6 +48,10 @@ public enum ImageText {
     /// cancellation between pages. `page` reads a rendered page (and its index) in place of
     /// Vision: tests of paging and progress pass their own (OPN-296). `recognise` stands in
     /// for Vision's recognisers alone.
+    ///
+    /// When the accurate recogniser fails, the fast one reads that page and the rest: once it
+    /// fails, the accurate one fails every request until the app is relaunched (OPN-296).
+    /// Pages already read stay as they are (D733).
     public static func recognize(
         _ data: Data, name: String, progress: (@Sendable (Int, Int) -> Void)? = nil,
         page read: (@Sendable (CGImage, Int) throws -> RecognisedImage)? = nil, recognise: Recognise? = nil
@@ -55,11 +60,28 @@ public enum ImageText {
         let recognise = recognise ?? { try vision($0, $1) }
         let count = min(source.count, maxPages)
         progress?(0, count)
+        var recogniser = Recogniser.accurate
+        func text(_ image: CGImage) throws -> RecognisedImage {
+            if recogniser == .accurate {
+                do {
+                    return try recognize(image, with: .accurate, by: recognise)
+                } catch {
+                    recogniser = .fast
+                }
+            }
+            do {
+                var page = try recognize(image, with: .fast, by: recognise)
+                page.fast = true
+                return page
+            } catch {
+                throw failed(name, error)
+            }
+        }
         var pages: [RecognisedImage] = []
         for i in 0..<count {
             try Task.checkCancellation()
             let image = try source.image(i, name: name)
-            var page = try read?(image, i) ?? recognize(image, name: name, by: recognise)
+            var page = try read?(image, i) ?? text(image)
             page.page = i + 1
             page.pages = source.count
             pages.append(page)
@@ -68,19 +90,27 @@ public enum ImageText {
         return pages
     }
 
+    /// Neither recogniser could read `name`: only a relaunch brings Vision's back (D733).
+    static func failed(_ name: String, _ error: (any Error)? = nil) -> ImportError {
+        let why = error.map { " (\($0.localizedDescription))" } ?? ""
+        return .invalid(name, "text recognition failed\(why). Quit and reopen OpenNexus, then try again.")
+    }
+
     /// Text this many pixels tall or smaller is read again at twice the size: Vision
     /// misreads small text (it read 20 px labels backwards, and dropped some).
     static let smallText = 22.0
 
-    static func recognize(_ image: CGImage, name: String, by recognise: @escaping Recognise) throws -> RecognisedImage {
+    static func recognize(
+        _ image: CGImage, with recogniser: Recogniser, by recognise: @escaping Recognise
+    ) throws -> RecognisedImage {
         let w = Double(image.width)
         let h = Double(image.height)
         let ink = InkMap(image)
         // A photo's ink isn't lines (as for tracing in `Builder`): its marks all stay.
         let lines = ink.flatMap { $0.coverage < 0.3 ? $0 : nil }
-        var boxes = try read(image, name: name, by: recognise, width: w, height: h, ink: lines)
+        var boxes = try read(image, with: recogniser, by: recognise, width: w, height: h, ink: lines)
         if !boxes.isEmpty, Builder.median(boxes.map(\.height)) <= smallText, let big = doubled(image) {
-            boxes = try read(big, name: name, by: recognise, width: w, height: h, ink: lines)
+            boxes = try read(big, with: recogniser, by: recognise, width: w, height: h, ink: lines)
         }
         return RecognisedImage(width: w, height: h, boxes: boxes, ink: ink)
     }
@@ -92,15 +122,10 @@ public enum ImageText {
     /// connector crosses the line, cuts it in two (D483). Each line also notes where its
     /// text's ink runs across it (D285).
     static func read(
-        _ image: CGImage, name: String, by recognise: @escaping Recognise, width w: Double, height h: Double,
-        ink: InkMap? = nil
+        _ image: CGImage, with recogniser: Recogniser, by recognise: @escaping Recognise, width w: Double,
+        height h: Double, ink: InkMap? = nil
     ) throws -> [TextBox] {
-        let read: [Line]
-        do {
-            read = try recognise(image, .accurate)
-        } catch {
-            throw ImportError.invalid(name, "text recognition failed (\(error.localizedDescription))")
-        }
+        let read = try recognise(image, recogniser)
         // Vision's boxes are normalised with the origin at the bottom left.
         func pixels(_ r: CGRect) -> CGRect {
             CGRect(x: r.minX * w, y: (1 - r.maxY) * h, width: r.width * w, height: r.height * h)
@@ -111,7 +136,7 @@ public enum ImageText {
         for l in read {
             let got = boxes(
                 l.text, line: pixels(l.box), confidence: l.confidence, ink: ink, font: font,
-                reread: { reread(image, $0, scale: Double(image.width) / w, by: recognise) }
+                reread: { reread(image, $0, scale: Double(image.width) / w, with: recogniser, by: recognise) }
             ) { l.part($0).map(pixels) }
             for (b, span) in got {
                 if let span { pieces[lines.count] = span }
@@ -148,14 +173,14 @@ public enum ImageText {
     /// The one line Vision reads in `region` (picture pixels; `scale` image pixels to each)
     /// of `image`, with its confidence. Nil when it reads none, or more than one.
     static func reread(
-        _ image: CGImage, _ region: CGRect, scale: Double, by recognise: Recognise
+        _ image: CGImage, _ region: CGRect, scale: Double, with recogniser: Recogniser, by recognise: Recognise
     ) -> (String, Double)? {
         let r = CGRect(
             x: region.minX * scale, y: region.minY * scale, width: region.width * scale,
             height: region.height * scale
         ).integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard !r.isEmpty, let crop = image.cropping(to: r) else { return nil }
-        guard let read = try? recognise(crop, .accurate), read.count == 1 else { return nil }
+        guard let read = try? recognise(crop, recogniser), read.count == 1 else { return nil }
         return (read[0].text, read[0].confidence)
     }
 
@@ -405,6 +430,8 @@ extension ImageOutline {
         let base = ((name as NSString).lastPathComponent as NSString).deletingPathExtension
         let result = build(pages: pages, title: base)
         guard result.outlines.contains(where: { !$0.units.isEmpty }) else {
+            // The accurate recogniser failed and the fast one saw nothing: there may be text.
+            if result.fast > 0 { throw ImageText.failed(name) }
             throw ImportError.invalid(name, "no text found in the image")
         }
         return result

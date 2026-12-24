@@ -780,7 +780,8 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
     }
 }
 
-/// Real Vision on a picture drawn here: an indented list with a large title.
+/// Real Vision on a picture drawn here: an indented list with a large title. In ci.yml's
+/// serial step (D656).
 @Suite struct ImageVisionTests {
     static func render(_ lines: [(String, CGFloat, CGFloat)], size: CGSize) -> Data {
         let image = NSImage(size: size, flipped: true) { rect in

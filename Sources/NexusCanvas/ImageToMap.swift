@@ -167,8 +167,8 @@ public final class ImageImportProgress: Identifiable {
             : Loc.t("Reading the text in the image…")
     }
 
-    /// Starts reading; `finish` gets the outcome once, on the main actor. The returned task
-    /// ends when it has.
+    /// Starts reading; `finish` gets the outcome once, on the main actor, after every step the
+    /// reader reported. The returned task ends when it has.
     @discardableResult
     public func start(
         _ data: Data, refine: Bool, finish: @escaping @MainActor (Outcome) -> Void
@@ -176,15 +176,27 @@ public final class ImageImportProgress: Identifiable {
         let read = read
         let name = name
         let t = Task { @MainActor [weak self] in
-            let outcome: Outcome
-            do {
-                let im = try await read(data, name, refine) { step in
-                    Task { @MainActor in self?.report(step) }
-                }
-                outcome = Task.isCancelled ? .cancelled : .imported(im)
-            } catch {
-                outcome = Task.isCancelled || error is CancellationError ? .cancelled : .failed(error)
+            // One task shows the steps, in the order they come, until the reading ends.
+            let (steps, reported) = AsyncStream<Step>.makeStream()
+            let showing = Task { @MainActor [weak self] in
+                for await step in steps { self?.report(step) }
             }
+            let result: Result<Imported, any Error>
+            do {
+                result = .success(try await read(data, name, refine) { reported.yield($0) })
+            } catch {
+                result = .failure(error)
+            }
+            // Every step is shown before the outcome, whatever order the main actor would run
+            // tasks in (OPN-331). A step can still cancel here (`onShow`), so ask after it.
+            reported.finish()
+            await showing.value
+            let outcome: Outcome =
+                switch result {
+                case _ where Task.isCancelled: .cancelled
+                case .success(let im): .imported(im)
+                case .failure(let error): error is CancellationError ? .cancelled : .failed(error)
+                }
             self?.finished = true
             finish(outcome)
         }
