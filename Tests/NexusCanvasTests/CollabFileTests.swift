@@ -339,7 +339,7 @@ struct NoVersions: ConflictVersions {
         #expect(try a.fileText(pricing) == "Pricing")
         let s = try #require(try a.openFile())
         #expect(s.reopened == nil && a.text(pricing) == "Pricing (Ben)")
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100), clock: .suspending)
         #expect(b.text(pricing) == "Pricing (Ben)")
         try a.closeFile()
         #expect(try a.fileText(pricing) == "Pricing (Ben)")
@@ -365,7 +365,7 @@ struct NoVersions: ConflictVersions {
         a.controller.select(extra)
         a.controller.deleteSelection(keepChildren: false)
         try await waitUntil("sent and saved") { a.center.record(a.documentID)?.saved.outbox.isEmpty == true }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50), clock: .suspending)
         a.crash()
         #expect(try a.fileText(pricing) == "A")
         let s = try #require(try a.openFile())
@@ -419,7 +419,7 @@ struct NoVersions: ConflictVersions {
         a.rename(pricing, "Pricing (copy)")
         try a.closeFile()
         #expect(try a.readFile().manifestExtra["documentID"] != .string(id))
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100), clock: .suspending)
         #expect(b.text(pricing) == "Pricing")
         // The file itself, moved: still the session's.
         let moved = original.deletingLastPathComponent().appending(path: "Moved.nexus")

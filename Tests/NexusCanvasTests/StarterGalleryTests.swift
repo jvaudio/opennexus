@@ -4,6 +4,7 @@ import NexusCore
 import NexusKeys
 import SwiftUI
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusScene
@@ -177,7 +178,7 @@ import Testing
         }
         #expect(gallery(mine: mine).visible.count == KitInventory.checkedIn.listed + 34)
         func open() -> Double {
-            let start = ContinuousClock.now
+            let start = SuspendingClock.now
             let w = NSWindow(
                 contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered,
                 defer: false)
@@ -185,7 +186,7 @@ import Testing
             w.contentView = v
             w.layoutIfNeeded()
             v.layoutSubtreeIfNeeded()
-            let d = ContinuousClock.now - start
+            let d = SuspendingClock.now - start
             w.contentView = nil
             return Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000
         }
@@ -194,19 +195,21 @@ import Testing
         // waiting on the suites running alongside (D486).
         let opens = (0..<5).map { _ in open() }
         print("picker opened in \(opens.map { Int($0) }) ms")
-        #expect(opens.min()! < 100, "picker opened in \(opens.min()!) ms at best")
+        let opened = timed("picker opened, best of five", opens.min()!, under: 100)
+        #expect(opens.min()! < 100, "\(opened)")
 
         let h = CanvasHarness()
         h.controller.prefs = .isolated()
         let big = try #require(
             StarterLibrary.templates.filter { $0.order <= 25 }.max { $0.outline.count < $1.outline.count })
-        let start = ContinuousClock.now
+        let start = SuspendingClock.now
         h.controller.addCanvas(from: big)
         h.window.layoutIfNeeded()
         h.host.canvasView.layoutSubtreeIfNeeded()
-        let d = ContinuousClock.now - start
+        let d = SuspendingClock.now - start
         let ms = Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000
-        #expect(ms < 150, "\(big.id) appeared in \(ms) ms")
+        let note = timed("\(big.id) appeared", ms, under: 150)
+        #expect(ms < 150, "\(note)")
     }
 
     /// Thumbnails are the starter's own map, drawn once per appearance and scale.

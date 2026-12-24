@@ -136,6 +136,62 @@ import Testing
         #expect(help.contains("--zone <id|title>"))
     }
 
+    /// OPN-294, D729: `nexus export` refuses to write over a file unless `--force` is given:
+    /// the `--out` file, the one beside the map, and any of the `--zones each` files, checked
+    /// before any is written.
+    @Test func exportRefusesToReplaceAFileWithoutForce() throws {
+        let box = try sandbox()
+        defer { box.remove() }
+        let fm = FileManager.default
+        let theirs = Data("theirs".utf8)
+        func refusal(_ urls: [URL]) -> String {
+            urls.map { "nexus export: \($0.path) already exists (use --force to replace it)\n" }.joined()
+        }
+        // --out.
+        let out = box.root.appending(path: "plan.md")
+        try theirs.write(to: out)
+        let toOut = ["export", box.plan.path, "--to", "md", "--out", "plan.md"]
+        let (s1, printed, err, _) = run(toOut, in: box.root)
+        #expect(s1 == 1 && printed.isEmpty && err == refusal([out]), "\(s1) \(printed) \(err)")
+        #expect(try Data(contentsOf: out) == theirs)
+        let (s2, path, _, _) = run(toOut + ["--force"], in: box.root)
+        #expect(s2 == 0 && path == out.path + "\n")
+        #expect(try String(contentsOf: out, encoding: .utf8).contains("Pricing"))
+        // Beside the map: the whole canvas, and a branch under its own name.
+        let beside: [(extra: [String], name: String)] = [
+            ([], "Launch plan.png"), (["--branch", "Pricing"], "Launch plan – Pricing.png"),
+        ]
+        for (extra, name) in beside {
+            let file = box.maps.appending(path: name)
+            try theirs.write(to: file)
+            let args = ["export", box.plan.path, "--to", "png"] + extra
+            let (refused, _, why, _) = run(args, in: box.root)
+            #expect(refused == 1 && why == refusal([file]), "\(refused) \(why)")
+            #expect(try Data(contentsOf: file) == theirs)
+            #expect(run(args + ["--force"], in: box.root).0 == 0)
+            #expect(pngSize(try Data(contentsOf: file)) != nil, "\(name) is replaced")
+        }
+        // --zones each: the last zone's file is there, so the first isn't written either.
+        let zones = box.root.appending(path: "zones")
+        let files = ["Ideas.png", "Q3-Q4- plan.png"].map { zones.appending(path: $0) }
+        try fm.createDirectory(at: zones, withIntermediateDirectories: true)
+        try theirs.write(to: files[1])
+        let each = ["export", box.plan.path, "--to", "png", "--zones", "each", "--out", "zones"]
+        let (s3, wrote, one, _) = run(each, in: box.root)
+        #expect(s3 == 1 && wrote.isEmpty && one == refusal([files[1]]), "\(s3) \(wrote) \(one)")
+        #expect(try fm.contentsOfDirectory(atPath: zones.path) == ["Q3-Q4- plan.png"])
+        #expect(try Data(contentsOf: files[1]) == theirs)
+        // Every file in the way is named.
+        try theirs.write(to: files[0])
+        #expect(run(each, in: box.root).2 == refusal(files))
+        #expect(run(each + ["--force"], in: box.root).0 == 0)
+        for f in files { #expect(pngSize(try Data(contentsOf: f)) != nil, "\(f.lastPathComponent) is replaced") }
+        // Text to stdout replaces nothing, so a file beside the map doesn't matter.
+        try theirs.write(to: box.maps.appending(path: "Launch plan.md"))
+        #expect(run(["export", box.plan.path, "--to", "md"], in: box.root).0 == 0)
+        #expect(NexusCLI.usage.contains("[--force]"))
+    }
+
     // MARK: MCP export
 
     @Test func mcpExportsBranchesAndZones() throws {

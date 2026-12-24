@@ -72,7 +72,7 @@ struct SyncLiveTests {
 
         let a = Replica("A", bucket, crypto: crypto)
         try await a.folder.write("Big.nexus", NexusPackage.files(for: doc))
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         let took = try await clock.measure { _ = try await a.sync() }
         #expect(took < .seconds(2), "the first push took \(took)")
         print("1,000-topic document pushed in \(took)")

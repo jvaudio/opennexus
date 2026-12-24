@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import NexusFormat
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusCore
@@ -35,7 +36,7 @@ func ms(_ d: Duration) -> Double {
     /// Key press to a new node with a live caret: under 16 ms (one frame at 60 Hz).
     @Test func keyToCaretUnder16ms() throws {
         let h = CanvasHarness(model: bigDocument(mains: 8, subs: 5, leaves: 4))  // 209 topics
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var samples: [Duration] = []
         for i in 0..<30 {
             let main = h.canvas.nodes[h.canvas.root]!.children[i % 8]
@@ -49,7 +50,8 @@ func ms(_ d: Duration) -> Double {
         }
         let m = median(samples)
         print("key→caret median \(ms(m)) ms, max \(ms(samples.max()!)) ms")
-        #expect(ms(m) < 16, "key→caret median \(ms(m)) ms")
+        let note = timed("key→caret median", ms(m), under: 16)
+        #expect(ms(m) < 16, "\(note)")
     }
 
     /// Key press to caret with the guide open (M41): still under 16 ms. Matching waits for
@@ -57,7 +59,7 @@ func ms(_ d: Duration) -> Double {
     @Test func keyToCaretUnder16msWithTheGuideOpen() throws {
         let h = CanvasHarness(model: bigDocument(mains: 8, subs: 5, leaves: 4))
         h.controller.guideVisible = true
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var samples: [Duration] = []
         for i in 0..<30 {
             let main = h.canvas.nodes[h.canvas.root]!.children[i % 8]
@@ -70,7 +72,8 @@ func ms(_ d: Duration) -> Double {
             h.controller.updateGuide()
         }
         let m = median(samples)
-        #expect(ms(m) < 16, "key→caret with the guide open: median \(ms(m)) ms")
+        let note = timed("key→caret median with the guide open", ms(m), under: 16)
+        #expect(ms(m) < 16, "\(note)")
     }
 
     /// Layout reflow on a 1,000-node map: under 50 ms.
@@ -79,7 +82,7 @@ func ms(_ d: Duration) -> Double {
         let store = DocumentStore(model: doc)
         let controller = CanvasController(store: store)
         #expect(controller.scene.nodes.count == 1011)
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         let target = controller.canvas.nodes[controller.canvas.root]!.children[3]
         var samples: [Duration] = []
         for i in 0..<20 {
@@ -91,7 +94,8 @@ func ms(_ d: Duration) -> Double {
         }
         let m = median(samples)
         print("1k reflow median \(ms(m)) ms")
-        #expect(ms(m) < 50, "1k reflow median \(ms(m)) ms")
+        let note = timed("1k reflow median", ms(m), under: 50)
+        #expect(ms(m) < 50, "\(note)")
     }
 
     /// Pure layout cost for 1,000 and 5,000 nodes (reported, and bounded).
@@ -118,11 +122,12 @@ func ms(_ d: Duration) -> Double {
                 rootKids.append(m)
             }
             nodes["n1"] = LayoutNode(size: CGSize(width: 160, height: 52), children: rootKids)
-            let d = ContinuousClock().measure {
+            let d = SuspendingClock().measure {
                 _ = TreeLayout.layout(root: "n1", nodes: nodes, structure: .mindmapBalanced)
             }
             print("pure layout \(nodes.count) nodes: \(ms(d)) ms")
-            #expect(ms(d) < 50)
+            let note = timed("pure layout of \(nodes.count) nodes", ms(d), under: 50)
+            #expect(ms(d) < 50, "\(note)")
         }
     }
 
@@ -174,7 +179,7 @@ func ms(_ d: Duration) -> Double {
         v.reduceMotionOverride = true
         h.window.orderFrontRegardless()
         CATransaction.flush()
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var pan: [Duration] = []
         var zoom: [Duration] = []
         for i in 0..<60 {
@@ -198,8 +203,10 @@ func ms(_ d: Duration) -> Double {
         print(
             "5k pan median \(ms(median(pan))) ms, max \(ms(pan.max()!)) ms; zoom median \(ms(median(zoom))) ms, max \(ms(zoom.max()!)) ms"
         )
-        #expect(ms(median(pan)) < 8.3, "pan \(ms(median(pan))) ms")
-        #expect(ms(median(zoom)) < 8.3, "zoom \(ms(median(zoom))) ms")
+        let panned = timed("5k pan median", ms(median(pan)), under: 8.3)
+        #expect(ms(median(pan)) < 8.3, "\(panned)")
+        let zoomed = timed("5k zoom median", ms(median(zoom)), under: 8.3)
+        #expect(ms(median(zoom)) < 8.3, "\(zoomed)")
     }
 
     /// Opening a 1,000-topic document: read the package from disk, validate, lay out and
@@ -210,7 +217,7 @@ func ms(_ d: Duration) -> Double {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appending(path: "Benchmark 1k.nexus")
         try NexusPackage.write(bigDocument(mains: 10, subs: 10, leaves: 9), to: url)
-        let d = ContinuousClock().measure {
+        let d = SuspendingClock().measure {
             let doc = try! NexusPackage.read(from: url)
             let h = CanvasHarness(model: doc)
             h.host.layoutSubtreeIfNeeded()
@@ -218,7 +225,8 @@ func ms(_ d: Duration) -> Double {
             #expect(h.controller.scene.nodes.count == 1_011)
         }
         print("open 1k \(ms(d)) ms")
-        #expect(ms(d) < 1_000, "open 1k \(ms(d)) ms")
+        let note = timed("open 1k", ms(d), under: 1_000)
+        #expect(ms(d) < 1_000, "\(note)")
     }
 }
 

@@ -5,7 +5,7 @@
 // it over CDP. Maps change as OpenNexus saves them: `nexus mcp`, the app's own writer.
 // Skipped where Obsidian isn't installed.
 
-import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
+import { chromium, expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -283,6 +283,37 @@ async function noticed(page: Page, file: string): Promise<void> {
   await expect.poll(() => page.evaluate((f) => window.app.vault.getAbstractFileByPath(f) !== null, file)).toBe(true);
 }
 
+/**
+ * Scrolls a note `by` pixels, then waits for what that sets off: the scroll's frames, in which
+ * Obsidian draws the sections now near the screen and the plugin's IntersectionObserver sees
+ * their embeds; then every embed showing in the scroller drawn (`data-opennexus-ready`) or
+ * saying why it can't be. Scrolling on while an embed in view is still starting lets Obsidian
+ * take its section away mid-start, and that embed is never drawn: under load, with fixed
+ * sleeps, "embeds draw" saw an embed start once where it should twice (OPN-340).
+ */
+async function scrollStep(scroller: Locator, by: number): Promise<void> {
+  await scroller.evaluate(async (e, by) => {
+    e.scrollBy(0, by);
+    for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
+  }, by);
+  await expect
+    .poll(
+      () =>
+        scroller.evaluate((e) => {
+          const view = e.getBoundingClientRect();
+          return Array.from(e.querySelectorAll<HTMLElement>(".opennexus-embed[data-opennexus-file]"))
+            .filter((x) => {
+              const r = x.getBoundingClientRect();
+              return r.height > 0 && r.bottom > view.top && r.top < view.bottom;
+            })
+            .filter((x) => x.dataset.opennexusReady !== "true" && x.querySelector(".opennexus-message") === null)
+            .map((x) => x.dataset.opennexusFile);
+        }),
+      { message: "embeds in view still starting" },
+    )
+    .toEqual([]);
+}
+
 /** When a topic with `text` shows under `root`, by the page's clock (the same machine's). */
 function shown(page: Page, root: string, text: string): Promise<number> {
   return page.evaluate(
@@ -447,10 +478,7 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
       for (let i = 0; i < 40; i++) {
         const atEnd = await scroller.evaluate((e) => e.scrollTop + e.clientHeight >= e.scrollHeight - 2);
         if (atEnd) break;
-        await scroller.evaluate((e) => {
-          e.scrollBy(0, 250);
-        });
-        await sleep(120);
+        await scrollStep(scroller, 250);
       }
       await expect(note.getByText("OpenNexus embed: height is a number of pixels, not “tall”.")).toBeVisible();
       await expect(note.getByText("OpenNexus embed: Name the map with “file: Folder/Map.nexusjson”.")).toBeVisible();
@@ -466,12 +494,7 @@ test.describe("M49 · OpenNexus in Obsidian", () => {
         await expect(note.locator('.opennexus-embed[data-opennexus-file="Launch plan.nexusjson"] .onx-topic', { hasText: "Pricing page" })).toBeVisible();
         // The branch's embed (260 px tall); Obsidian draws its section once it's near the screen.
         const framed = note.locator('.opennexus-embed[data-opennexus-file="Maps/Launch plan.nexusjson"][data-opennexus-ready="true"][style*="260px"]');
-        for (let i = 0; i < 30 && (await framed.count()) === 0; i++) {
-          await scroller.evaluate((e) => {
-            e.scrollBy(0, 200);
-          });
-          await sleep(150);
-        }
+        for (let i = 0; i < 30 && (await framed.count()) === 0; i++) await scrollStep(scroller, 200);
         await expect(async () => {
           await framed.scrollIntoViewIfNeeded({ timeout: 1000 });
           await expect(framed.locator(`.onx-topic[data-id="${pricing}"]`)).toBeVisible({ timeout: 1000 });

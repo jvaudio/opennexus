@@ -10,6 +10,40 @@ struct IdeaList {
     var ideas: [String]
 }
 
+/// Turns streamed `IdeaList` snapshots into ghosts: in order, once each, and each as soon as it
+/// is final, which is when its string is complete or the next idea has started (OPN-313).
+struct IdeaStream {
+    private(set) var emitted = 0
+
+    /// Each idea in a snapshot's raw content, with whether that string is finished.
+    static func items(_ raw: GeneratedContent) -> [(text: String, complete: Bool)] {
+        guard case .structure(let properties, _) = raw.kind, let ideas = properties["ideas"],
+            case .array(let elements) = ideas.kind
+        else { return [] }
+        return elements.compactMap { e in
+            guard case .string(let text) = e.kind else { return nil }
+            return (text, e.isComplete)
+        }
+    }
+
+    /// The ideas in this snapshot that have become final since the last one.
+    mutating func ready(_ items: [(text: String, complete: Bool)]) -> [String] {
+        var out: [String] = []
+        while emitted < items.count, items[emitted].complete || emitted < items.count - 1 {
+            out.append(items[emitted].text)
+            emitted += 1
+        }
+        return out
+    }
+
+    /// When the response ends, every idea left is final.
+    mutating func finish(_ titles: [String]) -> [String] {
+        guard emitted < titles.count else { return [] }
+        defer { emitted = titles.count }
+        return Array(titles[emitted...])
+    }
+}
+
 @Generable(description: "A work breakdown: phases with priority and duration, each with a few steps")
 struct Breakdown {
     @Guide(
@@ -160,21 +194,19 @@ public final class AppleEngine: AIEngine, @unchecked Sendable {
                             default: "Suggest new child topics for “\(anchor)”."
                             }
                         let prompt = "\(context)\n\n\(ask) \(extra)"
-                        // Stream: each idea becomes a ghost as soon as the next one starts.
-                        var emitted = 0
+                        // Stream: each idea becomes a ghost as soon as a snapshot shows it
+                        // finished (OPN-313). Foundation Models sends snapshots in blocks of
+                        // about ten output tokens, so for three short ideas the first block
+                        // often arrives with the rest; see docs/plans/0.5-ghost-streaming.md.
+                        var stream = IdeaStream()
                         var last: [String] = []
                         for try await partial in session.streamResponse(to: prompt, generating: IdeaList.self) {
-                            let titles = (partial.content.ideas ?? []).compactMap { $0 }
-                            last = titles
-                            while emitted < titles.count - 1 {
-                                continuation.yield(GhostIdea(text: titles[emitted]))
-                                emitted += 1
+                            last = (partial.content.ideas ?? []).compactMap { $0 }
+                            for text in stream.ready(IdeaStream.items(partial.rawContent)) {
+                                continuation.yield(GhostIdea(text: text))
                             }
                         }
-                        while emitted < last.count {
-                            continuation.yield(GhostIdea(text: last[emitted]))
-                            emitted += 1
-                        }
+                        for text in stream.finish(last) { continuation.yield(GhostIdea(text: text)) }
                     }
                     continuation.finish()
                 } catch {

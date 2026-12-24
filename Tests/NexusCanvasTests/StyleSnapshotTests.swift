@@ -80,7 +80,7 @@ func nodeStyleSampleDocument(theme: String, style: String) -> DocumentModel {
             w.appearance = NSAppearance(named: .aqua)
             w.setFrameOrigin(NSPoint(x: 900, y: 0))
             w.orderFrontRegardless()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            runMainLoop(for: 0.8)
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
             p.arguments = ["-x", "-o", "-l", "\(w.windowNumber)", dir.appendingPathComponent("panel-\(tab).png").path]

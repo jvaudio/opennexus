@@ -179,21 +179,22 @@ extension UnloadedTypeDocumentTests {
         prefs.set("files.keychain", true)
         let keychain = MemorySecrets()
         let store = DocumentStore(model: try planWithAFlowchart())
-        var key: PackageCrypto.Key?
-        #expect(
-            DocumentPassword.set(
-                "old one", hint: "hint", remember: true, key: &key, store: store, keychain: keychain, prefs: prefs))
+        var key = DocumentPassword.set(
+            "old one", hint: "hint", remember: true, key: nil, store: store, keychain: keychain, prefs: prefs)
         let account = try #require(key?.info.keychainAccount)
         #expect(keychain.secret(account) == Data("old one".utf8))
         try DiagramKit.withFailures(errors) {
             #expect(store.passwordRefusal != nil)
-            #expect(
-                !DocumentPassword.set(
-                    "new one", hint: nil, remember: true, key: &key, store: store, keychain: keychain, prefs: prefs))
+            let new = DocumentPassword.set(
+                "new one", hint: nil, remember: true, key: key, store: store, keychain: keychain, prefs: prefs)
+            #expect(new?.info == nil, "it applied")
+            key = new ?? key
             #expect(key?.info.keychainAccount == account, "the key changed")
             #expect(key?.info.hint == "hint")
             #expect(keychain.accounts == [account] && keychain.secret(account) == Data("old one".utf8))
-            #expect(!DocumentPassword.remove(key: &key, store: store, keychain: keychain))
+            let removed = DocumentPassword.remove(key: key, store: store, keychain: keychain)
+            #expect(!removed)
+            if removed { key = nil }
             #expect(key?.info.keychainAccount == account, "the key was removed")
             #expect(keychain.accounts == [account] && keychain.secret(account) == Data("old one".utf8))
             // The key still opens what it sealed.

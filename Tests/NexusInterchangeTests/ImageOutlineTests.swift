@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import VisionProbe
 
 @testable import NexusCore
 @testable import NexusInterchange
@@ -780,7 +781,8 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
     }
 }
 
-/// Real Vision on a picture drawn here: an indented list with a large title.
+/// Real Vision on a picture drawn here: an indented list with a large title. In ci.yml's
+/// "Vision tests" step, while Vision's accurate recogniser works (D752).
 @Suite struct ImageVisionTests {
     static func render(_ lines: [(String, CGFloat, CGFloat)], size: CGSize) -> Data {
         let image = NSImage(size: size, flipped: true) { rect in
@@ -808,7 +810,8 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
 
     /// A curved map drawn here, with connector lines: read with real Vision, "Flowers"
     /// follows its line to "Garden" (M19).
-    @Test func curvedMapFollowsItsConnectors() throws {
+    @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)))
+    func curvedMapFollowsItsConnectors() throws {
         let size = CGSize(width: 900, height: 560)
         let topics: [(String, CGFloat, CGFloat, CGFloat, Int?)] = [
             ("Garden", 380, 270, 30, nil), ("Vegetables", 560, 150, 20, 0), ("Tomatoes", 700, 100, 18, 1),
@@ -854,6 +857,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         image.draw(in: CGRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
         let im = try Interchange.importFile(name: "garden.png", data: rep.representation(using: .png, properties: [:])!)
+        #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         let c = im.canvases[0]
         func children(_ id: NodeID) -> [String] { c.nodes[id]?.children.compactMap { c.nodes[$0]?.text } ?? [] }
         #expect(c.nodes[c.root]?.text == "Garden")
@@ -940,9 +944,11 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
 
     /// M29: real Vision on the drawn fishbone, head on either side: sub-causes come back
     /// as children of their causes, in order, and the causes stay on their bones.
-    @Test(arguments: [true, false]) func fishboneSubCausesReadBack(headRight: Bool) throws {
+    @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)), arguments: [true, false])
+    func fishboneSubCausesReadBack(headRight: Bool) throws {
         let png = Self.fishboneWithSubCauses(headRight: headRight)
         let im = try Interchange.importFile(name: "fishbone.png", data: png)
+        #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         let c = im.canvases[0]
         func outline(_ id: NodeID, _ d: Int = 0) -> String {
             String(repeating: "  ", count: d) + (c.nodes[id]?.text ?? "") + "\n"
@@ -975,13 +981,15 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         #expect(c.type == .fishbone && c.layout.structure == (headRight ? .fishboneLeft : .fishboneRight))
     }
 
-    @Test func recognisesARenderedList() throws {
+    @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)))
+    func recognisesARenderedList() throws {
         let png = Self.render(
             [
                 ("Weekend Trip", 0, 44), ("Packing", 0, 26), ("Tent", 48, 26), ("Stove", 48, 26), ("Food", 0, 26),
                 ("Pasta", 48, 26),
             ], size: CGSize(width: 700, height: 360))
         let im = try Interchange.importFile(name: "trip.png", data: png)
+        #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         #expect(im.report.format == "Image")
         let c = im.canvases[0]
         #expect(c.validate().isEmpty)
@@ -996,7 +1004,8 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         #expect(c.nodes[food]?.children.compactMap { c.nodes[$0]?.text } == ["Pasta"])
     }
 
-    @Test func readsEveryPDFPage() throws {
+    @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)))
+    func readsEveryPDFPage() throws {
         let data = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 500, height: 300)
         let pdf = try #require(CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil))
@@ -1014,6 +1023,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         }
         pdf.closePDF()
         let im = try Interchange.importFile(name: "garden.pdf", data: data as Data)
+        #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         let c = im.canvases[0]
         #expect(c.nodes[c.root]?.text == "Garden")
         #expect(c.nodes[c.root]?.children.compactMap { c.nodes[$0]?.text } == ["Vegetables", "Herbs"])
@@ -1028,5 +1038,115 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
             calls.lock.withLock { calls.list.append("\(done)/\(total)") }
         }
         #expect(calls.list == ["0/2", "1/2", "2/2"], "the page count comes before the first page (M29)")
+    }
+}
+
+/// D733 (OPN-331): Vision's accurate recogniser can stop working until the app is relaunched
+/// (seen on the CI Mac, OPN-296). Recognisers made here stand in for Vision's.
+@Suite struct ImageFallbackTests {
+    struct Broken: Error, LocalizedError {
+        var errorDescription: String? { "recogniser error 1" }
+    }
+
+    /// Reads a title and a point off any picture. The accurate recogniser works `sound` times
+    /// and then fails for good; the fast one reads `fast`, or fails without it.
+    final class Recognisers: @unchecked Sendable {
+        private let lock = NSLock()
+        private var sound: Int
+        private let fast: [String]?
+        private var asked: [ImageText.Recogniser] = []
+
+        init(sound: Int, fast: [String]?) {
+            self.sound = sound
+            self.fast = fast
+        }
+
+        var calls: [ImageText.Recogniser] { lock.withLock { asked } }
+
+        func read(_ recogniser: ImageText.Recogniser) throws -> [ImageText.Line] {
+            try lock.withLock {
+                asked.append(recogniser)
+                switch recogniser {
+                case .accurate:
+                    guard sound > 0 else { throw Broken() }
+                    sound -= 1
+                    return Self.lines(["Kickoff", "First point"])
+                case .fast:
+                    guard let fast else { throw Broken() }
+                    return Self.lines(fast)
+                }
+            }
+        }
+
+        /// A large first line, and the rest smaller and set in under it.
+        static func lines(_ text: [String]) -> [ImageText.Line] {
+            text.enumerated().map { i, t in
+                ImageText.Line(
+                    t,
+                    box: i == 0
+                        ? CGRect(x: 0.1, y: 0.7, width: 0.5, height: 0.14)
+                        : CGRect(x: 0.2, y: 0.6 - 0.1 * Double(i), width: 0.4, height: 0.07))
+            }
+        }
+    }
+
+    /// Blank pages: the text comes from the recognisers.
+    static func pdf(pages: Int) throws -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 500, height: 300)
+        let pdf = try #require(CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil))
+        for _ in 0..<pages {
+            pdf.beginPDFPage(nil)
+            pdf.endPDFPage()
+        }
+        pdf.closePDF()
+        return data as Data
+    }
+
+    func read(_ r: Recognisers, pages: Int = 1) throws -> Imported {
+        let data = try Self.pdf(pages: pages)
+        return try ImageOutline.read(data, name: "deck.pdf", recognise: { try r.read($1) })
+            .imported(source: "deck.pdf")
+    }
+
+    func texts(_ c: Canvas) -> Set<String> { Set(c.nodes.values.map(\.text)) }
+
+    @Test func theFastRecogniserReadsWhatTheAccurateOneCant() throws {
+        let r = Recognisers(sound: 0, fast: ["Kickotf", "First point"])
+        let im = try read(r)
+        #expect(im.canvases.map(texts) == [["Kickotf", "First point"]])
+        #expect(im.report.approximationLines == ["Text read with the faster recogniser, which can be rougher"])
+        #expect(r.calls == [.accurate, .fast])
+    }
+
+    /// Breaking partway: the pages already read stay as they were, and the accurate
+    /// recogniser isn't asked again in this import.
+    @Test func anImportThatLosesTheAccurateRecogniserGoesOnWithTheFastOne() throws {
+        let r = Recognisers(sound: 1, fast: ["Kickotf", "First point"])
+        let im = try read(r, pages: 3)
+        #expect(
+            im.canvases.map(texts) == [
+                ["Kickoff", "First point"], ["Kickotf", "First point"], ["Kickotf", "First point"],
+            ])
+        #expect(im.report.approximationLines == ["Text read with the faster recogniser, which can be rougher ×2"])
+        #expect(r.calls == [.accurate, .accurate, .fast, .fast])
+    }
+
+    @Test func theReportSaysNothingWhileTheAccurateRecogniserWorks() throws {
+        let r = Recognisers(sound: 9, fast: nil)
+        let im = try read(r, pages: 2)
+        #expect(im.canvases.count == 2 && im.report.approximationLines.isEmpty)
+        #expect(r.calls == [.accurate, .accurate])
+    }
+
+    @Test func whenBothFailTheErrorSaysToReopen() throws {
+        let why = "text recognition failed (recogniser error 1). Quit and reopen OpenNexus, then try again."
+        #expect(throws: ImportError.invalid("deck.pdf", why)) { try read(Recognisers(sound: 0, fast: nil)) }
+        // The accurate one failed and the fast one saw no text: that isn't a picture without any.
+        let unread = "text recognition failed. Quit and reopen OpenNexus, then try again."
+        #expect(throws: ImportError.invalid("deck.pdf", unread)) { try read(Recognisers(sound: 0, fast: [])) }
+        #expect(throws: ImportError.invalid("deck.pdf", "no text found in the image")) {
+            try ImageOutline.read(try Self.pdf(pages: 1), name: "deck.pdf", recognise: { _, _ in [] })
+        }
     }
 }

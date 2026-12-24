@@ -15,7 +15,7 @@ import Testing
     }
 
     func shoot(_ h: CanvasHarness, _ name: String) async throws {
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleep(for: .milliseconds(600), clock: .suspending)
         h.snapshot(to: Self.dir!.appendingPathComponent("m7-\(name).png"))
         h.window.orderOut(nil)
     }
