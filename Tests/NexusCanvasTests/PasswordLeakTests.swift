@@ -421,6 +421,70 @@ import Testing
         }
     }
 
+    enum SavedFirst: CaseIterable { case original, copy }
+
+    /// A document and its copy made in the Finder share an id, a password and a folder of snapshots
+    /// (D863). Whichever was saved first, on a Mac where nothing was kept yet: when that one's
+    /// password is removed, the other is still encrypted, and nothing either had sealed is written
+    /// in the clear or changed.
+    @Test(arguments: SavedFirst.allCases) func removingAPasswordUnsealsNoSnapshot(_ first: SavedFirst) throws {
+        try inFolder {
+            let key = CollabMac.key()
+            let (original, duplicate) = (try place("Plan.nexus"), try place("Plan copy.nexus"))
+            let (one, other) = first == .original ? (original, duplicate) : (duplicate, original)
+            let store = opened(key, at: one)
+            prefs.set("privacy.keepChats", "document")
+            save(store, to: one)
+            try writeSnapshots(key)
+            save(store, to: one)
+            // The other one's, later, under the same id and key.
+            save(opened(key, at: other), to: other)
+            try SnapshotStore.write(
+                Self.snapshot, documentID: id, topics: 3, date: Date(timeIntervalSince1970: 1_800_001_000), key: key)
+            let sealed = sealedFiles()
+            #expect(sealed.count == 3)
+            SessionFile.passwordChanged(store, to: nil, fileURL: one)
+            save(store, to: one)
+            save(store, to: one)
+            #expect(leaks().isEmpty)
+            #expect(sealedFiles() == sealed)
+        }
+    }
+
+    /// Every sealed snapshot, by name.
+    func sealedFiles() -> [String: Data] {
+        let folder = SnapshotStore.directory(documentID: id)
+        let all = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        let sealed = (all ?? []).filter { $0.pathExtension == "nexuslock" }
+        return Dictionary(
+            uniqueKeysWithValues: sealed.compactMap { url in
+                (try? Data(contentsOf: url)).map { (url.lastPathComponent, $0) }
+            })
+    }
+
+    /// The document's own password, and as many snapshots as are kept, and more than are linked.
+    @Test func removingAPasswordLeavesEverySealedSnapshotAsItIs() throws {
+        try inFolder {
+            let key = CollabMac.key()
+            let store = window(key)
+            save(store)
+            for n in 1...SnapshotStore.keep {
+                let date = Date(timeIntervalSince1970: 1_800_000_000 + Double(n) * 300)
+                try SnapshotStore.write(Self.snapshot, documentID: id, topics: n, date: date, key: key)
+            }
+            let sealed = sealedFiles()
+            #expect(sealed.count == SnapshotStore.keep)
+            let chats = try Data(contentsOf: ChatStore.url(id, key))
+            SessionFile.passwordChanged(store, to: nil, fileURL: package)
+            save(store)
+            #expect(sealedFiles() == sealed)
+            #expect(try Data(contentsOf: ChatStore.url(id, key)) == chats)
+            #expect(store.model.chats == [chat], "the window keeps showing them")
+            #expect(leaks() == ["\(id).json"], "and they're kept from there, in a file of their own")
+            #expect(SnapshotStore.list(documentID: id, for: nil).isEmpty)
+        }
+    }
+
     /// Locked after a first password was set and before the save with it has landed.
     @Test func lockingBeforeTheSaveLeavesNothingInTheClear() throws {
         try inFolder {

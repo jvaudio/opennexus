@@ -254,6 +254,31 @@ extension CollabFileTests {
         }
     }
 
+    /// The original is in a live session, closed, and renamed. An older copy with the same password
+    /// is opened with live sessions off, and its password removed. The original's session files are
+    /// sealed, and as they were (D863).
+    @Test func removingACopysPasswordLeavesARenamedOriginalsSessionSealed() async throws {
+        let (a, _, key, _) = try await sealedSession()
+        let id = a.documentID
+        SessionFile.closed(documentID: id, center: a.center)
+        let directory = try #require(a.center.directory)
+        let before = filesUnder(directory)
+        let original = try #require(a.fileURL)
+        let doc = try a.read(key: key)
+        try FileManager.default.moveItem(at: original, to: folder("Ana").appending(path: "Renamed.nexus"))
+        a.fileURL = folder("Copy").appending(path: "Secret plan.nexus")
+        try a.write(doc, key: key)
+        a.prefs.set("network.collab", false)
+        #expect(try a.open(key: key) == nil)
+        SessionFile.passwordChanged(a.store, to: nil, fileURL: a.fileURL)
+        let ticket = SessionFile.willSave(a.store, inPlace: true)
+        SessionFile.wrote(a.store, ok: true, ticket: ticket, fileURL: a.fileURL, center: a.center)
+        #expect(a.store.fileSeal.sealingKey == nil)
+        #expect(filesUnder(directory) == before)
+        let secret = Data(Self.secretText.utf8)
+        #expect(filesUnder(directory).values.allSatisfy { $0.range(of: secret) == nil })
+    }
+
     /// A first password, and a lock before the save with it has landed: the session's files are
     /// sealed at the lock (D790).
     @Test func aLockBeforeTheSaveSealsTheSessionsFiles() async throws {
