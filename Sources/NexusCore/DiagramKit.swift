@@ -335,7 +335,8 @@ public enum DiagramKit {
     // MARK: Loading
 
     /// Every package folder in `folder`, sorted by name. A package that doesn't load, or
-    /// repeats another's id or order, is left out with its error.
+    /// repeats another's id or order, is left out with its error. Their starters are read and
+    /// checked when first asked for (OPN-323); `load(folder:)` checks those too.
     public static func loadAll(in folder: URL) -> (packages: [DiagramTypePackage], errors: [DiagramKitError]) {
         #if canImport(FoundationEssentials)
         // No URL resource values in FoundationEssentials: the same listing by path (OPN-151).
@@ -351,7 +352,7 @@ public enum DiagramKit {
         var errors: [DiagramKitError] = []
         for dir in dirs {
             do {
-                let p = try load(folder: dir)
+                let p = try loadDeferringStarters(folder: dir)
                 if let other = packages.first(where: { $0.id == p.id || $0.order == p.order }) {
                     let clash = other.id == p.id ? "id “\(p.id)”" : "order \(p.order)"
                     errors.append(
@@ -369,7 +370,29 @@ public enum DiagramKit {
         return (packages, errors)
     }
 
-    /// Reads and checks the package in `folder`.
+    /// Reads and checks the package in `folder`, but reads no starter until `starters` is asked for
+    /// (OPN-323, D746): only `type.json` and the guide it names. For the app's own packages, whose
+    /// starters and sizes the tests check by `load(folder:)`; a pack from elsewhere goes through that.
+    static func loadDeferringStarters(folder: URL) throws -> DiagramTypePackage {
+        let name = folder.lastPathComponent
+        let manifest = folder.appending(path: "type.json")
+        guard FileManager.default.fileExists(atPath: manifest.path) else {
+            throw DiagramKitError(package: name, problems: ["type.json is missing"])
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: manifest)
+        } catch {
+            throw DiagramKitError(package: name, problems: ["can’t be read (\(error.localizedDescription))"])
+        }
+        return try decode(manifest: data, source: name, defersStarters: true) { path in
+            // Only what is in the folder.
+            guard !path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { return nil }
+            return try? Data(contentsOf: folder.appending(path: path))
+        }
+    }
+
+    /// Reads and checks the package in `folder`, starters too.
     public static func load(folder: URL) throws -> DiagramTypePackage {
         let name = folder.lastPathComponent
         let files: [String: Data]
@@ -389,9 +412,16 @@ public enum DiagramKit {
     /// Reads and checks a package from its files, by path relative to its folder. Throws a
     /// `DiagramKitError` naming each problem.
     public static func decode(manifest data: Data, files: [String: Data], source: String) throws -> DiagramTypePackage {
+        try decode(manifest: data, source: source, defersStarters: false) { files[$0] }
+    }
+
+    static func decode(
+        manifest data: Data, source: String, defersStarters: Bool, file: @escaping @Sendable (String) -> Data?
+    ) throws -> DiagramTypePackage {
         let p: DiagramTypePackage
         do {
-            p = try DiagramTypePackage(manifest: DiagramTypePackage.json(data, path: "type.json"), files: files)
+            p = try DiagramTypePackage(
+                manifest: DiagramTypePackage.json(data, path: "type.json"), defersStarters: defersStarters, file: file)
         } catch let e as ModelDecodingError {
             throw DiagramKitError(package: source, problems: [e.description])
         }
@@ -599,7 +629,10 @@ public enum DiagramKit {
                 }
             }
         }
-        need(Set(p.starters.map(\.id)).count == p.starters.count, "starter ids repeat")
+        // Starters not read yet are checked when they are (`StarterStore`).
+        if p.starterStore.isRead {
+            need(Set(p.starters.map(\.id)).count == p.starters.count, "starter ids repeat")
+        }
 
         // Traits and the code they name (OPN-136).
         if let id = p.inference?.provider {

@@ -168,6 +168,13 @@ Some ids need more of the package. An inference provider needs every kind it ret
 `dfd` rules need the kinds `process` and `store`. The `dataFlow` chrome needs `dfd` rules,
 and the `threatModel` chrome needs `threats: true`.
 
+The app's own packages are checked in two goes (OPN-323, D746). Finding the types
+(`DiagramKit.loadAll`) reads each `type.json` and guide, and no starter: a process that lists no
+starters, such as Quick Look's, never pays for them. The starters are read and checked the first
+time `DiagramTypePackage.starters` is asked for. A bad one is then left out and logged, and stops a
+debug build. `StarterStoreTests.everyBuiltInReadsWhole` reads every built-in with
+`load(folder:)`, starters and limits included, so a bad starter fails the tests before it ships.
+
 Both throw a `DiagramKitError` naming the package. `load` also refuses a package of more
 than 256 files, with a file over 1 MB, or over 8 MB in all.
 
@@ -734,6 +741,9 @@ A built-in package that fails its checks is left out, and its `DiagramKitError` 
   type. `DocumentStore.readOnlyMessage` names the type, `ReadOnlyNoticeView` shows it over
   the canvas, every edit is turned away and nothing is saved. A missing folder counts as a
   failure too ("its package is missing").
+
+A bad starter is not a bad type (OPN-323): the type loads, and the starter is left out when the
+starters are first read. A debug build, and so the tests, stops on it as above.
 
 This works only for ids in `DiagramKit.builtInIDs` (step 1). A type id the build doesn't
 list is treated as a type from a newer file and opens as an editable mind map (D6).

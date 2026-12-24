@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import NexusCore
@@ -73,5 +74,111 @@ import Testing
             let whole = try DiagramKit.load(folder: types.appending(path: p.id))
             #expect(whole.starters == p.starters && whole.id == p.id && whole.guide == p.guide, "\(p.id)")
         }
+    }
+
+    // MARK: Reading once
+
+    /// The data flow package as `loadAll` finds it in a folder made by `edit`.
+    static func found(_ edit: (inout [String: [String: JSONValue]]) -> Void = { _ in }) throws -> (
+        package: DiagramTypePackage, root: URL
+    ) {
+        let root = try folder(edit)
+        return (try #require(DiagramKit.loadAll(in: root).packages.first), root)
+    }
+
+    /// Finding the types reads no starter; asking for them does, and they are the ones a whole
+    /// read has.
+    @Test func startersAreReadWhenAskedFor() throws {
+        let (p, root) = try Self.found()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(!p.starterStore.isRead)
+        #expect(p.guide?.id == "dfd" && !p.nodeKinds.isEmpty)
+        #expect(!p.starterStore.isRead, "nothing else about the type needs them")
+        let whole = try DiagramKit.load(folder: root.appending(path: "dfd"))
+        #expect(whole.starterStore.isRead)
+        #expect(p.starters == whole.starters && p.starters.count == 3)
+        #expect(p.starterStore.isRead)
+        #expect(try p.checkedStarters() == whole.starters)
+    }
+
+    /// On first use a bad starter is said, and the type's others are still there.
+    @Test func aBadStarterIsSaidOnFirstUse() throws {
+        for f in Self.faults {
+            let (p, root) = try Self.found(f.edit)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let error = #expect(throws: DiagramKitError.self, "\(f.name)") { _ = try p.checkedStarters() }
+            #expect(error?.package == "dfd", "\(f.name)")
+            #expect(error?.problems.count == 1 && error?.problems[0].contains(f.says) == true, "\(f.name)")
+            #expect(p.starterStore.contents().contents.files.count == 2, "\(f.name)")
+            // It is news once: `starters` reports it the first time only.
+            #expect(p.starterStore.contents(saying: true).isNews && !p.starterStore.contents(saying: true).isNews)
+        }
+    }
+
+    /// Asked for by many threads at once, each starter is read once and all get the same.
+    @Test func manyThreadsReadThemOnce() async {
+        let reads = Mutex(0)
+        let store = StarterStore(count: 4) { i in
+            reads.withLock { $0 += 1 }
+            return DiagramTypePackage.StarterFile(id: "s\(i)", path: "starters/s\(i).json", data: Data())
+        }
+        #expect(!store.isRead)
+        let ids = await withTaskGroup(of: [String].self) { group in
+            for _ in 0..<32 { group.addTask { store.contents().contents.files.map(\.id) } }
+            return await group.reduce(into: Set<[String]>()) { $0.insert($1) }
+        }
+        #expect(ids == [["s0", "s1", "s2", "s3"]])
+        #expect(reads.withLock { $0 } == 4)
+    }
+
+    /// A manifest's path reads nothing outside its folder.
+    @Test func aPathStaysInItsFolder() throws {
+        let (_, root) = try Self.found()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "dfd/type.json")
+        var m = try #require(try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url)).objectValue)
+        let outside = root.appending(path: "outside.json")
+        try Data(#"{"id": "x", "type": "dfd"}"#.utf8).write(to: outside)
+        for path in ["../outside.json", outside.path] {
+            m["starters"] = [.string(path)]
+            try JSONEncoder().encode(JSONValue.object(m)).write(to: url)
+            let p = try #require(DiagramKit.loadAll(in: root).packages.first)
+            let error = #expect(throws: DiagramKitError.self) { _ = try p.checkedStarters() }
+            #expect(error?.problems == ["type.json.starters[0]: names “\(path)”, which isn’t in the package"])
+        }
+    }
+
+    /// The first lookup costs what the manifests alone do (D746): the same folder with no starter
+    /// in it. The fastest of nine reads of each, in turn. In `TIMED`.
+    @Test func findingTheTypesCostsTheirManifests() throws {
+        let types = try #require(DiagramKit.builtInFolder)
+        let bare = FileManager.default.temporaryDirectory.appending(path: "bare-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: bare) }
+        try FileManager.default.copyItem(at: types, to: bare)
+        for p in DiagramKit.builtIns {
+            try? FileManager.default.removeItem(at: bare.appending(path: "\(p.id)/starters"))
+            let url = bare.appending(path: "\(p.id)/type.json")
+            var m = try #require(try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url)).objectValue)
+            m["starters"] = nil
+            try JSONEncoder().encode(JSONValue.object(m)).write(to: url)
+        }
+        func milliseconds(_ body: () -> Int) -> Double {
+            let start = SuspendingClock.now
+            #expect(body() == DiagramKit.builtIns.count)
+            let d = (SuspendingClock.now - start).components
+            return Double(d.seconds) * 1000 + Double(d.attoseconds) / 1e15
+        }
+        var (shipped, manifests, whole): ([Double], [Double], [Double]) = ([], [], [])
+        for _ in 0..<9 {
+            shipped.append(milliseconds { DiagramKit.loadAll(in: types).packages.count })
+            manifests.append(milliseconds { DiagramKit.loadAll(in: bare).packages.count })
+            whole.append(
+                milliseconds {
+                    DiagramKit.builtIns.count { (try? DiagramKit.load(folder: types.appending(path: $0.id))) != nil }
+                })
+        }
+        let (a, b, c) = (shipped.min()!, manifests.min()!, whole.min()!)
+        print("finding the types: \(a) ms; their manifests alone \(b) ms; with every starter read \(c) ms")
+        #expect(a < b * 1.25, "\(a) ms against \(b) ms for the manifests alone")
     }
 }

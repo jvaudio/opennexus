@@ -405,7 +405,9 @@ public enum StarterLibrary {
         let builtIn = unloaded.isEmpty ? builtInTemplates : builtInTemplates.filter { !unloaded.contains($0.id) }
         return (builtIn + readAdded(added).starters).sorted { $0.order < $1.order }
     }
-    static let builtInTemplates: [Starter] = (try? load()) ?? []
+    /// Every built-in reads in a good build; in a broken one those that don't are left out.
+    static let builtInTemplates: [Starter] =
+        (try? load()) ?? readAdded(DiagramKit.builtIns).starters.sorted { $0.order < $1.order }
     /// The added types' starters that don't read, by id, with why: each is left out of
     /// `templates` on its own, and the rest stay listed.
     public static var unreadAddedStarters: [(String, String)] {
@@ -413,7 +415,7 @@ public enum StarterLibrary {
         return added.isEmpty ? [] : readAdded(added).unread
     }
 
-    /// The added packages' starters, each read on its own.
+    /// The packages' starters, each read on its own.
     static func readAdded(_ packages: [DiagramTypePackage]) -> (starters: [Starter], unread: [(String, String)]) {
         var starters: [Starter] = []
         var unread: [(String, String)] = []
@@ -446,7 +448,9 @@ public enum StarterLibrary {
     /// first that doesn't read, so a broken built-in fails the tests instead of vanishing from
     /// Home.
     static func load(_ packages: [DiagramTypePackage] = DiagramKit.builtIns) throws -> [Starter] {
-        try packages.flatMap(\.starters).map { try Starter(json: $0.data) }.sorted { $0.order < $1.order }
+        try packages.flatMap { try $0.checkedStarters() }.map { try Starter(json: $0.data) }.sorted {
+            $0.order < $1.order
+        }
     }
 
     /// The tour's starting document for a role (lesson 1 names the root).
