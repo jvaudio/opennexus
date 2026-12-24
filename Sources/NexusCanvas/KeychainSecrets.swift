@@ -1,4 +1,5 @@
 import Foundation
+import NexusFormat
 import Security
 
 // Secrets on both platforms (M47b): the Mac's login Keychain and the iPad's own.
@@ -61,7 +62,7 @@ public struct KeychainSecrets: SecretStore {
 /// here to open files beside a document that are sealed with a password it no longer has (D788).
 public struct RememberedPasswords: Sendable {
     /// The app's; tests have their own.
-    @TaskLocal public static var current = RememberedPasswords()
+    @TaskLocal public static var current: RememberedPasswords = RememberedPasswords()
 
     var secrets: any SecretStore
     /// Settings › Security: whether one may be used without asking.

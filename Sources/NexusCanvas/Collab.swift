@@ -545,11 +545,11 @@ public final class CollabCenter {
                 continue
             }
             let bound = versions(documentID)?.isBound(ext) ?? false
-            let opened = opened(documentID, ext, data, keys)
-            if let opened, PackageCrypto.binding(of: data) != nil, opened.key.info.tag == seal.sealingKey?.info.tag {
+            let found = opened(documentID, ext, data, keys)
+            if let found, PackageCrypto.binding(of: data) != nil, found.key.info.tag == seal.sealingKey?.info.tag {
                 continue
             }
-            let content = opened?.content ?? (bound ? nil : data)
+            let content = found?.content ?? (bound ? nil : data)
             guard let content, Self.readable(content, ext) else {
                 setAside(documentID, ext, data, seal)
                 continue
