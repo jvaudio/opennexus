@@ -44,12 +44,31 @@ public final class DocumentStore {
     @ObservationIgnored public internal(set) var fileSeal: FileSeal = .plain {
         didSet { (collab as? CollabSession)?.seal = fileSeal }
     }
+    /// Something to tell the person about this document, in its window (a toast). What was said
+    /// before there was a window waits for it.
+    @ObservationIgnored public var onNotice: ((String) -> Void)? {
+        didSet {
+            guard let onNotice, !notices.isEmpty else { return }
+            onNotice(notices.joined(separator: " · "))
+            notices = []
+        }
+    }
+    @ObservationIgnored private(set) var notices: [String] = []
+    public func say(_ text: String) {
+        if let onNotice { onNotice(text) } else if !notices.contains(text) { notices.append(text) }
+    }
     /// The document's contents are being made for its own file (`SessionFile.willSave`), for
     /// the save with that ticket.
     @ObservationIgnored public var onWillSaveFile: ((SaveTicket) -> Void)?
     /// The save with that ticket went through (true) or failed (`SessionFile.wrote`).
     @ObservationIgnored public var onWroteFile: ((SaveTicket, Bool) -> Void)?
     @ObservationIgnored var savesStarted = 0
+    /// The id this document had until its password changed: a copy's, shared with the original
+    /// (D788). What was kept under it is copied once the file is saved.
+    @ObservationIgnored var idBeforePassword: String?
+    /// The window's chats are to be kept on this device in the clear, once a removed password's save
+    /// has landed (`SessionFile.wrote`).
+    @ObservationIgnored var chatsWait = false
     /// Conflict copies merged into this document, until a save has written their merge
     /// (OPN-325). One per document, whichever window merges (OPN-338), and it lives as long as
     /// the store, so a save that ends after the window went away still counts (round 3, i2).

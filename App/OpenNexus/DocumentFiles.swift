@@ -27,7 +27,10 @@ extension DocumentWindowController {
         case .inspector: toggleFormatPanel()
         case .importFile: (NSApp.delegate as? AppDelegate)?.importDocument(nil)
         case .openXmind: (NSApp.delegate as? AppDelegate)?.openXmindFile(nil)
-        case .setPassword: controller.documentEncrypted = document_.cryptoKey != nil; controller.passwordSheet = true
+        case .setPassword:
+            guard !document_.isSingleFile else { return refusePassword() }
+            controller.documentEncrypted = document_.cryptoKey != nil
+            controller.passwordSheet = true
         case .recoverySnapshots: controller.snapshots = document_.snapshots
         case .renameCanvas: renameCanvas()
         case .moveCanvasToWindow: openCanvasInNewWindow()
@@ -116,8 +119,9 @@ extension DocumentWindowController {
         controller.onSaveDocument = { [weak self] doc, name in self?.saveDocument(doc, name: name) }
         controller.onChooseMergeFiles = { [weak self] in self?.chooseMergeFiles() }
         controller.onSetPassword = { [weak self] pw, hint, remember in
-            self?.document_.setPassword(pw, hint: hint, remember: remember)
+            // First, so a line about snapshots that couldn't follow takes its place.
             self?.controller.showToast(Loc.t("Encrypted · recovery snapshots use the same key"))
+            self?.document_.setPassword(pw, hint: hint, remember: remember)
         }
         controller.onRemovePassword = { [weak self] in
             self?.document_.removePassword()
@@ -338,6 +342,15 @@ extension DocumentWindowController {
             return
         }
         promptPassword()
+    }
+
+    /// Set Password… on a single-file document (D787).
+    func refusePassword() {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = Loc.t("This document can’t have a password")
+        alert.informativeText = SessionFile.noPasswordForSingleFile
+        alert.beginSheetModal(for: window)
     }
 
     func promptPassword() {

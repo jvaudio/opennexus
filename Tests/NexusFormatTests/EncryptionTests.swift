@@ -27,6 +27,34 @@ import Testing
         #expect(try NexusPackage.read(files: opened).orderedCanvases == doc.orderedCanvases)
     }
 
+    /// OPN-365: what a bound file says it is can be read, and not altered or taken off.
+    @Test func aBoundFileSaysWhatItIs() throws {
+        let info = PackageCrypto.Info(salt: Data(repeating: 7, count: 16), iterations: 1000)
+        let key = PackageCrypto.derive(password: "correct horse", info: info)
+        let text = Data("Pricing".utf8)
+        let binding = PackageCrypto.Binding(document: "doc-1", role: "base", version: 1_800_000_000_123)
+        let sealed = try PackageCrypto.seal(text, with: key, as: binding)
+        #expect(sealed.range(of: text) == nil)
+        #expect(PackageCrypto.binding(of: sealed) == binding)
+        // What its key was derived with goes along, so the password opens it on its own (D788).
+        #expect(PackageCrypto.info(ofSealed: sealed) == info)
+        let kept = try #require(PackageCrypto.info(ofSealed: sealed))
+        let typed = PackageCrypto.derive(password: "correct horse", info: kept)
+        #expect(try PackageCrypto.open(sealed, with: typed) == text)
+        #expect(try PackageCrypto.open(sealed, with: key) == text)
+        // Another role of the same length, and the older form made by leaving the header off.
+        var altered = sealed
+        altered.replaceSubrange(try #require(altered.range(of: Data("base".utf8))), with: Data("vase".utf8))
+        #expect(PackageCrypto.binding(of: altered)?.role == "vase")
+        let length = sealed[8..<12].reduce(0) { $0 << 8 | Int($1) }
+        for bad in [altered, Data(sealed.dropFirst(12 + length)), Data(sealed.prefix(20))] {
+            #expect(throws: PackageCrypto.CryptoError.wrongPassword) { try PackageCrypto.open(bad, with: key) }
+        }
+        let older = try PackageCrypto.seal(text, with: key)
+        #expect(PackageCrypto.binding(of: older) == nil)
+        #expect(try PackageCrypto.open(older, with: key) == text, "files sealed before still open")
+    }
+
     @Test func snapshotsWritePruneAndRestore() throws {
         let base = FileManager.default.temporaryDirectory.appending(path: "nexus-snap-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: base) }

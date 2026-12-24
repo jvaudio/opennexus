@@ -87,7 +87,7 @@ extension CollabMac {
     /// The session's files in the container, to show they didn't change.
     func kept() -> [Data?] {
         guard let id = currentID else { return [] }
-        return ["base", "base-next", "replica"].map { try? Data(contentsOf: center.file(id, $0)) }
+        return ["base", "base-next", "replica"].map { try? Data(contentsOf: place($0, id)) }
     }
 }
 
