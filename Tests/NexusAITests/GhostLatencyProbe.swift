@@ -1,7 +1,9 @@
+import AppKit
 import Darwin
 import Foundation
 import FoundationModels
 import Testing
+import Vision
 
 @testable import NexusAI
 @testable import NexusCore
@@ -167,31 +169,88 @@ import Testing
 
     static func wait(_ d: Duration) async throws { try await Task.sleep(for: d, clock: .suspending) }
 
-    /// Straight after what ci.yml runs before the latency test: is the slow state only the first
-    /// request, does it pass, and does the reference slow down with the engine?
-    @Test(.enabled(if: AppleEngine().availability == .ready)) func afterTheSuites() async throws {
-        for block in 1...2 {
-            let a = AppleEngine()
-            a.prewarm()
-            try await Self.wait(.seconds(2))
-            await Self.row("A\(block)-wait2-then-row") { _ in await Self.engineAsk(a) }
-
-            Self.machine("G\(block)-triples")
-            var engine: [Sample] = []
-            var raw: [Sample] = []
-            var short: [Sample] = []
-            for i in 1...14 {
-                engine.append(await Self.engineAsk(a))
-                Self.report("G\(block)-engine", i, engine[i - 1])
-                raw.append(await Self.rawAsk(Self.fresh()))
-                Self.report("G\(block)-raw", i, raw[i - 1])
-                short.append(await Self.shortAsk())
-                Self.report("G\(block)-short", i, short[i - 1])
-            }
-            Self.summary("G\(block)-engine", engine)
-            Self.summary("G\(block)-raw", raw)
-            Self.summary("G\(block)-short", short)
+    /// Eight rounds of: the engine, the same request sent straight, a one-word answer.
+    static func triples(_ name: String) async {
+        machine(name)
+        let e = AppleEngine()
+        e.prewarm()
+        var engine: [Sample] = []
+        var raw: [Sample] = []
+        var short: [Sample] = []
+        for i in 1...8 {
+            engine.append(await engineAsk(e))
+            report("\(name)-engine", i, engine[i - 1])
+            raw.append(await rawAsk(fresh()))
+            report("\(name)-raw", i, raw[i - 1])
+            short.append(await shortAsk())
+            report("\(name)-short", i, short[i - 1])
         }
+        summary("\(name)-engine", engine)
+        summary("\(name)-raw", raw)
+        summary("\(name)-short", short)
+    }
+
+    /// A page of text for Vision to read.
+    static func page() -> CGImage {
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 1600, pixelsHigh: 1200, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSRect(x: 0, y: 0, width: 1600, height: 1200).fill()
+        for i in 0..<28 {
+            NSString(string: "Line \(i): the launch plan names pricing, risks and a schedule")
+                .draw(at: NSPoint(x: 40, y: 20 + i * 42), withAttributes: [.font: NSFont.systemFont(ofSize: 28)])
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.cgImage!
+    }
+
+    /// The slow state didn't come by itself in two runs, so make the machine busy on purpose: does
+    /// the reference slow down as much as the engine does?
+    @Test(.enabled(if: AppleEngine().availability == .ready)) func underLoad() async throws {
+        await Self.triples("H0-quiet")
+
+        // Another request being answered all the while.
+        let talk = Task.detached {
+            while !Task.isCancelled {
+                let s = LanguageModelSession(model: .default, instructions: "You write long, plain stories.")
+                _ = try? await s.respond(to: "Write a 400-word story about a lighthouse.")
+            }
+        }
+        try await Self.wait(.seconds(1))
+        await Self.triples("H1-another-model-request")
+        talk.cancel()
+        try await Self.wait(.seconds(5))
+
+        // Vision reading text, as the image import suites do.
+        let page = Self.page()
+        let readers = (0..<3).map { _ in
+            Task.detached {
+                var pages = 0
+                while !Task.isCancelled {
+                    let r = VNRecognizeTextRequest()
+                    r.recognitionLevel = .accurate
+                    try? VNImageRequestHandler(cgImage: page).perform([r])
+                    pages += 1
+                }
+                return pages
+            }
+        }
+        try await Self.wait(.seconds(1))
+        await Self.triples("H2-vision")
+        for r in readers {
+            r.cancel()
+            Self.log("vision pages \(await r.value)")
+        }
+
+        // Every core busy.
+        let stop = ProcessInfo.processInfo.systemUptime + 25
+        for _ in 0..<ProcessInfo.processInfo.activeProcessorCount {
+            Thread.detachNewThread { while ProcessInfo.processInfo.systemUptime < stop {} }
+        }
+        await Self.triples("H3-cores")
         Self.machine("end")
     }
 }
