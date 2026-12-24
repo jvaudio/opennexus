@@ -227,9 +227,9 @@ import Testing
         h.press("return")
         #expect(h.canvas.boundaries.map(\.title) == ["Lab LAN"] && h.canvas.boundaries.first?.meaning == "subnet")
         h.press("esc")
-        h.press("cmd+z")
+        h.undo.undo(h.store)
         #expect(h.canvas.boundaries.map(\.title) == [""])
-        h.press("cmd+z")
+        h.undo.undo(h.store)
         #expect(h.canvas.boundaries.isEmpty)
 
         // Elsewhere the slash menu is as it was.
