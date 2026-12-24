@@ -265,11 +265,12 @@ extension ProviderSettingsTests {
         let lock = DocumentLock(true)
         func provider(_ model: String) throws -> GuardedProvider {
             #expect(settings.setModel(model, for: "ollama"))
-            return try #require(
-                ProviderFactory.make(
-                    try #require(settings.config("ollama")), allowList: HostAllowList(),
-                    network: ProviderNetwork(gating: transport, remoteAllowed: Self.switches(prefs)), key: { nil },
-                    lock: lock, policy: .settings(for: "ollama", prefs: prefs)))
+            let config = try #require(settings.config("ollama"))
+            let made = ProviderFactory.make(
+                config, allowList: HostAllowList(),
+                network: ProviderNetwork(gating: transport, remoteAllowed: Self.switches(prefs)), key: { nil },
+                lock: lock, policy: .settings(for: "ollama", prefs: prefs))
+            return try #require(made)
         }
         let helper = try provider("helper")
         #expect(helper.locality == .loopback && !settings.recordConsent(for: "ollama"))
