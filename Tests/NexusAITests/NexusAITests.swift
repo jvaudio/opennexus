@@ -132,8 +132,8 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
     }
 
     @Suite struct AppleEngineTests {
-        /// Acceptance: the first ghost arrives in under 1.5 s on Apple silicon (warm session; D81,
-        /// D585). Runs only where Apple Intelligence is ready, and alone, in ci.yml's `TIMED` list.
+        /// Acceptance: the first ghost arrives in under 1.5 s on Apple silicon (warm session; D81).
+        /// Runs only where Apple Intelligence is ready, and alone, in ci.yml's `TIMED` list.
         /// One request first, not judged: its answer is the signal that the model is loaded, which
         /// `prewarm()` doesn't give, and a process's first request can take 1.8 s when the rest
         /// take 1 s. Then the median of five, as a person asks: one engine, a new session each
@@ -189,7 +189,7 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
     }
 }
 
-/// The product's promise for a warm engine: the median first ghost comes in under 1.5 s (D81, D585).
+/// The product's promise for a warm engine: the median first ghost comes in under 1.5 s (D81).
 private enum FirstGhostBudget {
     static let limit = Duration.milliseconds(1500)
 
