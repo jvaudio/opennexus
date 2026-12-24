@@ -48,7 +48,7 @@ final class NexusDocument: FileBaseDocument {
     }
 
     static let packageType = "com.opennexus.document"
-    static let jsonType = "com.opennexus.json-document"
+    static let jsonType = singleFileType
     var prefs: Preferences { .shared }
 
     nonisolated override class var autosavesInPlace: Bool { true }
@@ -63,13 +63,14 @@ final class NexusDocument: FileBaseDocument {
         // A damaged file was repaired while reading (M10): say so; saving keeps the fix.
         let repairs = store.model.repairs
         if !repairs.isEmpty {
-            wc.controller.showToast(
+            store.say(
                 Loc.f(
                     "Repaired this file: %@ · saving keeps the fix",
                     repairs.count == 1 ? repairs[0] : Loc.n("%lld problem", "%lld problems", repairs.count))
             )
             store.updateDocument { $0.repairs = [] }
         }
+        store.onNotice = { [weak wc] in wc?.controller.showToast($0) }
         // Copies other apps' sync left beside it (M45).
         wc.findConflictCopies(offer: true)
         // A document in a live session reconnects (M46).
@@ -87,18 +88,7 @@ final class NexusDocument: FileBaseDocument {
     /// The model as written: AI chats go in the file, on this Mac, or nowhere
     /// (Settings › Privacy & Data › Keep AI chats).
     func modelForSaving() -> DocumentModel {
-        _ = documentID
-        var doc = store.model
-        doc.encrypted = cryptoKey != nil
-        switch prefs.string("privacy.keepChats") {
-        case "mac":
-            ChatStore.save(doc.chats, documentID: documentID)
-            doc.chats = []
-        case "none":
-            doc.chats = []
-        default: break
-        }
-        return doc
+        SessionFile.modelForSaving(store, documentID: documentID, fileURL: fileURL, prefs: prefs)
     }
 
     func packageFiles() -> [String: Data] { NexusPackage.files(for: modelForSaving()) }
@@ -376,12 +366,15 @@ final class NexusDocument: FileBaseDocument {
         lastActivity = Date()
     }
 
+    /// Whether it's a single file, or a new document that will be saved as one: no password (D787).
+    var isSingleFile: Bool { SessionFile.isSingleFile(fileURL) || fileType == Self.jsonType }
+
     /// Refused, with nothing changed (the Keychain, the key), while the document is read-only
-    /// (OPN-297): no save would write the file with the new password. Returns whether it
-    /// applied.
+    /// (OPN-297): no save would write the file with the new password. So is a single file's
+    /// (D787). Returns whether it applied.
     @discardableResult
     func setPassword(_ password: String, hint: String?, remember: Bool) -> Bool {
-        guard
+        guard !isSingleFile,
             let key = DocumentPassword.set(
                 password, hint: hint, remember: remember, key: cryptoKey, store: store, keychain: Keychain.secrets,
                 prefs: prefs)
@@ -454,7 +447,7 @@ final class NexusDocument: FileBaseDocument {
         // Through the session's file code, so a live session leaves the window alone (OPN-286);
         // it seals the store, so the AI lock reads as locked before the placeholder is in (bot
         // finding 4771936543). The key goes with the content (D730).
-        SessionFile.locked(store, placeholder: Self.lockedPlaceholder)
+        SessionFile.locked(store, placeholder: Self.lockedPlaceholder, fileURL: fileURL)
         askForPassword()
     }
 
@@ -470,15 +463,19 @@ final class NexusDocument: FileBaseDocument {
     func writeSnapshot() {
         guard prefs.bool("files.snapshots"), lockedFiles == nil, store.revision != lastSnapshotRevision else { return }
         lastSnapshotRevision = store.revision
-        try? SnapshotStore.write(packageFiles(), documentID: documentID, topics: store.model.topicCount, key: cryptoKey)
+        try? SnapshotStore.write(
+            packageFiles(), documentID: documentID, topics: store.model.topicCount,
+            key: store.fileSeal.sealingKey)
     }
 
-    var snapshots: [RecoverySnapshot] { SnapshotStore.list(documentID: documentID) }
+    var snapshots: [RecoverySnapshot] {
+        SnapshotStore.list(documentID: documentID, for: store.fileSeal.sealingKey)
+    }
 
     /// Restore is one undo step.
     func restore(_ s: RecoverySnapshot, controller: CanvasController) {
         do {
-            let restored = try NexusPackage.read(files: try SnapshotStore.read(s, key: cryptoKey))
+            let restored = try NexusPackage.read(files: try SnapshotStore.read(s, key: store.fileSeal.sealingKey))
             let focus = restored.canvasOrder.first ?? controller.canvasID
             store.commitDocument(Loc.t("Restore Snapshot"), focus: focus) { d in
                 d.canvases = restored.canvases
