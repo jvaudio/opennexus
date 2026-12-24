@@ -38,8 +38,8 @@ extension HostedTests {
 
             let scene = TouchScene()
             scene.openXmind(url)
-            let end = Date().addingTimeInterval(10)
-            while scene.document?.controller.importReport == nil, scene.error == nil, Date() < end {
+            let end = SuspendingClock.now + .seconds(10)
+            while scene.document?.controller.importReport == nil, scene.error == nil, SuspendingClock.now < end {
                 try await Task.sleep(for: .milliseconds(50))
             }
             #expect(scene.error == nil, "\(scene.error ?? "")")
@@ -78,7 +78,7 @@ extension HostedTests {
                     .environment(\.horizontalSizeClass, name == "iphone" ? .compact : .regular))
             window.makeKeyAndVisible()
             window.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(300))
+            try await Task.sleep(for: .milliseconds(300), clock: .suspending)
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
                 window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }

@@ -25,7 +25,7 @@ import Testing
         w.appearance = NSAppearance(named: .aqua)
         w.contentView = NSHostingView(rootView: view)
         w.orderFrontRegardless()
-        try await Task.sleep(for: .milliseconds(900))
+        try await Task.sleep(for: .milliseconds(900), clock: .suspending)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l", "\(w.windowNumber)", Self.dir!.appendingPathComponent("m9-\(name).png").path]

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusCore
@@ -86,7 +87,7 @@ import Testing
         let scene = h.controller.scene
         let elements = h.host.canvasView.elements
         #expect(scene.relationships.count == 100 && elements.relLayers.count == 100)
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var bounds: [Duration] = []
         var layout: [Duration] = []
         for _ in 0..<9 {
@@ -97,6 +98,7 @@ import Testing
                 })
         }
         print("1,011 topics, 100 relationships: bounds \(ms(median(bounds))) ms, layout \(ms(median(layout))) ms")
-        #expect(median(bounds) * 2 < median(layout))
+        let note = timed("bounds, twice, against the layout", ms(median(bounds)) * 2, under: ms(median(layout)))
+        #expect(median(bounds) * 2 < median(layout), "\(note)")
     }
 }

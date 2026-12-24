@@ -217,7 +217,7 @@ import Testing
         h.press("tab")
         h.type("Legal")
         h.press("return")
-        try await Task.sleep(for: .milliseconds(1700))
+        try await Task.sleep(for: .milliseconds(1700), clock: .suspending)
         #expect(h.controller.ghosts == nil, "off by default")
 
         h.controller.prefs.set(key, true)

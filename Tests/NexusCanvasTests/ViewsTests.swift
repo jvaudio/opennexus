@@ -127,7 +127,7 @@ import Testing
         h.press("return")
         #expect(h.canvas.nodes.values.contains { $0.text == "Support" })
         // Live link: the outline drew the new row; the canvas scene has it too.
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        runMainLoop(for: 0.05)
         outline.document.relayout(width: 560)
         #expect(outline.document.rows.contains { $0.text.string == "Support" })
         #expect(h.controller.scene.nodes[node(h, "Support")] != nil)

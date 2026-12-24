@@ -9,8 +9,8 @@ import Testing
 /// Waits for a condition the event loop will make true (or gives up).
 @MainActor
 func eventually(_ timeout: Duration = .seconds(10), _ condition: () -> Bool) async -> Bool {
-    let end = ContinuousClock.now + timeout
-    while ContinuousClock.now < end {
+    let end = SuspendingClock.now + timeout
+    while SuspendingClock.now < end {
         if condition() { return true }
         try? await Task.sleep(for: .milliseconds(2))
     }
@@ -216,7 +216,7 @@ func eventually(_ timeout: Duration = .seconds(10), _ condition: () -> Bool) asy
         relay.end(edit.room)
         #expect(await eventually { h.status == .ended && p.status == .ended })
         // No reconnecting after an End.
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.sleep(for: .milliseconds(50), clock: .suspending)
         #expect(p.status == .ended)
         #expect(relay.room(edit.room) == nil)
     }

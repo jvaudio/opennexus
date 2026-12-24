@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import FoundationModels
 import Testing
+import TimingBudget
 
 @testable import NexusAI
 @testable import NexusCore
@@ -147,7 +148,9 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
             var latencies: [Duration] = []
             for _ in 0..<5 { latencies.append(try await firstGhost(engine)) }
             print("first ghost: warm-up \(warmUp), then \(latencies)")
-            #expect(FirstGhostBudget.met(latencies), "warm-up \(warmUp), then \(latencies)")
+            let median = latencies.sorted()[latencies.count / 2] / .milliseconds(1)
+            let note = timed("first ghost, median of five", median, under: FirstGhostBudget.limit / .milliseconds(1))
+            #expect(FirstGhostBudget.met(latencies), "\(note)")
         }
 
         /// The time from asking for ideas under “Risks” to the first one.

@@ -3,6 +3,7 @@ import Foundation
 import NexusFormat
 import NexusKeys
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusCore
@@ -365,7 +366,7 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
             }
         }
         defer { typing.cancel() }
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var samples: [Duration] = []
         for i in 0..<30 {
             h.controller.select(mains[2 + i % (mains.count - 2)])
@@ -379,7 +380,8 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         typing.cancel()
         let m = median(samples)
         print("key→caret with two people typing: median \(ms(m)) ms, max \(ms(samples.max()!)) ms")
-        #expect(ms(m) < 16, "key→caret median \(ms(m)) ms")
+        let note = timed("key→caret median with two people typing", ms(m), under: 16)
+        #expect(ms(m) < 16, "\(note)")
         try await waitUntil("three converge") {
             sharedCanonical(a.store.model) == sharedCanonical(b.store.model)
                 && sharedCanonical(b.store.model) == sharedCanonical(c.store.model)
@@ -454,7 +456,7 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         a.center.suspend(a.documentID)
         let pricing = try topic(b, "Pricing")
         let before = views(session).count
-        var lastEdit = ContinuousClock.now
+        var lastEdit = SuspendingClock.now
         for i in 1...16 {
             b.rename(pricing, "Pricing \(i)")
             lastEdit = .now
@@ -462,12 +464,13 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         }
         #expect(views(session).count > before, "the view went while Ben kept typing")
         // A view that reaches the relay after the last edit was made after it, so it has it.
-        func arrived() -> ContinuousClock.Instant? { relay.room(session.invite.room)?.viewTimes.last }
+        func arrived() -> SuspendingClock.Instant? { relay.room(session.invite.room)?.viewTimes.last }
         try await waitUntil("a view after the last edit", seconds: 4) { (arrived() ?? lastEdit) > lastEdit }
         #expect(view(session) == b.controller.collabViewBundle())
         let behind = try #require(arrived()) - lastEdit
         print("browser view behind the last edit: \(ms(behind)) ms")
-        #expect(behind < .seconds(2))
+        let note = timed("browser view behind the last edit", ms(behind), under: 2_000)
+        #expect(behind < .seconds(2), "\(note)")
         #expect(Set(views(session).dropFirst(before)) == [session.client.member ?? "?"])
     }
 
@@ -494,16 +497,16 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         let session = try #require(b.session)
         session.viewQuiet = .milliseconds(20)
         session.viewMaxWait = .milliseconds(60)
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(200), clock: .suspending)
         let settled = views(session).count
         a.controller.select(try topic(a, "Pricing"))
         b.controller.select(try topic(b, "Channels"))
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(for: .milliseconds(300), clock: .suspending)
         #expect(views(session).count == settled)
         let channels = try topic(b, "Channels")
         b.rename(channels, "Channels (Ben)")
         try await waitUntil("Ana has it") { a.text(channels) == "Channels (Ben)" }
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(for: .milliseconds(300), clock: .suspending)
         #expect(Array(views(session).dropFirst(settled)) == [session.client.member ?? "?"])
     }
 
