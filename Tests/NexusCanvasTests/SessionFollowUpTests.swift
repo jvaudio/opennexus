@@ -196,7 +196,7 @@ extension CollabFileTests {
         #expect(Reopening.sameShared(base, try a.read(key: key)), "the file equals the base")
         b.rename(channels, "Channels (Ben)")
 
-        let replica = a.center.file(id, "replica")
+        let replica = a.place("replica")
         switch how {
         case .missing: try FileManager.default.removeItem(at: replica)
         case .unopenable:
