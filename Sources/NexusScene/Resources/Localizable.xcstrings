@@ -1,6 +1,54 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "DEVICE" : {
+      "comment" : "Caption over a node of this type (Network Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Device" : {
+      "comment" : "Node type (Network Diagram)",
+      "extractionState" : "migrated"
+    },
+    "Devices and the links between them, in zones and subnets" : {
+      "comment" : "Diagram type summary (starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Network Diagram" : {
+      "comment" : "Diagram type",
+      "extractionState" : "migrated"
+    },
+    "Storage" : {
+      "comment" : "Node type (Network Diagram)",
+      "extractionState" : "migrated"
+    },
+    "Trunk" : {
+      "comment" : "A kind of relationship (Network Diagram), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "VPN tunnel" : {
+      "comment" : "A kind of relationship (Network Diagram), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Wireless" : {
+      "comment" : "A kind of relationship (Network Diagram), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "another device" : {
+      "comment" : "Key hint (Network Diagram), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "device, zone or subnet" : {
+      "comment" : "Key hint (Network Diagram), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "link, then its kind" : {
+      "comment" : "Key hint (Network Diagram), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "linked device" : {
+      "comment" : "Key hint (Network Diagram), after the key it explains",
+      "extractionState" : "migrated"
+    },
     "ABSTRACT" : {
       "comment" : "Caption over a node of this type (Class Diagram), in capitals",
       "extractionState" : "migrated"

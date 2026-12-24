@@ -114,6 +114,14 @@ public struct DiagramDescriptor: Sendable {
     /// family, as every layout engine is: no tree flows, participants only, one slide per message.
     public var drawsLifelines: Bool { structure.family == Self.lifelineFamily }
 
+    /// Whether the type's lines are links, with no direction: every edge kind has a plain line at
+    /// both ends (a network's, OPN-142). The draw.io export then draws each line as it looks here,
+    /// every boundary, and the title apart from the devices.
+    public var drawsLinks: Bool {
+        guard let kinds = kit?.edgeKinds, !kinds.isEmpty else { return false }
+        return kinds.allSatisfy { $0.ends == ["none", "none"] }
+    }
+
     /// The structure family laid out as lifelines (`sequence.*`). A package laid out so draws
     /// no tree edges as flows, so it needs no edge kind (`DiagramKit.problems`).
     public static let lifelineFamily = "sequence"

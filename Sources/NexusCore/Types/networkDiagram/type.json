@@ -1,0 +1,442 @@
+{
+  "aliases": [
+    "network diagram",
+    "network topology",
+    "topology",
+    "lan",
+    "subnet",
+    "router"
+  ],
+  "category": "architecture",
+  "chrome": "links",
+  "convert": {
+    "order": 11,
+    "tile": "more",
+    "wordOrder": 15,
+    "words": [
+      "network diagram",
+      "network topology"
+    ]
+  },
+  "drawing": "architecture",
+  "edgeKinds": [
+    {
+      "dash": "solid",
+      "ends": [
+        "none",
+        "none"
+      ],
+      "id": "link",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Link",
+      "width": 1.5
+    },
+    {
+      "dash": "solid",
+      "ends": [
+        "none",
+        "none"
+      ],
+      "id": "trunk",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Trunk",
+      "width": 3
+    },
+    {
+      "dash": "dotted",
+      "ends": [
+        "none",
+        "none"
+      ],
+      "id": "wireless",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Wireless",
+      "width": 1.5
+    },
+    {
+      "dash": "dashed",
+      "ends": [
+        "none",
+        "none"
+      ],
+      "id": "vpn",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "VPN tunnel",
+      "width": 1.5
+    }
+  ],
+  "export": {
+    "mermaid": "flowchart"
+  },
+  "format": 1,
+  "hints": [
+    {
+      "command": "topic.addChild",
+      "label": "linked device"
+    },
+    {
+      "command": "topic.addSiblingAfter",
+      "label": "another device"
+    },
+    {
+      "command": "insert.slash",
+      "label": "device, zone or subnet"
+    },
+    {
+      "command": "element.connect",
+      "label": "link, then its kind"
+    }
+  ],
+  "id": "networkDiagram",
+  "inference": {
+    "byText": [
+      {
+        "kind": "firewall",
+        "words": [
+          "firewall",
+          "fw",
+          "waf"
+        ]
+      },
+      {
+        "kind": "lb",
+        "words": [
+          "lb",
+          "balancer",
+          "load balancer"
+        ]
+      },
+      {
+        "kind": "switch",
+        "words": [
+          "switch",
+          "sw"
+        ]
+      },
+      {
+        "kind": "storage",
+        "words": [
+          "nas",
+          "san",
+          "storage"
+        ]
+      },
+      {
+        "kind": "host",
+        "words": [
+          "server",
+          "srv",
+          "host",
+          "vm",
+          "dns",
+          "dhcp"
+        ]
+      },
+      {
+        "kind": "client",
+        "words": [
+          "client",
+          "workstation",
+          "desktop",
+          "laptop",
+          "pc",
+          "printer"
+        ]
+      },
+      {
+        "kind": "mobile",
+        "words": [
+          "mobile",
+          "phone",
+          "tablet"
+        ]
+      },
+      {
+        "kind": "router",
+        "words": [
+          "router",
+          "rtr",
+          "gateway"
+        ]
+      },
+      {
+        "kind": "cloud",
+        "words": [
+          "internet",
+          "cloud",
+          "isp",
+          "wan"
+        ]
+      }
+    ],
+    "otherwise": "device"
+  },
+  "layout": {
+    "direction": "down",
+    "nodeGap": 64,
+    "rankGap": 96,
+    "structure": "flow.down"
+  },
+  "name": "Network Diagram",
+  "nodeKinds": [
+    {
+      "caption": "DEVICE",
+      "category": "Network",
+      "id": "device",
+      "look": "icon",
+      "name": "Device",
+      "shape": "rounded",
+      "slug": "device",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "ROUTER",
+      "category": "Network",
+      "icon": "router",
+      "id": "router",
+      "look": "icon",
+      "name": "Router",
+      "shape": "rounded",
+      "slug": "router",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "SWITCH",
+      "category": "Network",
+      "icon": "switch",
+      "id": "switch",
+      "look": "icon",
+      "name": "Switch",
+      "shape": "rounded",
+      "slug": "switch",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "FIREWALL",
+      "category": "Network",
+      "icon": "firewall",
+      "id": "firewall",
+      "look": "icon",
+      "name": "Firewall",
+      "shape": "rounded",
+      "slug": "firewall",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "LOAD BALANCER",
+      "category": "Network",
+      "icon": "lb",
+      "id": "lb",
+      "look": "icon",
+      "name": "Load Balancer",
+      "shape": "rounded",
+      "slug": "lb",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "SERVER",
+      "category": "Compute",
+      "icon": "host",
+      "id": "host",
+      "look": "icon",
+      "name": "Server",
+      "shape": "rounded",
+      "slug": "host",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "STORAGE",
+      "category": "Data",
+      "icon": "storage",
+      "id": "storage",
+      "look": "icon",
+      "name": "Storage",
+      "shape": "rounded",
+      "slug": "storage",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "CLIENT",
+      "category": "Clients",
+      "icon": "client",
+      "id": "client",
+      "look": "icon",
+      "name": "Client",
+      "shape": "rounded",
+      "slug": "client",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "MOBILE",
+      "category": "Clients",
+      "icon": "mobile",
+      "id": "mobile",
+      "look": "icon",
+      "name": "Mobile",
+      "shape": "rounded",
+      "slug": "mobile",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    },
+    {
+      "caption": "CLOUD",
+      "category": "Network",
+      "icon": "cloud",
+      "id": "cloud",
+      "look": "icon",
+      "name": "Cloud",
+      "shape": "rounded",
+      "slug": "cloud",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "font": "mono",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded"
+      }
+    }
+  ],
+  "order": 20,
+  "root": {
+    "isTitle": true,
+    "text": "Network"
+  },
+  "summary": "Devices and the links between them, in zones and subnets",
+  "technical": true,
+  "thumbnailLines": [
+    "box 0.36 0 0.28 0.24 0.1",
+    "line 0.5 0.24 0.5 0.4",
+    "box 0.36 0.4 0.28 0.2 0.1",
+    "line 0.5 0.6 0.5 0.68",
+    "line 0.14 0.68 0.86 0.68",
+    "line 0.14 0.68 0.14 0.78",
+    "line 0.5 0.68 0.5 0.78",
+    "line 0.86 0.68 0.86 0.78",
+    "box 0 0.78 0.28 0.2 0.1",
+    "box 0.36 0.78 0.28 0.2 0.1",
+    "box 0.72 0.78 0.28 0.2 0.1"
+  ],
+  "tint": "#2B8A8F",
+  "topicText": {
+    "main": "Device",
+    "sub": "Device"
+  },
+  "version": "1.0.0"
+}

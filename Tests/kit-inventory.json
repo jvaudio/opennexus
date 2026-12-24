@@ -53,7 +53,8 @@
     "threatModel",
     "classDiagram",
     "erDiagram",
-    "stateDiagram"
+    "stateDiagram",
+    "networkDiagram"
   ],
   "guides": [
     "architecture",
@@ -192,6 +193,7 @@
     "whiteboard",
     "classDiagram",
     "erDiagram",
-    "stateDiagram"
+    "stateDiagram",
+    "networkDiagram"
   ]
 }

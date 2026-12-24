@@ -15,6 +15,9 @@ public enum SlashAction: Equatable, Sendable {
     case chemistry
     case todo, note, link, image, audio, sticker, label
     case boundary, summary, callout, zone
+    /// A boundary with a meaning (`Boundary.meaning`), its title opened: a network's subnet or
+    /// security zone (OPN-142).
+    case boundaryOf(meaning: String)
 }
 
 public struct SlashItem: Identifiable, Equatable, Sendable {
@@ -62,6 +65,16 @@ extension CanvasController {
                     title: Loc.t(info.name), slug: info.slug, section: Loc.t(type.displayName), icon: info.icon,
                     glyph: String(info.name.prefix(1)), action: .nodeType(info.id)))
         }
+        // A network's boundaries. `/zone` is the security zone here, so the free-standing Zone
+        // below isn't offered under the same slug; its command (⌥⌘Z) still adds one.
+        if diagramChrome.networkBoundaries {
+            for (title, meaning) in [(Loc.t("Subnet"), "subnet"), (Loc.t("Zone"), "zone")] {
+                out.append(
+                    SlashItem(
+                        title: title, slug: meaning, section: Loc.t(type.displayName), icon: nil, glyph: "▢",
+                        action: .boundaryOf(meaning: meaning)))
+            }
+        }
         // The icon slugs work everywhere (artboard 13: /client, /db …); a type whose own kinds
         // are the icons (architecture) has listed them all above.
         for info in DiagramCatalog.icons where !out.contains(where: { $0.slug == info.slug }) {
@@ -82,7 +95,8 @@ extension CanvasController {
             (Loc.t("Boundary"), "boundary", "▢", .boundary), (Loc.t("Summary"), "summary", "}", .summary),
             (Loc.t("Callout"), "callout", "💬", .callout), (Loc.t("Zone"), "zone", "▭", .zone),
         ]
-        for (title, slug, glyph, action) in content {
+        for (title, slug, glyph, action) in content
+        where !(slug == "zone" && diagramChrome.networkBoundaries) {
             out.append(
                 SlashItem(title: title, slug: slug, section: Loc.t("Insert"), icon: nil, glyph: glyph, action: action))
         }
@@ -225,6 +239,7 @@ extension CanvasController {
         case .summary: if mode == .select { addSummary() }
         case .callout: if mode == .select { addCallout() }
         case .zone: if mode == .select { addZone() }
+        case .boundaryOf(let meaning): if mode == .select { addBoundary(meaning: meaning) }
         }
         rebuildScene()
         onSceneChange?(true)
@@ -430,7 +445,7 @@ extension CanvasController {
 
     /// Tab on a state (`DiagramChrome.transitions`, OPN-140): a new state and the transition to
     /// it, one undo step, with the transition's label open (`event [guard] / action`) and the
-    /// state's name after it. False on the title, whose Tab adds a state on its own.
+    /// state's name after it. On a network, the same with a device and its link (OPN-142). False on the title, whose Tab adds a state on its own.
     func addTransition() -> Bool {
         let id = selection.primary
         let c = canvas
@@ -562,7 +577,7 @@ extension CanvasController {
     }
 
     /// The edge kinds a relationship on this canvas is drawn as, chosen or not: those above, and
-    /// a state machine's transition (`DiagramChrome.transitions`).
+    /// a state machine's transition or a network's links (`DiagramChrome.transitions`).
     var drawnRelationshipKinds: [DiagramTypePackage.EdgeKind] {
         diagramChrome.transitions ? DiagramDescriptor[canvas.type].kit?.edgeKinds ?? [] : relationshipKinds
     }
