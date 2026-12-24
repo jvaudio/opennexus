@@ -170,6 +170,8 @@ import Vision
         var totals: [Int] = []
         var shown: (done: Int, total: Int, fraction: Double) = (0, 0, 0)
         var titles: [String] = []
+        /// The report's "Approximated" lines: one when the fast recogniser had to read (D733).
+        var approximated: [String] = []
     }
 
     static func run(_ progress: ImageImportProgress, _ data: Data) async -> Run {
@@ -179,6 +181,7 @@ import Vision
             switch outcome {
             case .imported(let im):
                 run.titles = im.canvases.map(\.title)
+                run.approximated = im.report.approximationLines
                 run.outcome = "imported " + im.canvases.map { outline($0, $0.root) }.joined(separator: " | ")
             case .failed(let error): run.outcome = "failed: \(error)"
             case .cancelled: run.outcome = "cancelled"
@@ -441,7 +444,8 @@ import Vision
         #expect(got.totals == [3], "the window is asked for before the first page is read")
         #expect(got.shown.done == 3 && got.shown.total == 3 && got.shown.fraction == 1, "\(got.outcome)")
         #expect(got.titles == ["Kickoff", "Timeline", "Budget"], "\(got.outcome)")
-        if got.titles != ["Kickoff", "Timeline", "Budget"] {
+        #expect(got.approximated.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
+        if got.titles != ["Kickoff", "Timeline", "Budget"] || !got.approximated.isEmpty {
             print("fileImportReadsAPDFWithVision: \(got.outcome)\n" + Self.visionNow(data))
         }
     }
@@ -521,6 +525,7 @@ import Vision
             try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(first)-\(structure.rawValue).png"))
         }
         let im = try Interchange.importFile(name: "launch.png", data: png)
+        #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         let c = im.canvases[0]
         #expect(outline(c, c.root) == outline(m.canvases["c1"]!, m.canvases["c1"]!.root), "\(structure.rawValue)")
         if outline(c, c.root) != outline(m.canvases["c1"]!, m.canvases["c1"]!.root) {
