@@ -229,7 +229,7 @@ private final class Planner {
     let hi: Ints
     let selfLoops: Ints
     // Paths, one per link that has a route.
-    var count = 0
+    @exclusivity(unchecked) var count = 0
     let source: Ints
     let target: Ints
     let first: Ints
@@ -241,9 +241,9 @@ private final class Planner {
     let fixedSource: Ints
     let fixedTarget: Ints
     /// By place: where across the flow, the track of the step starting there, and its cluster's.
-    var place: Ints
-    var track: Ints
-    var cluster: Ints
+    @exclusivity(unchecked) var place: Ints
+    @exclusivity(unchecked) var track: Ints
+    @exclusivity(unchecked) var cluster: Ints
 
     static let none = Int.min
 
@@ -272,6 +272,7 @@ private final class Planner {
         blockCount = place
         blockLo = place
         blockHi = place
+        blockSeen = place
     }
 
     func run() {
@@ -534,16 +535,19 @@ private final class Planner {
 
     /// Each rank's blocks: where across the flow nothing may pass, sorted and apart. A path that
     /// takes a corridor blocks it for the next.
-    var blockStart: Ints
-    var blockCount: Ints
-    var blockLo: Ints
-    var blockHi: Ints
+    @exclusivity(unchecked) var blockStart: Ints
+    @exclusivity(unchecked) var blockCount: Ints
+    @exclusivity(unchecked) var blockLo: Ints
+    @exclusivity(unchecked) var blockHi: Ints
+    /// By rank, the block a walk last looked at.
+    @exclusivity(unchecked) var blockSeen: Ints
 
     func findBlocks() {
         let ranks = plan.rankCount
         let size = scratch.take(ranks + 1)
         let start = scratch.take(ranks + 1)
         blockCount = scratch.take(ranks)
+        blockSeen = scratch.take(ranks)
         // Room for each node and for each corridor.
         var i = 0
         while i < nodes.count {
@@ -633,19 +637,34 @@ private final class Planner {
     func free(_ v: Int, _ r0: Int, _ r1: Int, up: Bool, reach: Int) -> Int {
         let (los, his, start, counts) = (blockLo, blockHi, blockStart, blockCount)
         let end = up ? v + reach : v - reach
+        let seen = blockSeen
         var v = v
         var r = r0
         var clear = 0
-        while clear <= r1 - r0 {
-            // The block `v` is in, if any: the first that ends after it.
+        var checks = 0
+        let ranks = r1 - r0 + 1
+        while clear < ranks {
+            // The block `v` is in, if any: the first that ends after it. The first time in a
+            // rank it is searched for; after that it is near the last one, the way `v` went.
             let first = start[r]
+            let last = first + counts[r]
             var a = first
-            var b = first + counts[r]
-            let last = b
-            while a < b {
-                let m = (a + b) / 2
-                if his[m] > v { b = m } else { a = m + 1 }
+            if checks < ranks {
+                var b = last
+                while a < b {
+                    let m = (a + b) / 2
+                    if his[m] > v { b = m } else { a = m + 1 }
+                }
+                checks += 1
+            } else {
+                a = seen[r]
+                if up {
+                    while a < last && his[a] <= v { a += 1 }
+                } else {
+                    while a > first && his[a - 1] > v { a -= 1 }
+                }
             }
+            seen[r] = a
             if a < last && los[a] < v {
                 v = up ? his[a] : los[a]
                 if up ? v > end : v < end { return v }
@@ -661,17 +680,18 @@ private final class Planner {
     func take(_ v: Int, _ r: Int) {
         let los = blockLo + blockStart[r]
         let his = blockHi + blockStart[r]
+        let count = blockCount[r]
         var low = v - RankRouter.trackPitch
         var high = v + RankRouter.trackPitch
         let i = block(r, after: low)
         var j = i
-        while j < blockCount[r] && los[j] < high {
+        while j < count && los[j] < high {
             if los[j] < low { low = los[j] }
             if his[j] > high { high = his[j] }
             j += 1
         }
         if j == i {
-            var k = blockCount[r]
+            var k = count
             while k > i {
                 los[k] = los[k - 1]
                 his[k] = his[k - 1]
@@ -680,7 +700,7 @@ private final class Planner {
             blockCount[r] += 1
         } else if j > i + 1 {
             var k = j
-            while k < blockCount[r] {
+            while k < count {
                 los[k - j + i + 1] = los[k]
                 his[k - j + i + 1] = his[k]
                 k += 1
@@ -691,8 +711,11 @@ private final class Planner {
         his[i] = high
     }
 
+    /// `abs(a - b)`, which is generic and so slow in an unoptimised build.
+    func distance(_ a: Int, _ b: Int) -> Int { a > b ? a - b : b - a }
+
     /// What a run from `a` to `b` costs: its length and its two bends.
-    func cost(_ a: Int, _ b: Int) -> Int { a == b ? 0 : abs(a - b) + 2 * RankRouter.bendCost }
+    func cost(_ a: Int, _ b: Int) -> Int { a == b ? 0 : distance(a, b) + 2 * RankRouter.bendCost }
 
     func findCorridors() {
         var most = 0
@@ -738,7 +761,9 @@ private final class Planner {
                         var next = down
                         if down != at {
                             let up = free(at, r, r, up: true, reach: RankRouter.anywhere)
-                            if abs(up - at) + abs(up - to) < abs(down - at) + abs(down - to) { next = up }
+                            if distance(up, at) + distance(up, to) < distance(down, at) + distance(down, to) {
+                                next = up
+                            }
                         }
                         own += cost(at, next)
                         stepped[i] = next
@@ -754,7 +779,7 @@ private final class Planner {
                     // off each of them.
                     ownPlaces = true
                     bestCost = own + 1
-                    let between = abs(from - to)
+                    let between = distance(from, to)
                     i = 0
                     while i < 4 {
                         let origin = i < 2 ? from : to
@@ -904,6 +929,12 @@ private final class Planner {
 
     /// Gives one channel's `n` steps their tracks; how many tracks it has.
     func assignTracks(_ paths: Ints, _ stepIndex: Ints, _ n: Int, _ w: Channel) -> Int {
+        // Held here rather than read from the objects at every step.
+        let (first, steps, way, loop, place) = (self.first, self.steps, self.way, self.loop, self.place)
+        let (runPath, runStep, from, to, before, beforeAt) = (w.path, w.step, w.from, w.to, w.before, w.beforeAt)
+        let (near, nearRun, far, farRun) = (w.near, w.nearRun, w.far, w.farRun)
+        let (stack, order, key, spare, spareKey) = (w.stack, w.order, w.key, w.spare, w.spareKey)
+        let (lows, highs, heights) = (w.low, w.high, w.height)
         var runs = 0
         var nears = 0
         var fars = 0
@@ -916,56 +947,56 @@ private final class Planner {
             if loop[l] > 0 { continue }
             let b = place[first[l] + k + 1]
             if a == b { continue }
-            w.path[runs] = l
-            w.step[runs] = k
-            w.from[runs] = a
-            w.to[runs] = b
-            w.before[runs * 2] = -1
-            w.before[runs * 2 + 1] = -1
+            runPath[runs] = l
+            runStep[runs] = k
+            from[runs] = a
+            to[runs] = b
+            before[runs * 2] = -1
+            before[runs * 2 + 1] = -1
             // A path with the flow comes from the near side and leaves on the far one. One
             // against it does the opposite, but for leaving its source and reaching its target.
             if way[l] == 1 || k == 0 {
-                w.near[nears] = a
-                w.nearRun[nears] = runs
+                near[nears] = a
+                nearRun[nears] = runs
                 nears += 1
             } else {
-                w.far[fars] = a
-                w.farRun[fars] = runs
+                far[fars] = a
+                farRun[fars] = runs
                 fars += 1
             }
             if way[l] == 1 || k == steps[l] - 1 {
-                w.far[fars] = b
-                w.farRun[fars] = runs
+                far[fars] = b
+                farRun[fars] = runs
                 fars += 1
             } else {
-                w.near[nears] = b
-                w.nearRun[nears] = runs
+                near[nears] = b
+                nearRun[nears] = runs
                 nears += 1
             }
             runs += 1
         }
         guard runs > 0 else { return 0 }
         guard runs > 1 else {
-            cluster[first[w.path[0]] + w.step[0]] = 1
+            cluster[first[runPath[0]] + runStep[0]] = 1
             return 1
         }
 
         // Where one run leaves on the near side at the place another leaves on the far side,
         // the first must turn before the second, or the two lie on top of each other.
-        sort(w.near, w.nearRun, nears, w.spareKey, w.spare)
-        sort(w.far, w.farRun, fars, w.spareKey, w.spare)
+        sort(near, nearRun, nears, spareKey, spare)
+        sort(far, farRun, fars, spareKey, spare)
         var constrained = false
         i = 0
         var j = 0
         while i < fars {
-            while j < nears && w.near[j] < w.far[i] { j += 1 }
-            let a = w.farRun[i]
-            if j < nears && w.near[j] == w.far[i] {
-                let b = w.nearRun[j]
+            while j < nears && near[j] < far[i] { j += 1 }
+            let a = farRun[i]
+            if j < nears && near[j] == far[i] {
+                let b = nearRun[j]
                 if b != a {
-                    let slot = w.before[a * 2] < 0 ? a * 2 : a * 2 + 1
-                    w.before[slot] = b
-                    w.beforeAt[slot] = w.far[i]
+                    let slot = before[a * 2] < 0 ? a * 2 : a * 2 + 1
+                    before[slot] = b
+                    beforeAt[slot] = far[i]
                     constrained = true
                 }
             }
@@ -978,9 +1009,9 @@ private final class Planner {
         var lower = 0
         i = 0
         while i < runs {
-            if w.to[i] < w.from[i] {
-                w.key[lower] = w.from[i]
-                w.order[lower] = i
+            if to[i] < from[i] {
+                key[lower] = from[i]
+                order[lower] = i
                 lower += 1
             }
             i += 1
@@ -988,36 +1019,36 @@ private final class Planner {
         var at = lower
         i = 0
         while i < runs {
-            if w.to[i] > w.from[i] {
-                w.key[at] = -w.from[i]
-                w.order[at] = i
+            if to[i] > from[i] {
+                key[at] = -from[i]
+                order[at] = i
                 at += 1
             }
             i += 1
         }
-        sort(w.key, w.order, lower, w.spareKey, w.spare)
-        sort(w.key + lower, w.order + lower, runs - lower, w.spareKey, w.spare)
+        sort(key, order, lower, spareKey, spare)
+        sort(key + lower, order + lower, runs - lower, spareKey, spare)
         if constrained { putBefore(runs, w) }
 
         // One more than the highest track among earlier runs it touches.
         var tracks = 0
         i = 0
         while i < runs {
-            let run = w.order[i]
-            let a = w.from[run]
-            let b = w.to[run]
+            let run = order[i]
+            let a = from[run]
+            let b = to[run]
             let low = a < b ? a : b
             let high = a < b ? b : a
             var t = 0
             j = 0
             while j < i {
-                if w.height[j] > t && w.low[j] <= high && w.high[j] >= low { t = w.height[j] }
+                if heights[j] > t && lows[j] <= high && highs[j] >= low { t = heights[j] }
                 j += 1
             }
-            w.low[i] = low
-            w.high[i] = high
-            w.height[i] = t + 1
-            track[first[w.path[run]] + w.step[run]] = t
+            lows[i] = low
+            highs[i] = high
+            heights[i] = t + 1
+            track[first[runPath[run]] + runStep[run]] = t
             if t + 1 > tracks { tracks = t + 1 }
             i += 1
         }
@@ -1025,24 +1056,24 @@ private final class Planner {
         // Clusters: runs that touch, directly or through others.
         i = 0
         while i < runs {
-            w.key[i] = w.low[i]
-            w.stack[i] = i
+            key[i] = lows[i]
+            stack[i] = i
             i += 1
         }
-        sort(w.key, w.stack, runs, w.spareKey, w.spare)
+        sort(key, stack, runs, spareKey, spare)
         i = 0
         while i < runs {
-            var reach = w.high[w.stack[i]]
-            var highest = w.height[w.stack[i]]
+            var reach = highs[stack[i]]
+            var highest = heights[stack[i]]
             j = i + 1
-            while j < runs && w.low[w.stack[j]] <= reach {
-                if w.high[w.stack[j]] > reach { reach = w.high[w.stack[j]] }
-                if w.height[w.stack[j]] > highest { highest = w.height[w.stack[j]] }
+            while j < runs && lows[stack[j]] <= reach {
+                if highs[stack[j]] > reach { reach = highs[stack[j]] }
+                if heights[stack[j]] > highest { highest = heights[stack[j]] }
                 j += 1
             }
             while i < j {
-                let run = w.order[w.stack[i]]
-                cluster[first[w.path[run]] + w.step[run]] = highest
+                let run = order[stack[i]]
+                cluster[first[runPath[run]] + runStep[run]] = highest
                 i += 1
             }
         }
