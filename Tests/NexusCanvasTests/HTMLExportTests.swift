@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusCore
@@ -121,7 +122,8 @@ import Testing
         let start = SuspendingClock.now
         let html = HTMLExporter.export(doc, ViewerBundleTests.options())
         let t = (SuspendingClock.now - start) / .seconds(1)
-        #expect(t < 1, "took \(t) s")
+        let note = timed("1,000-topic HTML export", t * 1000, under: 1_000)
+        #expect(t < 1, "\(note)")
         #expect(html.utf8.count < 8_000_000)
     }
 }

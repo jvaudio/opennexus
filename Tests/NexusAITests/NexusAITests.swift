@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import FoundationModels
 import Testing
+import TimingBudget
 
 @testable import NexusAI
 @testable import NexusCore
@@ -158,7 +159,8 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
             }
             let latency = try #require(first)
             print("first ghost: \(latency), \(count) ideas")
-            #expect(latency < .milliseconds(1500))
+            let note = timed("first ghost", latency / .milliseconds(1), under: 1_500)
+            #expect(latency < .milliseconds(1500), "\(note)")
             #expect(count >= 3)
         }
 

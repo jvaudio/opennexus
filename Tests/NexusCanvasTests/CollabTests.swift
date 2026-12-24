@@ -3,6 +3,7 @@ import Foundation
 import NexusFormat
 import NexusKeys
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusCore
@@ -379,7 +380,8 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         typing.cancel()
         let m = median(samples)
         print("key→caret with two people typing: median \(ms(m)) ms, max \(ms(samples.max()!)) ms")
-        #expect(ms(m) < 16, "key→caret median \(ms(m)) ms")
+        let note = timed("key→caret median with two people typing", ms(m), under: 16)
+        #expect(ms(m) < 16, "\(note)")
         try await waitUntil("three converge") {
             sharedCanonical(a.store.model) == sharedCanonical(b.store.model)
                 && sharedCanonical(b.store.model) == sharedCanonical(c.store.model)
@@ -467,7 +469,8 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         #expect(view(session) == b.controller.collabViewBundle())
         let behind = try #require(arrived()) - lastEdit
         print("browser view behind the last edit: \(ms(behind)) ms")
-        #expect(behind < .seconds(2))
+        let note = timed("browser view behind the last edit", ms(behind), under: 2_000)
+        #expect(behind < .seconds(2), "\(note)")
         #expect(Set(views(session).dropFirst(before)) == [session.client.member ?? "?"])
     }
 

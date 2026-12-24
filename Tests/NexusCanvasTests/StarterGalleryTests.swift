@@ -4,6 +4,7 @@ import NexusCore
 import NexusKeys
 import SwiftUI
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusScene
@@ -183,7 +184,8 @@ import Testing
         // waiting on the suites running alongside (D486).
         let opens = (0..<5).map { _ in open() }
         print("picker opened in \(opens.map { Int($0) }) ms")
-        #expect(opens.min()! < 100, "picker opened in \(opens.min()!) ms at best")
+        let opened = timed("picker opened, best of five", opens.min()!, under: 100)
+        #expect(opens.min()! < 100, "\(opened)")
 
         let h = CanvasHarness()
         h.controller.prefs = .isolated()
@@ -195,7 +197,8 @@ import Testing
         h.host.canvasView.layoutSubtreeIfNeeded()
         let d = SuspendingClock.now - start
         let ms = Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000
-        #expect(ms < 150, "\(big.id) appeared in \(ms) ms")
+        let note = timed("\(big.id) appeared", ms, under: 150)
+        #expect(ms < 150, "\(note)")
     }
 
     /// Thumbnails are the starter's own map, drawn once per appearance and scale.

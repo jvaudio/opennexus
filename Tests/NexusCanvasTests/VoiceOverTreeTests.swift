@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusCore
@@ -150,6 +151,7 @@ import Testing
             #expect(mains.count == 20)
             _ = (mains.first as? TopicElement)?.accessibilityLabel()
         }
-        #expect(ms(d) < 100, "first read \(ms(d)) ms")
+        let note = timed("first read", ms(d), under: 100)
+        #expect(ms(d) < 100, "\(note)")
     }
 }

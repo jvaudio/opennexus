@@ -3,6 +3,7 @@ import Foundation
 import NexusCore
 import NexusTheme
 import Testing
+import TimingBudget
 
 @testable import NexusScene
 
@@ -168,8 +169,10 @@ import Testing
         print(
             "Math render, median: new formula \(median(fresh)) ms (slowest \(fresh.max()!) ms), cached \(median(cached)) ms"
         )
-        #expect(median(fresh) < 5)
-        #expect(median(cached) < 1)
+        let new = timed("new formula, median", median(fresh), under: 5)
+        #expect(median(fresh) < 5, "\(new)")
+        let again = timed("cached formula, median", median(cached), under: 1)
+        #expect(median(cached) < 1, "\(again)")
     }
 }
 

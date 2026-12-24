@@ -6,6 +6,7 @@ import NexusKeys
 import NexusTheme
 import SwiftUI
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusScene
@@ -239,7 +240,8 @@ import Testing
                     })
             }
             let m = ms(median(frames))
-            #expect(m < budget, "\(doc.topicCount) topics: median fly-to frame \(m) ms")
+            let note = timed("\(doc.topicCount) topics: median fly-to frame", m, under: budget)
+            #expect(m < budget, "\(note)")
         }
     }
 

@@ -119,6 +119,8 @@ let package = Package(
         // Whether Vision's accurate recogniser works on this Mac, for the tests that need it
         // (D752). No product has it.
         .target(name: "VisionProbe", path: "Tests/VisionProbe", swiftSettings: strict),
+        // The timing tests' figures and budgets, as scripts/test-timing.py reads them (D754).
+        .target(name: "TimingBudget", path: "Tests/TimingBudget", swiftSettings: strict),
         .testTarget(name: "NexusCoreTests", dependencies: ["NexusCore"]),
         .testTarget(name: "NexusLayoutTests", dependencies: ["NexusLayout"]),
         .testTarget(
@@ -131,14 +133,15 @@ let package = Package(
         // Titles.json is the text corpus the engines are compared over. NexusCanvas brings the
         // Mac's TextKit engine to compare against.
         .testTarget(
-            name: "NexusSceneTests", dependencies: ["NexusScene", "NexusCore", "NexusTheme", "NexusCanvas"],
+            name: "NexusSceneTests",
+            dependencies: ["NexusScene", "NexusCore", "NexusTheme", "NexusCanvas", "TimingBudget"],
             exclude: ["Titles.json", "MacMeasures.json", "Math"]),
         // The share tests run the network service in process, against stubs and Docker (M44).
         .testTarget(
             name: "NexusCanvasTests",
             dependencies: [
                 "NexusCanvas", "NexusScene", "NexusFormat", "NexusWidgetsUI", "NexusNet", "NexusSync", "NexusReplica",
-                "VisionProbe",
+                "TimingBudget", "VisionProbe",
             ]),
         .testTarget(
             name: "NexusNetTests", dependencies: ["NexusNet", "NexusFormat", "NexusCore"],
@@ -146,7 +149,7 @@ let package = Package(
         // The live run (MinIO in Docker) goes through the real network service (M45).
         .testTarget(name: "NexusSyncTests", dependencies: ["NexusSync", "NexusFormat", "NexusCore", "NexusNet"]),
         .testTarget(name: "NexusReplicaTests", dependencies: ["NexusReplica", "NexusFormat", "NexusCore"]),
-        .testTarget(name: "NexusAITests", dependencies: ["NexusAI", "NexusCore"]),
+        .testTarget(name: "NexusAITests", dependencies: ["NexusAI", "NexusCore", "TimingBudget"]),
         .testTarget(
             name: "NexusAgentTests",
             dependencies: ["NexusAgent", "NexusCanvas", "NexusScene", "NexusFormat", "NexusCore"]),

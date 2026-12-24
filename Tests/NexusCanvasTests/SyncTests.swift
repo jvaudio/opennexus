@@ -4,6 +4,7 @@ import Foundation
 import NexusFormat
 import NexusSync
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusCore
@@ -252,9 +253,14 @@ import Testing
             "key→caret median \(ms(median(quiet))) ms quiet, \(ms(median(busy))) ms during sync (\(busy.count) samples); main actor back from 2 ms in \(ms(median(quietWaits)))/\(ms(quietWaits.max()!)) ms quiet, \(ms(median(stalls)))/\(ms(stalls.max() ?? .zero)) ms during sync (median/longest)"
         )
         #expect(busy.count >= 20, "the sync ran while typing")
-        #expect(median(busy) < .milliseconds(16))
-        #expect(median(busy) < median(quiet) * 1.15 + .milliseconds(1))
-        #expect(median(stalls) < median(quietWaits) + .milliseconds(2))
+        let typed = timed("key→caret median during sync", ms(median(busy)), under: 16)
+        #expect(median(busy) < .milliseconds(16), "\(typed)")
+        let slower = timed(
+            "key→caret median during sync, against quiet", ms(median(busy)), under: ms(median(quiet)) * 1.15 + 1)
+        #expect(median(busy) < median(quiet) * 1.15 + .milliseconds(1), "\(slower)")
+        let stalled = timed(
+            "main actor back from 2 ms, against quiet", ms(median(stalls)), under: ms(median(quietWaits)) + 2)
+        #expect(median(stalls) < median(quietWaits) + .milliseconds(2), "\(stalled)")
         #expect(a.center.log.contains { $0.text == "Sent Big 0.nexus" })
     }
 }

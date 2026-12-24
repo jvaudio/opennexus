@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import PDFKit
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusCore
@@ -106,7 +107,8 @@ func ganttDocument() -> DocumentModel {
         let L = GanttLayout(canvas: c, today: d("2026-03-01"))
         let ms = (SuspendingClock.now - t0) / .milliseconds(1)
         #expect(L.rows.count == 1000)
-        #expect(ms < 50, "1,000-task Gantt layout took \(ms) ms")
+        let note = timed("1,000-task Gantt layout", ms, under: 50)
+        #expect(ms < 50, "\(note)")
     }
 
     // MARK: Keyboard

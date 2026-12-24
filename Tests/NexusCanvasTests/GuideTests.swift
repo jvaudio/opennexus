@@ -5,6 +5,7 @@ import NexusFormat
 import NexusKeys
 import SwiftUI
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusScene
@@ -184,11 +185,14 @@ import Testing
             let evaluate = median((0..<5).map { _ in clock.measure { _ = GuideMatcher.evaluate(c, g, types: types) } })
             let focus = median((0..<9).map { _ in clock.measure { _ = p.focused(on: c.root) } })
             let scene = median((0..<3).map { _ in clock.measure { h.controller.rebuildScene() } })
-            #expect(ms(focus) < 2, "\(g.id): refocus \(ms(focus)) ms")
+            let refocus = timed("\(g.id): refocus", ms(focus), under: 2)
+            #expect(ms(focus) < 2, "\(refocus)")
             if g.type == .mindmap {
-                #expect(ms(evaluate) < 2, "mindmap: \(ms(evaluate)) ms")
+                let note = timed("mindmap: evaluate", ms(evaluate), under: 2)
+                #expect(ms(evaluate) < 2, "\(note)")
             } else {
-                #expect(ms(evaluate) < ms(scene) / 4, "\(g.id): \(ms(evaluate)) ms vs scene \(ms(scene)) ms")
+                let note = timed("\(g.id): evaluate, against a scene quarter", ms(evaluate), under: ms(scene) / 4)
+                #expect(ms(evaluate) < ms(scene) / 4, "\(note)")
             }
         }
     }

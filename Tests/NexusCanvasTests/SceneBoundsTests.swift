@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusCore
@@ -97,6 +98,7 @@ import Testing
                 })
         }
         print("1,011 topics, 100 relationships: bounds \(ms(median(bounds))) ms, layout \(ms(median(layout))) ms")
-        #expect(median(bounds) * 2 < median(layout))
+        let note = timed("bounds, twice, against the layout", ms(median(bounds)) * 2, under: ms(median(layout)))
+        #expect(median(bounds) * 2 < median(layout), "\(note)")
     }
 }
