@@ -91,22 +91,8 @@ jobs:
       - name: Named tests
         if: steps.lines.outputs.swift == 'true'
         # A test that never returns (a model request that hangs) must not hold the one runner.
-        timeout-minutes: 20
-        run: |
-          filter=$(git log -1 --format=%B | sed -n 's/^Quick-Test: *//p' | head -1)
-          serial=$(git log -1 --format=%B | sed -n 's/^Quick-Test-Serial: *//p' | head -1)
-          # Both lines run even when the first fails; the step fails if either did.
-          status=0
-          if [ -n "$filter" ]; then
-            swift test --skip-build --filter "$filter" || status=1
-          fi
-          if [ -n "$serial" ]; then
-            swift test --skip-build --no-parallel --filter "$serial" || status=1
-          fi
-          if [ -z "$filter" ] && [ -z "$serial" ]; then
-            echo "No Quick-Test or Quick-Test-Serial line in the last commit; no tests run."
-          fi
-          exit $status
+        timeout-minutes: 25
+        run: scripts/prove.sh
 
       - uses: actions/setup-node@v7
         # The Node ci.yml uses (see there).

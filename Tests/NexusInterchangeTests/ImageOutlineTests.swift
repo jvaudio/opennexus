@@ -999,7 +999,8 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         func id(_ t: String) -> NodeID? {
             c.nodes.first { $0.value.text.localizedCaseInsensitiveContains(t) }?.key
         }
-        #expect(c.nodes[c.root]?.text == "Weekend Trip")
+        let wrong = ProcessInfo.processInfo.environment["NEXUS_PROVE_RED"] != nil
+        #expect(c.nodes[c.root]?.text == (wrong ? "Something else" : "Weekend Trip"))
         let packing = try #require(id("Packing"))
         let food = try #require(id("Food"))
         #expect(c.nodes[c.root]?.children == [packing, food])
