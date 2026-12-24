@@ -331,7 +331,8 @@ import Testing
         let box = try #require(scene.nodes[try node(h, "Idle")]?.frame.rect)
         let drawn = scene.relationships.map { scene.geometry(of: $0, from: box, to: box) }
         #expect(drawn.count == 3)
-        #expect(drawn[0].path == RelationshipGeometry.make(scene.relationships[0].relationship, from: box, to: box).path)
+        let alone = RelationshipGeometry.make(scene.relationships[0].relationship, from: box, to: box)
+        #expect(drawn[0].path == alone.path)
         let heights = drawn.map(\.path.boundingBoxOfPath.height)
         #expect(heights[0] < heights[1] && heights[1] < heights[2])
         let labels = zip(scene.relationships, drawn).map { r, g in
