@@ -190,7 +190,7 @@ public final class RoomClient {
             var ops: [Op] = []
             if let s = w.snapshot, let o = try? RoomSeal.openSnapshot(s.data, key: key) { ops += o }
             for b in w.ops { ops += (try? RoomSeal.openOps(b.data, key: key)) ?? [] }
-            if !ops.isEmpty { deliver(replica.receive(ops)) }
+            if !ops.isEmpty { receive(ops) }
             saved.lastSeq = max(saved.lastSeq, w.seq)
             attempt = 0
             setStatus(.live)
@@ -198,7 +198,7 @@ public final class RoomClient {
             if presence != nil { sendPresenceSoon(now: true) }
             onSave?()
         case .ops(let s):
-            if let ops = try? RoomSeal.openOps(s.data, key: key) { deliver(replica.receive(ops)) }
+            if let ops = try? RoomSeal.openOps(s.data, key: key) { receive(ops) }
             saved.lastSeq = max(saved.lastSeq, s.seq)
             onSave?()
         case .ack(let id, let seq):
@@ -238,6 +238,14 @@ public final class RoomClient {
         }
     }
 
+    /// Someone else's ops, and what this replica answers with (a folded copy canvas that comes
+    /// back), which waits in the outbox like any edit.
+    func receive(_ ops: [Op]) {
+        let changes = replica.receive(ops, placing: canEdit)
+        enqueue(changes.ops)
+        deliver(changes)
+    }
+
     func deliver(_ changes: Replica.Changes) {
         if !changes.isEmpty { onEvent?(.changes(changes)) }
     }
@@ -256,10 +264,12 @@ public final class RoomClient {
     // MARK: Local edits
 
     /// Records a local edit the app has applied and sends its ops. Returns them (empty for
-    /// an edit that changed nothing shared).
+    /// an edit that changed nothing shared). `folded`: copy canvases it folds into another.
     @discardableResult
-    public func record(_ patch: Patch, assets: [String: Data] = [:]) -> [Op] {
-        let ops = replica.record(patch, assets: assets)
+    public func record(
+        _ patch: Patch, assets: [String: Data] = [:], folded: [CanvasID: CanvasID] = [:]
+    ) -> [Op] {
+        let ops = replica.record(patch, assets: assets, folded: folded)
         enqueue(ops)
         return ops
     }
