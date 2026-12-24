@@ -23,6 +23,8 @@ struct MermaidNames: Sendable {
     var alwaysCoded: Set<Unicode.Scalar> = []
     /// Whether `\n` in a text reads as a line break.
     var readsLineBreaks = false
+    /// Whether `::` needs a code. A C4 diagram has no use for it.
+    var codesColonPairs = true
     /// Which characters need a code, for a flavour whose lexer has rules of its own; nil for the
     /// class and ER diagrams' (`needsCode`).
     var codes: (@Sendable (_ text: [Unicode.Scalar], _ i: Int) -> Bool)?
@@ -32,11 +34,19 @@ struct MermaidNames: Sendable {
 
     // MARK: Names
 
+    /// What every JavaScript object already has. Mermaid 11 keeps names in plain objects, so it
+    /// parses a flowchart, class or state diagram with one of these and draws nothing (OPN-397).
+    private static let objectNames: Set<String> = [
+        "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "__proto__", "constructor",
+        "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf",
+    ]
+
     /// Whether `s` can be a name as it is.
     func isName(_ s: String) -> Bool {
         let u = Array(s.unicodeScalars)
         guard let first = u.first, first == "_" || Self.isLetter(first) else { return false }
         guard u.allSatisfy({ Self.isWord($0) || (hyphens && $0 == "-") }) else { return false }
+        guard !Self.objectNames.contains(s) else { return false }
         let word = caseSensitive ? s : s.lowercased()
         // `direction` with `LR` on the next line is a statement, wherever it is in its line.
         guard !reserved.contains(word), !word.hasSuffix("direction") else { return false }
@@ -176,7 +186,7 @@ struct MermaidNames: Sendable {
         case "{", "}": return place == .member || place == .word
         case "[": return place == .member && i == 0
         case ";": return place == .line
-        case ":": return place == .line || before == ":"
+        case ":": return place == .line || (codesColonPairs && before == ":")
         case " ": return edge && (place == .line || place == .member)
         default: return false
         }

@@ -37,6 +37,10 @@
       "comment" : "UI text (CanvasController+Diagrams.swift)",
       "extractionState" : "migrated"
     },
+    "Descriptions on C4 boundaries" : {
+      "comment" : "UI text (MermaidC4.swift)",
+      "extractionState" : "migrated"
+    },
     "Descriptions on C4 relationships" : {
       "comment" : "UI text (MermaidC4.swift)",
       "extractionState" : "migrated"
@@ -85,6 +89,10 @@
       "comment" : "UI text (MermaidNetwork.swift)",
       "extractionState" : "migrated"
     },
+    "Other C4 arguments" : {
+      "comment" : "UI text (MermaidC4.swift)",
+      "extractionState" : "migrated"
+    },
     "PERSON" : {
       "comment" : "Caption over a node of this type (C4 Diagram), in capitals",
       "extractionState" : "migrated"
@@ -95,6 +103,10 @@
     },
     "Person" : {
       "comment" : "Node type (C4 Diagram)",
+      "extractionState" : "migrated"
+    },
+    "Relationships to the diagram’s title" : {
+      "comment" : "UI text (MermaidFlavour.swift)",
       "extractionState" : "migrated"
     },
     "SYSTEM" : {

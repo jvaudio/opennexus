@@ -146,7 +146,7 @@ public enum MermaidER {
     // MARK: Import
 
     /// An entity at the start of `s`: its name (a word, dots included, or quoted), its alias
-    /// (`p[Person]`, `a["Customer Account"]`) and the text after them.
+    /// (`p[Person]`, `a ["Customer Account"]`) and the text after them.
     static func entity(at s: Substring) -> (name: String, alias: String?, rest: Substring)? {
         let name: String
         var rest: Substring
@@ -161,7 +161,7 @@ public enum MermaidER {
             name = String(word)
             rest = s[word.endIndex...]
         }
-        guard let m = rest.prefixMatch(of: /\[\s*(?:"(?<aq>[^"]*)"|(?<a>[^\]"]*?))\s*\]/) else {
+        guard let m = rest.prefixMatch(of: /[ \t]*\[\s*(?:"(?<aq>[^"]*)"|(?<a>[^\]"]*?))\s*\]/) else {
             return (name, nil, rest)
         }
         rest = rest[m.range.upperBound...]
@@ -418,6 +418,6 @@ public enum MermaidER {
 extension MermaidFormat.Flavour {
     /// Read as the entity relationship type, when it's loaded (OPN-139).
     public static let er = MermaidFormat.Flavour(
-        "er", opens: { $0.hasPrefix("erdiagram") }, write: { MermaidER.export($0) },
+        "er", headers: ["erDiagram"], opens: { $0.hasPrefix("erdiagram") }, write: { MermaidER.export($0) },
         read: { MermaidER.parse($0, title: $1, report: &$2) }, losses: { MermaidER.losses($0, into: &$1) })
 }

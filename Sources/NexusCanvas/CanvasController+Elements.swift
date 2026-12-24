@@ -498,8 +498,12 @@ extension CanvasController {
             }
         case .boundary(let id):
             updateBoundary(id) { b in
-                b = Boundary(id: b.id, nodes: b.nodes, title: b.title)
-                b.adopt(defaults.boundary)
+                var fresh = Boundary(id: b.id, nodes: b.nodes, title: b.title)
+                fresh.adopt(defaults.boundary)
+                // What it is, a subnet or a trust boundary with its level, isn't style (OPN-397).
+                fresh.meaning = b.meaning
+                fresh.trust = b.trust
+                b = fresh
             }
         case .summary(let id):
             updateSummary(id) { s in

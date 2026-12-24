@@ -305,7 +305,8 @@ public enum Interchange {
 
     public static func sniff(text: String) -> InterchangeFormat? {
         let t = text.trimmed
-        let first = t.split(separator: "\n").first.map { $0.trimmed.lowercased() } ?? ""
+        let line = t.split(separator: "\n").first ?? ""
+        let first = line.trimmed.lowercased()
         if t.hasPrefix("<?xml") || t.hasPrefix("<") {
             if t.contains("<opml") { return .opml }
             if t.contains("<mxfile") || t.contains("<mxGraphModel") { return .drawio }
@@ -313,19 +314,10 @@ public enum Interchange {
             return nil
         }
         if t.hasPrefix("{"), t.contains("\"manifest\"") { return .json }
-        let headers = ["mindmap", "sequencediagram", "classdiagram", "c4context", "c4container", "c4component"]
-        if headers.contains(first) || first.hasPrefix("flowchart ")
-            || first.hasPrefix("graph ")
-        {
-            return .mermaid
-        }
-        // Mermaid's front matter, which our own exports begin with when the diagram has a title.
-        if let m = t.prefixMatch(of: /---[ \t]*\r?\n(?s:.*?)\n---[ \t]*\r?\n\s*([^\r\n]+)/) {
-            let header = m.1.trimmed.lowercased()
-            if headers.contains(header) || header.wholeMatch(of: /(?:flowchart|graph)\s+(?:tb|td|bt|lr|rl)/) != nil {
-                return .mermaid
-            }
-        }
+        // The header may come after Mermaid's front matter, which our own exports begin with when the
+        // diagram has a title.
+        let matter = t.prefixMatch(of: /---[ \t]*\r?\n(?s:.*?)\n---[ \t]*\r?\n\s*([^\r\n]+)/)
+        if MermaidFormat.Flavour.isHeader(matter.map { $0.1.trimmed } ?? String(line).trimmed) { return .mermaid }
         if first.hasPrefix("@startmindmap") || first.hasPrefix("@startuml") || first.hasPrefix("@startwbs") {
             return .plantuml
         }
@@ -342,10 +334,21 @@ public enum Interchange {
         switch format {
         case .opml:
             return (try? OPMLFormat.parse(Data(text.utf8), name: "Clipboard", report: &report)).map { ($0, report) }
-        case .mermaid: return (try? MermaidFormat.parse(text, title: title, report: &report)).map { ($0, report) }
+        case .mermaid:
+            // One with nothing in it would lose the text, so that is pasted as it is (D883).
+            guard let ic = try? MermaidFormat.parse(text, title: title, report: &report), !ic.isEmpty else {
+                return outline(text, title)
+            }
+            return (ic, report)
         case .plantuml: return (try? PlantUMLFormat.parse(text, title: title, report: &report)).map { ($0, report) }
         case .markdown: return (MarkdownFormat.parse(text, title: title, report: &report), report)
-        default: return IndentedText.looksLikeOutline(text) ? (IndentedText.parse(text, title: title), report) : nil
+        default: return outline(text, title)
         }
+    }
+
+    /// Text of several lines as an outline; nil for one line, which is one topic.
+    private static func outline(_ text: String, _ title: String) -> (ICanvas, ImportReport)? {
+        let report = ImportReport(source: "Clipboard", format: InterchangeFormat.text.title)
+        return IndentedText.looksLikeOutline(text) ? (IndentedText.parse(text, title: title), report) : nil
     }
 }

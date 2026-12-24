@@ -238,6 +238,96 @@ import Testing
                 """)
     }
 
+    /// Codes only where Mermaid needs them: two colons have none, and an element with no name is an
+    /// empty text (OPN-399). Nothing else is added to a text, whose codes 11.17 shows as they are
+    /// written (D883).
+    @Test func elementsAreDrawnAsTheyAreNamed() throws {
+        var e = blank()
+        let a = try add(&e, "Auth::Token\n[C++ std::map]\nSays \"yes\"", "container")
+        let b = try add(&e, "The \"core\" app", "system")
+        let c = try add(&e, "", "person")
+        _ = try add(&e, "a <b> #1;</b>\nOne\nTwo", "system")
+        _ = try bound(&e, [b], "A \"b\" c::d", "system")
+        relate(&e, .topic(a), .topic(b), "Asks \"why\" [a::b]")
+        relate(&e, .topic(c), .topic(b), "")
+        try roundTrip(
+            e.canvas,
+            """
+            C4Container
+                Container(AuthToken, "Auth::Token", "C++ std::map", "Says #quot;yes#quot;")
+                System_Boundary(ABCD, "A #quot;b#quot; c::d") {
+                    System(TheCoreApp, "The #quot;core#quot; app")
+                }
+                Person(Element, "")
+                System(AB1B, "a #60;b> #35;1;#60;/b>", "One<br/>Two")
+                Rel(AuthToken, TheCoreApp, "Asks #quot;why#quot;", "a::b")
+                Rel(Element, TheCoreApp, "#32;")
+
+            """)
+    }
+
+    /// A relationship with no arrowheads: Mermaid has none, so it draws one with an arrow, and a tag
+    /// brings it back without (OPN-399).
+    @Test func aLineWithNoArrowheadsStaysOne() throws {
+        var e = blank()
+        let a = try add(&e, "A", "person")
+        let b = try add(&e, "B", "system")
+        let around = try bound(&e, [b], "Z", "system")
+        relate(&e, .topic(a), .topic(b), "Knows [HTTPS]")
+        relate(&e, .topic(b), .topic(a), "")
+        relate(&e, .topic(a), .boundary(around), "Near")
+        for r in e.canvas.relationships { e.updateRelationship(r.id) { $0.ends = ["none", "none"] } }
+        try roundTrip(
+            e.canvas,
+            """
+            C4Context
+                Person(A, "A")
+                System_Boundary(Z, "Z") {
+                    System(B, "B")
+                }
+                Rel(A, B, "Knows", "HTTPS", $tags="openNexus-line")
+                Rel(B, A, "#32;", $tags="openNexus-line")
+                %% OpenNexus: Rel(A, Z, "Near", $tags="openNexus-line")
+
+            """)
+        let back = try load(MermaidFormat.export(e.canvas)).canvas
+        #expect(back.relationships.map(\.ends) == Array(repeating: ["none", "none"], count: 3))
+    }
+
+    /// Mermaid 11 draws only the last relationship from one element to another, so a second is written
+    /// from its other end, where nothing else runs that way (OPN-397). A third is only 13's to draw.
+    @Test func twoRelationshipsOneWayAreBothDrawn() throws {
+        var e = blank()
+        let a = try add(&e, "A", "person")
+        let b = try add(&e, "B", "system")
+        let c = try add(&e, "C", "system")
+        relate(&e, .topic(a), .topic(b), "Reads")
+        relate(&e, .topic(a), .topic(b), "Writes [SQL]")
+        relate(&e, .topic(a), .topic(b), "Deletes")
+        relate(&e, .topic(b), .topic(c), "Asks")
+        relate(&e, .topic(c), .topic(b), "Answers")
+        relate(&e, .topic(b), .topic(c), "Asks again")
+        relate(&e, .topic(a), .topic(c), "Sees")
+        relate(&e, .topic(a), .topic(c), "Talks to", "twoWay")
+        try roundTrip(
+            e.canvas,
+            """
+            C4Context
+                Person(A, "A")
+                System(B, "B")
+                System(C, "C")
+                Rel(A, B, "Reads")
+                Rel_Back(B, A, "Writes", "SQL")
+                Rel(A, B, "Deletes")
+                Rel(B, C, "Asks")
+                Rel(C, B, "Answers")
+                Rel(B, C, "Asks again")
+                Rel_Back(C, A, "Sees")
+                BiRel(A, C, "Talks to")
+
+            """)
+    }
+
     // MARK: Import
 
     /// Mermaid's own example, shortened, with the other ways it writes elements and relationships.
@@ -334,6 +424,59 @@ import Testing
         #expect(broken.lines == ["C4 diagram statement ×5"])
     }
 
+    /// Only a relationship is read from a comment of ours, which anybody can write: an element, a title
+    /// or two statements in one change nothing and are reported (OPN-399).
+    @Test func commentsHoldOnlyRelationships() throws {
+        let (c, report) = try load(
+            """
+            C4Context
+                title Shop
+                Person(a, "A")
+                System(b, "B")
+                %% OpenNexus: Person(evil, "Evil")
+                %% OpenNexus: title Hacked
+                %% OpenNexus: System_Boundary(z, "Z") {
+                %% OpenNexus: }
+                %% OpenNexus: Rel_Back(a, b, "back")
+                %% OpenNexus: Rel(a, b, "one") Person(evil, "Evil")
+                %% OpenNexus: Rel(a, b, "open
+                %% OpenNexus: UpdateRelStyle(a, b)
+                %% OpenNexus:
+                %% OpenNexus: BiRel(a, b, "both")
+                System(c, "C")
+            """)
+        #expect(Model(c).title == "Shop" && Model(c).elements == ["A (person)", "B (system)", "C (system)"])
+        #expect(c.boundaries.isEmpty && Model(c).relationships == ["A → B: both (twoWay)"])
+        #expect(report.lines == ["C4 diagram statement ×8"] && report.approximations == 0)
+    }
+
+    /// A deployment node is kept as a boundary, and what a boundary can't hold is reported as what it
+    /// is: its description, by place or by name, and arguments nobody knows (OPN-399).
+    @Test func deploymentNodesReportWhatTheyLose() throws {
+        func lines(_ statement: String) throws -> [String] {
+            let (c, report) = try load("C4Context\n    \(statement) {\n        System(c, \"C\")\n    }\n")
+            #expect(c.boundaries.map(\.title) == ["N"] && Model(c).elements == ["C (system)"], "\(statement)")
+            #expect(report.approximationLines == ["C4 boundary types (the boundaries are kept)"], "\(statement)")
+            return report.lines
+        }
+        let notes = "Descriptions on C4 boundaries"
+        #expect(try lines("Deployment_Node(n, \"N\", \"Ubuntu\")") == [])
+        #expect(try lines("Deployment_Node(n, \"N\", \"Ubuntu\", \"D\")") == [notes])
+        #expect(try lines("Node(n, \"N\", $descr=\"D\", $type=\"Ubuntu\")") == [notes])
+        #expect(
+            try lines("Node_L(n, \"N\", \"Ubuntu\", \"\", \"img\", \"tag\", \"https://example.com\")") == [
+                "C4 sprites, tags and links ×3"
+            ])
+        #expect(
+            try lines("Deployment_Node(n, \"N\", \"Ubuntu\", $descr=\"D\", $foo=\"x\")") == [
+                "Other C4 arguments", notes,
+            ])
+        let (c, report) = try load(
+            "C4Context\n    Person(a, \"A\", $colour=\"red\")\n    Rel(a, a, \"x\", $foo=\"y\")\n")
+        #expect(Model(c).elements == ["A (person)"] && c.relationships.count == 1)
+        #expect(report.lines == ["Other C4 arguments ×2"])
+    }
+
     /// Mermaid's other two C4 diagrams stay unsupported, and say so; our three are known when
     /// pasted.
     @Test func whichDiagramsAreRead() throws {
@@ -403,6 +546,6 @@ import Testing
         }
         // The texts are the ones Mermaid's parsers accepted. When the export changes on purpose, run
         // the new ones through them as the plan says, then change the hash.
-        #expect(MermaidNamesTests.hash(texts.joined()) == "87d907f350ebf7b4")
+        #expect(MermaidNamesTests.hash(texts.joined()) == "70a77ea895a4bea1")
     }
 }

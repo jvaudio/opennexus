@@ -38,12 +38,17 @@ public enum MermaidC4 {
 
     /// What a name and a text may be, as every flavour's are decided (D785). Mermaid puts the whole
     /// diagram in a boundary it calls `global`.
-    static let rule = MermaidNames(reserved: ["global"], caseSensitive: true, separator: "")
+    static let rule = MermaidNames(
+        reserved: ["global"], caseSensitive: true, separator: "", codesColonPairs: false)
     /// The `title` line, which ends at a `#` to Mermaid 11.
     static let titleRule = MermaidNames(reserved: [], alwaysCoded: ["#"])
 
     /// What a comment that holds a relationship Mermaid can't draw begins with.
     static let note = "%% OpenNexus: "
+
+    /// The tag that marks a relationship with no arrowheads, which Mermaid draws with one: it has no
+    /// other kind (OPN-399).
+    static let lineTag = "openNexus-line"
 
     // MARK: Text
 
@@ -145,7 +150,8 @@ public enum MermaidC4 {
         func element(_ id: NodeID) -> String {
             guard let macro = macros[id], let t = texts[id] else { return "" }
             let rest = hasTechnology(macro) ? [t.technology, t.description] : [t.description]
-            return "\(macro)(\(names[.topic(id)] ?? ""), \"\(rule.escaped(t.name))\"\(arguments(rest)))"
+            let name = t.name.isEmpty ? "" : rule.escaped(t.name)
+            return "\(macro)(\(names[.topic(id)] ?? ""), \"\(name)\"\(arguments(rest)))"
         }
         var used = Set(macros.values)
         /// The lines of a boundary's body, or the diagram's.
@@ -165,37 +171,71 @@ public enum MermaidC4 {
             }
             return out
         }
-        func relationship(_ macro: String, _ from: String, _ to: String, _ text: String) -> String {
-            let t = RelationshipText(text)
-            return "\(macro)(\(from), \(to), \"\(rule.escaped(t.label))\"\(arguments([t.technology])))"
-        }
 
-        var lines = body(outline.loose, outline.groups)
+        var relationships: [Line] = []
         for id in outline.topics {
             guard let p = parents[id], let a = names[.topic(p)], let b = names[.topic(id)] else { continue }
-            lines.append(relationship("Rel", a, b, c.nodes[id]?.edgeLabel ?? ""))
+            relationships.append(Line(macro: "Rel", from: a, to: b, text: c.nodes[id]?.edgeLabel ?? ""))
         }
         for r in c.relationships {
             let ends = [r.from, r.to].map { e in e.topic.map { names[.topic($0)] } ?? names[.group(c.textRef(e))] }
             guard let a = ends[0], let b = ends[1] else { continue }
             // The arrow is what says which way it goes, whichever end was drawn first.
             let arrows = r.ends.map { $0 != "none" }
-            let line =
-                arrows == [true, false]
-                ? relationship("Rel", b, a, r.label)
-                : relationship(arrows == [true, true] ? "BiRel" : "Rel", a, b, r.label)
+            var line = Line(macro: arrows == [true, true] ? "BiRel" : "Rel", from: a, to: b, text: r.label)
+            if arrows == [true, false] { (line.from, line.to) = (b, a) }
+            line.hasNoArrow = arrows == [false, false]
             // Mermaid 11 draws nothing of a diagram with a relationship that ends on a boundary, so
             // that one is a comment, which `parse` reads back.
-            lines.append(r.from.topic == nil || r.to.topic == nil ? note + line : line)
+            line.isNote = r.from.topic == nil || r.to.topic == nil
+            relationships.append(line)
         }
+        let lines =
+            body(outline.loose, outline.groups)
+            + Line.apart(relationships).map { l in
+                let t = RelationshipText(l.text)
+                let tag = l.hasNoArrow ? ", $tags=\"\(lineTag)\"" : ""
+                return (l.isNote ? note : "")
+                    + "\(l.macro)(\(l.from), \(l.to), \"\(rule.escaped(t.label))\"\(arguments([t.technology]))\(tag))"
+            }
         // Mermaid refuses a diagram with nothing in it.
+        var heading: [String] = []
         if let title = outline.title, !title.isEmpty || lines.isEmpty {
-            lines.insert("title \(titleRule.escaped(title, .line))", at: 0)
+            heading = ["title \(titleRule.escaped(title, .line))"]
         }
         let level =
             used.contains { $0.hasPrefix("Component") }
             ? "C4Component" : used.contains { $0.hasPrefix("Container") } ? "C4Container" : "C4Context"
-        return level + "\n" + lines.map { "    \($0)\n" }.joined()
+        return level + "\n" + (heading + lines).map { "    \($0)\n" }.joined()
+    }
+
+    /// A relationship as it is written.
+    private struct Line {
+        var macro: String
+        var from: String
+        var to: String
+        var text: String
+        var hasNoArrow = false
+        var isNote = false
+
+        /// Mermaid 11 draws one relationship from an element to another, the last of them. So a
+        /// second is written from its other end, as `Rel_Back`, when nothing else runs that way
+        /// (OPN-397). A third stays as it is: Mermaid 13 draws it.
+        static func apart(_ lines: [Line]) -> [Line] {
+            var lines = lines
+            var taken: [[String]: Int] = [:]
+            for (i, l) in lines.enumerated() where !l.isNote {
+                // `BiRel` has no form from the other end that keeps which was first.
+                if let at = taken[[l.from, l.to]], lines[at].macro == "BiRel" || l.macro != "BiRel" { continue }
+                taken[[l.from, l.to]] = i
+            }
+            for (i, l) in lines.enumerated() where !l.isNote && l.macro == "Rel" {
+                guard taken[[l.from, l.to]] != i, taken[[l.to, l.from]] == nil else { continue }
+                taken[[l.to, l.from]] = i
+                (lines[i].macro, lines[i].from, lines[i].to) = ("Rel_Back", l.to, l.from)
+            }
+            return lines
+        }
     }
 
     /// Whether Mermaid's word takes a technology before the description.
@@ -211,6 +251,8 @@ public enum MermaidC4 {
     static var boundaryTypes: String { CoreText.t("C4 boundary types (the boundaries are kept)") }
     static var extras: String { CoreText.t("C4 sprites, tags and links") }
     static var relationshipNotes: String { CoreText.t("Descriptions on C4 relationships") }
+    static var boundaryNotes: String { CoreText.t("Descriptions on C4 boundaries") }
+    static var otherArguments: String { CoreText.t("Other C4 arguments") }
 
     /// Reads a C4 diagram's text (its header line already read). Nil when no such type is loaded.
     static func parse(_ lines: [String], title: String, report: inout ImportReport) -> ICanvas? {
@@ -259,7 +301,7 @@ public enum MermaidC4 {
             let kind = kinds.first { $0.id == l.kind } ?? kinds.first
             link.kind = kind?.id
             link.line = kind?.line
-            link.ends = kind?.ends
+            link.ends = l.ends ?? kind?.ends
             link.dash = kind?.dash
             link.width = kind?.width
             link.labelStyle = kind?.labelStyle
@@ -316,13 +358,30 @@ public enum MermaidC4 {
             while true {
                 rest = rest.drop(while: \.isWhitespace)
                 if rest.isEmpty { return }
-                if take(MermaidC4.note) { continue }
                 let start = rest
+                if take(MermaidC4.note) {
+                    note()
+                    continue
+                }
                 if !keyword(), !statement() {
                     report.skip(MermaidC4.statement)
                     rest = start.drop { $0 != "\n" }
                 }
             }
+        }
+
+        /// The rest of a comment of ours: one relationship, on its own line. Anybody can write one, so
+        /// anything else in it is reported and changes nothing (OPN-399).
+        mutating func note() {
+            let line = rest.prefix { $0 != "\n" }
+            let after = rest[line.endIndex...]
+            let known = (links, report)
+            rest = line
+            if line.prefixMatch(of: /(?:Bi)?Rel[ \t]*\(/) == nil || !statement() || !rest.allSatisfy(\.isWhitespace) {
+                (links, report) = known
+                report.skip(MermaidC4.statement)
+            }
+            rest = after
         }
 
         /// A line that isn't an element, a boundary or a relationship.
@@ -394,12 +453,16 @@ public enum MermaidC4 {
             }
         }
 
-        /// Each argument by what it is: its own name, else that of its place in `slots`. Sprites, tags
-        /// and links are reported.
-        mutating func fields(_ arguments: [Argument], _ slots: [String]) -> [String: String] {
+        /// Each argument by what it is: its own name, else that of its place in `slots`. `named` have
+        /// no place. Sprites, tags and links are reported, and so is any it has no name for.
+        mutating func fields(_ arguments: [Argument], _ slots: [String], named: [String] = []) -> [String: String] {
             var out: [String: String] = [:]
             for (i, a) in arguments.enumerated() {
-                if let name = a.name ?? (i < slots.count ? slots[i] : nil) { out[name] = a.value }
+                if let name = a.name ?? (i < slots.count ? slots[i] : nil), (slots + named).contains(name) {
+                    out[name] = a.value
+                } else if !a.value.isEmpty {
+                    report.skip(MermaidC4.otherArguments)
+                }
             }
             for name in ["sprite", "tags", "link"] where out[name]?.isEmpty == false { report.skip(MermaidC4.extras) }
             return out
@@ -432,7 +495,12 @@ public enum MermaidC4 {
         mutating func boundary(_ macro: String, _ arguments: [Argument]) -> Bool {
             guard take(/\s*\{/) != nil else { return false }
             let own = MermaidC4.boundaries.first { $0.macro == macro }?.meaning
-            let f = fields(arguments, ["alias", "label"] + (own == nil ? ["type"] : []) + ["tags", "link"])
+            let isNode = macro.contains("Node")
+            let f = fields(
+                arguments,
+                ["alias", "label"] + (own == nil ? ["type"] : []) + (isNode ? ["descr", "sprite"] : [])
+                    + ["tags", "link"], named: ["descr", "sprite"])
+            if f["descr"]?.isEmpty == false { report.skip(MermaidC4.boundaryNotes) }
             let ref = f["alias"] ?? ""
             var meaning = own ?? "group"
             if own == nil, let type = f["type"]?.lowercased(), !["", "boundary"].contains(type) {
@@ -441,7 +509,7 @@ public enum MermaidC4 {
                 } else {
                     report.approximate(MermaidC4.boundaryTypes)
                 }
-            } else if macro.contains("Node") {
+            } else if isNode {
                 report.approximate(MermaidC4.boundaryTypes)
             }
             place += 1
@@ -457,14 +525,18 @@ public enum MermaidC4 {
             let index = macro == "RelIndex" ? ["index"] : []
             guard !index.isEmpty || macro.wholeMatch(of: /BiRel|Rel(?:_(?:U|Up|D|Down|L|Left|R|Right|Back))?/) != nil
             else { return false }
-            let f = fields(arguments, index + ["from", "to", "label", "techn", "descr"] + Self.tail)
+            let hasNoArrow = arguments.contains { $0.name == "tags" && $0.value == MermaidC4.lineTag }
+            let f = fields(
+                arguments.filter { !hasNoArrow || $0.name != "tags" },
+                index + ["from", "to", "label", "techn", "descr"] + Self.tail)
             guard let from = f["from"], let to = f["to"], !from.isEmpty, !to.isEmpty else { return false }
             let text = RelationshipText(label: f["label"] ?? "", technology: Self.line(f["techn"] ?? "")).text
             let isBack = macro == "Rel_Back"
-            links.append(
-                ICanvas.Link(
-                    from: isBack ? to : from, to: isBack ? from : to, label: text,
-                    kind: macro == "BiRel" ? "twoWay" : "relationship"))
+            var link = ICanvas.Link(
+                from: isBack ? to : from, to: isBack ? from : to, label: text,
+                kind: macro == "BiRel" ? "twoWay" : "relationship")
+            if hasNoArrow { link.ends = ["none", "none"] }
+            links.append(link)
             if f["descr"]?.isEmpty == false { report.skip(MermaidC4.relationshipNotes) }
             // Which side of the first element the second goes.
             if macro.hasPrefix("Rel_"), !isBack { report.skip(StateDiagramReport.styling) }
@@ -477,7 +549,8 @@ extension MermaidFormat.Flavour {
     /// Mermaid's C4 diagrams, read as the C4 type when it's loaded (OPN-141, D747). `C4Dynamic` and
     /// `C4Deployment` are other diagrams, and stay unsupported.
     public static let c4 = MermaidFormat.Flavour(
-        "c4", opens: { ["c4context", "c4container", "c4component"].contains($0) }, note: MermaidC4.note,
+        "c4", headers: ["C4Context", "C4Container", "C4Component"],
+        opens: { ["c4context", "c4container", "c4component"].contains($0) }, note: MermaidC4.note,
         write: { MermaidC4.export($0) }, read: { MermaidC4.parse($0, title: $1, report: &$2) },
         plantUML: { PlantUMLFormat.graph($0) })
 }
