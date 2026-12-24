@@ -268,17 +268,19 @@ import Testing
 
     // MARK: Live sessions (rule 4 of R2)
 
-    /// The live session carries only canvases, tab order, theme and assets (`Replica`), not
-    /// the manifest, so one participant's lock can't reach the others yet. Until it can, a
-    /// document in a session counts as locked for every participant's router, whoever locked
-    /// it or not; leaving the session gives each copy its own lock back.
-    @Test func aDocumentInALiveSessionCountsAsLockedForEveryone() async throws {
+    /// The live session carries the lock (D741): while nobody has locked the document, each copy
+    /// that's connected and up to date goes by its own flag; before that, and offline, it counts
+    /// as locked. A lock one participant sets is everyone's, in the session and after it. (Until
+    /// D741 every document in a session counted as locked, D680.)
+    @Test func aDocumentInALiveSessionFollowsTheSessionsLock() async throws {
         let relay = MemoryRelay()
         let ana = CollabMac("Ana", relay: relay)
         ana.open(Self.locked(false))
         #expect(ana.store.ai.lock.read() == false)
-        _ = try await ana.start()
-        #expect(ana.store.collab != nil && ana.store.ai.lock.read() == true)
+        let anas = try await ana.start()
+        #expect(ana.store.collab != nil)
+        await whenReplica(anas) { anas.status == .live }
+        #expect(ana.store.ai.lock.read() == false)
         let link = try #require(ana.controller.inviteLink(canEdit: true))
 
         // Ben joins: his copy opens once the session's document arrives (a signal, not a wait).
@@ -294,22 +296,25 @@ import Testing
             }
         }
         #expect(ben.store.collab != nil)
-        #expect(!ben.store.model.aiLocalOnly && ben.store.ai.lock.read() == true)
+        #expect(!ben.store.model.aiLocalOnly && ben.store.ai.lock.read() == false)
 
-        // Neither copy's flag is on, and neither router sends: Ben's chosen provider stays unused.
+        // Ana locks: Ben's copy is locked, and his chosen provider stays unused.
         let t = Self.chooseCloud(ben.store, [.init(text: Self.reply)])
+        #expect(ben.store.ai.router.route() is ProviderEngine)
+        try #require(ana.store.setAILocalOnly(true))
+        await whenLocked(ben.store) { ben.store.model.aiLocalOnly }
         #expect(ben.store.ai.router.route() is AppleEngine)
         let provider = try #require(ben.store.ai.router.provider)
         await #expect(throws: ProviderError.localOnly) { _ = try await provider.collect(Self.hi) }
-        // In the session neither can change a flag (it doesn't govern); both stay locked.
-        #expect(!ana.store.setAILocalOnly(true) && !ben.store.setAILocalOnly(false))
-        #expect(!ben.store.model.aiLocalOnly && ben.store.ai.lock.read() == true)
+        // In the session nobody can unlock it.
+        #expect(!ana.store.setAILocalOnly(false) && !ben.store.setAILocalOnly(false))
+        #expect(ben.store.model.aiLocalOnly && ben.store.ai.lock.read() == true)
         #expect(ana.store.ai.lock.read() == true)
         #expect(t.requests.isEmpty)
 
-        // Ben leaves: his copy is his alone, with its own (unlocked) flag.
+        // Ben leaves: the lock stays on his copy.
         ben.controller.leaveCollab()
-        #expect(ben.store.collab == nil && ben.store.ai.lock.read() == false)
+        #expect(ben.store.collab == nil && ben.store.ai.lock.read() == true)
         #expect(ana.store.ai.lock.read() == true)
     }
 
