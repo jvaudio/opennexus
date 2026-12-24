@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import NexusTheme
 import Testing
 
 @testable import NexusCanvas
