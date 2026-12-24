@@ -42,7 +42,7 @@ final class CollabMac {
     let name: String
     let prefs = Preferences.isolated()
     let share: ShareCenter
-    let center: CollabCenter
+    private(set) var center: CollabCenter
     var harness: CanvasHarness?
     /// The document's file, for the tests that keep it on disk (`CollabFileTests`).
     var fileURL: URL?
@@ -73,6 +73,15 @@ final class CollabMac {
             share: share, prefs: prefs)
         center.connector = connector
         center.saveDelay = .milliseconds(5)
+    }
+
+    /// The app quits and starts again: another centre, with the same disk and Keychain.
+    func relaunch() {
+        let old = center
+        center = CollabCenter(directory: old.directory, share: share, prefs: prefs)
+        center.connector = old.connector
+        center.saveDelay = old.saveDelay
+        center.copiesFolder = old.copiesFolder
     }
 
     var controller: CanvasController { harness!.controller }

@@ -118,6 +118,55 @@ extension CollabFileTests {
         #expect(secrets.secret("collab-files:doc") != nil)
     }
 
+    /// The latest versions are read from the Keychain after a relaunch.
+    @Test func anEarlierReplicaIsntOpenedAfterARelaunch() async throws {
+        let (a, _, key, _) = try await sealedSession()
+        let id = a.documentID
+        let s = try #require(a.session)
+        s.saveNow()
+        let earlier = try a.sessionFile("replica")
+        a.rename(try topic(a, "Risks"), "Risks (later)")
+        await whenSaved(s) { $0.outbox.isEmpty }
+        try a.save()
+        SessionFile.closed(documentID: id, center: a.center)
+        let latest = try a.sessionFile("replica")
+        a.relaunch()
+        let same = try #require(try a.open(key: key))
+        #expect(same.pending == nil, "the latest one opens")
+        SessionFile.closed(documentID: id, center: a.center)
+        #expect(try a.sessionFile("replica") != latest)
+        try earlier.write(to: a.center.file(id, "replica"), options: .atomic)
+        a.relaunch()
+        let again = try #require(try a.open(key: key))
+        #expect(again.pending != nil)
+        #expect(setAside(a, id, "replica") == earlier)
+    }
+
+    /// The app stopped after writing a replica and before recording it. Opening that one records
+    /// it, so the one before can't be put back from then on.
+    @Test func openingAFileRecordsItsVersion() async throws {
+        let (a, _, key, _) = try await sealedSession()
+        let id = a.documentID
+        let account = "collab-files:\(id)"
+        let s = try #require(a.session)
+        await whenSaved(s) { $0.outbox.isEmpty }
+        SessionFile.closed(documentID: id, center: a.center)
+        let earlier = try a.sessionFile("replica")
+        let recorded = try #require(a.share.secrets.secret(account))
+        _ = try #require(try a.open(key: key))
+        SessionFile.closed(documentID: id, center: a.center)
+        a.share.secrets.setSecret(recorded, account)
+        // Opened with live sessions off, so nothing is written over it.
+        a.prefs.set("network.collab", false)
+        a.relaunch()
+        #expect(try a.open(key: key) == nil)
+        #expect(setAside(a, id, "replica") == nil, "newer than the record: opened")
+        try earlier.write(to: a.center.file(id, "replica"), options: .atomic)
+        a.relaunch()
+        #expect(try a.open(key: key) == nil)
+        #expect(setAside(a, id, "replica") == earlier)
+    }
+
     /// The rules for the record alone, without a session.
     @Test func theRecordOfVersionsAcceptsOnlyTheLatestFiles() throws {
         var v = SessionFileVersions()

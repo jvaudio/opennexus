@@ -166,6 +166,90 @@ import Testing
         }
     }
 
+    // MARK: The password changed somewhere else (D788)
+
+    /// Whether the chat is still on the disk, in some file that `key` opens.
+    func chatsSurvive(_ key: PackageCrypto.Key) throws -> Bool {
+        try FileManager.default.contentsOfDirectory(at: ChatStore.directory, includingPropertiesForKeys: nil)
+            .contains { url in
+                let content = (try? Data(contentsOf: url)).flatMap { try? PackageCrypto.open($0, with: key) }
+                return content?.range(of: Data(Self.marker.utf8)) != nil
+            }
+    }
+
+    /// A document's own file, which is only looked at to tell it from its copy.
+    func place(_ name: String) throws -> URL {
+        let url = root.appending(path: name)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// This Mac's window after opening the document, with the password it has now.
+    func opened(_ key: PackageCrypto.Key?, at url: URL) -> DocumentStore {
+        let store = DocumentStore(model: .blank())
+        SessionFile.read(store, document(), key: key)
+        return store
+    }
+
+    /// The iPad changes the password, and changes it again, while the document is closed here.
+    /// Each time it's opened and saved here, with no chats of its own to show.
+    @Test func keptChatsSurviveAPasswordChangedTwiceElsewhere() throws {
+        try inFolder {
+            let url = try place("Plan.nexus")
+            let first = CollabMac.key()
+            save(window(first), to: url)
+            #expect(try chatsSurvive(first))
+            for password in ["Battery staple", "Third time lucky"] {
+                save(opened(CollabMac.key(password), at: url), to: url)
+                #expect(try chatsSurvive(first), "\(password)")
+                #expect(leaks().isEmpty)
+            }
+            #expect(opened(first, at: url).model.chats == [chat], "and its own password still shows them")
+        }
+    }
+
+    enum CopyGets: CaseIterable { case anotherPassword, noPassword }
+
+    /// A copy made in the Finder has the original's id, key and chats. Whatever happens to its
+    /// password, the original's chats are as they were.
+    @Test(arguments: CopyGets.allCases) func aCopysPasswordLeavesTheOriginalsChatsAlone(_ gets: CopyGets) throws {
+        try inFolder {
+            let (original, duplicate) = (try place("Plan.nexus"), try place("Plan copy.nexus"))
+            let first = CollabMac.key()
+            save(window(first), to: original)
+            let copy = opened(first, at: duplicate)
+            #expect(copy.model.chats == [chat], "they share them")
+            let new = gets == .anotherPassword ? CollabMac.key("Battery staple") : nil
+            SessionFile.passwordChanged(copy, to: new, fileURL: duplicate)
+            save(copy, to: duplicate)
+            save(copy, to: duplicate)
+            #expect(try chatsSurvive(first))
+            if new != nil { #expect(leaks().isEmpty) }
+            let again = opened(first, at: original)
+            #expect(again.model.chats == [chat])
+            save(again, to: original)
+            #expect(try chatsSurvive(first))
+        }
+    }
+
+    /// The document is saved first. If that save never lands, its file has the old password, and
+    /// so has everything beside it.
+    @Test func sideFilesWaitForTheSaveWithTheNewPassword() throws {
+        try inFolder {
+            let (first, second) = (CollabMac.key(), CollabMac.key("Battery staple"))
+            let store = window(first)
+            save(store)
+            SessionFile.passwordChanged(store, to: second, fileURL: package)
+            #expect(try chatsSurvive(first), "not saved yet")
+            let ticket = SessionFile.willSave(store, inPlace: true)
+            _ = SessionFile.modelForSaving(store, documentID: id, fileURL: package, prefs: prefs)
+            SessionFile.wrote(store, ok: false, ticket: ticket, fileURL: package)
+            #expect(try chatsSurvive(first), "the save failed")
+            save(store)
+            #expect(try chatsSurvive(second))
+        }
+    }
+
     // MARK: Recovery snapshots (OPN-357, D786)
 
     static let snapshot = ["marker.txt": Data(marker.utf8)]
