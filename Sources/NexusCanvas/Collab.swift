@@ -60,6 +60,8 @@ public final class CollabCenter {
     @ObservationIgnored public var copiesFolderName: String?
     /// Such a copy was written (the app opens it).
     @ObservationIgnored public var onKeptCopy: ((URL) -> Void)?
+    /// How the session's files are written (tests make it fail, as a full disk would).
+    @ObservationIgnored var writeFile: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     public private(set) var sessions: [String: CollabSession] = [:]
 
     public init(directory: URL?, share: ShareCenter = .shared, prefs: Preferences = .shared) {
@@ -434,7 +436,7 @@ public final class CollabCenter {
             let content = old.flatMap { try? PackageCrypto.open(data, with: $0) } ?? data
             let readable =
                 ext == "replica" ? (try? Replica(decoding: content)) != nil : Reopening.decodeBase(content) != nil
-            if readable, let out = seal.seal(content), (try? out.write(to: url, options: .atomic)) != nil { continue }
+            if readable, let out = seal.seal(content), (try? writeFile(out, url)) != nil { continue }
             if seal.sealingKey != nil { try? FileManager.default.removeItem(at: url) }
         }
     }
@@ -460,11 +462,11 @@ public final class CollabCenter {
             documentID: s.documentID, server: s.invite.server, room: s.invite.room, host: s.isHost,
             replica: s.client.replica.id, saved: s.client.saved, started: s.started,
             file: s.fileURL?.path(percentEncoded: false))
-        if let d = try? ShareStore.encoder.encode(r) { try? d.write(to: file(s.documentID, "json"), options: .atomic) }
-        try? replica.write(to: file(s.documentID, "replica"), options: .atomic)
+        if let d = try? ShareStore.encoder.encode(r) { try? writeFile(d, file(s.documentID, "json")) }
+        try? writeFile(replica, file(s.documentID, "replica"))
         // Only when it changed: a save of the file, or the file's edits merged or kept.
         if s.baseDirty, let base = s.fileBase, let data = s.sessionSeal.seal(Reopening.encodeBase(base)),
-            (try? data.write(to: file(s.documentID, "base"), options: .atomic)) != nil
+            (try? writeFile(data, file(s.documentID, "base"))) != nil
         {
             s.baseDirty = false
             if s.nextBase == nil { try? FileManager.default.removeItem(at: file(s.documentID, "base-next")) }
@@ -477,7 +479,7 @@ public final class CollabCenter {
     func saveNext(_ s: CollabSession, _ model: DocumentModel) {
         guard let directory, !s.locked, let data = s.sessionSeal.seal(Reopening.encodeBase(model)) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: file(s.documentID, "base-next"), options: .atomic)
+        try? writeFile(data, file(s.documentID, "base-next"))
     }
 }
 

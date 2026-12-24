@@ -86,7 +86,9 @@ public enum SessionFile {
 
     /// The document read an encrypted file it has no password for yet: nothing about it is
     /// written until it's unlocked (D730).
-    public static func openedLocked(_ store: DocumentStore) { store.seal = .withheld }
+    public static func openedLocked(_ store: DocumentStore, inWindow placeholder: DocumentModel? = nil) {
+        store.seal = .withheld
+    }
 
     /// The document was given a password, another password, or (`key` nil) none (D730). What
     /// its session keeps on disk is sealed with a new key at once. After a removal it stays

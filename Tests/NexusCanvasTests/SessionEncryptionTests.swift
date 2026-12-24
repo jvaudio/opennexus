@@ -283,6 +283,8 @@ extension CollabFileTests {
         #expect(try replicaText(replica, pricing) == Self.secretText)
         #expect(Reopening.decodeBase(try PackageCrypto.open(try a.sessionFile("base"), with: key)) != nil)
         #expect(!FileManager.default.fileExists(atPath: a.center.file(id, "base-next").path(percentEncoded: false)))
+        // The one cut short is set aside, sealed: it says the secret too.
+        #expect(try PackageCrypto.open(try #require(setAside(a, id, "base-next")), with: key).count > 100)
         a.prefs.set("network.collab", true)
         let s = try #require(try a.open(key: key))
         #expect(s.pending == nil && s.reopened == nil && a.text(pricing) == Self.secretText)
@@ -413,6 +415,121 @@ extension CollabFileTests {
         #expect(again.reopened == nil && a.text(pricing) == Self.secretText)
     }
 
+    /// The session's file set aside because the document's key couldn't open it.
+    func setAside(_ m: CollabMac, _ id: String, _ ext: String) -> Data? {
+        try? Data(contentsOf: m.center.file(id, ext + ".unopened"))
+    }
+
+    /// The disk is full when an earlier build's plain files are sealed. Ana's last edit never
+    /// reached the relay, and her file has it, as the base does, so only the replica can still
+    /// send it. The plain files stay, the session goes on from them, and once there's room
+    /// they're sealed and Ben gets the edit.
+    @Test func plainSessionFilesThatCantBeSealedAreKept() async throws {
+        let (a, b, key, _) = try await sealedSession()
+        let id = a.documentID
+        let risks = try topic(a, "Risks")
+        let s = try #require(a.session)
+        relay.offline = true
+        relay.drop(s.client.member)
+        await whenReplica(s) { s.status == .reconnecting }
+        a.rename(risks, "Risks (offline)")
+        try a.save()
+        SessionFile.closed(documentID: id, center: a.center)
+        var plain: [String: Data] = [:]
+        for ext in ["replica", "base"] {
+            plain[ext] = try PackageCrypto.open(try a.sessionFile(ext), with: key)
+            try plain[ext]?.write(to: a.center.file(id, ext), options: .atomic)
+        }
+        let write = a.center.writeFile
+        a.center.writeFile = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        let again = try #require(try a.open(key: key))
+        #expect(again.pending == nil, "its replica was read from the plain file")
+        #expect(try a.sessionFile("replica") == plain["replica"] && a.sessionFile("base") == plain["base"])
+        SessionFile.closed(documentID: id, center: a.center)
+        #expect(try a.sessionFile("replica") == plain["replica"], "still there for the next opening")
+        a.center.writeFile = write
+        let third = try #require(try a.open(key: key))
+        #expect(third.pending == nil && a.text(risks) == "Risks (offline)")
+        #expect(try leaks(a).isEmpty, "sealed now")
+        relay.offline = false
+        await whenChanged(b.store) { b.text(risks) == "Risks (offline)" }
+        #expect(a.text(risks) == "Risks (offline)")
+    }
+
+    /// The original is missing (its disk isn't connected) and a copy with another password is
+    /// opened, with live sessions off. The copy can't open the session's files: they're set
+    /// aside, not deleted. With sessions on again the document waits for the session's state.
+    @Test func aCopyWithAnotherPasswordSetsTheSessionsFilesAside() async throws {
+        let (a, _, key, pricing) = try await sealedSession()
+        let id = a.documentID
+        SessionFile.closed(documentID: id, center: a.center)
+        let original = try #require(a.fileURL)
+        let (replica, base) = (try a.sessionFile("replica"), try a.sessionFile("base"))
+        let doc = try a.read(key: key)
+        try FileManager.default.moveItem(at: original, to: folder("Elsewhere.nexus"))
+        a.fileURL = folder("Copy").appending(path: "Secret plan.nexus")
+        let other = CollabMac.key("Battery staple")
+        try a.write(doc, key: other)
+        a.prefs.set("network.collab", false)
+        #expect(try a.open(key: other) == nil)
+        #expect(setAside(a, id, "replica") == replica && setAside(a, id, "base") == base)
+        #expect(try leaks(a).isEmpty)
+        a.prefs.set("network.collab", true)
+        let s = try #require(try a.open(key: other))
+        #expect(s.pending != nil, "waiting for the session's state")
+        #expect(a.text(pricing) == Self.secretText)
+        await whenReplica(s) { s.status == .live && s.pending == nil }
+        s.saveNow()
+        #expect(setAside(a, id, "replica") == replica, "still there")
+        #expect(try leaks(a).isEmpty)
+    }
+
+    /// The password was changed on another device while the document was closed here: the
+    /// session's files are sealed with the old key. They're set aside, and the document waits
+    /// for the session's state.
+    @Test func aPasswordChangedElsewhereSetsTheSessionsFilesAside() async throws {
+        let (a, _, key, pricing) = try await sealedSession()
+        let id = a.documentID
+        SessionFile.closed(documentID: id, center: a.center)
+        let (replica, base) = (try a.sessionFile("replica"), try a.sessionFile("base"))
+        let new = CollabMac.key("Battery staple")
+        try a.write(try a.read(key: key), key: new)
+        let s = try #require(try a.open(key: new))
+        #expect(s.pending != nil, "waiting for the session's state")
+        #expect(setAside(a, id, "replica") == replica && setAside(a, id, "base") == base)
+        await whenReplica(s) { s.status == .live && s.pending == nil }
+        s.saveNow()
+        #expect(try replicaText(try PackageCrypto.open(try a.sessionFile("replica"), with: new), pricing) != nil)
+        #expect(try leaks(a).isEmpty)
+        // Leaving the session forgets these too.
+        a.center.leave(s)
+        #expect(setAside(a, id, "replica") == nil && setAside(a, id, "base") == nil)
+    }
+
+    /// Revert To a version whose password isn't at hand, in an open window: it locks as an idle
+    /// document does. The window lets go of its content, the last edit is in the replica on
+    /// disk, and unlocking with that version's password reverts for everyone.
+    @Test func revertingToAVersionWithAnotherPasswordLocks() async throws {
+        let (a, b, key, pricing) = try await sealedSession()
+        let s = try #require(a.session)
+        let risks = try topic(a, "Risks")
+        var version = try a.read(key: key)
+        version.canvases["c1"]?.nodes[pricing]?.text = Self.secretText + " (old)"
+        let old = CollabMac.key("An old one")
+        a.rename(risks, "Risks (last)")
+        SessionFile.openedLocked(a.store, inWindow: Self.lockedPlaceholder)
+        #expect(a.store.seal.key == nil && s.locked)
+        #expect(a.store.model.canvases["c1"]?.title == "Locked", "nothing of the document is on screen")
+        let replica = try PackageCrypto.open(try a.sessionFile("replica"), with: key)
+        #expect(try replicaText(replica, risks) == "Risks (last)", "kept before the key went")
+        SessionFile.unlocked(a.store, version, key: old, center: a.center)
+        #expect(a.text(pricing) == Self.secretText + " (old)" && a.text(risks) == "Risks")
+        await whenChanged(b.store) { b.text(pricing) == Self.secretText + " (old)" }
+        let kept = try PackageCrypto.open(try a.sessionFile("replica"), with: old)
+        #expect(try replicaText(kept, pricing) == Self.secretText + " (old)")
+        #expect(try leaks(a).isEmpty)
+    }
+
     enum Unopenable: CaseIterable { case damaged, wrongKey }
 
     /// A sealed replica that can't be opened is a lost one: the window keeps its file's version
@@ -432,6 +549,7 @@ extension CollabFileTests {
         try data.write(to: a.center.file(id, "replica"), options: .atomic)
         let s = try #require(try a.open(key: key))
         #expect(s.pending != nil, "waiting for the session's state")
+        #expect(setAside(a, id, "replica") == data, "set aside, not deleted")
         #expect(a.text(pricing) == Self.secretText, "the file's version meanwhile")
         await whenReplica(s) { s.status == .live && s.pending == nil }
         #expect(a.text(pricing) == Self.secretText && a.text(risks) == "Risks (Ben)")

@@ -180,6 +180,9 @@ struct DeviceTextTests {
             let text = NetworkActivity.summary(prefs, log: [], on: device)
             #expect(text.contains(limit), "\(device): \(text)")
             #expect(text.contains(device.says("What it keeps on this Mac’s disk is sealed")), "\(device): \(text)")
+            // Not everything is: said in the same breath.
+            #expect(text.contains("once you’ve unlocked it in this version"), "\(device): \(text)")
+            #expect(text.contains("Single-file documents (.nexusjson) aren’t sealed."), "\(device): \(text)")
         }
         prefs.set("network.collab", false)
         #expect(!NetworkActivity.summary(prefs, log: [], on: .mac).contains(limit))
