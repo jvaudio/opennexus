@@ -19,6 +19,18 @@ extension CollabFileTests {
         await whenPresence(s) { s.people.isEmpty }
     }
 
+    /// `b` leaves, and one more clash, on Risks, folds the copies there are: the one that's left.
+    func foldedOnceAlone(_ a: CollabMac, _ b: CollabMac) async throws -> NexusCore.Canvas {
+        let risks = try topic(a, "Risks")
+        try await leaves(b, alone: a)
+        try a.saveToDisk()
+        a.rename(risks, "Risks (Ana)")
+        try agentClashes(a) { $0.nodes[risks]?.text = "Risks (agent)" }
+        let copies = changedOnDiskCopies(a)
+        #expect(copies.count == 1)
+        return try #require(copies.first)
+    }
+
     /// Three clashes on one canvas while it's open: one "(changed on disk)" canvas, holding the
     /// file's latest side; the window keeps its own; the others get the same; the file too.
     /// Ben's document is closed meanwhile: with someone else connected a copy isn't reused (D727).
@@ -48,8 +60,10 @@ extension CollabFileTests {
     /// A "(changed on disk)" canvas someone has touched since isn't reused: the next clash
     /// adds another, and the touched one stays as they left it.
     @Test func aChangedOnDiskCanvasEditedSinceIsKept() async throws {
-        let (a, _) = try await session()
+        let (a, b) = try await session()
         let pricing = try topic(a, "Pricing")
+        // Alone, so it's the edit that keeps the copy, not Ben being there (D727).
+        try await leaves(b, alone: a)
         a.rename(pricing, "Pricing (Ana 1)")
         try agentEdits(a, pricing, "Pricing (agent 1)")
         #expect(try a.diskChanged() == nil)
@@ -72,7 +86,7 @@ extension CollabFileTests {
     /// that, edits Channels while she does. The second clash's copy has her Pricing, so it
     /// can't take copy 1's place: the file's first Pricing would exist nowhere but in undo.
     @Test func reusingACopyNeverDropsTheFilesSideOfAnEarlierClash() async throws {
-        let (a, _) = try await session()
+        let (a, b) = try await session()
         let pricing = try topic(a, "Pricing")
         let channels = try topic(a, "Channels")
         a.rename(pricing, "Pricing (Ana)")
@@ -86,13 +100,16 @@ extension CollabFileTests {
         #expect(canvases.contains { $0.nodes[pricing]?.text == "Pricing (f1)" }, "the file's first Pricing was dropped")
         #expect(changedOnDiskCopies(a).contains { $0.nodes[channels]?.text == "Channels (f2)" })
         #expect(a.text(pricing) == "Pricing (Ana)" && a.text(channels) == "Channels (Ana)")
+        // Ben being there kept both copies (D727). Without him they're folded, and it's still there.
+        let copy = try await foldedOnceAlone(a, b)
+        #expect(texts([copy]).contains("Pricing (f1)") && texts([copy]).contains("Channels (f2)"))
     }
 
     /// Review of #37, round 3, D2': as above, but the agent also adds a subtopic under Pricing.
     /// Pricing changed in the file since the base (its subtopics), yet its text, the file's
     /// first value "Pricing (f1)", was never replaced by the file: copy 1 has to stay.
     @Test func reuseComparesTopicsFieldByField() async throws {
-        let (a, _) = try await session()
+        let (a, b) = try await session()
         let pricing = try topic(a, "Pricing")
         let channels = try topic(a, "Channels")
         a.rename(pricing, "Pricing (Ana)")
@@ -109,13 +126,16 @@ extension CollabFileTests {
         let canvases = a.store.model.canvases.values
         #expect(canvases.contains { $0.nodes[pricing]?.text == "Pricing (f1)" }, "the file's first Pricing was dropped")
         #expect(changedOnDiskCopies(a).contains { $0.nodes[channels]?.text == "Channels (f2)" })
+        // Ben being there kept both copies (D727). Without him the rule decides, field by field.
+        let copy = try await foldedOnceAlone(a, b)
+        #expect(texts([copy]).contains("Pricing (f1)") && texts([copy]).contains("Channels (f2)"))
     }
 
     /// Round 3, D2', through canvas settings: both changed the canvas's theme (a settings
     /// clash, the agent's in copy 1); Ana saves; the agent then changes the layout, another
     /// setting, and Channels. The agent's theme was never replaced by the file: copy 1 stays.
     @Test func reuseComparesCanvasSettingsOneByOne() async throws {
-        let (a, _) = try await session()
+        let (a, b) = try await session()
         let channels = try topic(a, "Channels")
         let url = try #require(a.fileURL)
         _ = a.store.commitDocument("Theme", focus: "c1") { d in d.canvases["c1"]?.style.theme = "ana" }
@@ -133,6 +153,10 @@ extension CollabFileTests {
         #expect(try a.diskChanged() == nil)
         #expect(a.store.model.canvases.values.contains { $0.style.theme == "agent" }, "the agent's theme was dropped")
         #expect(changedOnDiskCopies(a).contains { $0.nodes[channels]?.text == "Channels (f2)" })
+        // Ben being there kept both copies (D727). Without him the rule decides, one by one.
+        let copy = try await foldedOnceAlone(a, b)
+        let fields = copy.nodes.values.flatMap { $0.metadata.map(\.value) }
+        #expect(fields.contains { $0.contains("\"agent\"") }, "the agent's theme was dropped")
     }
 
     /// Review of #37, D3: Ben has the last clash's copy open. The next clash doesn't remove it
@@ -154,6 +178,10 @@ extension CollabFileTests {
         #expect(try a.diskChanged() == nil)
         #expect(a.store.model.canvases[first.id]?.nodes[pricing]?.text == "Pricing (agent 1)", "removed under Ben")
         #expect(changedOnDiskCopies(a).count == 2)
+        // Because he has it open, whoever else is there; once he's gone it's folded.
+        #expect(anasView.isOpen(first.id))
+        let copy = try await foldedOnceAlone(a, b)
+        #expect(a.store.model.canvases[first.id] == nil && texts([copy]).contains("Pricing (agent 2)"))
     }
 }
 

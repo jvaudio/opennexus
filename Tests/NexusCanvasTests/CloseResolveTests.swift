@@ -77,6 +77,38 @@ extension SavePathTests {
         #expect(c.store.model.canvasOrder == before.canvasOrder)
     }
 
+    /// D783. The merge is undone while the sheet is up, so what else the copy added isn't in the
+    /// document any more. However the sheet is closed, the copy isn't finished, and it's offered
+    /// again on opening. Of two copies, the one whose merge is still there is finished.
+    @Test(arguments: [false, true], [false, true]) func aCopyWhoseMergeWasUndoneIsLeft(
+        _ applying: Bool, _ two: Bool
+    ) async throws {
+        let url = root.appending(path: "Undone \(applying) \(two).nexus")
+        try CollabMac.write(launchPlanDocument(), to: url)
+        try clashingCopy(of: url, day: "2026-12-01", text: "Pricing (first)", canvas: "c8")
+        if two { try clashingCopy(of: url, day: "2026-12-02", text: "Pricing (second)", canvas: "c9") }
+        let c = CanvasController(store: DocumentStore(model: try NexusPackage.read(from: url)))
+        let undo = StackUndoRegistrar()
+        c.store.undoRegistrar = undo
+        c.prefs = .isolated()
+        var finished: [ConflictCopy] = []
+        c.onConflictCopiesMerged = { finished += $0 }
+        await c.offerConflictCopies(ConflictCopies.find(for: url, versions: NoVersions()))
+        let offered = c.conflictCopies
+        #expect(offered.count == (two ? 2 : 1))
+        c.mergeConflictCopies()
+        #expect(undo.undo(c.store), "the last copy's merge")
+        while c.resolveState != nil {
+            if applying { c.applyResolution() } else { c.closeResolve() }
+        }
+        #expect(finished.map(\.url) == offered.dropLast().map(\.url), "only a copy whose merge is in the document")
+        #expect(says(c, "Extra 2026-12-01") == two && !says(c, "Extra 2026-12-02"))
+        if !applying {
+            let kept = c.store.model.canvases.values.filter { $0.title.hasSuffix("(\(offered[0].label))") }
+            #expect(kept.count == (two ? 1 : 0), "nothing of the copy that's left")
+        }
+    }
+
     /// Clashes from sync stay listed when the sheet is closed, as before: nothing is kept twice.
     @Test func closingTheSheetOfASyncMergeChangesNothing() {
         let c = CanvasController(store: DocumentStore(model: launchPlanDocument()))

@@ -208,4 +208,171 @@ extension CollabFileTests {
         #expect(!texts([fourth]).contains("Pricing (agent 1)") && !texts([fourth]).contains("Pricing (agent 3)"))
         #expect(a.store.model.canvases[second.id] == edited)
     }
+
+    /// D783: a canvas renamed on both sides. Ana's title is on the canvas and the file's on the
+    /// copy; after her save, the next clash folds the copy and the file's title is kept.
+    @Test func aCanvasTitleFromTheFileIsKept() async throws {
+        let (a, b) = try await session()
+        let channels = try topic(a, "Channels")
+        try await leaves(b, alone: a)
+        func copies() -> [NexusCore.Canvas] {
+            a.store.model.canvases.values.filter { $0.title.hasSuffix("(changed on disk)") }
+        }
+        _ = a.store.commitDocument("Rename Canvas", focus: "c1") { $0.canvases["c1"]?.title = "Ana 1" }
+        try agentClashes(a) { $0.title = "Agent 1" }
+        #expect(copies().map(\.title) == ["Agent 1 (changed on disk)"])
+        try a.saveToDisk()
+        a.rename(channels, "Channels (Ana)")
+        try agentClashes(a) { $0.nodes[channels]?.text = "Channels (agent)" }
+        #expect(copies().map(\.title) == ["Ana 1 (changed on disk)"])
+        let fields = copies().flatMap { $0.nodes.values.flatMap(\.metadata) }
+        #expect(fields.map(\.key) == ["title"] && fields.map(\.value) == ["Agent 1"], "the file's title was dropped")
+    }
+
+    /// D783: Channels links to Pricing on the same canvas. A copy's own links point at the copy, so
+    /// they differ from one copy to the next, but nobody changed one: no heading for it.
+    @Test func aLinkRewrittenForTheCopyIsntAValue() async throws {
+        let (a, b) = try await session()
+        let (pricing, channels) = (try topic(a, "Pricing"), try topic(a, "Channels"))
+        try await leaves(b, alone: a)
+        _ = a.store.commitDocument("Link", focus: "c1") {
+            $0.canvases["c1"]?.nodes[channels]?.link = TopicLink.make(canvas: "c1", node: pricing)
+        }
+        try a.saveToDisk()
+        for i in 1...3 {
+            a.rename(pricing, "Pricing (Ana \(i))")
+            try agentClashes(a) { $0.nodes[pricing]?.text = "Pricing (agent \(i))" }
+            try a.saveToDisk()
+        }
+        let copy = try #require(changedOnDiskCopies(a).first)
+        let under = copy.nodes.filter { !Set($0.value.children).isDisjoint(with: headings(copy)) }.map(\.key)
+        #expect(under == [pricing], "headings only where something was lost")
+        #expect(copy.nodes[channels]?.link == TopicLink.make(canvas: copy.id, node: pricing))
+    }
+
+    /// `m` loses the network: the others hear that they left, and nothing gets in or out.
+    func goesOffline(_ m: CollabMac, alone other: CollabMac) async throws {
+        let (mine, theirs) = (try #require(m.session), try #require(other.session))
+        relay.offline = true
+        relay.drop(mine.client.member)
+        await whenReplica(mine) { mine.status == .reconnecting }
+        await whenPresence(theirs) { theirs.people.isEmpty }
+    }
+
+    /// Edits a copy canvas on `m`, then a topic on the first canvas: once that one has arrived,
+    /// so has the first.
+    func editsOffline(_ m: CollabMac, _ copy: CanvasID, _ topic: NodeID, _ last: NodeID) {
+        _ = m.store.commitDocument("Edit", focus: copy) { $0.canvases[copy]?.nodes[topic]?.text = "Pricing (iPad)" }
+        _ = m.store.commitDocument("Edit", focus: "c1") { $0.canvases["c1"]?.nodes[last]?.text = "Risks (iPad)" }
+    }
+
+    static let backLine =
+        "“Launch plan (changed on disk)” is back: it had edits that weren’t in the newer copy"
+
+    /// D782, end to end. The iPad, offline, edits a copy canvas; the Mac, alone, folds it. Once the
+    /// iPad is back the canvas is there again on both, with the edit, beside the newer copy, which
+    /// holds the file's latest value; both say so. `macIsThere` false: the Mac's document was
+    /// closed by then, so the iPad finds out by itself.
+    @Test(arguments: [true, false]) func anOfflineEditToAFoldedCopyBringsItBack(_ macIsThere: Bool) async throws {
+        let (mac, iPad) = try await session()
+        let (pricing, risks) = (try topic(mac, "Pricing"), try topic(mac, "Risks"))
+        mac.rename(pricing, "Pricing (Mac 1)")
+        try agentClashes(mac) { $0.nodes[pricing]?.text = "Pricing (agent 1)" }
+        let first = try #require(changedOnDiskCopies(mac).first)
+        await whenChanged(iPad.store) { iPad.store.model.canvases[first.id] != nil }
+        try mac.saveToDisk()
+        try await goesOffline(iPad, alone: mac)
+        editsOffline(iPad, first.id, pricing, risks)
+
+        mac.rename(pricing, "Pricing (Mac 2)")
+        try agentClashes(mac) { $0.nodes[pricing]?.text = "Pricing (agent 2)" }
+        #expect(mac.store.model.canvases[first.id] == nil, "folded")
+        let newer = try #require(changedOnDiskCopies(mac).first)
+        if !macIsThere { try mac.closeFile() }
+        relay.offline = false
+        if !macIsThere {
+            let s = try #require(iPad.session)
+            await whenReplica(s) { s.status == .live }
+            await whenSaved(s) { $0.outbox.isEmpty }
+            try mac.openFile()
+        }
+        await whenChanged(mac.store) { mac.text(risks) == "Risks (iPad)" }
+        for m in [mac, iPad] {
+            await whenChanged(m.store) { m.store.model.canvases[newer.id] != nil && m.text(risks) == "Risks (iPad)" }
+            let back = m.store.model.canvases[first.id]
+            #expect(back?.nodes[pricing]?.text == "Pricing (iPad)", "\(m.name): the edit is gone")
+            #expect(back?.nodes.count == first.nodes.count && back?.title == first.title, "as it was otherwise")
+            #expect(m.store.model.canvases[newer.id]?.nodes[pricing]?.text == "Pricing (agent 2)")
+            let order = m.store.model.canvasOrder
+            let at = try #require(order.firstIndex(of: newer.id))
+            #expect(order.dropFirst(at + 1).first == first.id, "beside the newer copy")
+            #expect(m.controller.toast?.text == Self.backLine, "\(m.name) says so")
+        }
+        #expect(sharedCanonical(mac.store.model) == sharedCanonical(iPad.store.model))
+        // It's the person's now: the next clash leaves it alone.
+        try await leaves(iPad, alone: mac)
+        try mac.saveToDisk()
+        mac.rename(pricing, "Pricing (Mac 3)")
+        try agentClashes(mac) { $0.nodes[pricing]?.text = "Pricing (agent 3)" }
+        #expect(mac.store.model.canvases[first.id]?.nodes[pricing]?.text == "Pricing (iPad)")
+    }
+
+    /// D782: a copy canvas's id is never used again. Two copies are folded and two made; an edit
+    /// made late, offline, to one that's gone doesn't reach a newer one.
+    @Test func aLateEditNeverLandsOnANewerCopy() async throws {
+        let (mac, iPad) = try await session()
+        let (pricing, risks) = (try topic(mac, "Pricing"), try topic(mac, "Risks"))
+        var ids: [CanvasID] = []
+        func clash(_ i: Int) throws -> NexusCore.Canvas {
+            mac.rename(pricing, "Pricing (Mac \(i))")
+            let before = Set(mac.store.model.canvasOrder)
+            try agentClashes(mac) { $0.nodes[pricing]?.text = "Pricing (agent \(i))" }
+            let new = try #require(changedOnDiskCopies(mac).first { !before.contains($0.id) })
+            ids.append(new.id)
+            try mac.saveToDisk()
+            return new
+        }
+        _ = try clash(1)
+        let second = try clash(2)
+        await whenChanged(iPad.store) { iPad.store.model.canvases[second.id] != nil }
+        try await goesOffline(iPad, alone: mac)
+        _ = try clash(3)
+        let newest = try clash(4)
+        #expect(Set(ids).count == 4, "an id was used again")
+        editsOffline(iPad, second.id, pricing, risks)
+        relay.offline = false
+        await whenChanged(mac.store) { mac.text(risks) == "Risks (iPad)" }
+        #expect(mac.store.model.canvases[newest.id]?.nodes[pricing]?.text == "Pricing (agent 4)")
+        #expect(mac.store.model.canvases.values.contains { $0.nodes[pricing]?.text == "Pricing (iPad)" })
+    }
+
+    /// Only copies this mechanism folded come back. One deleted by hand stays deleted, as any other
+    /// canvas does, also when it had been folded and that was undone.
+    @Test(arguments: [false, true]) func aCopyDeletedByHandStaysDeleted(_ foldedAndUndone: Bool) async throws {
+        let (mac, iPad) = try await session()
+        let (pricing, risks) = (try topic(mac, "Pricing"), try topic(mac, "Risks"))
+        mac.rename(pricing, "Pricing (Mac 1)")
+        try agentClashes(mac) { $0.nodes[pricing]?.text = "Pricing (agent 1)" }
+        let first = try #require(changedOnDiskCopies(mac).first)
+        await whenChanged(iPad.store) { iPad.store.model.canvases[first.id] != nil }
+        try mac.saveToDisk()
+        try await goesOffline(iPad, alone: mac)
+        editsOffline(iPad, first.id, pricing, risks)
+        if foldedAndUndone {
+            mac.rename(pricing, "Pricing (Mac 2)")
+            try agentClashes(mac) { $0.nodes[pricing]?.text = "Pricing (agent 2)" }
+            #expect(mac.store.model.canvases[first.id] == nil)
+            #expect(try #require(mac.session).undo())
+            #expect(mac.store.model.canvases[first.id] == first, "the fold is undone")
+        }
+        _ = mac.store.commitDocument("Delete Canvas", focus: "c1") { d in
+            d.canvases[first.id] = nil
+            d.canvasOrder.removeAll { $0 == first.id }
+        }
+        relay.offline = false
+        await whenChanged(mac.store) { mac.text(risks) == "Risks (iPad)" }
+        await whenChanged(iPad.store) { iPad.store.model.canvases[first.id] == nil }
+        #expect(mac.store.model.canvases[first.id] == nil)
+        #expect(sharedCanonical(mac.store.model) == sharedCanonical(iPad.store.model))
+    }
 }
