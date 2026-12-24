@@ -112,8 +112,8 @@ public enum ChatStore {
     /// The document's files sealed with keys other than `key`.
     private static func others(_ documentID: String, than key: PackageCrypto.Key?) -> [URL] {
         names().filter { $0.hasPrefix("\(documentID).") && $0.hasSuffix(".sealed") }
-        .map { directory.appending(path: $0) }
-        .filter { $0.lastPathComponent != key.map { url(documentID, $0).lastPathComponent } }
+            .map { directory.appending(path: $0) }
+            .filter { $0.lastPathComponent != key.map { url(documentID, $0).lastPathComponent } }
     }
 
     @discardableResult
