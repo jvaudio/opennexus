@@ -30,12 +30,14 @@ public struct DiagramChrome: Sendable, Equatable {
     /// STRIDE (artboard 21): the format panel's tab, the suggestion card and accepting it,
     /// the guide's ideas, and the threat table, which hides the rule card while it's open.
     public var stride = false
-    /// Tab on a member of a box (a class's attribute or method) adds the next member, so a
-    /// member never gets members of its own (OPN-138).
+    /// Tab on a member of a box (a class's attribute or method, an entity's column) adds the
+    /// next member, so a member never gets members of its own (OPN-138).
     public var members = false
     /// A relationship is one of the type's edge kinds (a class diagram's association,
     /// inheritance …): Connect mode draws the first, and its label editor offers them all;
-    /// committing a kind's name, or its Mermaid arrow, sets it (OPN-138).
+    /// committing a kind's name, or its Mermaid arrow, sets it (OPN-138). The entity
+    /// relationship diagram names this chrome too: its kinds are its cardinalities, typed as
+    /// Mermaid's `||--o{` (OPN-139).
     public var relationshipKinds = false
     public var recentDetail: RecentDetail?
 

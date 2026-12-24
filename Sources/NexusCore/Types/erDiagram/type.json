@@ -1,0 +1,319 @@
+{
+  "aliases": [
+    "entity relationship",
+    "er diagram",
+    "erd",
+    "database schema",
+    "data model"
+  ],
+  "category": "software",
+  "chrome": "classDiagram",
+  "colorMode": "type",
+  "compartments": [
+    "key",
+    "column"
+  ],
+  "connections": [
+    {
+      "allowed": false,
+      "from": "key",
+      "why": "Relationships join entities, not their columns."
+    },
+    {
+      "allowed": false,
+      "from": "column",
+      "why": "Relationships join entities, not their columns."
+    }
+  ],
+  "convert": {
+    "order": 9,
+    "tile": "more",
+    "wordOrder": 13,
+    "words": [
+      "er diagram",
+      "entity relationship"
+    ]
+  },
+  "edgeKinds": [
+    {
+      "ends": [
+        "exactly-one",
+        "zero-or-more"
+      ],
+      "id": "exactlyOneToZeroOrMore",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Exactly one to zero or more",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "exactly-one",
+        "one-or-more"
+      ],
+      "id": "exactlyOneToOneOrMore",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Exactly one to one or more",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "exactly-one",
+        "exactly-one"
+      ],
+      "id": "exactlyOneToExactlyOne",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Exactly one to exactly one",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "exactly-one",
+        "zero-or-one"
+      ],
+      "id": "exactlyOneToZeroOrOne",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Exactly one to zero or one",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "zero-or-one",
+        "zero-or-more"
+      ],
+      "id": "zeroOrOneToZeroOrMore",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Zero or one to zero or more",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "zero-or-more",
+        "zero-or-more"
+      ],
+      "id": "zeroOrMoreToZeroOrMore",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Zero or more to zero or more",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "one-or-more",
+        "one-or-more"
+      ],
+      "id": "oneOrMoreToOneOrMore",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "One or more to one or more",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "zero-or-one",
+        "zero-or-one"
+      ],
+      "id": "zeroOrOneToZeroOrOne",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Zero or one to zero or one",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "zero-or-one",
+        "exactly-one"
+      ],
+      "id": "zeroOrOneToExactlyOne",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Zero or one to exactly one",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "zero-or-one",
+        "one-or-more"
+      ],
+      "id": "zeroOrOneToOneOrMore",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Zero or one to one or more",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "one-or-more",
+        "exactly-one"
+      ],
+      "id": "oneOrMoreToExactlyOne",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "One or more to exactly one",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "one-or-more",
+        "zero-or-one"
+      ],
+      "id": "oneOrMoreToZeroOrOne",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "One or more to zero or one",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "one-or-more",
+        "zero-or-more"
+      ],
+      "id": "oneOrMoreToZeroOrMore",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "One or more to zero or more",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "zero-or-more",
+        "exactly-one"
+      ],
+      "id": "zeroOrMoreToExactlyOne",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Zero or more to exactly one",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "zero-or-more",
+        "zero-or-one"
+      ],
+      "id": "zeroOrMoreToZeroOrOne",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Zero or more to zero or one",
+      "width": 1.5
+    },
+    {
+      "ends": [
+        "zero-or-more",
+        "one-or-more"
+      ],
+      "id": "zeroOrMoreToOneOrMore",
+      "labelStyle": "plain",
+      "line": "straight",
+      "name": "Zero or more to one or more",
+      "width": 1.5
+    }
+  ],
+  "export": {
+    "mermaid": "er"
+  },
+  "format": 1,
+  "hints": [
+    {
+      "command": "topic.addChild",
+      "label": "add a column"
+    },
+    {
+      "command": "topic.addSiblingAfter",
+      "label": "next entity or column"
+    },
+    {
+      "command": "element.connect",
+      "label": "relationship, then its cardinality"
+    }
+  ],
+  "id": "erDiagram",
+  "inference": {
+    "provider": "entities"
+  },
+  "layout": {
+    "direction": "right",
+    "nodeGap": 48,
+    "rankGap": 140,
+    "structure": "graph.right"
+  },
+  "name": "Entity Relationship",
+  "nodeKinds": [
+    {
+      "caption": "ENTITY",
+      "category": "Entity",
+      "id": "entity",
+      "look": "step",
+      "name": "Entity",
+      "shape": "rectangle",
+      "slug": "entity",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 1.5,
+        "cornerRadius": 4,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "KEY",
+      "category": "Column",
+      "id": "key",
+      "look": "step",
+      "name": "Primary key",
+      "shape": "rectangle",
+      "slug": "key",
+      "style": {
+        "align": "left",
+        "border": "none",
+        "fill": "none",
+        "fontSize": 13,
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "COLUMN",
+      "category": "Column",
+      "id": "column",
+      "look": "step",
+      "name": "Column",
+      "shape": "rectangle",
+      "slug": "column",
+      "style": {
+        "align": "left",
+        "border": "none",
+        "fill": "none",
+        "fontSize": 13,
+        "fontWeight": "regular",
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "ink"
+      }
+    }
+  ],
+  "order": 18,
+  "root": {
+    "isTitle": true,
+    "text": "Entities"
+  },
+  "summary": "Entities with their columns and keys, and the cardinality between them",
+  "technical": true,
+  "thumbnail": "erDiagram",
+  "tint": "#2B9A8C",
+  "topicText": {
+    "main": "Entity",
+    "sub": "string name"
+  },
+  "version": "1.0.0"
+}

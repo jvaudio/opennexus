@@ -106,8 +106,11 @@ import Testing
     static func stocked(_ kit: KitInventory) {
         #expect(Self.templates.map(\.id) == kit.starters)
         #expect(Self.added.count == kit.starters.count - 25, "Home's shelves keep their 25")
-        // The 0.6 types bring their starters in their own stories: the class diagram's are OPN-143.
-        let stockedLater: Set<DiagramType> = [DiagramType(rawValue: "classDiagram")]
+        // The 0.6 types bring their starters in their own stories: the class and entity
+        // relationship diagrams' are OPN-143.
+        let stockedLater: Set<DiagramType> = [
+            DiagramType(rawValue: "classDiagram"), DiagramType(rawValue: "erDiagram"),
+        ]
         for d in DiagramDescriptor.all where !stockedLater.contains(d.type) {
             #expect(Self.templates.count { $0.type == d.type } >= 3, "\(d.type.rawValue)")
         }

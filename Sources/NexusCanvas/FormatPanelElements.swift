@@ -67,6 +67,21 @@ struct RelationshipSection: View {
         ("crows-foot", "M20 7 L 28 2 M20 7 L 28 12 M20 7 H 28", false), ("square", "M20 4 h6 v6 h-6 Z", true),
     ]
 
+    /// An entity relationship diagram's cardinalities (OPN-139), in a second row where the
+    /// type's relationship kinds use them or the relationship has one.
+    static let cardinalityCaps: [(String, String, Bool)] = [
+        ("exactly-one", "M24 2 V 12 M21 2 V 12 M18 7 H 28", false),
+        ("zero-or-one", "M25 2 V 12 M22 7 H 28 M19 7 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0", false),
+        ("one-or-more", "M22 7 L 28 2 M22 7 L 28 12 M22 7 H 28 M20 2 V 12", false),
+        ("zero-or-more", "M22 7 L 28 2 M22 7 L 28 12 M22 7 H 28 M18 7 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0", false),
+    ]
+
+    var showsCardinalities: Bool {
+        let ids = Set(Self.cardinalityCaps.map(\.0))
+        return !ids.isDisjoint(with: rel.ends)
+            || controller.relationshipKinds.contains { !ids.isDisjoint(with: $0.ends ?? []) }
+    }
+
     static let kinds: [(String, String)] = [
         ("relationship", Loc.t("Relationship")), ("dataflow", Loc.t("Data flow")), ("call", Loc.t("Call")),
         ("return", Loc.t("Return message")),
@@ -173,18 +188,30 @@ struct RelationshipSection: View {
     }
 
     func capGrid(index: Int) -> some View {
-        HStack(spacing: 4) {
-            Text(index == 0 ? Loc.t("Start") : Loc.t("End")).font(.chrome(11)).foregroundStyle(.chromeSecondary).frame(
-                width: 30, alignment: .leading)
-            ForEach(Self.caps, id: \.0) { id, d, filled in
-                Tile(selected: rel.ends[index] == id, height: 24) {
-                    set { $0.ends[index] = id }
-                } content: {
-                    PathIcon(d: d, lineWidth: 1.4, filled: filled)
-                }
-                .help(id.replacingOccurrences(of: "-", with: " ").capitalized)
-                .accessibilityLabel(index == 0 ? Loc.f("Start cap %@", id) : Loc.f("End cap %@", id))
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(index == 0 ? Loc.t("Start") : Loc.t("End")).font(.chrome(11)).foregroundStyle(.chromeSecondary)
+                    .frame(width: 30, alignment: .leading)
+                capTiles(Self.caps, index: index)
             }
+            if showsCardinalities {
+                HStack(spacing: 4) {
+                    Spacer().frame(width: 30)
+                    capTiles(Self.cardinalityCaps, index: index)
+                }
+            }
+        }
+    }
+
+    func capTiles(_ caps: [(String, String, Bool)], index: Int) -> some View {
+        ForEach(caps, id: \.0) { id, d, filled in
+            Tile(selected: rel.ends[index] == id, height: 24) {
+                set { $0.ends[index] = id }
+            } content: {
+                PathIcon(d: d, lineWidth: 1.4, filled: filled)
+            }
+            .help(id.replacingOccurrences(of: "-", with: " ").capitalized)
+            .accessibilityLabel(index == 0 ? Loc.f("Start cap %@", id) : Loc.f("End cap %@", id))
         }
     }
 }

@@ -33,7 +33,14 @@ extension CanvasController {
             if let x = a.topic, let y = b.topic { return x < y }
             return a.topic != nil || (b.topic == nil && (a.kind, a.rawValue) < (b.kind, b.rawValue))
         }
-        let ranked = measured.sorted { a, b in a.d == b.d ? before(a.end, b.end) : a.d < b.d }.map(\.end)
+        // On a type with compartments, boxes (classes, entities) rank before the rows inside
+        // them: a relationship joins boxes, and a row is often nearer and named like the box it
+        // refers to (`int order_id FK` beside ORDER; OPN-139).
+        let rows = Set(canvas.compartmentOwners().keys)
+        func row(_ e: RelationshipEnd) -> Bool { e.topic.map(rows.contains) ?? false }
+        let ranked = measured.sorted { a, b in
+            row(a.end) != row(b.end) ? !row(a.end) : a.d == b.d ? before(a.end, b.end) : a.d < b.d
+        }.map(\.end)
         let hints = ConnectState.hints(count: ranked.count)
         var state = ConnectState(
             source: source,
@@ -120,6 +127,9 @@ extension CanvasController {
                     firstKind.apply(to: &$0)
                     $0.kind = firstKind.id
                     $0.color = "theme"
+                    // A kind that leaves the dash open (an entity relationship's cardinality)
+                    // starts solid: identifying, Mermaid's `--` (OPN-139).
+                    if firstKind.dash == nil { $0.dash = "solid" }
                 }
             }
             return (to, rid)

@@ -529,7 +529,7 @@ package final class ElementRenderer {
             cap.fillColor =
                 filled
                 ? r.color.cgColor
-                : (kind == "triangle" || kind == "diamond" || kind == "open-dot" ? scene.canvasColor.cgColor : nil)
+                : (RelationshipGeometry.hollowCaps.contains(kind) ? scene.canvasColor.cgColor : nil)
         }
         l.hitPath = g.path.copy(strokingWithWidth: max(12, w + 10), lineCap: .round, lineJoin: .round, miterLimit: 4)
         // Label chip, nudged off any topic it would cover.
