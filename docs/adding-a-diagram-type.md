@@ -135,7 +135,7 @@ type holds, and names the holder.
 | `inference.imported` | the kind a Mermaid flowchart import gives a node whose shape names none (`A[x]`). Without it the node stays untyped and is inferred | flowchart (`process`) |
 | `lanes` | the lanes a new canvas starts with (`id`, `title`). A type with lanes lays its steps out in them | swimlane |
 | `layout.byStructure` | the direction and gaps for another structure of the same family. The type's own structure isn't allowed here | swimlane (`swimlane.columns`) |
-| `relationships` | how relationships draw on a technical type: `pillLabel` is what a pill label draws as (`plain` by default), and `routedLine` the line that elbow and curved ones take instead | architecture (`boxed`), flowchart (`flow-vh`) |
+| `relationships` | how relationships draw on a technical type: `pillLabel` is what a pill label draws as (`plain` by default), and `routedLine` the line that elbow and curved ones take instead. `router` and `feedback` are under [Routed lines](#routed-lines) | architecture (`boxed`), flowchart (`flow-vh`) |
 | `threats` | its canvases list STRIDE threats: risk badges, and CSV export as a threat table | threat model |
 | `trustMarksRisk` | a trust boundary draws red and implies medium trust | threat model |
 | `export.plantuml` | the PlantUML element a node declares as when its kind names none (`rectangle` by default). Read only for the `flowchart` flavour | architecture (`component`) |
@@ -296,12 +296,12 @@ diagram has six:
 
 | id | `line`, `dash` | `ends` (from, to) |
 | --- | --- | --- |
-| `association` | straight, solid | none, arrow |
-| `inheritance` | straight, solid | none, triangle |
-| `realization` | straight, dashed | none, triangle |
-| `dependency` | straight, dashed | none, arrow |
-| `aggregation` | straight, solid | diamond, none |
-| `composition` | straight, solid | filled-diamond, none |
+| `association` | elbow, solid | none, arrow |
+| `inheritance` | elbow, solid | none, triangle |
+| `realization` | elbow, dashed | none, triangle |
+| `dependency` | elbow, dashed | none, arrow |
+| `aggregation` | elbow, solid | diamond, none |
+| `composition` | elbow, solid | filled-diamond, none |
 
 Each kind also has a `width` and a `labelStyle`. The optional `name` (added by OPN-138) is
 for lists that show the kinds. With the `classDiagram` chrome's `relationshipKinds`, Connect
@@ -319,6 +319,28 @@ next state and the transition to it, label first. With either chrome the format 
 kind, as on the ER diagram, whose sixteen kinds are cardinalities and whose dash says whether
 the relationship is identifying. With that chrome, Connect mode draws such a kind solid.
 Changing the kind by name keeps the dash, and so does Reset Style.
+
+### Routed lines
+
+`"relationships": {"router": "ranks"}` (OPN-204, D778) draws the type's lines round its topics:
+right-angled, each on its own track, through the strips between the graph's ranks, which widen
+when they need to (up to six times `rankGap`). The class, ER and state diagrams have it. It is
+the only key a type needs, on a technical type laid out as a graph.
+
+- It routes tree edges and relationships whose line is `elbow` or `flow-*`. A relationship that
+  nobody gave a style is an elbow on such a type, not a curve (D865). Give your edge kinds
+  `"line": "elbow"` too: a `straight`, `curved` or `zigzag` line is one the person chose, and is
+  drawn that way, unrouted.
+- `"feedback": "loop"` makes a line against the flow leave ahead and come round to enter from
+  behind, for a type where the direction is an order, like the state machine. Without it (or with
+  `"direct"`) the line goes straight back.
+- A line with an end on a zone, boundary or summary isn't routed, nor is one from a topic to
+  itself, which draws as a loop (D779).
+- Lines meet a topic at its box. On a shape that is narrower than its box away from the middle,
+  such as a diamond, one of several lines on a side stops short of the shape (OPN-145).
+
+Write the names in `DiagramKit.routerIDs` and `feedbackIDs`; `Tests/kit-inventory.json` lists the
+types that have a router.
 
 ### A technical type with no edge kinds (OPN-327)
 

@@ -235,6 +235,10 @@ public struct SceneRelationship: Equatable {
     public var flagged = false
     /// Fixed geometry (sequence messages): start and end in canvas coordinates.
     public var points: [CGPoint]?
+    /// The way its type's router took round the topics, where they stand in this scene (D777).
+    /// Nil draws it between its ends: on a type without a router, a line the person shaped, or
+    /// one with no route (D779).
+    public var route: Route?
     public var opacity: Double = 1
     /// The present step's flow: drawn thicker in the accent colour.
     public var glow = false
@@ -398,7 +402,11 @@ public struct Scene {
             let w = CGFloat(r.relationship.width) / 2
             let size = r.relationship.label.isEmpty ? nil : Self.labelSize(r.relationship)
             let soFar = b.rect
-            if r.points == nil,
+            if let route = r.route {
+                // Its label sits on it, or as far off it as any.
+                let room = size.map { max($0.width, $0.height) / 2 + 54 } ?? 0
+                if soFar.contains(route.bounds.insetBy(dx: -w - room, dy: -w - room)) { continue }
+            } else if r.points == nil,
                 let reach = RelationshipGeometry.reach(
                     r.relationship, from: from, to: to, t: Self.labelAt(r.relationship)),
                 soFar.contains(reach.line.insetBy(dx: -w, dy: -w)),
@@ -1101,9 +1109,10 @@ public struct SceneBuilder {
                     if let parent = allParents[id], frames[parent] != nil, !(titleRoot && parent == canvas.root),
                         !typeTraits.drawsLifelines, compartmentOwners[id] == nil
                     {
-                        scene.relationships.append(
-                            virtualFlow(
-                                parent: parent, child: id, canvas: canvas, types: nodeTypes, env: env, kind: flowKind))
+                        var flow = virtualFlow(
+                            parent: parent, child: id, canvas: canvas, types: nodeTypes, env: env, kind: flowKind)
+                        flow.route = techResult?.routes[flow.relationship.id]
+                        scene.relationships.append(flow)
                     }
                 } else if let parent = allParents[id], frames[parent] != nil, let pp = pending[parent] {
                     let chain = inheritedLines[parent] ?? []
@@ -1193,6 +1202,7 @@ public struct SceneBuilder {
                 }
             var sr = SceneRelationship(relationship: r, color: color)
             sr.points = techResult?.messagePoints[r.id]
+            sr.route = techResult?.routes[r.id]
             if let (from, to) = r.topics, from == to {
                 sr.loop = loops[from, default: 0]
                 loops[from] = sr.loop + 1
@@ -1200,12 +1210,7 @@ public struct SceneBuilder {
             if technical {
                 // Technical canvases draw relationships as flows: neutral arrows, quiet labels.
                 if r.color == "theme" { sr.color = env.theme.arrow }
-                if r.labelStyle == "pill" {
-                    sr.relationship.labelStyle = typeTraits.relationships.pillLabel
-                }
-                if let routed = typeTraits.relationships.routedLine, r.line == "elbow" || r.line == "curved" {
-                    sr.relationship.line = routed
-                }
+                sr.relationship = Self.drawn(r, by: typeTraits.relationships)
             }
             if typeTraits.drawsLifelines, sr.points != nil {
                 // Messages: solid calls numbered in time order, dashed returns with open arrows.

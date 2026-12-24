@@ -434,21 +434,19 @@ private let directions: [GraphLayout.Direction] = [.right, .down]
         }
     }
 
-    @Test func aSelfLoopStaysBesideItsNode() {
-        let g = RankedGraph(
-            [[("z", 0)], [("a", 0), ("b", 124)], [("c", 0)]],
-            [("a", "a"), ("a", "c"), ("z", "a"), ("a", "a"), ("z", "c"), ("b", "b")])
+    /// The scene draws a line from a node to itself, the same way on every type
+    /// (`RelationshipGeometry.loop`): the router gives it no route and the others theirs.
+    @Test func aLineToItsOwnNodeIsNotTheRouters() {
+        let without = RankedGraph(
+            [[("z", 0)], [("a", 0), ("b", 124)], [("c", 0)]], [("z", "a"), ("a", "c"), ("z", "c")])
+        var with = without
+        with.links.insert(.init(id: "loop", from: "a", to: "a"), at: 1)
+        with.links.append(.init(id: "again", from: "a", to: "a"))
         for feedback in [RankRouter.Feedback.direct, .loop] {
-            for (d, r) in zip(directions, Self.clean(g, feedback: feedback)) {
-                let near = r.rects.first { $0.0 == "a" }!.1.insetBy(dx: -24, dy: -24)
-                for id in ["0:a-a", "3:a-a"] {
-                    let route = r.routes[id]!
-                    #expect(near.contains(route.bounds))
-                    #expect(route.points.count == 5)
-                    #expect(route.endSide == (d == .down ? .left : .top))
-                }
-                let p = Self.flat(r.routes["0:a-a"]!, d)
-                #expect(p[1].u == p[0].u + 10 && p[2].v == -56 && p[4].v == -50)
+            for (d, r) in zip(directions, Self.clean(without, feedback: feedback)) {
+                let got = with.routed(d, feedback: feedback)
+                #expect(same(got.routes, r.routes), "\(d) \(feedback)")
+                #expect(got.plan.channelWidths == r.plan.channelWidths)
             }
         }
     }
@@ -547,8 +545,6 @@ private let directions: [GraphLayout.Direction] = [.right, .down]
         let n = Int.random(in: 2...most, using: &rng)
         let ranks = Int.random(in: 1...max(1, min(n, 8)), using: &rng)
         let uniform = Bool.random(using: &rng)
-        // A line from a node to itself needs the room every layout leaves between neighbours.
-        let loops = uniform || Bool.random(using: &rng)
         var next = [CGFloat](repeating: 0, count: ranks)
         for r in 0..<ranks { next[r] = uniform ? 0 : CGFloat(Int.random(in: -200...200, using: &rng)) }
         for i in 0..<n {
@@ -556,7 +552,7 @@ private let directions: [GraphLayout.Direction] = [.right, .down]
             let r = i < ranks ? i : Int.random(in: 0..<ranks, using: &rng)
             let size: CGFloat = uniform ? 60 : CGFloat(Int.random(in: 20...110, using: &rng) * 2)
             let thick: CGFloat = uniform ? 60 : CGFloat(Int.random(in: 10...80, using: &rng) * 2)
-            let gap: CGFloat = uniform ? 48 : CGFloat(Int.random(in: (loops ? 24 : 0)...60, using: &rng))
+            let gap: CGFloat = uniform ? 48 : CGFloat(Int.random(in: 0...60, using: &rng))
             g.boxes.append(
                 .init(id: NodeID("n\(i)"), rank: r, middle: next[r] + size / 2, size: size, thick: thick))
             next[r] += size + gap
@@ -564,7 +560,7 @@ private let directions: [GraphLayout.Direction] = [.right, .down]
         for i in 0..<Int.random(in: 1...links, using: &rng) {
             let a = Int.random(in: 0..<n, using: &rng)
             let b = Int.random(in: 0..<n, using: &rng)
-            if a != b || loops {
+            if a != b {
                 g.links.append(.init(id: "l\(i)", from: NodeID("n\(a)"), to: NodeID("n\(b)")))
             }
         }

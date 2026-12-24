@@ -38,7 +38,7 @@
       ],
       "id": "transition",
       "labelStyle": "plain",
-      "line": "curved",
+      "line": "elbow",
       "name": "Transition",
       "width": 1.5
     }
@@ -194,6 +194,10 @@
     }
   ],
   "order": 19,
+  "relationships": {
+    "feedback": "loop",
+    "router": "ranks"
+  },
   "root": {
     "isTitle": true,
     "text": "States"

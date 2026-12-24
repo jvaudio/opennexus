@@ -304,7 +304,7 @@ struct WireframePreview: View {
                 lines.addLine(to: CGPoint(x: t(c).midX, y: t(c).midY))
             }
             for r in scene.relationships {
-                if let pts = r.points, pts.count >= 2 {
+                if let pts = r.route?.points ?? r.points, pts.count >= 2 {
                     lines.move(to: CGPoint(x: pts[0].x * k + dx, y: pts[0].y * k + dy))
                     for p in pts.dropFirst() { lines.addLine(to: CGPoint(x: p.x * k + dx, y: p.y * k + dy)) }
                     continue

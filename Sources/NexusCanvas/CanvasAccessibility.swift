@@ -250,7 +250,8 @@ final class CanvasAccessibility: NSObject, @preconcurrency NSAccessibilityCustom
                 : Loc.f("%@ to %@, %@. Relationship.", from, to, r.relationship.label)
             let a = c.scene.rect(of: r.relationship.from) ?? .null
             let b = c.scene.rect(of: r.relationship.to) ?? .null
-            e.world = a.union(b)
+            // A routed line may go round past both its ends.
+            e.world = a.union(b).union(r.route?.bounds ?? .null)
             return e
         }
     }

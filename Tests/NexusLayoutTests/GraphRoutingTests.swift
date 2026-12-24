@@ -213,7 +213,7 @@ import Testing
             for feedback in [RankRouter.Feedback.direct, .loop] {
                 var g = Graph(
                     ["a", "b", "c", "d"],
-                    [("a", "b"), ("b", "c"), ("c", "d"), ("d", "a"), ("c", "b"), ("b", "b"), ("d", "b")])
+                    [("a", "b"), ("b", "c"), ("c", "d"), ("d", "a"), ("c", "b"), ("d", "b")])
                 g.options.direction = d
                 g.options.feedback = feedback
                 Self.expectClean(g.layout(), order: g.order, links: g.links, "\(d) \(feedback)")

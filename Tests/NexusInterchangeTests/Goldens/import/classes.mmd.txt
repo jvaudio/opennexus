@@ -61,7 +61,7 @@ classes.mmd · Mermaid
       "kind": "inheritance",
       "label": "inherits",
       "labelStyle": "plain",
-      "line": "straight",
+      "line": "elbow",
       "to": "n2",
       "width": 1.5
     }

@@ -8,6 +8,7 @@ import TimingBudget
 @testable import NexusCore
 @testable import NexusLayout
 @testable import NexusScene
+@testable import NexusTheme
 
 /// A map with `mains × subs × leaves` topics under one root.
 func bigDocument(mains: Int, subs: Int, leaves: Int) -> DocumentModel {
@@ -96,6 +97,28 @@ func ms(_ d: Duration) -> Double {
         print("1k reflow median \(ms(m)) ms")
         let note = timed("1k reflow median", ms(m), under: 50)
         #expect(ms(m) < 50, "\(note)")
+    }
+
+    /// The same for a class diagram of 1,000 classes and 1,200 routed relationships (OPN-204):
+    /// one class renamed, and the scene alone built from the canvas. Reported only: OPN-147 sets
+    /// its budget.
+    @Test func reflow1000ClassDiagramIsReported() {
+        let c = RouteSamples.large(boxes: 1_000, lines: 1_200)
+        let h = CanvasHarness(model: DocumentModel(canvases: [c]))
+        #expect(h.controller.scene.relationships.filter { $0.route != nil }.count == 1_200)
+        let clock = SuspendingClock()
+        let target = c.nodes[c.root]!.children[3]
+        var edits: [Duration] = []
+        var builds: [Duration] = []
+        let builder = SceneBuilder(measurer: NodeMeasurer())
+        for i in 0..<5 {
+            h.controller.select(target)
+            edits.append(clock.measure { h.controller.perform("Typing") { $0.setText(target, "Renamed \(i)") } })
+            let canvas = h.controller.canvas
+            let env = StyleEnvironment(theme: .classic, canvasStyle: canvas.style)
+            builds.append(clock.measure { _ = builder.build(canvas, env: env) })
+        }
+        print("1k class diagram reflow median \(ms(median(edits))) ms, its scene \(ms(median(builds))) ms")
     }
 
     /// Pure layout cost for 1,000 and 5,000 nodes (reported, and bounded).

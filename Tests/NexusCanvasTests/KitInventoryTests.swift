@@ -31,6 +31,8 @@ struct KitInventory: Equatable {
     var colorModeRows: [Row]
     /// The colour mode each type shows by default (`DiagramDescriptor.defaultColorModes`).
     var colorModes: [String: String]
+    /// The router each routed type's lines take (`relationships.router`, OPN-204).
+    var routers: [String: String]
 
     static let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "kit-inventory.json")
@@ -40,7 +42,8 @@ struct KitInventory: Equatable {
     static let checkedIn: KitInventory = (try? read(Data(contentsOf: url))) ?? .empty
 
     static let empty = KitInventory(
-        types: [], starters: [], guides: [], convertMore: [], homeCards: [], colorModeRows: [], colorModes: [:])
+        types: [], starters: [], guides: [], convertMore: [], homeCards: [], colorModeRows: [], colorModes: [:],
+        routers: [:])
 
     /// What the lookups hold now: inside `DiagramKit.withTypes`, with the types it adds.
     @MainActor static func live() -> KitInventory {
@@ -53,7 +56,11 @@ struct KitInventory: Equatable {
             colorModeRows: ThemeBuilder.colorModeRows().map {
                 Row(key: $0.key, label: $0.label, types: $0.types, modes: $0.modes.sorted())
             },
-            colorModes: DiagramDescriptor.defaultColorModes(of: DiagramDescriptor.all))
+            colorModes: DiagramDescriptor.defaultColorModes(of: DiagramDescriptor.all),
+            routers: Dictionary(
+                uniqueKeysWithValues: DiagramDescriptor.all.compactMap { d in
+                    d.relationships.router.map { (d.type.rawValue, $0) }
+                }))
     }
 
     /// Templates plus one Blank per type: what the starter picker and `nexus starters` list.
@@ -86,11 +93,13 @@ struct KitInventory: Equatable {
         }
         guard case .object(let m)? = o["colorModes"] else { throw Unreadable(field: "colorModes") }
         let modes = try m.mapValues { try string($0, "colorModes") }
+        guard case .object(let r)? = o["routers"] else { throw Unreadable(field: "routers") }
+        let routers = try r.mapValues { try string($0, "routers") }
         func strings(_ field: String) throws -> [String] { try strings(o[field], field) }
         return try KitInventory(
             types: strings("types"), starters: strings("starters"), guides: strings("guides"),
             convertMore: strings("convertMore"), homeCards: strings("homeCards"), colorModeRows: rows,
-            colorModes: modes)
+            colorModes: modes, routers: routers)
     }
 
     /// Why the writer won't write: entries the file lists that the packages no longer hold.
@@ -121,6 +130,7 @@ struct KitInventory: Equatable {
                 }),
             "colorModes": .object(colorModes.mapValues(JSONValue.string)),
             "convertMore": list(convertMore), "guides": list(guides), "homeCards": list(homeCards),
+            "routers": .object(routers.mapValues(JSONValue.string)),
             "starters": list(starters), "types": list(types),
         ])
     }
@@ -141,6 +151,7 @@ struct KitInventory: Equatable {
                 }
             ),
             ("colorModes", colorModes.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }),
+            ("routers", routers.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }),
         ]
     }
 

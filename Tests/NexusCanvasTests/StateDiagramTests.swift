@@ -133,7 +133,7 @@ import Testing
             ])
         #expect(c.nodes[c.root]?.text == "Order")
         #expect(c.nodes[c.root]?.children.count == 6, "every state is under the title, none under another")
-        let look = "transition curved solid [\"none\", \"filled-arrow\"] 1.5 plain"
+        let look = "transition elbow solid [\"none\", \"filled-arrow\"] 1.5 plain"
         #expect(
             transitions(c) == [
                 "Start -> Pending [] \(look)", "Pending -> Cancelled [cancel [not paid]] \(look)",
@@ -232,7 +232,7 @@ import Testing
             }
         }
         h.controller.resetElementStyle(.relationship(id))
-        #expect(try r().kind == "transition" && r().line == "curved" && r().dash == "solid")
+        #expect(try r().kind == "transition" && r().line == "elbow" && r().dash == "solid")
         #expect(try r().ends == ["none", "filled-arrow"])
     }
 
@@ -301,7 +301,7 @@ import Testing
         h.press("esc")
         #expect(
             transitions(h.canvas).last
-                == "Closed -> Closed [knock] transition curved solid [\"none\", \"filled-arrow\"] 1.5 plain")
+                == "Closed -> Closed [knock] transition elbow solid [\"none\", \"filled-arrow\"] 1.5 plain")
         #expect(MermaidFormat.export(h.canvas).contains("    Closed --> Closed : knock\n"))
         #expect(h.controller.toast == nil, "nothing refused")
 

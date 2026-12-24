@@ -121,12 +121,6 @@ public enum RankRouter {
         /// Its first channel, and which way it goes from there: 1 along the flow, -1 against.
         var channel: Int
         var way: Int
-        /// It joins a node to itself, and how much further out it goes than the innermost such
-        /// line of its node.
-        var isLoop: Bool
-        var nested: Int
-        /// For a link from a node to itself, its node's near edge across the flow.
-        var edge: Int
     }
 
     // Half points.
@@ -137,14 +131,6 @@ public enum RankRouter {
     static let slideStep = 8
     static let bendCost = 100
     static let minStub = 32
-    /// A self-loop's distance beyond its node ahead, and above it.
-    static let loopOut = 20
-    static let loopAbove = 12
-    /// How far back from the corner a self-loop comes in.
-    static let loopBack = 32
-    /// A node's self-loops are a pitch apart up to three, then closer: they stay within 22
-    /// points of it, which the narrowest gap between neighbours (24, in a lane) has room for.
-    static let loopNest = 32
     /// Farther than any walk goes.
     static let anywhere = 1_000_000_000
     /// Past this a coordinate is bad input, and so is a rank past `maxRank`.
@@ -160,6 +146,9 @@ public enum RankRouter {
 extension RankRouter {
     /// Ports, corridors and tracks for `links`, and the width each channel needs for them. A
     /// link with an end that isn't among `nodes` gets no route.
+    ///
+    /// A link from a node to itself gets none either: loops are drawn the one way everywhere,
+    /// by `RelationshipGeometry.loop`, and `Node.clearance` keeps lines off them.
     ///
     /// Links take their corridors in the order given, so that order is part of the input; the
     /// order of `nodes` isn't.
@@ -227,7 +216,6 @@ private final class Planner {
     let rank: Ints
     let lo: Ints
     let hi: Ints
-    let selfLoops: Ints
     // Paths, one per link that has a route.
     @exclusivity(unchecked) var count = 0
     let source: Ints
@@ -236,7 +224,6 @@ private final class Planner {
     let steps: Ints
     let channel: Ints
     let way: Ints
-    let loop: Ints
     /// The place its source's end is fixed at, and its target's.
     let fixedSource: Ints
     let fixedTarget: Ints
@@ -255,14 +242,12 @@ private final class Planner {
         rank = scratch.take(nodes.count, -1)
         lo = scratch.take(nodes.count)
         hi = scratch.take(nodes.count)
-        selfLoops = scratch.take(nodes.count)
         source = scratch.take(links.count)
         target = scratch.take(links.count)
         first = scratch.take(links.count)
         steps = scratch.take(links.count)
         channel = scratch.take(links.count)
         way = scratch.take(links.count)
-        loop = scratch.take(links.count)
         fixedSource = scratch.take(links.count, Self.none)
         fixedTarget = scratch.take(links.count, Self.none)
         place = scratch.take(0)
@@ -315,24 +300,17 @@ private final class Planner {
             let link = links[i]
             plan.ids.append(link.id)
             i += 1
-            guard a >= 0 && b >= 0 && rank[a] >= 0 && rank[b] >= 0 else { continue }
+            // A line from a node to itself is the scene's to draw (`RelationshipGeometry.loop`).
+            guard a >= 0 && b >= 0 && a != b && rank[a] >= 0 && rank[b] >= 0 else { continue }
             let l = count
             var reversed = false
-            if a == b {
-                selfLoops[a] += 1
-                loop[l] = selfLoops[a]
-                steps[l] = 0
-                channel[l] = rank[a] + 1
-                way[l] = 1
-            } else {
-                if rank[a] > rank[b] && options.feedback == .direct {
-                    swap(&a, &b)
-                    reversed = true
-                }
-                channel[l] = rank[a] + 1
-                way[l] = rank[b] > rank[a] ? 1 : -1
-                steps[l] = way[l] * (rank[b] - rank[a] - 1) + 1
+            if rank[a] > rank[b] && options.feedback == .direct {
+                swap(&a, &b)
+                reversed = true
             }
+            channel[l] = rank[a] + 1
+            way[l] = rank[b] > rank[a] ? 1 : -1
+            steps[l] = way[l] * (rank[b] - rank[a] - 1) + 1
             source[l] = a
             target[l] = b
             first[l] = places
@@ -342,22 +320,12 @@ private final class Planner {
             plan.paths.append(
                 RankRouter.Path(
                     link: i - 1, from: a, to: b, reversed: reversed, first: first[l], steps: steps[l],
-                    channel: channel[l], way: way[l], isLoop: loop[l] > 0, nested: 0, edge: lo[a]))
+                    channel: channel[l], way: way[l]))
             count += 1
-        }
-        i = 0
-        while i < count {
-            if loop[i] > 0 { plan.paths[i].nested = nesting(loop[i] - 1, of: selfLoops[source[i]]) }
-            i += 1
         }
         place = scratch.take(places)
         track = scratch.take(places)
         cluster = scratch.take(places)
-    }
-
-    /// How much further out than the innermost a node's `k`th self-loop goes.
-    func nesting(_ k: Int, of n: Int) -> Int {
-        n <= 3 ? k * RankRouter.trackPitch : RankRouter.loopNest * k / (n - 1)
     }
 
     /// A fixed port, kept on its node's edge.
@@ -380,7 +348,7 @@ private final class Planner {
         var l = 0
         while l < count {
             start[source[l] * 2 + 1] += 1
-            if loop[l] == 0 { start[target[l] * 2] += 1 }
+            start[target[l] * 2] += 1
             l += 1
         }
         var total = 0
@@ -401,14 +369,11 @@ private final class Planner {
             var at = start[a * 2 + 1] + fill[a * 2 + 1]
             fill[a * 2 + 1] += 1
             end[at] = l * 2
-            // A self-loop takes the ports nearest the edge it goes round.
-            key[at] = loop[l] > 0 ? Int.min : lo[b] + hi[b]
-            if loop[l] == 0 {
-                at = start[b * 2] + fill[b * 2]
-                fill[b * 2] += 1
-                end[at] = l * 2 + 1
-                key[at] = lo[a] + hi[a]
-            }
+            key[at] = lo[b] + hi[b]
+            at = start[b * 2] + fill[b * 2]
+            fill[b * 2] += 1
+            end[at] = l * 2 + 1
+            key[at] = lo[a] + hi[a]
             l += 1
         }
         let spareKey = scratch.take(total)
@@ -425,7 +390,7 @@ private final class Planner {
         // A line alone on its side lines up with its other end when it can, and is straight.
         l = 0
         while l < count {
-            if loop[l] == 0 && way[l] == 1 {
+            if way[l] == 1 {
                 let a = source[l]
                 let b = target[l]
                 let p = sourcePlace(l)
@@ -556,14 +521,12 @@ private final class Planner {
         }
         var l = 0
         while l < count {
-            if loop[l] == 0 {
-                var r = way[l] == 1 ? channel[l] : channel[l] - 1
-                var k = 1
-                while k < steps[l] {
-                    size[r] += 1
-                    r += way[l]
-                    k += 1
-                }
+            var r = way[l] == 1 ? channel[l] : channel[l] - 1
+            var k = 1
+            while k < steps[l] {
+                size[r] += 1
+                r += way[l]
+                k += 1
             }
             l += 1
         }
@@ -588,10 +551,7 @@ private final class Planner {
                 let extra = nodes[i].clearance
                 let before = extra.before > 0 && extra.before < RankRouter.limit ? RankRouter.half(extra.before) : 0
                 let after = extra.after > 0 && extra.after < RankRouter.limit ? RankRouter.half(extra.after) : 0
-                // Its self-loops go round its near edge: room for them, and a pitch beyond.
-                let loops = selfLoops[i]
-                let round = loops > 0 ? nesting(loops - 1, of: loops) + RankRouter.trackPitch : 0
-                blockLo[at] = lo[i] - RankRouter.margin - before - round
+                blockLo[at] = lo[i] - RankRouter.margin - before
                 blockHi[at] = hi[i] + RankRouter.margin + after
             }
             i += 1
@@ -814,19 +774,18 @@ private final class Planner {
     // MARK: 5. Runs and tracks
 
     func assignTracks() {
-        // Every path's steps, by channel, in link order. A self-loop has none, but its port
-        // counts among the places taken in the channel ahead of it.
+        // Every path's steps, by channel, in link order.
         let channels = plan.rankCount + 1
         let start = scratch.take(channels + 1)
         var l = 0
         while l < count {
             var c = channel[l]
             var k = 0
-            repeat {
+            while k < steps[l] {
                 start[c] += 1
                 c += way[l]
                 k += 1
-            } while k < steps[l]
+            }
             l += 1
         }
         var total = 0
@@ -846,32 +805,27 @@ private final class Planner {
         while l < count {
             var c = channel[l]
             var k = 0
-            repeat {
+            while k < steps[l] {
                 let at = start[c] + fill[c]
                 fill[c] += 1
                 stepPath[at] = l
                 stepIndex[at] = k
                 c += way[l]
                 k += 1
-            } while k < steps[l]
+            }
             l += 1
         }
 
         let stubs = scratch.take(channels)
         l = 0
         while l < count {
-            // The room its caps need where it leaves and arrives; a self-loop's its way round.
+            // The room its caps need where it leaves and arrives.
             let asked = links[plan.paths[l].link].stub
             var stub = asked > 0 && asked < RankRouter.limit ? RankRouter.half(asked) : 0
             if stub < RankRouter.minStub { stub = RankRouter.minStub }
             let a = channel[l]
-            if loop[l] > 0 {
-                let out = RankRouter.loopOut + plan.paths[l].nested + 12
-                if out > stub { stub = out }
-            } else {
-                let b = a + way[l] * (steps[l] - 1)
-                if stub > stubs[b] { stubs[b] = stub }
-            }
+            let b = a + way[l] * (steps[l] - 1)
+            if stub > stubs[b] { stubs[b] = stub }
             if stub > stubs[a] { stubs[a] = stub }
             l += 1
         }
@@ -930,7 +884,7 @@ private final class Planner {
     /// Gives one channel's `n` steps their tracks; how many tracks it has.
     func assignTracks(_ paths: Ints, _ stepIndex: Ints, _ n: Int, _ w: Channel) -> Int {
         // Held here rather than read from the objects at every step.
-        let (first, steps, way, loop, place) = (self.first, self.steps, self.way, self.loop, self.place)
+        let (first, steps, way, place) = (self.first, self.steps, self.way, self.place)
         let (runPath, runStep, from, to, before, beforeAt) = (w.path, w.step, w.from, w.to, w.before, w.beforeAt)
         let (near, nearRun, far, farRun) = (w.near, w.nearRun, w.far, w.farRun)
         let (stack, order, key, spare, spareKey) = (w.stack, w.order, w.key, w.spare, w.spareKey)
@@ -944,7 +898,6 @@ private final class Planner {
             let k = stepIndex[i]
             let a = place[first[l] + k]
             i += 1
-            if loop[l] > 0 { continue }
             let b = place[first[l] + k + 1]
             if a == b { continue }
             runPath[runs] = l
@@ -1084,18 +1037,14 @@ private final class Planner {
     /// their ports slides to a place of its own, which takes it out of the circle; when none
     /// can, the circle is broken at its lowest run and those two share a line.
     func breakCycles(_ paths: Ints, _ stepIndex: Ints, _ n: Int, _ runs: Int, _ w: Channel) {
-        // Every place taken on either side of the channel, by lines that go straight through
-        // and self-loops too.
+        // Every place taken on either side of the channel, by lines that go straight through too.
         var places = 0
         var i = 0
         while i < n {
             let at = first[paths[i]] + stepIndex[i]
             w.used[places] = place[at]
-            places += 1
-            if loop[paths[i]] == 0 {
-                w.used[places] = place[at + 1]
-                places += 1
-            }
+            w.used[places + 1] = place[at + 1]
+            places += 2
             i += 1
         }
         let slots = w.slots
@@ -1361,7 +1310,7 @@ extension RankRouter {
             i += 1
             guard isUsable(along[path.from]), isUsable(along[path.to]) else { continue }
             let start = along[path.from].upperBound
-            var end = along[path.to].lowerBound
+            let end = along[path.to].lowerBound
             var points = 0
 
             /// Adds a corner, dropping the one before it when the line runs straight through.
@@ -1380,45 +1329,26 @@ extension RankRouter {
             let u = half(start)
             var v = plan.places[path.first]
             add(u, v)
-            if path.isLoop {
-                // Out ahead, up past the corner, and in at the top edge.
-                let c = path.channel
-                guard usable[c] == 1 else { continue }
-                let nested = path.nested
-                let room = far[c] - near[c]
-                let out = min(loopOut + nested, max(room / 2 - 1, 1))
-                // Within the near half of its node's top edge.
-                let reach = loopBack + nested
-                let widest = loopBack + loopNest
-                let back = u - min(reach, (u - half(along[path.from].lowerBound)) / 2 * reach / widest)
-                let above = path.edge - loopAbove - nested
-                add(u + out, v)
-                add(u + out, above)
-                add(back, above)
-                add(back, path.edge)
-                end = CGFloat(back) / 2
-            } else {
-                var c = path.channel
-                var k = 0
-                var isRouted = true
-                while k < path.steps {
-                    let next = plan.places[path.first + k + 1]
-                    if usable[c] == 0 { isRouted = false }
-                    let cluster = plan.clusters[path.first + k]
-                    if cluster > 0 {
-                        let at = trackPosition(
-                            plan.tracks[path.first + k], of: cluster, near: near[c], far: far[c],
-                            stub: plan.channelStubs[c])
-                        add(at, v)
-                        add(at, next)
-                    }
-                    v = next
-                    c += path.way
-                    k += 1
+            var c = path.channel
+            var k = 0
+            var isRouted = true
+            while k < path.steps {
+                let next = plan.places[path.first + k + 1]
+                if usable[c] == 0 { isRouted = false }
+                let cluster = plan.clusters[path.first + k]
+                if cluster > 0 {
+                    let at = trackPosition(
+                        plan.tracks[path.first + k], of: cluster, near: near[c], far: far[c],
+                        stub: plan.channelStubs[c])
+                    add(at, v)
+                    add(at, next)
                 }
-                guard isRouted else { continue }
-                add(half(end), v)
+                v = next
+                c += path.way
+                k += 1
             }
+            guard isRouted else { continue }
+            add(half(end), v)
 
             let n = points
             let line = [CGPoint](unsafeUninitializedCapacity: n) { buffer, filled in
@@ -1435,7 +1365,7 @@ extension RankRouter {
                 filled = n
             }
             let ahead: Route.Side = down ? .bottom : .right
-            let behind: Route.Side = path.isLoop ? (down ? .left : .top) : (down ? .top : .left)
+            let behind: Route.Side = down ? .top : .left
             let id = plan.ids[path.link]
             if out[id] == nil {
                 out[id] = Route(

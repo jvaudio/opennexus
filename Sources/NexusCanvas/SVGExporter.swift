@@ -242,8 +242,8 @@ public enum SVGExporter {
     }
 
     static func relationships(_ scene: Scene, _ io: ImageExporter.Options, _ o: Options, _ w: inout Writer) {
-        // A cardinality's circle hides the line under it with what the export draws behind
-        // it (OPN-139): white on a white export, the canvas otherwise. A transparent export
+        // A hollow cap (a diamond, a triangle, a cardinality's circle) hides the line under it
+        // with what the export draws behind it (OPN-139): white on a white export, the canvas otherwise. A transparent export
         // draws nothing there, so the canvas colour, as on the canvas, stands in.
         let behind = io.background == .white ? "#FFFFFF" : hex(scene.canvasColor)
         for r in scene.relationships {
@@ -263,11 +263,11 @@ public enum SVGExporter {
             )
             for (i, kind) in r.relationship.ends.enumerated() where kind != "none" {
                 let tip = i == 0 ? g.start : g.end
-                let angle = i == 0 ? g.startAngle + .pi : g.endAngle
+                let angle = i == 0 ? g.startAngle : g.endAngle
                 let (cap, filled) = RelationshipGeometry.cap(
                     kind, at: tip, angle: angle, width: CGFloat(r.relationship.width))
                 if let cap {
-                    let hollow = kind.hasPrefix("zero-or") ? behind : "none"
+                    let hollow = RelationshipGeometry.hollowCaps.contains(kind) ? behind : "none"
                     w.line(
                         "<path d=\"\(d(cap))\" fill=\"\(filled ? hex(r.color) : hollow)\" stroke=\"\(hex(r.color))\" stroke-width=\"\(n(r.relationship.width))\"/>"
                     )
