@@ -23,8 +23,9 @@ public enum SessionFile {
         guard let documentID else { return nil }
         settle(controller.store, fileURL: fileURL)
         defer { sayKept(controller.store, center: center) }
-        guard let s = center.resume(
-            store: controller.store, documentID: documentID, fileURL: fileURL, agreed: agreed)
+        guard
+            let s = center.resume(
+                store: controller.store, documentID: documentID, fileURL: fileURL, agreed: agreed)
         else {
             // A copy of the session's file, or the same file in a second window: said so.
             if let note = center.takeNote() { controller.showToast(note) }
