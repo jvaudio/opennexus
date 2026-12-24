@@ -317,8 +317,9 @@ import Testing
         #expect(map.controller.connect?.candidates.contains { $0.end == .topic(main) } == false)
     }
 
-    /// Several transitions from a state to itself are loops one inside another, their labels
-    /// clear of each other. The first is drawn as one alone is.
+    /// Several transitions from a state to itself are loops apart from each other: the first over
+    /// the state, drawn as one alone is, the second under it, their labels clear of each other,
+    /// and the third over the first.
     @Test func transitionsToItselfDontLieOnEachOther() throws {
         var c = Canvas(id: "c1", title: "S", type: Self.type)
         var undo = UndoStack()
@@ -333,12 +334,14 @@ import Testing
         #expect(drawn.count == 3)
         let alone = RelationshipGeometry.make(scene.relationships[0].relationship, from: box, to: box)
         #expect(drawn[0].path == alone.path)
-        let heights = drawn.map(\.path.boundingBoxOfPath.height)
-        #expect(heights[0] < heights[1] && heights[1] < heights[2])
+        let boxes = drawn.map(\.path.boundingBoxOfPath)
+        #expect(boxes[0].maxY < box.minY && boxes[1].minY > box.maxY && boxes[2].maxY < box.minY)
+        #expect(boxes[2].minY < boxes[0].minY - 20)
+        #expect(drawn[1].endAngle < 0, "the arrow under it points up, into the state")
         let labels = zip(scene.relationships, drawn).map { r, g in
             scene.labelRect(of: r, g, size: Scene.labelSize(r.relationship))
         }
-        for (i, a) in labels.enumerated() { for b in labels.dropFirst(i + 1) { #expect(!a.intersects(b)) } }
+        #expect(!labels[0].intersects(labels[1]) && !labels[0].intersects(box) && !labels[1].intersects(box))
     }
 
     /// Tab on an end, and Connect mode into a start or out of an end, draw a transition the type

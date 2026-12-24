@@ -169,12 +169,17 @@ package enum RelationshipGeometry {
 
     /// A topic's relationship with itself (a state machine's `Idle --> Idle : tick`, OPN-140): a
     /// loop over its top edge, bowed by any hand-dragged bend, its label at the top of the loop.
-    /// Each further one (`place`) is taller, so its label clears the one under it.
+    /// The topic's second loop (`place` 1) is the same under its bottom edge, and each pair after
+    /// that is taller, so no two lie on each other.
     package static func loop(_ r: Relationship, on a: CGRect, place: Int = 0) -> Result {
         let half = min(22, a.width / 4)
-        let s = CGPoint(x: a.midX - half, y: a.minY - 4)
-        let e = CGPoint(x: a.midX + half, y: a.minY - 6)
-        let top = CGPoint(x: a.midX + (r.bend?.x ?? 0), y: a.minY - 46 - 36 * CGFloat(place) + (r.bend?.y ?? 0))
+        let under = !place.isMultiple(of: 2)
+        let edge = under ? a.maxY : a.minY
+        let out: CGFloat = under ? 1 : -1
+        let s = CGPoint(x: a.midX - half, y: edge + out * 4)
+        let e = CGPoint(x: a.midX + half, y: edge + out * 6)
+        let reach = 46 + 36 * CGFloat(place / 2)
+        let top = CGPoint(x: a.midX + (r.bend?.x ?? 0), y: edge + out * reach + (r.bend?.y ?? 0))
         let c1 = CGPoint(x: top.x - half * 1.8, y: top.y)
         let c2 = CGPoint(x: top.x + half * 1.8, y: top.y)
         let p = CGMutablePath()
