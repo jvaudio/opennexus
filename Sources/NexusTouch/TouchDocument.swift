@@ -59,6 +59,14 @@ public final class TouchDocument: UIDocument {
         return doc
     }
 
+    /// Closes a document that no window shows, and returns once it has. (`close()`'s own async
+    /// form would send the document off the main actor.)
+    func closed() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            close { _ in c.resume() }
+        }
+    }
+
     // MARK: Reading and writing
 
     /// `UIDocument` asks for contents on the main queue (it writes them in the background).

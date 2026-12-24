@@ -136,8 +136,9 @@ import Testing
         let (ending, ended) = AsyncStream<Void>.makeStream()
         f.read = { _ in
             started.finish()
-            // Bounded only so that a Cancel that doesn't work fails here instead of hanging.
-            _ = gate.wait(timeout: .now() + 5)
+            // Opened only after the import has answered, however busy the main actor is: a Cancel
+            // that waited for the read would leave this test waiting.
+            gate.wait()
             log.add("read")
             return .data(Data("# Late".utf8))
         }

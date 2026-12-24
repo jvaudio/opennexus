@@ -159,7 +159,7 @@ public final class TouchScene: FileWindow {
         run {
             let doc = try await self.library.create(model, named: name ?? root ?? Loc.t("Untitled"), fresh: startInEdit)
             if self.gone {
-                await doc.close()
+                await doc.closed()
                 return
             }
             let m = self.show(doc)
@@ -201,13 +201,13 @@ public final class TouchScene: FileWindow {
             }
             let doc = try await self.library.open(url)
             if self.gone {
-                await doc.close()
+                await doc.closed()
                 return
             }
             // Renamed while another window had it, and only now read (it was in iCloud): its own
             // id says so (D784).
             if let other = Self.windows.holder(of: url, marks: doc.marks, except: self) {
-                await doc.close()
+                await doc.closed()
                 for then in opening.then { other.open(other.document?.document.fileURL ?? url, then: then) }
                 self.bringForward(other, showing: url)
                 return
@@ -335,7 +335,7 @@ public final class TouchScene: FileWindow {
                 return
             }
             let name = Self.name(doc.fileURL)
-            await doc.close()
+            await doc.closed()
             self.reloadHome()
             self.say(Loc.f("“%@” was imported and saved · open it from Home", name))
         }
