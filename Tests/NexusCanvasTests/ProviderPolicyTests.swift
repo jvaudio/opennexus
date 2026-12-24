@@ -276,11 +276,12 @@ extension ProviderSettingsTests {
         #expect(helper.locality == .loopback && !settings.recordConsent(for: "ollama"))
         #expect(await settings.test("ollama") == .works(models: ["helper:latest"]))
         #expect(FakeProviders.requests.map { $0.url.path() } == ["/v1/models", "/api/tags"])
-        // The same provider, with nothing rebuilt.
-        #expect(await Self.refusal(helper) == .localOnlyCloudModel)
-        lock.set(false)
+        // The same provider, with nothing rebuilt, refused in the guard's order (D699): the
+        // switches (off on a fresh install), the lock, consent.
         #expect(await Self.refusal(helper) == .networkOff)
         Self.networkOn(prefs)
+        #expect(await Self.refusal(helper) == .localOnlyCloudModel)
+        lock.set(false)
         #expect(await Self.refusal(helper) == .noConsent)
         #expect(FakeProviders.requests.count == 2 && transport.entries.count == 2)
         #expect(settings.recordConsent(for: "ollama") && settings.consent(for: "ollama")?.host == "localhost")
