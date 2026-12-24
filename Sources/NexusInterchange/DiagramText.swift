@@ -15,6 +15,13 @@ public enum MermaidFormat {
         (flavour ?? self.flavour(for: c)).write(c)
     }
 
+    /// What `export` leaves out of the canvas.
+    public static func report(_ c: Canvas, flavour: Flavour? = nil) -> ExportReport {
+        var out = ExportReport(format: "Mermaid")
+        (flavour ?? self.flavour(for: c)).losses?(c, &out)
+        return out
+    }
+
     static func safe(_ s: String) -> Bool {
         !s.isEmpty && s.rangeOfCharacter(from: CharacterSet(charactersIn: "()[]{}\"`:;#<>")) == nil && !s.contains("\n")
     }

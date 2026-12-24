@@ -265,6 +265,18 @@
       "comment" : "UI text (ERDiagramReport.swift)",
       "extractionState" : "migrated"
     },
+    "Column a relationship ends on (it ends on the entity)" : {
+      "comment" : "UI text (ERDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
+    "Saved as Mermaid" : {
+      "comment" : "UI text (CanvasController+Files.swift)",
+      "extractionState" : "migrated"
+    },
+    "This line starts and ends in the same place, so it’s drawn as a loop." : {
+      "comment" : "UI text (FormatPanelElements.swift)",
+      "extractionState" : "migrated"
+    },
     "ER diagram subgraphs (their entities are kept)" : {
       "comment" : "UI text (ERDiagramReport.swift)",
       "extractionState" : "migrated"
@@ -395,10 +407,6 @@
     },
     "Primary key" : {
       "comment" : "Node type (Entity Relationship)",
-      "extractionState" : "migrated"
-    },
-    "Relationships join entities, not their columns." : {
-      "comment" : "Why a flow isn’t allowed (Entity Relationship)",
       "extractionState" : "migrated"
     },
     "Zero or more to exactly one" : {

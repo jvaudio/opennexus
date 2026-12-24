@@ -40,14 +40,21 @@ public enum GraphLayout {
         public var laneHeader: CGFloat = 32
         /// How links against the flow are drawn.
         public var feedback: RankRouter.Feedback = .direct
-        /// Room lines keep before and after a node across the flow, for a caption there.
+        /// Room lines keep before and after a node across the flow, for a caption or a loop
+        /// there. Neighbours in a rank stand far enough apart for both of theirs.
         public var clearance: [NodeID: (before: CGFloat, after: CGFloat)] = [:]
+        /// How far past a node, at each end along the flow, such a thing reaches (a loop's label
+        /// wider than its node): its rank is that much thicker.
+        public var overhang: [NodeID: CGFloat] = [:]
         public init() {}
     }
 
     /// `edges` rank and align the nodes; `links` are the lines drawn between them, which get a
     /// route each and whatever room between ranks they need. Without `links` nothing is routed
     /// and no gap grows.
+    ///
+    /// A link's `fromPort` and `toPort` are given here from its node's own start across the flow
+    /// (its top, where the flow runs right): where nodes go isn't known before.
     public static func layout(
         nodes: [NodeID: CGSize], order: [NodeID], edges: [(NodeID, NodeID)], links: [RankRouter.Link] = [],
         options: Options = Options()
@@ -154,6 +161,16 @@ public enum GraphLayout {
         let down = options.direction == .down
         func along(_ v: Int) -> CGFloat { down ? nodes[ids[v]]!.height : nodes[ids[v]]!.width }
         func across(_ v: Int) -> CGFloat { down ? nodes[ids[v]]!.width : nodes[ids[v]]!.height }
+        /// What a node takes of its rank along the flow, its overhang included.
+        func thickness(_ v: Int) -> CGFloat {
+            options.overhang.isEmpty ? along(v) : along(v) + 2 * 0
+        }
+        /// The gap between two neighbours in a rank.
+        func gap(_ a: Int, _ b: Int) -> CGFloat {
+            if options.clearance.count >= 0 { return options.nodeGap }
+            let room = (options.clearance[ids[a]]?.after ?? 0) + (options.clearance[ids[b]]?.before ?? 0)
+            return max(options.nodeGap, room > 0 ? room + clearanceGap : 0)
+        }
         var cross = [CGFloat](repeating: 0, count: ids.count)
         var result = Result()
         /// Each lane's place across the flow.
@@ -196,9 +213,9 @@ public enum GraphLayout {
             // Initial packing, then neighbour alignment sweeps with minimum separation.
             for layer in layers {
                 var c: CGFloat = 0
-                for v in layer {
+                for (i, v) in layer.enumerated() {
                     cross[v] = c + across(v) / 2
-                    c += across(v) + options.nodeGap
+                    c += across(v) + (i + 1 < layer.count ? gap(v, layer[i + 1]) : options.nodeGap)
                 }
                 let shift = (c - options.nodeGap) / 2
                 for v in layer { cross[v] -= shift }
@@ -211,7 +228,8 @@ public enum GraphLayout {
                 }
                 // Forward pass: honour order and separation.
                 for i in layer.indices.dropFirst() {
-                    let minC = desired[i - 1] + (across(layer[i - 1]) + across(layer[i])) / 2 + options.nodeGap
+                    let minC =
+                        desired[i - 1] + (across(layer[i - 1]) + across(layer[i])) / 2 + gap(layer[i - 1], layer[i])
                     desired[i] = max(desired[i], minC)
                 }
                 // Backward pass pulls an over-pushed run back toward its targets.
@@ -222,7 +240,8 @@ public enum GraphLayout {
                 let drift = zip(desired, original).map { $0 - $1 }.reduce(0, +) / CGFloat(layer.count)
                 for i in layer.indices { desired[i] -= drift / 2 }
                 for i in layer.indices.dropFirst() {
-                    let minC = desired[i - 1] + (across(layer[i - 1]) + across(layer[i])) / 2 + options.nodeGap
+                    let minC =
+                        desired[i - 1] + (across(layer[i - 1]) + across(layer[i])) / 2 + gap(layer[i - 1], layer[i])
                     desired[i] = max(desired[i], minC)
                 }
                 for (i, v) in layer.enumerated() { cross[v] = desired[i] }
@@ -242,6 +261,13 @@ public enum GraphLayout {
         if !links.isEmpty {
             var o = RankRouter.Options(direction: options.direction, rankGap: options.rankGap)
             o.feedback = options.feedback
+            let links = links.map { l -> RankRouter.Link in
+                guard l.fromPort != nil || l.toPort != nil else { return l }
+                var l = l
+                if let a = index[l.from] { l.fromPort = l.fromPort.map { cross[a] - across(a) / 2 + $0 } }
+                if let b = index[l.to] { l.toPort = l.toPort.map { cross[b] - across(b) / 2 + $0 } }
+                return l
+            }
             plan = RankRouter.plan(
                 nodes: ids.indices.map { v in
                     RankRouter.Node(
@@ -253,7 +279,7 @@ public enum GraphLayout {
         var rankPos: [CGFloat] = []
         var cursor: CGFloat = 0
         for (r, layer) in layers.enumerated() {
-            let thick = layer.map(along).max() ?? 0
+            let thick = layer.map(thickness).max() ?? 0
             rankPos.append(onGrid(cursor + thick / 2))
             let isLast = r == layers.count - 1
             cursor += thick + (isLast ? options.rankGap : plan?.channelWidths[r + 1] ?? options.rankGap)
@@ -268,7 +294,7 @@ public enum GraphLayout {
         if let plan {
             result.routes = RankRouter.place(
                 plan,
-                ranks: layers.indices.map { r in extent(rankPos[r], layers[r].map(along).max() ?? 0) },
+                ranks: layers.indices.map { r in extent(rankPos[r], layers[r].map(thickness).max() ?? 0) },
                 along: ids.indices.map { v in extent(rankPos[rank[v]], along(v)) })
         }
 
@@ -303,6 +329,8 @@ public enum GraphLayout {
 
     /// A lane row's room before the first rank and after the last.
     static let laneMargin: CGFloat = 150
+    /// The least room between what two neighbours in a rank keep clear.
+    static let clearanceGap: CGFloat = 6
     /// The least room between a line round the graph's end and its lane's.
     static let laneLineRoom: CGFloat = 8
 

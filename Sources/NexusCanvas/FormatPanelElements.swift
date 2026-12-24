@@ -82,6 +82,16 @@ struct RelationshipSection: View {
             || controller.relationshipKinds.contains { !ids.isDisjoint(with: $0.ends ?? []) }
     }
 
+    /// The line shape that is drawn; nil for a line that starts and ends on one topic, or on two
+    /// rows of one box, which is a loop whatever its shape says (D865).
+    var shownShape: String? {
+        let r = controller.scene.relationships.first { $0.relationship.id == rel.id }
+        return r?.points == [] && (rel.from == rel.to || r?.loopBox != nil) ? nil : rel.line
+    }
+
+    /// What the panel says in place of the shapes there.
+    static var loopNote: String { Loc.t("This line starts and ends in the same place, so it’s drawn as a loop.") }
+
     static let kinds: [(String, String)] = [
         ("relationship", Loc.t("Relationship")), ("dataflow", Loc.t("Data flow")), ("call", Loc.t("Call")),
         ("return", Loc.t("Return message")),
@@ -128,20 +138,25 @@ struct RelationshipSection: View {
             }
         ) {
             Text("LINE SHAPE").font(.chrome(11, weight: .semibold)).foregroundStyle(.chromeSecondary)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                ForEach(Self.shapes, id: \.0) { id, d in
-                    Tile(selected: rel.line == id, height: 44) {
-                        set { $0.line = id }
-                    } content: {
-                        VStack(spacing: 2) {
-                            PathIcon(d: d).frame(height: 18)
-                            Text(id.capitalized).font(.chrome(10))
+            if shownShape == nil {
+                Text(Self.loopNote).font(.chrome(12)).foregroundStyle(.chromeSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                    ForEach(Self.shapes, id: \.0) { id, d in
+                        Tile(selected: shownShape == id, height: 44) {
+                            set { $0.line = id }
+                        } content: {
+                            VStack(spacing: 2) {
+                                PathIcon(d: d).frame(height: 18)
+                                Text(id.capitalized).font(.chrome(10))
+                            }
                         }
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Relationship / edge")
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Relationship / edge")
             HStack {
                 Text("START / END CAPS").font(.chrome(11, weight: .semibold)).foregroundStyle(.chromeSecondary)
                 Spacer()

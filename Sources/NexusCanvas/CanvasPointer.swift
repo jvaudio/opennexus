@@ -66,6 +66,9 @@ package final class CanvasPointer {
         world.addSublayer(dropIndicator)
     }
 
+    /// A finger's `lineSlop`: a line is then as wide to a tap as a button, 44 points.
+    package static let touchLineSlop: CGFloat = 22
+
     var camera: Camera { surface.camera }
     var elements: ElementRenderer { renderer.elements }
 
@@ -94,8 +97,8 @@ package final class CanvasPointer {
     }
 
     /// What a right-click (or a long press) at a point in the view lands on (M17), or nil
-    /// for no menu (AI suggestions, Present, Map Shot).
-    package func menuTarget(at p: CGPoint) -> CanvasMenuTarget? {
+    /// for no menu (AI suggestions, Present, Map Shot). `lineSlop` is as in `down`.
+    package func menuTarget(at p: CGPoint, lineSlop: CGFloat = 0) -> CanvasMenuTarget? {
         let c = controller
         guard c.present == nil, c.mapShot == nil, c.palette == nil, c.jump == nil else { return nil }
         let w = camera.toWorld(p)
@@ -109,7 +112,7 @@ package final class CanvasPointer {
             }
             return .topic(id)
         }
-        if let el = elements.hitTest(w) { return .element(el) }
+        if let el = elements.hitTest(w, slop: lineSlop / camera.zoom) { return .element(el) }
         return .canvas(w)
     }
 
@@ -223,8 +226,12 @@ package final class CanvasPointer {
 
     /// A press at a point in the view, after the platform has handled Present and the
     /// context-menu click. `bandOrPan` is what a drag on empty canvas does: a band, or a
-    /// pan (⌥ on the Mac; one finger can be either on the iPad).
-    package func down(at p: CGPoint, clickCount: Int, modifiers: PointerModifiers, emptyDrag: EmptyDrag? = nil) {
+    /// pan (⌥ on the Mac; one finger can be either on the iPad). `lineSlop` is how far from a
+    /// line, in the view's points, a tap still counts as on it (`touchLineSlop` for a finger).
+    package func down(
+        at p: CGPoint, clickCount: Int, modifiers: PointerModifiers, emptyDrag: EmptyDrag? = nil,
+        lineSlop: CGFloat = 0
+    ) {
         let w = camera.toWorld(p)
         if controller.mode == .connect { controller.cancelConnect() }
         // The "−" folds a branch; a folded branch's "+N" unfolds it (D215).
@@ -271,7 +278,7 @@ package final class CanvasPointer {
                 id: id, start: w, subtree: sub, origins: origins, floating: floating, active: false, target: nil)
             return
         }
-        if let el = elements.hitTest(w) {
+        if let el = elements.hitTest(w, slop: lineSlop / camera.zoom) {
             if clickCount == 2 {
                 controller.selectElement(el)
                 controller.beginEditingElement(el)

@@ -20,18 +20,22 @@ extension MermaidFormat {
         let read: @Sendable (_ lines: [String], _ title: String, inout ImportReport) -> ICanvas?
         /// The PlantUML of a type that exports in this flavour; nil writes a mind map.
         let plantUML: (@Sendable (Canvas) -> String)?
+        /// Notes what `write` leaves out of a canvas; nil for a flavour that doesn't say.
+        let losses: (@Sendable (Canvas, inout ExportReport) -> Void)?
 
         init(
             _ rawValue: String, opens: @escaping @Sendable (String) -> Bool,
             write: @escaping @Sendable (Canvas) -> String,
             read: @escaping @Sendable ([String], String, inout ImportReport) -> ICanvas?,
-            plantUML: (@Sendable (Canvas) -> String)? = nil
+            plantUML: (@Sendable (Canvas) -> String)? = nil,
+            losses: (@Sendable (Canvas, inout ExportReport) -> Void)? = nil
         ) {
             self.rawValue = rawValue
             self.opens = opens
             self.write = write
             self.read = read
             self.plantUML = plantUML
+            self.losses = losses
         }
 
         /// The registered flavour of that name.

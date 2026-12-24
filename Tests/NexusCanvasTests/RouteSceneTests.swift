@@ -85,7 +85,8 @@ import Testing
     }
 
     /// Lines stop short of their topics' edges, 4 points at the start and 6 at the end, as an
-    /// elbow does, and meet them head on.
+    /// elbow does, and meet them head on. A diamond's edge is inside its box
+    /// (`RouteLabelSceneTests.aDiamondsLinesReachIt`).
     @Test func linesStopShortOfTheirEdges() throws {
         for (name, c) in RouteSamples.all {
             let s = Self.scene(c)
@@ -96,9 +97,11 @@ import Testing
                 let b = s.rect(of: r.relationship.to)!
                 let out: CGFloat = route.startSide == .right ? 1 : -1
                 #expect(route.startSide == .right || route.startSide == .left, "\(name)")
-                #expect(abs(g.start.x - ((out > 0 ? a.maxX : a.minX) + 4 * out)) < 0.01, "\(name)")
+                #expect(
+                    abs(g.start.x - ((out > 0 ? a.maxX : a.minX) + (4 - route.startInset) * out)) < 0.01, "\(name)")
                 let back: CGFloat = route.endSide == .right ? 1 : -1
-                #expect(abs(g.end.x - ((back > 0 ? b.maxX : b.minX) + 6 * back)) < 0.01, "\(name)")
+                #expect(
+                    abs(g.end.x - ((back > 0 ? b.maxX : b.minX) + (6 - route.endInset) * back)) < 0.01, "\(name)")
                 #expect(a.minY...a.maxY ~= g.start.y && b.minY...b.maxY ~= g.end.y, "\(name)")
             }
         }
@@ -467,9 +470,14 @@ import Testing
             let s = Self.scene(c)
             let r = try #require(s.relationships.first)
             let g = Self.drawn(s, r)
-            let at = Route(points: Self.corners(g.path), startSide: .right, endSide: .left).point(at: t).point
+            let p = Self.corners(g.path)
             let chip = s.labelRect(of: r, g, size: Scene.labelSize(r.relationship))
-            #expect(abs(chip.midX - at.x) < 0.01 && abs(chip.midY - at.y) < 0.01, "\(position)")
+            let middle = CGPoint(x: chip.midX, y: chip.midY)
+            #expect(RelationshipGeometry.distance(from: middle, to: g.path) < 0.01, "\(position)")
+            // Before the turn at the start, after it at the end, and clear of both ends.
+            #expect(p.count == 4 && chip.minX > p[0].x + 10 && chip.maxX < p[3].x - 10, "\(position)")
+            if t < 0.5 { #expect(middle.y == p[0].y && chip.maxX < p[1].x) }
+            if t > 0.5 { #expect(middle.y == p[3].y && chip.minX > p[2].x) }
         }
     }
 }

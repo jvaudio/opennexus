@@ -80,6 +80,9 @@ public enum DiagramKit {
     /// round to come in from behind like any other (D781).
     public static let feedbackIDs = ["direct", "loop"]
 
+    /// What `relationships.ports` can end a routed line on, besides a box's side: its rows.
+    public static let portIDs = ["rows"]
+
     /// The theme's colour modes a package's `colorMode` can name.
     public static let colorModes = ["branch", "type", "risk"]
 
@@ -682,6 +685,11 @@ public enum DiagramKit {
         if let f = p.relationships.feedback {
             need(feedbackIDs.contains(f), "feedback is \(feedbackIDs.joined(separator: " or ")), not “\(f)”")
             need(p.relationships.router != nil, "feedback says how a router draws lines; name a router")
+        }
+        if let ports = p.relationships.ports {
+            need(portIDs.contains(ports), "ports is \(portIDs.joined(separator: " or ")), not “\(ports)”")
+            need(p.relationships.router != nil, "ports says where a router ends lines; name a router")
+            need(!p.compartments.isEmpty, "ports names rows, and this type has no compartments")
         }
         need(p.export.plantuml != "", "export.plantuml names an element")
         // Written into drawn labels and PlantUML text as they are: one line, no control characters.

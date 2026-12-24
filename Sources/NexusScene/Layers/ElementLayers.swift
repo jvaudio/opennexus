@@ -136,6 +136,20 @@ package final class RelationshipLayer: CALayer {
         return RelationshipGeometry.distance(from: p, to: path)
     }
 
+    /// The same for a finger, which is on the line or its label anywhere within `slop` of it.
+    package func distance(to p: CGPoint, slop: CGFloat) -> CGFloat? {
+        guard let path = line.path else { return nil }
+        var best = CGFloat.infinity
+        if hasLabel {
+            let r = labelRect
+            best = hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
+        }
+        if path.boundingBoxOfPath.insetBy(dx: -slop, dy: -slop).contains(p) {
+            best = min(best, RelationshipGeometry.distance(from: p, to: path))
+        }
+        return best <= slop ? best : nil
+    }
+
     package override init() {
         super.init()
         for l in [halo, line, startCap, endCap, labelBack] as [CAShapeLayer] {
@@ -795,16 +809,24 @@ package final class ElementRenderer {
 
     // MARK: Hit testing and editor anchors
 
-    package func hitTest(_ p: CGPoint) -> ElementRef? {
-        // Lines run as near as 8 points apart, nearer than a click has to be: the nearest, and of
-        // two as near the later in the canvas, which is drawn over the other.
+    /// The line a click at `p` is on, or a finger's within `slop` of. Lines run as near as 8
+    /// points apart, nearer than a click has to be: the nearest, and of two as near the later in
+    /// the canvas, which is drawn over the other.
+    private func line(at p: CGPoint, slop: CGFloat = 0) -> ElementRef? {
         var nearest: (id: String, distance: CGFloat)?
         for r in scene.relationships {
             let id = r.relationship.id
-            guard let d = relLayers[id]?.distance(to: p) else { continue }
+            guard let l = relLayers[id], let d = slop > 0 ? l.distance(to: p, slop: slop) : l.distance(to: p)
+            else { continue }
             if nearest.map({ d <= $0.distance }) ?? true { nearest = (id, d) }
         }
-        if let nearest { return .relationship(nearest.id) }
+        return nearest.map { .relationship($0.id) }
+    }
+
+    /// `slop`: how far from a line, in canvas points, still counts as on it, for a finger. What is
+    /// right under the finger comes first, then the nearest line, then the zone all of it is in.
+    package func hitTest(_ p: CGPoint, slop: CGFloat = 0) -> ElementRef? {
+        if let l = line(at: p) { return l }
         for s in scene.summaries where s.bracket.insetBy(dx: -8, dy: -4).contains(p) { return .summary(s.summary.id) }
         for z in scene.zones.reversed()
         where CGRect(x: z.rect.minX, y: z.rect.minY, width: z.rect.width, height: 34).contains(p) {
@@ -815,6 +837,7 @@ package final class ElementRenderer {
             let titleBar = CGRect(x: b.rect.minX, y: b.rect.minY, width: b.rect.width, height: 26)
             if !inner.contains(p) || titleBar.contains(p) { return .boundary(b.boundary.id) }
         }
+        if slop < 0, let l = line(at: p, slop: slop) { return l }
         for z in scene.zones.reversed() where z.rect.contains(p) { return .zone(z.zone.id) }
         return nil
     }

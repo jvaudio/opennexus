@@ -64,14 +64,22 @@ import TimingBudget
     /// yet (OPN-147 times the whole reflow): the figures are printed.
     @Test func layout1000NodesIsReported() {
         let g = Self.graph()
-        for routed in [false, true] {
+        var labelled = g.links
+        for i in labelled.indices where i % 2 == 0 { labelled[i].label = CGSize(width: 40 + i % 90, height: 22) }
+        for (what, links) in [("not routed", []), ("routed", g.links), ("routed, half with labels", labelled)] {
             var times: [Double] = []
             for _ in 0..<5 {
                 var frames = 0
-                times.append(Self.ms(SuspendingClock().measure { frames = g.layout(routed: routed).frames.count }))
+                let time = SuspendingClock().measure {
+                    frames =
+                        GraphLayout.layout(
+                            nodes: g.sizes, order: g.order, edges: g.edges, links: links, options: g.options
+                        ).frames.count
+                }
+                times.append(Self.ms(time))
                 #expect(frames == 1_000)
             }
-            print("layout of 1,000 nodes, 1,200 edges, \(routed ? "routed" : "not routed"): \(Self.median(times)) ms")
+            print("layout of 1,000 nodes, 1,200 edges, \(what): \(Self.median(times)) ms")
         }
     }
 }

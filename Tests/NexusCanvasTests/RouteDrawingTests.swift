@@ -210,7 +210,67 @@ import Testing
         }
     }
 
+    /// A finger is on a line anywhere within 22 points of it, whatever the zoom, and takes the
+    /// nearest; the pointer isn't, and a topic, or anything else right under the finger, still
+    /// comes first (OPN-204, the review of pull request 102).
+    @Test func aFingerTakesTheNearestLine() throws {
+        let c = RouteSamples.build(
+            "Two", RouteSamples.classType,
+            [("A", ["+ one", "+ two", "+ three"]), ("B", ["+ one", "+ two", "+ three"])],
+            [("A", "B", "association", ""), ("A", "B", "association", "")])
+        let h = Self.harness(c)
+        let scene = h.controller.scene
+        let view = h.host.canvasView
+        let slop = CanvasPointer.touchLineSlop
+        #expect(slop == 22)
+        let lines = try scene.relationships.map { r in
+            (id: r.relationship.id, y: try #require(r.route?.points.first?.y))
+        }.sorted { $0.y < $1.y }
+        #expect(lines.count == 2 && lines[1].y - lines[0].y == 24)
+        let x = (try #require(scene.relationships[0].route).bounds.midX)
+        func hit(_ y: CGFloat, _ slop: CGFloat) -> ElementRef? {
+            view.elements.hitTest(CGPoint(x: x, y: y), slop: slop)
+        }
+        #expect(hit(lines[0].y - 21, 0) == nil && hit(lines[0].y - 21, 22) == .relationship(lines[0].id))
+        #expect(hit(lines[0].y - 23, 22) == nil)
+        #expect(hit(lines[0].y + 11, 22) == .relationship(lines[0].id))
+        #expect(hit(lines[0].y + 13, 22) == .relationship(lines[1].id))
+        #expect(hit(lines[1].y + 21, 22) == .relationship(lines[1].id))
+
+        // Through the pointer, 22 points of the view: a tap, and a long press's menu.
+        let pointer = try #require(view.pointer)
+        for y in [lines[1].y + 20 / view.camera.zoom, lines[1].y + 24 / view.camera.zoom] {
+            let p = view.camera.toView(CGPoint(x: x, y: y))
+            let near = y < lines[1].y + 22 / view.camera.zoom
+            h.controller.selectedElement = nil
+            pointer.down(at: p, clickCount: 1, modifiers: [], emptyDrag: CanvasPointer.EmptyDrag.none, lineSlop: slop)
+            pointer.up(at: p, modifiers: [])
+            #expect(h.controller.selectedElement == (near ? .relationship(lines[1].id) : nil))
+            if near { #expect(pointer.menuTarget(at: p, lineSlop: slop) == .element(.relationship(lines[1].id))) }
+            #expect(pointer.menuTarget(at: p) == .canvas(view.camera.toWorld(p)))
+        }
+        // On a topic's edge the line is nearer than 22 points, and the topic is taken.
+        let a = scene.nodes[RouteSceneTests.node(c, "A")]!.frame.rect
+        let on = view.camera.toView(CGPoint(x: a.maxX - 3, y: a.minY + 4))
+        #expect(pointer.menuTarget(at: on, lineSlop: slop) == .topic(RouteSceneTests.node(c, "A")))
+    }
+
     // MARK: The format panel
+
+    /// A line from a topic to itself, or between two columns of one entity, is a loop whatever its
+    /// line shape says, so the panel offers none and says why.
+    @Test func thePanelSaysALoopIsALoop() throws {
+        for (c, label, isLoop) in [
+            (RouteSamples.stateDiagram(), "add item", true), (RouteSamples.stateDiagram(), "submit", false),
+            (RouteSamples.erColumns(), "manages", true), (RouteSamples.erColumns(), "wears", false),
+        ] {
+            let h = Self.harness(c)
+            let rel = try #require(h.canvas.relationships.first { $0.label == label })
+            let section = RelationshipSection(controller: h.controller, rel: rel)
+            #expect(rel.line == "elbow" && section.shownShape == (isLoop ? nil : "elbow"), "\(label)")
+        }
+        #expect(RelationshipSection.loopNote == "This line starts and ends in the same place, so it’s drawn as a loop.")
+    }
 
     /// The four line shapes in the format panel are what is drawn, on each routed type: a line
     /// starts as an elbow and is routed; Straight, Curved and Zigzag draw as such; Elbow and

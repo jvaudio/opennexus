@@ -334,12 +334,20 @@ the only key a type needs, on a technical type laid out as a graph.
 - `"feedback": "loop"` makes a line against the flow leave ahead and come round to enter from
   behind, for a type where the direction is an order, like the state machine. Without it (or with
   `"direct"`) the line goes straight back.
+- `"ports": "rows"`, on a type with `compartments`, ends a line at the row it is tied to: a
+  relationship whose end is a column's topic meets the entity's edge at that column's middle
+  (D780). Nothing else says which row: it is the relationship's own `from` or `to`. Lines tied to
+  the box are spread along its side and give way to rows, which never move. Two rows of one box
+  are drawn as the box's loop.
 - A line with an end on a zone, boundary or summary isn't routed, nor is one from a topic to
   itself, which draws as a loop (D779).
-- Lines meet a topic at its box. On a shape that is narrower than its box away from the middle,
-  such as a diamond, one of several lines on a side stops short of the shape (OPN-145).
+- Lines meet a topic at its shape's outline, whatever the shape: a diamond's slope, a pill's end.
+- Labels need nothing from you. The gap between ranks widens for them, and each is placed on its
+  own line clear of topics, other labels and caps (OPN-146). Where the flow runs right that also
+  keeps nearly all of them off other lines; where it runs down, about one in three still lies over
+  one.
 
-Write the names in `DiagramKit.routerIDs` and `feedbackIDs`; `Tests/kit-inventory.json` lists the
+Write the names in `DiagramKit.routerIDs`, `feedbackIDs` and `portIDs`; `Tests/kit-inventory.json` lists the
 types that have a router.
 
 ### A technical type with no edge kinds (OPN-327)

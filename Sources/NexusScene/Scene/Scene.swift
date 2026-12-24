@@ -245,6 +245,9 @@ public struct SceneRelationship: Equatable {
     /// How many relationships before it go from the same topic to itself: its loop is drawn
     /// outside theirs (OPN-371).
     public var loop = 0
+    /// The box both its ends are in, when either is one of its rows (a column that refers to
+    /// another in its own entity): it is drawn as that box's loop. On a routed type (OPN-145).
+    public var loopBox: NodeID?
 }
 
 public struct SceneBoundary: Equatable {
@@ -1203,9 +1206,18 @@ public struct SceneBuilder {
             var sr = SceneRelationship(relationship: r, color: color)
             sr.points = techResult?.messagePoints[r.id]
             sr.route = techResult?.routes[r.id]
-            if let (from, to) = r.topics, from == to {
-                sr.loop = loops[from, default: 0]
-                loops[from] = sr.loop + 1
+            if let (from, to) = r.topics {
+                let (a, b) = (techResult?.owners[from] ?? from, techResult?.owners[to] ?? to)
+                if a == b {
+                    sr.loop = loops[a, default: 0]
+                    loops[a] = sr.loop + 1
+                    
+                }
+                if var route = sr.route {
+                    route.startInset = scene.outlineInset(a, route.points.first, route.startSide)
+                    route.endInset = scene.outlineInset(b, route.points.last, route.endSide)
+                    sr.route = route
+                }
             }
             if technical {
                 // Technical canvases draw relationships as flows: neutral arrows, quiet labels.
