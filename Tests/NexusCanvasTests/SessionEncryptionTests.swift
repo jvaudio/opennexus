@@ -397,7 +397,9 @@ extension CollabFileTests {
         #expect(try replicaText(replica, pricing) == Self.secretText)
         #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile("base"), with: key) }
 
-        // And as a single file again: plain, and the next opening finds the session.
+        // And as a single file again: plain, and the next opening finds the session. (A replica
+        // the relay never answered counts as lost, D534, so its answers come first.)
+        await whenSaved(s) { $0.outbox.isEmpty }
         try save(to: single)
         SessionFile.closed(documentID: a.documentID, center: a.center)
         #expect(try replicaText(try a.sessionFile("replica"), pricing) == Self.secretText)
@@ -407,7 +409,8 @@ extension CollabFileTests {
         a.fileBase.read(doc)
         let again = try #require(
             SessionFile.opened(a.controller, documentID: a.currentID, fileURL: single, center: a.center))
-        #expect(again.pending == nil && again.reopened == nil && a.text(pricing) == Self.secretText)
+        #expect(again.pending == nil, "its replica was read")
+        #expect(again.reopened == nil && a.text(pricing) == Self.secretText)
     }
 
     enum Unopenable: CaseIterable { case damaged, wrongKey }
@@ -458,4 +461,20 @@ extension CollabFileTests {
         #expect(a.kept() == kept)
         #expect(try leaks(a).isEmpty)
     }
+}
+
+/// Waits, without polling, until what `session` would keep for the relay satisfies `check`,
+/// looking again whenever it changes.
+@MainActor
+func whenSaved(_ session: CollabSession, _ check: @escaping @MainActor (RoomClient.Saved) -> Bool) async {
+    if check(session.client.saved) { return }
+    let before = session.client.onSave
+    let ok = await signalled { once in
+        session.client.onSave = { [weak session] in
+            before?()
+            if let session, check(session.client.saved) { once.fire(true) }
+        }
+    }
+    session.client.onSave = before
+    #expect(ok, "timed out waiting for the relay's answers")
 }
