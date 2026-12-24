@@ -71,7 +71,13 @@ public enum SessionFile {
 
     /// The document read its file: opening, or while open (Revert To Saved, a version
     /// restored, a reload). `key`: what it was decrypted with, if it's encrypted (D730).
-    public static func read(_ store: DocumentStore, _ doc: DocumentModel, key: PackageCrypto.Key? = nil) {
+    /// Chats kept on this device aren't in the file, so they're put back, whichever way the file
+    /// was opened: without them the next save would write none over them (OPN-348's follow-ups).
+    /// `keptChats`: those kept for a document id, as for `unlocked`.
+    public static func read(
+        _ store: DocumentStore, _ doc: DocumentModel, key: PackageCrypto.Key? = nil,
+        keptChats: (String) -> [AIChat] = { ChatStore.load(documentID: $0) }
+    ) {
         if let key {
             let old = store.fileSeal.sealingKey
             store.fileSeal = .key(key)
@@ -81,7 +87,16 @@ public enum SessionFile {
             store.fileSeal = .plain
         }
         if let s = session(store) { s.fileReverted(doc) } else { store.replace(with: doc) }
+        putBackChats(store, keptChats)
         store.didRead()
+    }
+
+    /// The AI chats kept on this device (Settings › Privacy & Data › Keep AI chats), for a
+    /// document that was read without any.
+    private static func putBackChats(_ store: DocumentStore, _ keptChats: (String) -> [AIChat]) {
+        guard store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] else { return }
+        let chats = keptChats(id)
+        if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
     }
 
     /// The document read an encrypted file it has no password for yet: nothing about it is
@@ -101,6 +116,21 @@ public enum SessionFile {
         guard let k = store.fileSeal.sealingKey, k.info.salt == info.salt, k.info.iterations == info.iterations
         else { return nil }
         return k
+    }
+
+    /// The document read its encrypted file again (Revert To Saved, a version restored) and the
+    /// key in memory opens it, whatever Touch ID and the Keychain say. Returns what it read, or
+    /// nil, with nothing changed, when that key isn't the file's.
+    public static func readWithKeyInMemory(
+        _ store: DocumentStore, _ files: [String: Data],
+        keptChats: (String) -> [AIChat] = { ChatStore.load(documentID: $0) }
+    ) throws -> DocumentModel? {
+        guard let info = PackageCrypto.info(files), let key = keyInMemory(store, for: info),
+            let opened = try? PackageCrypto.decrypt(files, with: key)
+        else { return nil }
+        let doc = try NexusPackage.read(files: opened)
+        read(store, doc, key: key, keptChats: keptChats)
+        return doc
     }
 
     /// The document was given a password, another password, or (`key` nil) none (D730). What
@@ -168,16 +198,14 @@ public enum SessionFile {
         store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
         store.replace(with: doc)
         // Chats kept on this device were left out of the sealed files: back, as on opening (OPN-349).
-        if store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] {
-            let chats = keptChats(id)
-            if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
-        }
+        putBackChats(store, keptChats)
         if let s = session(store) {
             s.unlock()
             // It locked on reverting to `doc`: that's an edit of this window's, as in `read`.
             if s.reverting {
                 s.reverting = false
                 s.fileReverted(doc)
+                putBackChats(store, keptChats)
             }
             // What arrived while it was locked is written now, with the key it was unlocked
             // with, which may be another version's (D730).

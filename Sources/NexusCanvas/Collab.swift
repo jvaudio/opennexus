@@ -228,6 +228,8 @@ public final class CollabCenter {
         var saved = record.saved
         let replica: Replica
         let lost: Bool
+        // Edits the relay hadn't acknowledged when the replica was last kept.
+        var unsent = false
         if saved.lastSeq > 0, let d = content(documentID, "replica", seal),
             let r = try? Replica(decoding: d)
         {
@@ -241,6 +243,7 @@ public final class CollabCenter {
             saved.lastSeq = 0
             saved.outbox = []
             lost = true
+            unsent = !record.saved.outbox.isEmpty
         }
         let session = CollabSession(
             center: self, documentID: documentID, invite: invite, endSecret: secrets.end, isHost: record.host,
@@ -255,8 +258,11 @@ public final class CollabCenter {
             next: content(documentID, "base-next", seal).flatMap(Reopening.decodeBase))
         if lost {
             // Nothing is kept on disk for it until the session's state has arrived and the
-            // file's version is merged with it (`reconcilePending`).
-            session.pending = .init(base: base)
+            // file's version is merged with it (`reconcilePending`). With edits that may never
+            // have been sent, the base can't be merged against: a save put them in the file and
+            // the base alike, so they'd read as what the session already had, and its state
+            // would replace them. Without a base every difference is kept (OPN-359).
+            session.pending = .init(base: unsent ? nil : base)
             session.bind(store)
         } else {
             session.adopt(store, base: base)
@@ -378,11 +384,13 @@ public final class CollabCenter {
         forget(session)
     }
 
+    /// The session is over for this device: its files go. Those set aside (`setAside`) stay, since
+    /// one may hold the only copy of edits never sent.
     func forget(_ session: CollabSession) {
         session.unbind()
         sessions[session.documentID] = nil
         share.secrets.deleteSecret(Self.account(session.documentID))
-        for ext in ["json"] + Self.contentFiles + Self.contentFiles.map({ $0 + Self.unopened }) {
+        for ext in ["json"] + Self.contentFiles {
             try? FileManager.default.removeItem(at: file(session.documentID, ext))
         }
     }
@@ -414,6 +422,11 @@ public final class CollabCenter {
     /// Added to the name of one that couldn't be opened, when it's set aside.
     static let unopened = ".unopened"
 
+    /// How many of each content file are kept set aside. One is added when the password changed
+    /// on another device, or a copy with another password took the original's place: rare, so
+    /// five reach well back, and each can be as large as the document, so there's a limit.
+    static let unopenedKept = 5
+
     /// What one of them holds, or nil when it's missing or can't be opened (it's set aside
     /// then). A plain one whose sealing failed (`convertFiles`) is read as it is.
     func content(_ documentID: String, _ ext: String, _ seal: FileSeal) -> Data? {
@@ -439,20 +452,40 @@ public final class CollabCenter {
         data.starts(with: Data("{\"".utf8)) || String(data: data, encoding: .utf8) != nil
     }
 
-    /// Keeps a file that can't be opened beside the others, in place of the last one set aside:
-    /// it may belong to another password (a copy of the document, or a password changed on
-    /// another device). Damaged plain text of a document with a password is sealed on the way,
-    /// so none is left in the clear. If it can't be set aside it stays where it is.
+    /// Keeps a file that can't be opened beside the others: `<id>.replica.unopened`, then
+    /// `<id>.replica.unopened-2` and so on, the oldest removed once there are more than
+    /// `unopenedKept`. It may belong to another password (a copy of the document, or a password
+    /// changed on another device) and hold edits never sent. Damaged plain text of a document
+    /// with a password is sealed on the way, so none is left in the clear. If it can't be set
+    /// aside it stays where it is.
     func setAside(_ documentID: String, _ ext: String, _ data: Data, _ seal: FileSeal) {
         let url = file(documentID, ext)
-        let aside = file(documentID, ext + Self.unopened)
+        let earlier = filesSetAside(documentID, ext)
+        let number = (earlier.last?.number ?? 0) + 1
+        let aside = file(documentID, ext + Self.unopened + (number == 1 ? "" : "-\(number)"))
         if seal.sealingKey != nil, Self.looksPlain(data) {
             guard let sealed = seal.seal(data), (try? writeFile(sealed, aside)) != nil else { return }
             try? FileManager.default.removeItem(at: url)
         } else {
-            // Replaces what's there in one step.
-            _ = rename(url.path(percentEncoded: false), aside.path(percentEncoded: false))
+            guard rename(url.path(percentEncoded: false), aside.path(percentEncoded: false)) == 0 else { return }
         }
+        // Only once the new one is in place.
+        for old in earlier.dropLast(Self.unopenedKept - 1) { try? FileManager.default.removeItem(at: old.url) }
+    }
+
+    /// The files set aside for one of the content files, oldest first.
+    func filesSetAside(_ documentID: String, _ ext: String) -> [(number: Int, url: URL)] {
+        let first = file(documentID, ext + Self.unopened)
+        let folder = first.deletingLastPathComponent()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? []
+        return names.compactMap { name -> (number: Int, url: URL)? in
+            guard name.hasPrefix(first.lastPathComponent) else { return nil }
+            let rest = name.dropFirst(first.lastPathComponent.count)
+            if rest.isEmpty { return (1, first) }
+            guard rest.first == "-", let n = Int(rest.dropFirst()), n > 1 else { return nil }
+            return (n, folder.appending(path: name))
+        }
+        .sorted { $0.number < $1.number }
     }
 
     /// Whether `url` may be the file of the session kept for that document (`match`): a copy

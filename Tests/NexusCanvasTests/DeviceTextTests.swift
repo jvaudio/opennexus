@@ -189,6 +189,22 @@ struct DeviceTextTests {
         #expect(NetworkActivity.sessionNote(prefs, on: .mac) == nil)
     }
 
+    /// Open log… says it too, between the summary and the requests, as the card does.
+    @Test func theLogWindowShowsTheSessionNote() throws {
+        let prefs = Preferences.isolated()
+        prefs.set("network.enabled", true)
+        let entry = NetLogEntry(
+            date: Date(), host: "relay.example.com", method: "GET", purpose: "Live session", status: 101, sent: 1,
+            received: 1)
+        let without = NetworkActivity.report(prefs, recent: [entry], all: [entry], on: .mac)
+        #expect(!without.contains("A live session keeps"), "live sessions are off")
+        prefs.set("network.collab", true)
+        let summary = NetworkActivity.summary(prefs, log: [entry], on: .mac)
+        let note = try #require(NetworkActivity.sessionNote(prefs, on: .mac))
+        let report = NetworkActivity.report(prefs, recent: [entry], all: [entry], on: .mac)
+        #expect(report == [summary, note, NetworkActivity.table([entry])].joined(separator: "\n\n"))
+    }
+
     @Test func theRecorderRefusesTheDevicesOwnShortcuts() {
         let spotlight = KeyChord([.command], .space)
         #expect(
