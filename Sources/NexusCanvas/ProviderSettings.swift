@@ -103,6 +103,9 @@ public final class ProviderSettings {
     /// Providers whose saved model was shaped like a key, so it was dropped when the
     /// settings loaded (it was saved before the Model field refused keys); their row says so.
     public private(set) var modelDropped: Set<ProviderID> = []
+    /// Providers whose listing of cloud models the last test couldn't read (D753): their row
+    /// says so.
+    public private(set) var listingFailed: Set<ProviderID> = []
     /// Bumped when the Model field refuses a key: the view rebuilds the field from the
     /// stored model, so the typed key isn't left in it, its undo, or its accessibility value.
     public private(set) var modelFieldResets: [ProviderID: Int] = [:]
@@ -111,7 +114,7 @@ public final class ProviderSettings {
     @ObservationIgnored var generations: [ProviderID: Int] = [:]
     /// The test running for each provider, cancelled by the same changes, so a request
     /// it hasn't sent yet never goes (OpenRouter's model list after its key check).
-    @ObservationIgnored var running: [ProviderID: Task<ProviderCheck.Outcome, Never>] = [:]
+    @ObservationIgnored var running: [ProviderID: Task<(ProviderCheck.Outcome, CloudMarks?), Never>] = [:]
 
     public init(
         prefs: Preferences, keys: ProviderKeys, device: HostDevice = .current,
@@ -171,6 +174,14 @@ public final class ProviderSettings {
         running[id]?.cancel()
         outcomes[id] = nil
         if clear { models[id] = nil }
+        forgetListing(id)
+    }
+
+    /// The provider or its model changed: its server is asked again which models run in the
+    /// cloud before the next request (D753).
+    func forgetListing(_ id: ProviderID) {
+        prefs.cloudListings[id].forget()
+        listingFailed.remove(id)
     }
 
     /// Turns a provider on or off. Off, nothing is sent to it, and the models it listed go.
@@ -204,6 +215,7 @@ public final class ProviderSettings {
         modelRefused[id] = nil
         modelDropped.remove(id)
         update(id) { $0.model = model.trimmingCharacters(in: .whitespacesAndNewlines) }
+        forgetListing(id)
         return true
     }
 
@@ -214,6 +226,11 @@ public final class ProviderSettings {
         if let problem = modelRefused[id] { return Self.message(problem) }
         if modelDropped.contains(id) {
             return Loc.t("The saved model looked like an API key, so it was removed. Choose the model again.")
+        }
+        if listingFailed.contains(id) {
+            return Loc.f(
+                "OpenNexus couldn’t check which %@ models run in the cloud, so it treats them all as cloud models.",
+                c.name)
         }
         if let listed = models[id], !listed.isEmpty, !c.model.isEmpty, !listed.contains(c.model) {
             return Loc.f("%@ isn’t in the models %@ lists. It’s kept as typed.", c.model, c.name)
@@ -256,7 +273,10 @@ public final class ProviderSettings {
     }
 
     /// Test connection: the smallest request the provider answers (`ProviderCheck`), through
-    /// the network service, behind the switches. Nothing is sent while the provider is off.
+    /// the network service, behind the switches. Nothing is sent while the provider is off. A
+    /// server on this Mac that says which of its models run in the cloud (Ollama) is then
+    /// asked that too, for the guard (D742); if it can't be read, all its models count as cloud
+    /// models, and its row says so (D753).
     @discardableResult
     public func test(_ id: ProviderID) async -> ProviderCheck.Outcome? {
         guard let c = config(id), !testing.contains(id) else { return nil }
@@ -266,11 +286,15 @@ public final class ProviderSettings {
         let net = self.network()
         let key = keys.reader(for: c)
         let limit = self.timeout
-        let task = Task {
-            await ProviderCheck.run(c, allowList: HostAllowList(), network: net, key: key, timeout: limit)
+        let task = Task { () -> (ProviderCheck.Outcome, CloudMarks?) in
+            let o = await ProviderCheck.run(c, allowList: HostAllowList(), network: net, key: key, timeout: limit)
+            guard o.succeeded, !Task.isCancelled else { return (o, nil) }
+            let marks = await ProviderCheck.cloudMarks(
+                c, allowList: HostAllowList(), network: net, key: key, timeout: limit)
+            return (o, marks)
         }
         running[id] = task
-        let o = await task.value
+        let (o, marks) = await task.value
         running[id] = nil
         testing.remove(id)
         // Turned off, or its key removed or replaced, while it ran: the answer is about
@@ -278,6 +302,10 @@ public final class ProviderSettings {
         guard generations[id, default: 0] == generation else { return o }
         outcomes[id] = o
         if case .works(let m) = o { models[id] = m }
+        if o.succeeded, c.preset.marksCloudModels {
+            prefs.cloudListings[id].record(marks)
+            if marks == nil { listingFailed.insert(id) } else { listingFailed.remove(id) }
+        }
         return o
     }
 

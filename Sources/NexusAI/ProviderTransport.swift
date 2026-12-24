@@ -90,6 +90,27 @@ package struct GatedTransport: ProviderTransport {
     }
 }
 
+/// The one way out of a provider adopted from outside the factory (D743): the network it was
+/// adopted with, to the one host it stated, and no other. A request anywhere else is refused
+/// here, before the network and its log, whatever host list the provider wrote on it; one that
+/// passes carries only that host.
+struct PinnedTransport: ProviderTransport {
+    let base: any ProviderTransport
+    /// In lower case.
+    let host: String
+
+    func send(_ request: ProviderHTTPRequest) -> AsyncThrowingStream<TransportPart, any Error> {
+        let url = request.url
+        let target = HostAllowList.host(url)
+        guard target == host, HostAllowList.isSecure(url), url.user() == nil, url.password() == nil else {
+            return AsyncThrowingStream { $0.finish(throwing: ProviderError.hostNotAllowed(target ?? "")) }
+        }
+        var pinned = request
+        pinned.allowedHosts = [host]
+        return base.send(pinned)
+    }
+}
+
 /// Recorded responses (tests and previews): each request is kept, and answered with the
 /// next response in order, its body in the given pieces.
 public final class RecordedTransport: ProviderTransport, @unchecked Sendable {

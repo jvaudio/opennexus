@@ -27,6 +27,15 @@ public enum Masker {
         public var glyph = "█"
         public init() {}
 
+        /// Whether these options could mask anything: a built-in kind is on, or there is a
+        /// custom pattern that works. Settings keeps `.custom` on with no patterns, which masks
+        /// nothing.
+        public var masksAnything: Bool {
+            if !kinds.subtracting([.custom]).isEmpty { return true }
+            return kinds.contains(.custom)
+                && custom.contains { !$0.isEmpty && (try? NSRegularExpression(pattern: $0)) != nil }
+        }
+
         /// The masked form of a hit: a key keeps its type prefix ("sk_live_", "AKIA", "ghp_"),
         /// which says what it is and isn't secret, and loses the rest (artboard 41), unless a
         /// custom pattern covers the prefix (`Hit.prefixMasked`): what the user asked to hide

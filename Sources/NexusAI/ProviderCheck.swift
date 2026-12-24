@@ -76,6 +76,33 @@ public enum ProviderCheck {
         }
     }
 
+    /// The models `config`'s server marks as cloud models in its own listing (D742), for a server
+    /// on this device that documents such a mark (Ollama); nil otherwise, and when the listing
+    /// can't be read. Asked after a check that worked, of the same server, with no document
+    /// content. `key` is read once.
+    package static func cloudMarks(
+        _ config: ProviderConfig, allowList: HostAllowList, network: ProviderNetwork,
+        key: @escaping @Sendable () -> String?, timeout: Duration = .seconds(20)
+    ) async -> CloudMarks? {
+        guard config.enabled, config.preset.marksCloudModels, config.locality == .loopback else { return nil }
+        let secret = key()
+        guard
+            let provider = ProviderFactory.make(
+                config, allowList: allowList, network: network, key: { secret }, lock: .noDocument,
+                policy: .noRequests)
+        else { return nil }
+        return await withTaskGroup(of: CloudMarks?.self) { group in
+            group.addTask { try? await provider.cloudMarks() }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
     static func outcome(_ error: any Error, secret: String?) -> Outcome {
         switch error as? ProviderError {
         case .noKey?: .noKey

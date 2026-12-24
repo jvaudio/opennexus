@@ -280,7 +280,8 @@ extension ProviderPolicy {
     /// factory's old default had it, so the tests written before R3 mask as they did).
     static func consented(to host: String?, masking: Masker.Options = Masker.Options()) -> ProviderPolicy {
         let consent = host.map { ProviderConsent(version: ProviderConsent.textVersion, host: $0) }
-        return ProviderPolicy(isOn: { true }, consent: { consent }, masking: { masking })
+        return ProviderPolicy(
+            isOn: { true }, consent: { consent }, masking: { masking }, cloudListing: CloudListing(.unmarked))
     }
 
     /// The same, for the host `config`'s address names.

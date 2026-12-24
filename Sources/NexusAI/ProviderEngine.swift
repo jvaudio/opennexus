@@ -302,8 +302,9 @@ public struct AIDestination: Codable, Equatable, Sendable {
     public var name: String
     /// The model runs on this device: in this process, or a server on its loopback.
     public var onDevice: Bool
-    /// The request is masked before it leaves (Settings › Privacy & Data › Data masking):
-    /// every request that goes off the device, and none that stays.
+    /// The request is masked before it leaves (Settings › Privacy & Data › Data masking): it
+    /// goes off the device, and the masking options, as read when it was routed, could mask
+    /// something. With every kind off and no pattern, nothing is masked and this is false.
     public var masked: Bool
     /// The document was locked (or its lock couldn't be read) when the request was routed,
     /// so it stays on the device.
@@ -323,9 +324,9 @@ public struct AIDestination: Codable, Equatable, Sendable {
 /// behind its lock (`lock`), the settings its policy reads and masking, and is used through
 /// `ProviderEngine`:
 /// - `choose(_:allowList:network:key:policy:)` makes it here, with this router's lock;
-/// - `choose(external:host:network:policy:)` puts a provider made outside NexusAI behind the
-///   same lock, and refuses a guarded provider made for another document
-///   (`ProviderError.wrongDocument`).
+/// - `choose(external:network:policy:)` puts a provider the factory didn't make behind the
+///   same lock, bound to that network and to the host it states, and refuses a guarded
+///   provider made for another document (`ProviderError.wrongDocument`).
 /// Nothing else can set it. Each request is routed once (`routed()`), reading the lock and
 /// the provider's on-off setting then: while the document is locked (or its lock can't be
 /// read) a provider off this device is passed over for the on-device model, and so is a
@@ -363,35 +364,47 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
             ProviderFactory.make($0, allowList: allowList, network: network, key: key, lock: lock, policy: policy)
         }
         chosenLock.withLock { chosen = made }
+        // A server that marks its cloud models is asked now, so the first request, and what the
+        // interface says of it, needn't wait (D753). Every request makes sure again.
+        if let made, made.needsListing { Task { await made.readListing() } }
         return made
     }
 
-    /// Chooses a provider made outside NexusAI (a sign-in provider), behind this document's
-    /// lock, the switches of `network` and `policy`; `host` is the host its consent must name.
-    /// It is always off the device, whatever `host` is, unless it is Apple's model. A provider that is
-    /// already guarded is taken as it is, never wrapped twice, and only if it was made for
-    /// this document: one made for another document throws `ProviderError.wrongDocument`,
-    /// and the choice stays as it was.
+    /// Chooses a provider the factory doesn't make (a sign-in provider), behind this document's
+    /// lock, the switches of `network` and `policy`. The host its consent must name is the one
+    /// the provider itself states, and it sends only through `network`, only to that host
+    /// (`AdoptableProvider`, D743); one that states none has every request refused. It is
+    /// always off the device, unless it is Apple's model. A provider that is already guarded is
+    /// taken as it is, never wrapped twice, and only if it was made for this document: one made
+    /// for another document throws `ProviderError.wrongDocument`, and the choice stays as it was.
     @discardableResult
     public func choose(
-        external provider: any ModelProvider, host: String?, network: ProviderNetwork, policy: ProviderPolicy
+        external provider: any ModelProvider, network: ProviderNetwork, policy: ProviderPolicy
     ) throws -> GuardedProvider {
-        let guarded = try adopt(provider, host: host, network: network, policy: policy)
+        let guarded = try adopt(provider, network: network, policy: policy)
         chosenLock.withLock { chosen = guarded }
         return guarded
     }
 
     /// `provider` behind this document's lock: the one check that a guarded provider serves
-    /// only the document it was made for.
+    /// only the document it was made for. An `AdoptableProvider` is taken with its own host and
+    /// `network`, pinned to that host, in place of its transport. Any other provider has no
+    /// host, so no consent covers it and its `stream` is never called.
     func adopt(
-        _ provider: any ModelProvider, host: String?, network: ProviderNetwork, policy: ProviderPolicy
+        _ provider: any ModelProvider, network: ProviderNetwork, policy: ProviderPolicy
     ) throws -> GuardedProvider {
         if let g = provider as? GuardedProvider {
             guard g.lock === lock else { throw ProviderError.wrongDocument }
             return g
         }
+        let adoptable = provider as? any AdoptableProvider
+        let host = adoptable?.destinationHost.lowercased()
+        var bound = provider
+        if let adoptable, let host {
+            bound = adoptable.sending(through: PinnedTransport(base: network.transport, host: host))
+        }
         return GuardedProvider(
-            provider, host: host, fromPreset: false, lock: lock, remoteAllowed: network.remoteAllowed, policy: policy)
+            bound, host: host, fromPreset: false, lock: lock, remoteAllowed: network.remoteAllowed, policy: policy)
     }
 
     /// One request's route: the engine that answers it and where it goes, decided together.
@@ -406,20 +419,34 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
     /// it was chosen: the request goes to the on-device model (a server on this device still
     /// answers while the document is locked). Keep `destination` with the answer.
     public func routed() -> Routed {
-        let locked = lock.read() != false
-        if let p = provider, p.id != .apple, p.isOn, !(p.locality.leavesDevice && locked) {
-            let leaves = p.locality.leavesDevice
+        let (chosen, locked) = pick()
+        if let (p, leaves) = chosen {
+            let masked = leaves && p.policy.masking().masksAnything
             return Routed(
                 engine: ProviderEngine(p),
-                destination: AIDestination(name: p.name, onDevice: !leaves, masked: leaves, locked: locked))
+                destination: AIDestination(name: p.name, onDevice: !leaves, masked: masked, locked: locked))
         }
         let name = (onDevice as? any ModelProvider)?.name ?? AppleEngine.displayName
         return Routed(
             engine: onDevice, destination: AIDestination(name: name, onDevice: true, masked: false, locked: locked))
     }
 
-    /// The engine for the next request (`routed()`).
-    public func route() -> any AIEngine { routed().engine }
+    /// The provider the next request goes to and whether that is off this device, nil for the
+    /// on-device model; and whether the document counts as locked. One reading of each.
+    private func pick() -> (chosen: (provider: GuardedProvider, leaves: Bool)?, locked: Bool) {
+        let locked = lock.read() != false
+        guard let p = provider, p.id != .apple, p.isOn else { return (nil, locked) }
+        let leaves = p.locality.leavesDevice
+        if leaves && locked { return (nil, locked) }
+        return ((provider: p, leaves: leaves), locked)
+    }
+
+    /// The engine for the next request, chosen as `routed()` chooses it, without reading what
+    /// only its destination needs: the interface asks this whenever it reads `availability`.
+    public func route() -> any AIEngine {
+        if let (p, _) = pick().chosen { return ProviderEngine(p) }
+        return onDevice
+    }
 
     /// Where the next request would go, before it's sent (`routed()`).
     public var destination: AIDestination { routed().destination }
@@ -427,7 +454,40 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
     public var availability: AIAvailability { route().availability }
     public var capabilities: AICapabilities { route().capabilities }
     public func prewarm() { route().prewarm() }
-    public func ideas(_ request: AIRequest) -> AsyncThrowingStream<GhostIdea, any Error> { route().ideas(request) }
-    public func draft(_ request: AIRequest) async throws -> PlanDraft { try await route().draft(request) }
-    public func text(_ request: AIRequest) -> AsyncThrowingStream<String, any Error> { route().text(request) }
+    public func ideas(_ request: AIRequest) -> AsyncThrowingStream<GhostIdea, any Error> {
+        onceListed { $0.ideas(request) }
+    }
+    public func draft(_ request: AIRequest) async throws -> PlanDraft {
+        await readListing()
+        return try await route().draft(request)
+    }
+    public func text(_ request: AIRequest) -> AsyncThrowingStream<String, any Error> {
+        onceListed { $0.text(request) }
+    }
+
+    /// Reads the chosen provider's listing of its cloud models if it hasn't been read (D753).
+    /// Await it before `routed()`: until the listing is read, a locked document's request is
+    /// routed to the on-device model, and an unlocked one's is said to leave the device.
+    package func readListing() async { await provider?.readListing() }
+
+    /// `start` with the engine for the next request, chosen once the listing it depends on has
+    /// been read: at once when it already has.
+    private func onceListed<T: Sendable>(
+        _ start: @escaping @Sendable (any AIEngine) -> AsyncThrowingStream<T, any Error>
+    ) -> AsyncThrowingStream<T, any Error> {
+        guard provider?.needsListing == true else { return start(route()) }
+        return AsyncThrowingStream { c in
+            let task = Task {
+                await self.readListing()
+                do {
+                    try Task.checkCancellation()
+                    for try await v in start(self.route()) { c.yield(v) }
+                    c.finish()
+                } catch {
+                    c.finish(throwing: error)
+                }
+            }
+            c.onTermination = { _ in task.cancel() }
+        }
+    }
 }
