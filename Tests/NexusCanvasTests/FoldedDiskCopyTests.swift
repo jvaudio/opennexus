@@ -122,8 +122,10 @@ extension CollabFileTests {
         #expect(copy.nodes[channels]?.text == "Channels (agent)" && copy.validate() == [])
         let kept = try #require(copy.nodes.values.first { $0.text == "Pricing (agent)" })
         #expect(kept.note == Note(text: "Why this price"))
-        #expect(kept.children.compactMap { copy.nodes[$0]?.text }.contains("Agent's idea"))
-        #expect(headings(copy).contains { h in copy.nodes[h]?.children.contains { copy.nodes[$0] == kept } == true })
+        let under = kept.children.compactMap { copy.nodes[$0]?.text }
+        #expect(under.contains("Agent's idea"))
+        let underHeadings = headings(copy).flatMap { copy.nodes[$0]?.children ?? [] }
+        #expect(underHeadings.contains { copy.nodes[$0] == kept })
     }
 
     /// D727 and D726 together. While Ben is connected nothing is reused or folded, so each clash
