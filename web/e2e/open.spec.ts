@@ -328,6 +328,18 @@ test.describe("open", () => {
     await checkOpened(page, outline);
   });
 
+  // Playwright waits for a folder input's `input` event, and in WebKit can start listening
+  // after it has fired (OPN-308). Here it never sees one: the folder opens all the same.
+  test("a folder pick goes on when Playwright misses its event", async ({ page }) => {
+    const c = must(cases.find((x) => x.name === "encrypted"), "encrypted");
+    await home(page);
+    await page.evaluate(() => {
+      window.addEventListener("input", (e) => { e.stopImmediatePropagation(); }, true);
+    });
+    await pick(page, c);
+    await checkOpened(page, c);
+  });
+
   // M49 (A4): a viewer copy crafted to run script opens inert here too.
   test("a crafted viewer copy renders inert", async ({ page }) => {
     let dialogs = 0;
