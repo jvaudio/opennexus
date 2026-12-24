@@ -104,7 +104,7 @@ import Testing
         let elsewhere = ProviderNetwork(gating: RecordedTransport([])) { true }
         if let made {
             #expect(throws: ProviderError.wrongDocument) {
-                try two.ai.router.choose(external: made, host: nil, network: elsewhere, policy: .consented(to: nil))
+                try two.ai.router.choose(external: made, network: elsewhere, policy: .consented(to: nil))
             }
         }
         #expect(two.ai.router.provider == nil)

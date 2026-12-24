@@ -66,7 +66,7 @@ public enum NetworkActivity {
             s +=
                 " "
                 + (local
-                    ? Loc.t("The network is off (Privacy & Data › Network), so nothing leaves this Mac.")
+                    ? Loc.t("The network is off (Privacy & Data › Network), so OpenNexus sends nothing off this Mac.")
                     : Loc.t(
                         "The network is off (Privacy & Data › Network), so the network service connects to nothing."))
         } else if !(sharingOn(prefs) || syncOn(prefs) || collabOn(prefs) || aiOn(prefs)) {
@@ -74,7 +74,7 @@ public enum NetworkActivity {
                 " "
                 + (local
                     ? Loc.t(
-                        "The network is on, but share links, library sync, live co-editing and AI providers are off, so nothing leaves this Mac."
+                        "The network is on, but share links, library sync, live co-editing and AI providers are off, so OpenNexus sends nothing off this Mac."
                     )
                     : Loc.t(
                         "The network is on, but share links, library sync, live co-editing and AI providers are off, so the network service connects to nothing."
@@ -84,7 +84,7 @@ public enum NetworkActivity {
             s +=
                 " "
                 + Loc.t(
-                    "Local AI servers are on: the network service connects to Ollama or LM Studio on this Mac only, even with the network off."
+                    "Local AI servers are on: the network service connects to a server on this Mac (Ollama or LM Studio), even with the network off. OpenNexus can’t see whether that server forwards requests."
                 )
         }
         if sharingOn(prefs) {

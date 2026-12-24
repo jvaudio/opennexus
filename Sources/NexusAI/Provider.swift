@@ -20,8 +20,9 @@ public struct ProviderID: RawRepresentable, Hashable, Codable, Sendable, Express
 public enum ProviderLocality: String, Codable, Sendable {
     /// In this process (Apple's on-device model).
     case onDevice
-    /// A server on this Mac (`localhost`, `127.0.0.1`, `::1`): Ollama, LM Studio. Nothing
-    /// leaves the machine.
+    /// A server on this Mac (`localhost`, `127.0.0.1`, `::1`): Ollama, LM Studio. OpenNexus
+    /// sends nothing further; it can't see whether the server does. A model the server marks
+    /// as a cloud model is `remote` (D742).
     case loopback
     /// Anywhere else. Masked first, and refused for a document set to use only on-device AI.
     case remote
@@ -229,6 +230,11 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
     case hostNotAllowed(String)
     /// The document is set to use only on-device AI (OPN-126), so cloud providers are refused.
     case localOnly
+    /// The same, for a model that a server on this device runs in the cloud (D742).
+    case localOnlyCloudModel
+    /// The same, for a model on a server on this device whose listing couldn't be read, so
+    /// OpenNexus can't tell whether it runs in the cloud (D753).
+    case localOnlyUncheckedModel
     /// A provider made for one document was offered to another document's router
     /// (OPN-315): refused, never used.
     case wrongDocument
@@ -264,6 +270,11 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
         case .answerTooLarge: "The answer was too large to read."
         case .hostNotAllowed(let h): "\(h) isn’t allowed yet. Allow it in Settings › AI."
         case .localOnly: "AI for this document uses only on-device models, so cloud providers are off for it."
+        case .localOnlyCloudModel:
+            "This model runs in the cloud, so it’s off for this document, which uses only on-device AI."
+        case .localOnlyUncheckedModel:
+            "OpenNexus couldn’t check where this model runs, so it’s off for this document, which uses only "
+                + "on-device AI."
         case .wrongDocument: "This provider was set up for another document."
         case .providerOff: "This provider is turned off in Settings › AI."
         case .noConsent: "You haven’t agreed to send AI requests to this provider yet."

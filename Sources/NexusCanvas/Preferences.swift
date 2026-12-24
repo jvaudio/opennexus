@@ -12,6 +12,9 @@ public final class Preferences {
     public static let didChange = Notification.Name("OpenNexusPreferencesDidChange")
 
     @ObservationIgnored public let defaults: UserDefaults
+    /// What local AI servers said in this launch of which models run in the cloud (D753): kept
+    /// here so everything that reads these settings shares it, and never saved.
+    @ObservationIgnored let cloudListings = CloudListings()
     /// Bumps on every change (views read it to refresh).
     public private(set) var revision = 0
 
