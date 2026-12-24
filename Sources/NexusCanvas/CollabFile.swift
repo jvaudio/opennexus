@@ -1,6 +1,7 @@
 import Foundation
 import NexusCore
 import NexusFormat
+import NexusScene
 
 #if os(macOS)
 import AppKit
