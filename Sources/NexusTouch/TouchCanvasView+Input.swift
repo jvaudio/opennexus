@@ -98,7 +98,9 @@ extension TouchCanvasView: UIGestureRecognizerDelegate, UIContextMenuInteraction
             return
         }
         let p = aimed(p)
-        pointer.down(at: p, clickCount: count, modifiers: m, emptyDrag: PointerSurfaceEmptyDrag.none)
+        pointer.down(
+            at: p, clickCount: count, modifiers: m, emptyDrag: PointerSurfaceEmptyDrag.none,
+            lineSlop: CanvasPointer.touchLineSlop)
         pointer.up(at: p, modifiers: m)
     }
 
@@ -216,7 +218,9 @@ extension TouchCanvasView: UIGestureRecognizerDelegate, UIContextMenuInteraction
     public func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard controller.mode != .edit, let target = pointer.menuTarget(at: location) else { return nil }
+        guard controller.mode != .edit,
+            let target = pointer.menuTarget(at: location, lineSlop: CanvasPointer.touchLineSlop)
+        else { return nil }
         // A long press on something selects it first, as a right-click does (D176).
         controller.prepareContextMenu(target)
         let entries = controller.contextMenu(for: target)

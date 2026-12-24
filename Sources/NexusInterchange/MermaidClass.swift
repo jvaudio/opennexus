@@ -87,6 +87,13 @@ public enum MermaidClass {
         return out
     }
 
+    /// What `export` leaves out of a class diagram: which member a relationship ends on, once for
+    /// each such end (D881). Mermaid's relationships join classes.
+    static func losses(_ c: Canvas, into report: inout ExportReport) {
+        guard !DiagramDescriptor[c.type].compartments.isEmpty else { return }
+        for _ in MermaidFormat.endsOnRows(c) { report.skip(ClassDiagramReport.memberEnd) }
+    }
+
     /// `Name` or `Name<T>` as Mermaid writes a class's name: the identifier and its generic. Nil
     /// for any other text, one of Mermaid's words and a generic it would misread included.
     static func identifier(_ text: String) -> (name: String, generic: String?)? {
@@ -289,5 +296,5 @@ extension MermaidFormat.Flavour {
         "class", opens: { $0.hasPrefix("classdiagram") }, write: { MermaidFormat.classDiagram($0) },
         read: {
             MermaidClass.parse($0, title: $1, report: &$2) ?? MermaidFormat.classParse($0, title: $1, report: &$2)
-        })
+        }, losses: { MermaidClass.losses($0, into: &$1) })
 }

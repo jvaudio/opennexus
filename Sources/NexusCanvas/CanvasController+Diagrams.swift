@@ -733,10 +733,11 @@ extension CanvasController {
         // The text Export › Mermaid would write as the sheet opens (OPN-299): the type's
         // flavour unless Settings or the last export chose one, through the same
         // `exportText`, so Copy and Export can't drift apart.
-        guard let text = exportText(ExportState.remembered(.mermaid, prefs: prefs)) else { return }
+        let state = ExportState.remembered(.mermaid, prefs: prefs)
+        guard let text = exportText(state) else { return }
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
-        showToast(Loc.t("Copied as Mermaid"))
+        showToast(done(Loc.t("Copied as Mermaid"), mermaidReport(state)))
     }
 
     // MARK: DFD

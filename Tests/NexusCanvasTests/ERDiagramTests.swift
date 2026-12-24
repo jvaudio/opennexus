@@ -328,6 +328,43 @@ import Testing
         #expect(h.canvas.compartmentTops.contains(first))
     }
 
+    /// A relationship may end on a column (D780): Connect draws it without a refusal, Mermaid
+    /// writes it to the entity, and the export sheet, the copy and the save say how many columns
+    /// weren't kept.
+    @Test func aRelationshipToAColumnExportsToItsEntity() throws {
+        let h = try build()
+        let entity = MermaidFormat.export(h.canvas)
+        #expect(MermaidFormat.report(h.canvas).lines.isEmpty)
+        let key = try node(h, "int customer_id FK")
+        h.controller.select(key)
+        h.controller.startConnect()
+        let customer = try #require(h.canvas.nodes[node(h, "CUSTOMER")]?.children.first)
+        #expect(h.controller.connect?.candidates.contains { $0.end == .topic(customer) } == true)
+        h.controller.cancelConnect()
+        let result = h.controller.perform("Relationship") { e in e.connect(key, to: customer) }
+        let id = try #require(result)
+        let line = try #require(h.controller.scene.relationships.first { $0.relationship.id == id })
+        #expect(line.route != nil && !line.flagged && h.controller.scene.refusals.isEmpty)
+
+        // One more line, between the entities; the rest is as it was.
+        let text = MermaidFormat.export(h.canvas)
+        let added = Set(text.split(separator: "\n")).subtracting(entity.split(separator: "\n"))
+        #expect(added.count == 1 && added.first!.hasPrefix("    ORDER ") && added.first!.contains(" CUSTOMER : "))
+        let report = MermaidFormat.report(h.canvas)
+        #expect(report.lines == ["Column a relationship ends on (it ends on the entity) ×2"])
+        // Another flavour says nothing: it has nothing to say it with.
+        #expect(MermaidFormat.report(h.canvas, flavour: .mindmap).lines.isEmpty)
+
+        h.controller.pasteboard = MemoryPasteboard()
+        h.controller.copyMermaid()
+        #expect(h.controller.toast?.text == "Copied as Mermaid · 2 items not carried over")
+        var state = ExportState()
+        state.format = .mermaid
+        #expect(h.controller.mermaidReport(state) == report)
+        h.controller.runExport(state)
+        #expect(h.controller.toast?.text == "Saved as Mermaid · 2 items not carried over")
+    }
+
     /// A relationship's cardinality from text: a kind's name, Mermaid's markers or words, with
     /// a label after them. Other text is a label.
     @Test func relationshipKindFromText() {

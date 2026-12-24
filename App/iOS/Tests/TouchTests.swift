@@ -1,6 +1,7 @@
 import NexusCanvas
 import NexusCore
 import NexusKeys
+import NexusLayout
 import NexusScene
 import Testing
 import UIKit
@@ -38,6 +39,28 @@ extension HostedTests {
             #expect(h.controller.mode == .select)
             h.view.tap(at: center(h, pricing), count: 2, modifiers: [])
             #expect(h.controller.edit?.node == pricing, "a double-tap edits the topic")
+        }
+
+        /// A finger 18 points from a line without a label is on it.
+        @Test func aTapNearALineSelectsIt() throws {
+            var model = DocumentModel.blank(type: DiagramType(rawValue: "classDiagram"), title: "Two")
+            var c = model.canvases[model.canvasOrder[0]]!
+            var undo = UndoStack()
+            try c.edit("Two", undo: &undo) { e in
+                let a = try e.addChild(of: e.canvas.root, text: "A")
+                let b = try e.addChild(of: e.canvas.root, text: "B")
+                _ = e.connect(a, to: b)
+            }
+            model.canvases[c.id] = c
+            let h = TouchHarness(model: model)
+            h.view.update(animated: false)
+            let r = try #require(h.controller.scene.relationships.first)
+            let box = try #require(r.route).bounds
+            let on = h.view.camera.toView(CGPoint(x: box.midX, y: box.midY))
+            h.view.tap(at: CGPoint(x: on.x, y: on.y + 30), count: 1, modifiers: [])
+            #expect(h.controller.selectedElement == nil)
+            h.view.tap(at: CGPoint(x: on.x, y: on.y + 18 * min(1, h.view.camera.zoom)), count: 1, modifiers: [])
+            #expect(h.controller.selectedElement == .relationship(r.relationship.id))
         }
 
         @Test func dragReparentsWithADropTarget() {

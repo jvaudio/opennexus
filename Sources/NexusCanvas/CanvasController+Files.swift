@@ -450,6 +450,18 @@ extension CanvasController {
         s.xmind8 ? XmindWriter.reportXMind8(exportModel(s)) : XmindWriter.report(exportModel(s))
     }
 
+    /// What the canvas's Mermaid text leaves out, in the flavour the sheet is set to (D780).
+    func mermaidReport(_ s: ExportState) -> ExportReport {
+        MermaidFormat.report(exportModel(s).canvases[canvasID] ?? canvas, flavour: s.mermaid)
+    }
+
+    /// "Saved for XMind 8", with how much wasn't carried over when anything wasn't.
+    func done(_ said: String, _ report: ExportReport) -> String {
+        let n = report.notConverted
+        return n == 0
+            ? said : Loc.f("%@ · %@", said, Loc.n("%lld item not carried over", "%lld items not carried over", n))
+    }
+
     /// The whole document as an Xmind file (M15), or an XMind 8 file (M18), with the first
     /// canvas as its thumbnail.
     func xmindExport(_ m: DocumentModel, xmind8: Bool = false) -> XmindWriter.Result {
@@ -540,12 +552,12 @@ extension CanvasController {
         onSaveFile?(data, name + "." + (s.format == .json && s.yaml ? "yaml" : s.format.fileExt))
         if s.format == .keynote { showToast(Loc.t("Keynote opens this .pptx directly")) }
         if s.format == .xmind {
-            let n = xmindReport(s).notConverted
             let saved = s.xmind8 ? Loc.t("Saved for XMind 8") : Loc.t("Saved for Xmind 2020 or later")
-            showToast(
-                n == 0
-                    ? saved
-                    : Loc.f("%@ · %@", saved, Loc.n("%lld item not carried over", "%lld items not carried over", n)))
+            showToast(done(saved, xmindReport(s)))
+        }
+        if s.format == .mermaid {
+            let report = mermaidReport(s)
+            if report.notConverted > 0 { showToast(done(Loc.t("Saved as Mermaid"), report)) }
         }
     }
 
@@ -564,7 +576,8 @@ extension CanvasController {
             }
         } else if let t = exportText(s) {
             pb.setString(t, forType: .string)
-            showToast(Loc.f("Copied %@", s.format.title))
+            let copied = Loc.f("Copied %@", s.format.title)
+            showToast(s.format == .mermaid ? done(copied, mermaidReport(s)) : copied)
         }
     }
 

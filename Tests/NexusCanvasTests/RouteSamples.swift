@@ -99,6 +99,27 @@ enum RouteSamples {
             ])
     }
 
+    /// Relationships that end on columns (D780): foreign keys to the keys they refer to, two of
+    /// them to the same one, and one inside its own entity.
+    static func erColumns() -> Canvas {
+        build(
+            "Staff", erType,
+            [
+                ("DEPARTMENT", ["int id PK", "string name", "int site_id FK"]),
+                ("EMPLOYEE", ["int id PK", "string name", "int department_id FK", "int manager_id FK"]),
+                ("SITE", ["int id PK", "string city"]), ("BADGE", ["int employee_id FK", "date issued"]),
+                ("PAYSLIP", ["date month", "int employee_id FK", "int amount"]),
+            ],
+            [
+                ("SITE.int id PK", "DEPARTMENT.int site_id FK", "exactlyOneToZeroOrMore", "houses"),
+                ("DEPARTMENT.int id PK", "EMPLOYEE.int department_id FK", "exactlyOneToZeroOrMore", "employs"),
+                ("EMPLOYEE.int id PK", "EMPLOYEE.int manager_id FK", "zeroOrOneToZeroOrMore", "manages"),
+                ("EMPLOYEE.int id PK", "BADGE.int employee_id FK", "exactlyOneToZeroOrMore", "wears"),
+                ("EMPLOYEE.int id PK", "PAYSLIP.int employee_id FK", "exactlyOneToZeroOrMore", "is paid by"),
+                ("EMPLOYEE", "DEPARTMENT.string name", "zeroOrOneToZeroOrMore", "runs"),
+            ])
+    }
+
     static func stateDiagram() -> Canvas {
         build(
             "Checkout", stateType,

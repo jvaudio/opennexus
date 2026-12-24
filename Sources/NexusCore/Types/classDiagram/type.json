@@ -264,6 +264,7 @@
   ],
   "order": 17,
   "relationships": {
+    "ports": "rows",
     "router": "ranks"
   },
   "root": {

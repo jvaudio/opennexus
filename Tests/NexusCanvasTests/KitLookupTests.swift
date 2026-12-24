@@ -145,6 +145,7 @@ import Testing
         let relationships = props["relationships"]?["properties"]
         #expect(list(relationships?["router"]) == DiagramKit.routerIDs)
         #expect(list(relationships?["feedback"]) == DiagramKit.feedbackIDs)
+        #expect(list(relationships?["ports"]) == DiagramKit.portIDs)
         #expect(list(props["inference"]?["properties"]?["provider"]) == DiagramKit.inferenceProviders.map(\.id))
         for d in DiagramDescriptor.all {
             if let name = d.drawing { #expect(DiagramKit.drawingIDs.contains(name), "\(d.type.rawValue)") }
@@ -271,6 +272,14 @@ import Testing
             $0["technical"] = false
         }
         #expect(hierarchy.loader.contains("a router needs a technical type laid out as a graph") && !hierarchy.schema)
+
+        // Ends on rows (D780) need a router and rows.
+        let ports = try Self.refusal { $0["relationships"] = ["router": "ranks", "ports": "corners"] }
+        #expect(ports.loader.contains("ports is rows, not “corners”") && !ports.schema)
+        let unrouted = try Self.refusal { $0["relationships"] = ["ports": "rows"] }
+        #expect(unrouted.loader.contains("ports says where a router ends lines; name a router") && !unrouted.schema)
+        let rowless = try Self.refusal { $0["relationships"] = ["router": "ranks", "ports": "rows"] }
+        #expect(rowless.loader.contains("ports names rows, and this type has no compartments"))
 
         let feedbacks = DiagramKit.builtIns.filter { $0.relationships.feedback != nil }.map(\.id)
         #expect(feedbacks == ["stateDiagram"])

@@ -78,6 +78,8 @@ extension SceneBuilder {
         package var compartments: [NodeID: [CGFloat]] = [:]
         /// Each routed line by its flow's or relationship's id, on a type with a router.
         package var routes: [String: Route] = [:]
+        /// On a type with a router and compartments, each row's box.
+        package var owners: [NodeID: NodeID] = [:]
     }
 
     /// A compartment's padding above and below its rows, and the height of an empty one.
@@ -95,6 +97,8 @@ extension SceneBuilder {
         let titleRoot = DiagramCatalog.rootIsTitle(type)
         let included = order.filter { !(titleRoot && $0 == canvas.root) && sizes[$0] != nil }
         let set = Set(included)
+        /// The top of the highest loop, label and all, on a type with a router.
+        var loopTop = CGFloat.infinity
 
         if traits.drawsLifelines {
             let ps = (canvas.nodes[canvas.root]?.children ?? []).filter { set.contains($0) }
@@ -144,13 +148,18 @@ extension SceneBuilder {
             var links: [RankRouter.Link] = []
             if traits.relationships.router != nil {
                 links = routeLinks(
-                    canvas, boxes: boxes, order: graph, parents: parents, types: types, env: env)
+                    canvas, boxes: boxes, sizes: sizes, order: graph, parents: parents, types: types, env: env)
                 g.options.feedback = traits.relationships.feedback == "loop" ? .loop : .direct
-                g.options.clearance = Self.loopClearance(canvas, sizes: g.sizes, direction: g.options.direction)
+                Self.makeRoomForLoops(canvas, owners: boxes.owners, types: types, in: &g)
+                out.owners = boxes.owners
             }
             let r = GraphLayout.layout(nodes: g.sizes, order: g.order, edges: g.edges, links: links, options: g.options)
             out.frames = r.frames
             out.routes = r.routes
+            for (id, room) in g.options.clearance {
+                guard let top = r.frames[id]?.rect.minY else { continue }
+                loopTop = min(loopTop, top - (g.options.direction == .down ? g.options.overhang[id] ?? 0 : room.before))
+            }
             Self.placeCompartments(boxes, sizes: sizes, into: &out)
             // Customer blue, support indigo, finance teal (artboard 19).
             let laneColors = [env.theme.entityLine, env.theme.processLine, env.theme.storeLine, env.theme.amber]
@@ -162,7 +171,8 @@ extension SceneBuilder {
         // The title sits above the diagram's top-left corner, lines round its outside included.
         if titleRoot, let s = sizes[canvas.root] {
             let b = CGRect.enclosing(out.frames.values.map(\.rect) + out.routes.values.map(\.bounds))
-            let origin = b.isNull ? CGPoint.zero : CGPoint(x: b.minX, y: b.minY - 56)
+            // Clear of what loops over the top row reach, too.
+            let origin = b.isNull ? CGPoint.zero : CGPoint(x: b.minX, y: min(b.minY - 56, loopTop - 12))
             out.frames[canvas.root] = NodeFrame(
                 center: CGPoint(x: origin.x + s.width / 2, y: origin.y - s.height / 2), size: s, side: .right,
                 depth: 0)
@@ -252,14 +262,27 @@ extension SceneBuilder {
     }
 
     /// The lines a type with a router routes, `order` being the topics in its graph: its tree
-    /// edges, and its relationships between two of those topics. An end inside a box is its
-    /// box's. A line with an end on a zone, boundary or summary, or from a topic to itself,
-    /// isn't one of them (D779).
+    /// edges, and its relationships between two of those topics. An end on a row inside a box is
+    /// its box's, at the row's middle where the package says so (`ports`, D780): which row is the
+    /// relationship's own end, the row's topic. A line with an end on a zone, boundary or summary,
+    /// or from a topic or box to itself, isn't one of them (D779).
     package func routeLinks(
-        _ canvas: Canvas, boxes: CompartmentBoxes, order: [NodeID], parents: [NodeID: NodeID],
-        types: [NodeID: NodeType], env: StyleEnvironment
+        _ canvas: Canvas, boxes: CompartmentBoxes, sizes: [NodeID: CGSize], order: [NodeID],
+        parents: [NodeID: NodeID], types: [NodeID: NodeType], env: StyleEnvironment
     ) -> [RankRouter.Link] {
         let traits = DiagramDescriptor[canvas.type]
+        let endsOnRows = traits.relationships.ports == "rows"
+        var middles: [NodeID: [NodeID: CGFloat]] = [:]
+        /// Where a line ends on `row`, from its box's top; nil to spread it along the box. A row
+        /// folded away ends where the topic it is folded into does.
+        func port(_ row: NodeID) -> CGFloat? {
+            guard endsOnRows, let box = boxes.owners[row] else { return nil }
+            var row = row
+            while sizes[row] == nil, let up = parents[row] { row = up }
+            let rows = middles[box] ?? Self.rowMiddles(box, in: boxes, sizes: sizes)
+            middles[box] = rows
+            return rows[row]
+        }
         let inGraph = Set(order)
         var stubs: [String: CGFloat] = [:]
         func link(_ r: Relationship) -> RankRouter.Link? {
@@ -271,8 +294,8 @@ extension SceneBuilder {
             let stub = stubs[key] ?? RelationshipGeometry.stub(r)
             stubs[key] = stub
             return RankRouter.Link(
-                id: r.id, from: from, to: to, stub: stub, label: r.label.isEmpty ? nil : Scene.labelSize(r),
-                labelAt: Scene.labelAt(r))
+                id: r.id, from: from, to: to, fromPort: port(a), toPort: port(b), stub: stub,
+                label: r.label.isEmpty ? nil : Self.chip(r, canvas, types), labelAt: Scene.labelAt(r))
         }
         var out: [RankRouter.Link] = []
         for child in order {
@@ -285,31 +308,49 @@ extension SceneBuilder {
         return out
     }
 
-    /// The room each topic's loops (relationships from it to itself) and their labels take
-    /// beside it across the flow, for lines to keep out of.
-    static func loopClearance(
-        _ canvas: Canvas, sizes: [NodeID: CGSize], direction: GraphLayout.Direction
-    ) -> [NodeID: (before: CGFloat, after: CGFloat)] {
-        var out: [NodeID: (before: CGFloat, after: CGFloat)] = [:]
+    /// The room a line's label takes, with the "!" of a line its type's package refuses, which is
+    /// flagged once the scene is laid out.
+    static func chip(_ r: Relationship, _ canvas: Canvas, _ types: [NodeID: NodeType]) -> CGSize {
+        var size = Scene.labelSize(r)
+        if let (a, b) = r.topics, let from = types[a], let to = types[b],
+            DiagramDescriptor[canvas.type].kit?.refusal(from: from, to: to) != nil,
+            !canvas.diagram.ignoredRules.contains(ConnectionRules.Refusal.id(flow: r.id))
+        {
+            size.width += Scene.flagWidth
+        }
+        return size
+    }
+
+    /// Room for each topic's loops (relationships from it to itself, or between two rows of one
+    /// box) and their labels: across the flow, for lines and neighbours to keep out of, and along
+    /// it where a label is wider than its topic, so that it stays out of the gaps beside its rank.
+    static func makeRoomForLoops(
+        _ canvas: Canvas, owners: [NodeID: NodeID], types: [NodeID: NodeType], in g: inout TechGraph
+    ) {
         var loops: [NodeID: Int] = [:]
         for stored in canvas.relationships {
-            guard let (a, b) = stored.topics, a == b, let size = sizes[a] else { continue }
+            guard let (from, to) = stored.topics else { continue }
+            let a = owners[from] ?? from
+            guard a == owners[to] ?? to, let size = g.sizes[a] else { continue }
             let r = drawn(stored, by: DiagramDescriptor[canvas.type].relationships)
-            let g = RelationshipGeometry.loop(r, on: CGRect(origin: .zero, size: size), place: loops[a, default: 0])
+            let line = RelationshipGeometry.loop(
+                r, on: CGRect(origin: .zero, size: size), place: loops[a, default: 0], clearsCaps: true)
             loops[a, default: 0] += 1
-            var box = g.path.boundingBoxOfPath.insetBy(dx: -CGFloat(r.width) / 2, dy: -CGFloat(r.width) / 2)
-            if !r.label.isEmpty {
-                let chip = Scene.labelSize(r)
-                let p = g.point(at: Scene.labelAt(r))
+            var box = line.path.boundingBoxOfPath.insetBy(dx: -CGFloat(r.width) / 2, dy: -CGFloat(r.width) / 2)
+            if !r.label.isEmpty, let p = line.label {
+                let label = Scene.labelSize(r)
                 box = box.union(
-                    CGRect(x: p.x - chip.width / 2, y: p.y - chip.height / 2, width: chip.width, height: chip.height))
+                    CGRect(
+                        x: p.x - label.width / 2, y: p.y - label.height / 2, width: chip(r, canvas, types).width,
+                        height: label.height))
             }
-            let (before, after) =
-                direction == .down ? (-box.minX, box.maxX - size.width) : (-box.minY, box.maxY - size.height)
-            let was = out[a] ?? (0, 0)
-            out[a] = (max(was.before, before), max(was.after, after))
+            let down = g.options.direction == .down
+            let across = down ? (-box.minX, box.maxX - size.width) : (-box.minY, box.maxY - size.height)
+            let along = down ? max(-box.minY, box.maxY - size.height) : max(-box.minX, box.maxX - size.width)
+            let was = g.options.clearance[a] ?? (0, 0)
+            g.options.clearance[a] = (max(was.before, across.0), max(was.after, across.1))
+            if along > 0 { g.options.overhang[a] = max(g.options.overhang[a] ?? 0, along) }
         }
-        return out
     }
 
     // MARK: Compartments
@@ -359,22 +400,42 @@ extension SceneBuilder {
     static func placeCompartments(_ boxes: CompartmentBoxes, sizes: [NodeID: CGSize], into out: inout TechLayout) {
         for (top, rows) in boxes.rows {
             guard let box = out.frames[top]?.rect, let header = boxes.headers[top] else { continue }
-            var y = header.height
-            var dividers: [CGFloat] = []
-            for compartment in rows {
-                dividers.append(y)
-                var rowY = y + (compartment.isEmpty ? 0 : compartmentInset)
-                for id in compartment {
-                    guard let s = sizes[id] else { continue }
-                    out.frames[id] = NodeFrame(
-                        center: CGPoint(x: box.minX + s.width / 2, y: box.minY + rowY + s.height / 2), size: s,
-                        side: .right, depth: 2)
-                    rowY += s.height
-                }
-                y += compartmentHeight(compartment, sizes: sizes)
+            let dividers = eachRow(rows, header: header, sizes: sizes) { id, y, s in
+                out.frames[id] = NodeFrame(
+                    center: CGPoint(x: box.minX + s.width / 2, y: box.minY + y + s.height / 2), size: s,
+                    side: .right, depth: 2)
             }
             out.compartments[top] = dividers
         }
+    }
+
+    /// Calls `body` with each of a box's rows, how far its top is below the box's, and its size;
+    /// returns how far down each compartment starts.
+    static func eachRow(
+        _ rows: [[NodeID]], header: CGSize, sizes: [NodeID: CGSize],
+        _ body: (NodeID, CGFloat, CGSize) -> Void
+    ) -> [CGFloat] {
+        var y = header.height
+        var dividers: [CGFloat] = []
+        for compartment in rows {
+            dividers.append(y)
+            var rowY = y + (compartment.isEmpty ? 0 : compartmentInset)
+            for id in compartment {
+                guard let s = sizes[id] else { continue }
+                body(id, rowY, s)
+                rowY += s.height
+            }
+            y += compartmentHeight(compartment, sizes: sizes)
+        }
+        return dividers
+    }
+
+    /// How far below its box's top each row's middle is.
+    static func rowMiddles(_ top: NodeID, in boxes: CompartmentBoxes, sizes: [NodeID: CGSize]) -> [NodeID: CGFloat] {
+        guard let rows = boxes.rows[top], let header = boxes.headers[top] else { return [:] }
+        var out: [NodeID: CGFloat] = [:]
+        _ = eachRow(rows, header: header, sizes: sizes) { id, y, s in out[id] = y + s.height / 2 }
+        return out
     }
 
     // MARK: Flows
