@@ -1,0 +1,122 @@
+{
+  "aliases": [
+    "order status",
+    "fulfilment",
+    "workflow",
+    "fsm",
+    "states"
+  ],
+  "category": "software",
+  "collection": "process",
+  "details": [
+    {
+      "note": "The last state a customer may cancel from in some shops: add that line if yours is one.",
+      "topic": "Packing"
+    }
+  ],
+  "id": "orderLifecycle",
+  "kicker": "STATE MACHINE",
+  "name": "Order lifecycle",
+  "note": "Every status an order can have, and the only ways between them. Label a line with its event, then its guard in brackets. If support asks “can we still cancel it?”, the answer is whether a line leads there.",
+  "order": 107,
+  "outline": [
+    "Order lifecycle",
+    "  Start >start",
+    "  Basket",
+    "  Paid? >choice",
+    "  Packing",
+    "  On hold",
+    "  Cancelled",
+    "  Shipped",
+    "  Delivered",
+    "  Returned",
+    "  Lost",
+    "  End >end"
+  ],
+  "relationships": [
+    {
+      "from": "Start",
+      "kind": "transition",
+      "to": "Basket"
+    },
+    {
+      "from": "Basket",
+      "kind": "transition",
+      "label": "check out",
+      "to": "Paid?"
+    },
+    {
+      "from": "Paid?",
+      "kind": "transition",
+      "label": "[yes]",
+      "to": "Packing"
+    },
+    {
+      "from": "Paid?",
+      "kind": "transition",
+      "label": "[bank asks]",
+      "to": "On hold"
+    },
+    {
+      "from": "Paid?",
+      "kind": "transition",
+      "label": "[no]",
+      "to": "Cancelled"
+    },
+    {
+      "from": "On hold",
+      "kind": "transition",
+      "label": "cleared",
+      "to": "Shipped"
+    },
+    {
+      "from": "Packing",
+      "kind": "transition",
+      "label": "collected",
+      "to": "Shipped"
+    },
+    {
+      "from": "Shipped",
+      "kind": "transition",
+      "label": "signed for",
+      "to": "Delivered"
+    },
+    {
+      "from": "Shipped",
+      "kind": "transition",
+      "label": "refused",
+      "to": "Returned"
+    },
+    {
+      "from": "Shipped",
+      "kind": "transition",
+      "label": "[14 days late]",
+      "to": "Lost"
+    },
+    {
+      "from": "Delivered",
+      "kind": "transition",
+      "to": "End"
+    },
+    {
+      "from": "Returned",
+      "kind": "transition",
+      "label": "refund",
+      "to": "End"
+    },
+    {
+      "from": "Lost",
+      "kind": "transition",
+      "label": "refund it",
+      "to": "End"
+    },
+    {
+      "from": "Cancelled",
+      "kind": "transition",
+      "to": "End"
+    }
+  ],
+  "summary": "From basket to delivered or refunded",
+  "title": "Order lifecycle",
+  "type": "stateDiagram"
+}

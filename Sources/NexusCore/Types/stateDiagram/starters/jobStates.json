@@ -1,0 +1,111 @@
+{
+  "aliases": [
+    "job queue",
+    "retry",
+    "worker",
+    "fsm",
+    "backoff"
+  ],
+  "category": "software",
+  "collection": "engineering",
+  "id": "jobStates",
+  "kicker": "STATE MACHINE",
+  "name": "Background job states",
+  "note": "A job that may fail and be tried again. Decide how many tries and how long to wait, then write the numbers on the lines. A failed job stays visible until a person looks at it.",
+  "order": 109,
+  "outline": [
+    "Background job",
+    "  Start >start",
+    "  Queued",
+    "  Running",
+    "  Paused",
+    "  Outcome? >choice",
+    "  Succeeded",
+    "  Waiting to retry",
+    "  Failed",
+    "  Archived",
+    "  Under review",
+    "  End >end"
+  ],
+  "relationships": [
+    {
+      "from": "Start",
+      "kind": "transition",
+      "to": "Queued"
+    },
+    {
+      "from": "Queued",
+      "kind": "transition",
+      "label": "worker free",
+      "to": "Running"
+    },
+    {
+      "from": "Queued",
+      "kind": "transition",
+      "label": "hold",
+      "to": "Paused"
+    },
+    {
+      "from": "Paused",
+      "kind": "transition",
+      "label": "resume",
+      "to": "Queued"
+    },
+    {
+      "from": "Running",
+      "kind": "transition",
+      "label": "exit",
+      "to": "Outcome?"
+    },
+    {
+      "from": "Outcome?",
+      "kind": "transition",
+      "label": "[done]",
+      "to": "Succeeded"
+    },
+    {
+      "from": "Outcome?",
+      "kind": "transition",
+      "label": "[tries left]",
+      "to": "Waiting to retry"
+    },
+    {
+      "from": "Outcome?",
+      "kind": "transition",
+      "label": "[no tries left]",
+      "to": "Failed"
+    },
+    {
+      "from": "Waiting to retry",
+      "kind": "transition",
+      "label": "wait over",
+      "to": "Queued"
+    },
+    {
+      "from": "Succeeded",
+      "kind": "transition",
+      "label": "a day later",
+      "to": "Archived"
+    },
+    {
+      "from": "Failed",
+      "kind": "transition",
+      "label": "/ alert",
+      "to": "Under review"
+    },
+    {
+      "from": "Archived",
+      "kind": "transition",
+      "to": "End"
+    },
+    {
+      "from": "Under review",
+      "kind": "transition",
+      "label": "looked at",
+      "to": "End"
+    }
+  ],
+  "summary": "Queue, run, retry and give up",
+  "title": "Background job",
+  "type": "stateDiagram"
+}

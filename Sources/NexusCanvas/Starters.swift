@@ -48,7 +48,8 @@ public struct Starter: Identifiable, Sendable {
         public var from: String
         public var to: String
         public var label: String
-        /// A relationship kind, such as a sequence diagram's `return` message.
+        /// A relationship kind, such as a sequence diagram's `return` message or one of the
+        /// type's edge kinds (a class diagram's `inheritance`), which it is then drawn as.
         public var kind: String?
     }
 
@@ -77,7 +78,8 @@ public struct Starter: Identifiable, Sendable {
     public struct Grouping: Sendable, Equatable {
         public var title: String
         public var topics: [String]
-        /// A boundary's meaning (group, zone, vpc, subnet, trust) and a trust boundary's level.
+        /// A boundary's meaning (group, zone, vpc, subnet, trust, or a C4 diagram's enterprise,
+        /// system or container) and a trust boundary's level.
         public var meaning: String?
         public var trust: String?
 
@@ -131,6 +133,7 @@ public struct Starter: Identifiable, Sendable {
             } ?? title
         var c = Canvas(id: id, title: title, type: type, rootText: rootText)
         let cal = c.workCalendar
+        let edgeKinds = DiagramDescriptor[type].kit?.edgeKinds ?? []
         var undo = UndoStack()
         c.edit("Template", undo: &undo) { e in
             var made: [(text: String, id: NodeID)] = [(rootText, e.canvas.root)]
@@ -156,7 +159,13 @@ public struct Starter: Identifiable, Sendable {
                     let b = made.first(where: { $0.text == link.to })?.id
                 else { continue }
                 let r = e.connect(a, to: b, label: link.label)
-                if let kind = link.kind { e.updateRelationship(r) { $0.kind = kind } }
+                guard let kind = link.kind else { continue }
+                // One of the type's own kinds is drawn as Connect mode draws it: its caps and its
+                // dash say what it is (OPN-143). A sequence's `return` isn't one.
+                let known = edgeKinds.first { $0.id == kind }
+                e.updateRelationship(r) {
+                    if let known { CanvasController.draw(&$0, as: known) } else { $0.kind = kind }
+                }
             }
             func node(_ text: String) -> NodeID? { made.first { $0.text == text }?.id }
             if let note { e.update(e.canvas.root) { $0.note = Note(text: note) } }

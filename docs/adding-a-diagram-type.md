@@ -67,9 +67,8 @@ Sources/NexusCore/Types/classDiagram/
 folder to the package. Every module and extension links NexusCore, so the type is readable
 everywhere: the Mac app, the iPad app, Quick Look, the `nexus` tool and the MCP server.
 
-The class and ER diagrams ship only `type.json`. Their starters are OPN-143 and they have
-no guide yet.
-For a type with both, see `Types/flowchart/` or `Types/dfd/`.
+The class, ER, state machine, network and C4 diagrams have starters (OPN-143) and no guide
+yet. For a type with both, see `Types/flowchart/` or `Types/dfd/`.
 
 ### `type.json`
 
@@ -662,12 +661,16 @@ starter, `Types/flowchart/starters/apiFlow.json`, shortened:
 
 The outline is indented two spaces a level. `>kind` gives a topic a node kind.
 
-Every type also gets a Blank starter, with no file. That is the only starter the class and ER
-diagrams have until OPN-143.
+Every type also gets a Blank starter, with no file.
+
+On a type with edge kinds, give each entry of `relationships` a `kind`: the id of one of them.
+It is then drawn as Connect mode draws that kind, with its caps, dash and width (OPN-143). Without
+one it is a plain line. A boundary's `meaning` may be `group`, `zone`, `vpc`, `subnet`, `trust`,
+`enterprise`, `system` or `container`.
 
 - **Ids** must be unique across every type's starters, and the file is named after the id.
   `order` places the starter on the shelf. Orders run from 1 without a gap, so take the
-  numbers straight after the last starter's (100 on `next/0.6`): 101, 102, 103.
+  numbers straight after the last starter's (115 on `next/0.6`): 116, 117, 118.
 - **Content rules** for new starters (`StarterContentTests.problems`): a `collection`, no
   `shelf` (Home's 25 stay as they are), two or more lower-case aliases, a root `note` that
   says how to use it, a kicker in capitals, a summary of six words or fewer with no full stop,
@@ -695,9 +698,12 @@ diagrams have until OPN-143.
   This rewrites every starter's image, so commit only the new files and restore the others
   (`git restore Tests/NexusCanvasTests/StarterGoldens` leaves untracked files alone).
 - **Three or more per type.** `StarterContentTests.everyTypeAndCollectionIsStocked` wants
-  at least three templates for every type. A type with fewer needs an exemption by name in
-  `StarterContentTests.stocked` (`stockedLater`, which holds `classDiagram`, `erDiagram`,
-  `stateDiagram`, `networkDiagram` and `c4Diagram` today).
+  at least three templates for every type, with no exemptions since OPN-143.
+- **Clear lines and labels.** `TypeStarterTests` holds the starters of the types it lists to what
+  a person should open: no line through a topic or on another line, no label over a topic, a
+  label, a cap or a line, no line across a boundary it has no end in or over a boundary's title,
+  and Mermaid text that reads back as the same diagram. Add a new type to its `types`. The order
+  of the outline decides the order in each rank, so moving a line there usually fixes a crossing.
 - **A guide** is `guide.json` (`schema/guide.schema.json`), named by `guide`. Its steps may
   name only the type's kinds, and a `rules` step only the type's rule provider. A tip's
   `{command.id}` must be a real command, and the Blank starter must not already meet the
@@ -793,7 +799,7 @@ fetches and builds swift-foundation, which takes a few minutes.
    or a lifeline layout.
 3. `hints`, `colorMode` (and `colorModeRow` if it should be in the theme editor),
    `connections`.
-4. Starters (three or more) and a guide, or an exemption in `StarterContentTests`.
+4. Starters (three or more), the type in `TypeStarterTests.types`, and a guide if it has one.
    `REGENERATE_GOLDENS=1 swift test --filter everyStarterMatchesItsGolden`, committing only
    the new images.
 5. New code only where no existing id fits, each registered in its code dictionary,
@@ -825,7 +831,6 @@ These files, and no others, whatever the type is:
 
 | Edit | When | What fails without it |
 | --- | --- | --- |
-| `StarterContentTests.stocked` (`stockedLater`) | the type has fewer than three starters | `StarterContentTests.everyTypeAndCollectionIsStocked` |
 | The type's id in `RouteSceneTests.onlyATypeWithARouterIsRouted` | the type names a router | that test |
 | A new inference provider: `DiagramInferenceProvider` (`Diagram.swift`), `DiagramKit.inferenceProviders`, the schema's `inference.provider` enum, the set in `ArchitectureSequencePackageTests`, and `KitKindCheckTests.texts` if no sample gets one of its kinds | no provider or `byText` fits | the loader, `KitLookupTests.namedCodeMatchesItsLists`, `ArchitectureSequencePackageTests.inferenceProvidersReturnOnlyTheirKinds`, `KitKindCheckTests.everyInferenceProviderReturnsExactlyItsKinds` |
 | A new drawing: `SceneBuilder.drawings` (`TechDrawing.swift`), `DiagramKit.drawingIDs` (and `flowDrawingIDs`), the schema's `drawing` enum (and its `drawingDrawsFlows` rule) | no drawing fits | the loader, `KitLookupTests.namedCodeMatchesItsLists`, `FlowPackageTests.onlyAFlowDrawingStandsInForAnEdgeKind` |

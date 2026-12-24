@@ -1,0 +1,75 @@
+{
+  "aliases": [
+    "rbac",
+    "permissions",
+    "database",
+    "erd",
+    "access control"
+  ],
+  "category": "software",
+  "collection": "security",
+  "id": "rolesSchema",
+  "kicker": "ER DIAGRAM",
+  "name": "Users and roles schema",
+  "note": "Give permissions to roles and roles to people, never permissions to people. The two tables in the middle hold the pairs. A leaver loses everything when their USER_ROLE rows go; sessions end with them.",
+  "order": 106,
+  "outline": [
+    "Access database",
+    "  SESSION",
+    "    int session_id PK",
+    "    int user_id FK",
+    "    datetime expires_at",
+    "  USER",
+    "    int user_id PK",
+    "    string email UK",
+    "    bool is_active",
+    "  USER_ROLE",
+    "    int user_id PK, FK",
+    "    int role_id PK, FK",
+    "    date granted_on",
+    "  ROLE",
+    "    int role_id PK",
+    "    string role_name",
+    "  ROLE_PERMISSION",
+    "    int permission_id PK, FK",
+    "    int role_id FK, PK",
+    "  PERMISSION",
+    "    int permission_id PK",
+    "    string action"
+  ],
+  "relationships": [
+    {
+      "from": "USER",
+      "kind": "exactlyOneToZeroOrMore",
+      "label": "opens",
+      "to": "SESSION"
+    },
+    {
+      "from": "USER",
+      "kind": "exactlyOneToZeroOrMore",
+      "label": "is given",
+      "to": "USER_ROLE"
+    },
+    {
+      "from": "USER_ROLE",
+      "kind": "zeroOrMoreToExactlyOne",
+      "label": "grants",
+      "to": "ROLE"
+    },
+    {
+      "from": "ROLE",
+      "kind": "exactlyOneToZeroOrMore",
+      "label": "allows",
+      "to": "ROLE_PERMISSION"
+    },
+    {
+      "from": "ROLE_PERMISSION",
+      "kind": "zeroOrMoreToExactlyOne",
+      "label": "is for",
+      "to": "PERMISSION"
+    }
+  ],
+  "summary": "Who may do what, by role",
+  "title": "Access database",
+  "type": "erDiagram"
+}

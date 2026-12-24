@@ -1,0 +1,110 @@
+{
+  "aliases": [
+    "c4 model",
+    "level 2",
+    "container diagram",
+    "deployable units",
+    "services"
+  ],
+  "boundaries": [
+    {
+      "meaning": "system",
+      "title": "Clinic booking",
+      "topics": [
+        "Patient app\n[Swift]\nBooks visits",
+        "Desk site\n[TypeScript]\nRuns the desk",
+        "Booking API\n[Go]\nHolds the rules",
+        "Booking database\n[SQL]",
+        "Reminder queue\n[AMQP]",
+        "Document store\n[Object storage]",
+        "Reminder worker\n[Go]\nSends due reminders"
+      ]
+    }
+  ],
+  "category": "software",
+  "collection": "architecture",
+  "id": "c4Containers",
+  "kicker": "C4 DIAGRAM",
+  "name": "C4 containers",
+  "note": "Level 2 of C4: the parts of the system that run or store something, each with its technology in brackets. Say on every line what passes and how. A container is something you could restart on its own, not a code module.",
+  "order": 114,
+  "outline": [
+    "Inside clinic booking",
+    "  Patient >person",
+    "  Receptionist >person",
+    "  Patient app\n[Swift]\nBooks visits >container",
+    "  Desk site\n[TypeScript]\nRuns the desk >container",
+    "  Booking API\n[Go]\nHolds the rules >container",
+    "  Booking database\n[SQL] >db",
+    "  Reminder queue\n[AMQP] >queue",
+    "  Document store\n[Object storage] >container",
+    "  Reminder worker\n[Go]\nSends due reminders >container",
+    "  Payment service\nTakes deposits >externalSystem",
+    "  Message service\nTexts and email >externalSystem"
+  ],
+  "relationships": [
+    {
+      "from": "Patient",
+      "kind": "relationship",
+      "label": "Books with",
+      "to": "Patient app\n[Swift]\nBooks visits"
+    },
+    {
+      "from": "Receptionist",
+      "kind": "relationship",
+      "label": "Works in",
+      "to": "Desk site\n[TypeScript]\nRuns the desk"
+    },
+    {
+      "from": "Patient app\n[Swift]\nBooks visits",
+      "kind": "relationship",
+      "label": "Calls [HTTPS]",
+      "to": "Booking API\n[Go]\nHolds the rules"
+    },
+    {
+      "from": "Desk site\n[TypeScript]\nRuns the desk",
+      "kind": "relationship",
+      "label": "Calls [HTTPS]",
+      "to": "Booking API\n[Go]\nHolds the rules"
+    },
+    {
+      "from": "Booking API\n[Go]\nHolds the rules",
+      "kind": "relationship",
+      "label": "Reads, writes [SQL]",
+      "to": "Booking database\n[SQL]"
+    },
+    {
+      "from": "Booking API\n[Go]\nHolds the rules",
+      "kind": "relationship",
+      "label": "Adds [AMQP]",
+      "to": "Reminder queue\n[AMQP]"
+    },
+    {
+      "from": "Booking API\n[Go]\nHolds the rules",
+      "kind": "relationship",
+      "label": "Files [HTTPS]",
+      "to": "Document store\n[Object storage]"
+    },
+    {
+      "from": "Booking API\n[Go]\nHolds the rules",
+      "kind": "relationship",
+      "label": "Charges [HTTPS]",
+      "to": "Payment service\nTakes deposits"
+    },
+    {
+      "from": "Reminder queue\n[AMQP]",
+      "kind": "relationship",
+      "label": "Feeds",
+      "to": "Reminder worker\n[Go]\nSends due reminders"
+    },
+    {
+      "from": "Reminder worker\n[Go]\nSends due reminders",
+      "kind": "relationship",
+      "label": "Sends [HTTPS]",
+      "to": "Message service\nTexts and email"
+    }
+  ],
+  "summary": "Apps, services and stores inside",
+  "title": "Inside clinic booking",
+  "type": "c4Diagram"
+}

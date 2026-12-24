@@ -1,0 +1,80 @@
+{
+  "aliases": [
+    "domain model",
+    "uml",
+    "entities",
+    "orders",
+    "object model"
+  ],
+  "category": "software",
+  "collection": "engineering",
+  "details": [
+    {
+      "note": "Nothing outside the order changes its lines: ask the order, and it keeps its total right.",
+      "topic": "Order"
+    }
+  ],
+  "id": "shopModel",
+  "kicker": "CLASS DIAGRAM",
+  "name": "Shop domain model",
+  "note": "The things a shop deals with, before any database or screen. Rename the classes to your own nouns; give each only the attributes the business talks about. A filled diamond means the parts go when the whole does: delete an order and its lines go too.",
+  "order": 101,
+  "outline": [
+    "Online shop",
+    "  Customer",
+    "    + name: String",
+    "    + email: String",
+    "  Order",
+    "    + placedOn: Date",
+    "    + total(): Money",
+    "    + cancel()",
+    "  OrderLine",
+    "    + quantity: Int",
+    "    + subtotal(): Money",
+    "  Product",
+    "    + title: String",
+    "    + price: Money",
+    "  Payment",
+    "    + amount: Money",
+    "    + refund()",
+    "  OrderStatus >enum",
+    "    Placed",
+    "    Paid",
+    "    Shipped"
+  ],
+  "relationships": [
+    {
+      "from": "Customer",
+      "kind": "association",
+      "label": "places",
+      "to": "Order"
+    },
+    {
+      "from": "Order",
+      "kind": "composition",
+      "label": "contains",
+      "to": "OrderLine"
+    },
+    {
+      "from": "Order",
+      "kind": "association",
+      "label": "settled by",
+      "to": "Payment"
+    },
+    {
+      "from": "Order",
+      "kind": "association",
+      "label": "is",
+      "to": "OrderStatus"
+    },
+    {
+      "from": "OrderLine",
+      "kind": "association",
+      "label": "refers to",
+      "to": "Product"
+    }
+  ],
+  "summary": "Customers, orders and products",
+  "title": "Online shop",
+  "type": "classDiagram"
+}

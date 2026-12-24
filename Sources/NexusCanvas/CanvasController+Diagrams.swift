@@ -620,7 +620,7 @@ extension CanvasController {
     /// Makes a new relationship one of `kind`, in the theme's colour. A kind that leaves the dash
     /// open (an entity relationship's cardinality) starts solid: identifying, Mermaid's `--`
     /// (OPN-139).
-    static func draw(_ r: inout Relationship, as kind: DiagramTypePackage.EdgeKind) {
+    nonisolated static func draw(_ r: inout Relationship, as kind: DiagramTypePackage.EdgeKind) {
         kind.apply(to: &r)
         r.kind = kind.id
         r.color = "theme"

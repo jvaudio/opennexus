@@ -1,0 +1,95 @@
+{
+  "aliases": [
+    "c4 model",
+    "level 1",
+    "context diagram",
+    "stakeholders",
+    "system landscape"
+  ],
+  "category": "software",
+  "collection": "architecture",
+  "id": "c4Context",
+  "kicker": "C4 DIAGRAM",
+  "name": "C4 system context",
+  "note": "Level 1 of C4: one box for your system, and round it everyone who uses it and every system it talks to. No technology yet. If a new colleague can follow it without you, it is done; then open the container starter for what is inside.",
+  "order": 113,
+  "outline": [
+    "Clinic booking in context",
+    "  Patient >person",
+    "  Receptionist >person",
+    "  Doctor >person",
+    "  Clinic booking\nBooks and reminds >system",
+    "  Practice manager >person",
+    "  Reporting tool\nMonthly figures >externalSystem",
+    "  Identity service\nStaff sign-in >externalSystem",
+    "  Payment service\nTakes deposits >externalSystem",
+    "  Message service\nTexts and email >externalSystem",
+    "  Health records\nPatient history >externalSystem",
+    "  Insurer portal\nChecks cover >externalSystem"
+  ],
+  "relationships": [
+    {
+      "from": "Patient",
+      "kind": "relationship",
+      "label": "Books visits",
+      "to": "Clinic booking\nBooks and reminds"
+    },
+    {
+      "from": "Receptionist",
+      "kind": "relationship",
+      "label": "Moves visits",
+      "to": "Clinic booking\nBooks and reminds"
+    },
+    {
+      "from": "Doctor",
+      "kind": "relationship",
+      "label": "Sees the day",
+      "to": "Clinic booking\nBooks and reminds"
+    },
+    {
+      "from": "Practice manager",
+      "kind": "relationship",
+      "label": "Reads",
+      "to": "Reporting tool\nMonthly figures"
+    },
+    {
+      "from": "Clinic booking\nBooks and reminds",
+      "kind": "relationship",
+      "label": "Sends counts",
+      "to": "Reporting tool\nMonthly figures"
+    },
+    {
+      "from": "Clinic booking\nBooks and reminds",
+      "kind": "relationship",
+      "label": "Signs in with",
+      "to": "Identity service\nStaff sign-in"
+    },
+    {
+      "from": "Clinic booking\nBooks and reminds",
+      "kind": "relationship",
+      "label": "Charges",
+      "to": "Payment service\nTakes deposits"
+    },
+    {
+      "from": "Clinic booking\nBooks and reminds",
+      "kind": "relationship",
+      "label": "Reminds by",
+      "to": "Message service\nTexts and email"
+    },
+    {
+      "from": "Clinic booking\nBooks and reminds",
+      "kind": "relationship",
+      "label": "Reads history",
+      "to": "Health records\nPatient history"
+    },
+    {
+      "from": "Clinic booking\nBooks and reminds",
+      "kind": "relationship",
+      "label": "Asks",
+      "to": "Insurer portal\nChecks cover"
+    }
+  ],
+  "summary": "The system, its people and neighbours",
+  "title": "Clinic booking in context",
+  "type": "c4Diagram"
+}

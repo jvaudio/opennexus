@@ -1,0 +1,109 @@
+{
+  "aliases": [
+    "c4 model",
+    "level 3",
+    "component diagram",
+    "modules",
+    "code structure"
+  ],
+  "boundaries": [
+    {
+      "meaning": "container",
+      "title": "Booking API",
+      "topics": [
+        "Visit controller\n[Go]\nHandles requests",
+        "Staff controller\n[Go]\nChecks sign-in",
+        "Booking rules\n[Go]\nFinds free slots",
+        "Payment client\n[Go]\nTakes deposits",
+        "Booking store\n[Go]\nSaves visits",
+        "Reminder planner\n[Go]\nQueues reminders"
+      ]
+    }
+  ],
+  "category": "software",
+  "collection": "architecture",
+  "id": "c4Components",
+  "kicker": "C4 DIAGRAM",
+  "name": "C4 components",
+  "note": "Level 3 of C4: the main parts inside one container, here the booking API. Draw it only for a container people keep asking about, and stop at the parts you would name aloud. The boxes outside the boundary are the container's neighbours.",
+  "order": 115,
+  "outline": [
+    "Inside the booking API",
+    "  Patient app\n[Swift] >container",
+    "  Desk site\n[TypeScript] >container",
+    "  Visit controller\n[Go]\nHandles requests >component",
+    "  Staff controller\n[Go]\nChecks sign-in >component",
+    "  Booking rules\n[Go]\nFinds free slots >component",
+    "  Payment client\n[Go]\nTakes deposits >component",
+    "  Booking store\n[Go]\nSaves visits >component",
+    "  Reminder planner\n[Go]\nQueues reminders >component",
+    "  Payment service >externalSystem",
+    "  Booking database\n[SQL] >db",
+    "  Reminder queue\n[AMQP] >queue"
+  ],
+  "relationships": [
+    {
+      "from": "Patient app\n[Swift]",
+      "kind": "relationship",
+      "label": "Calls [HTTPS]",
+      "to": "Visit controller\n[Go]\nHandles requests"
+    },
+    {
+      "from": "Desk site\n[TypeScript]",
+      "kind": "relationship",
+      "label": "Calls [HTTPS]",
+      "to": "Staff controller\n[Go]\nChecks sign-in"
+    },
+    {
+      "from": "Visit controller\n[Go]\nHandles requests",
+      "kind": "relationship",
+      "label": "Asks",
+      "to": "Booking rules\n[Go]\nFinds free slots"
+    },
+    {
+      "from": "Staff controller\n[Go]\nChecks sign-in",
+      "kind": "relationship",
+      "label": "Asks",
+      "to": "Booking rules\n[Go]\nFinds free slots"
+    },
+    {
+      "from": "Booking rules\n[Go]\nFinds free slots",
+      "kind": "relationship",
+      "label": "Charges by",
+      "to": "Payment client\n[Go]\nTakes deposits"
+    },
+    {
+      "from": "Booking rules\n[Go]\nFinds free slots",
+      "kind": "relationship",
+      "label": "Saves by",
+      "to": "Booking store\n[Go]\nSaves visits"
+    },
+    {
+      "from": "Booking rules\n[Go]\nFinds free slots",
+      "kind": "relationship",
+      "label": "Reminds by",
+      "to": "Reminder planner\n[Go]\nQueues reminders"
+    },
+    {
+      "from": "Payment client\n[Go]\nTakes deposits",
+      "kind": "relationship",
+      "label": "Pays [HTTPS]",
+      "to": "Payment service"
+    },
+    {
+      "from": "Booking store\n[Go]\nSaves visits",
+      "kind": "relationship",
+      "label": "Writes [SQL]",
+      "to": "Booking database\n[SQL]"
+    },
+    {
+      "from": "Reminder planner\n[Go]\nQueues reminders",
+      "kind": "relationship",
+      "label": "Adds [AMQP]",
+      "to": "Reminder queue\n[AMQP]"
+    }
+  ],
+  "summary": "The parts inside one container",
+  "title": "Inside the booking API",
+  "type": "c4Diagram"
+}

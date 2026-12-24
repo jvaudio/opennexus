@@ -1,0 +1,122 @@
+{
+  "aliases": [
+    "sign in",
+    "authentication",
+    "session timeout",
+    "mfa",
+    "fsm"
+  ],
+  "category": "software",
+  "collection": "security",
+  "details": [
+    {
+      "note": "Say how to get back in: a wait, a mail or a call. A lock with no way out is an outage for one person.",
+      "topic": "Locked"
+    }
+  ],
+  "id": "loginSession",
+  "kicker": "STATE MACHINE",
+  "name": "Login session",
+  "note": "What a session goes through, from the sign-in page to the end. The diamond is a guard: one event, three ways out. Set your own limits for tries and idle time, and check that every state has a way out.",
+  "order": 108,
+  "outline": [
+    "Login session",
+    "  Start >start",
+    "  Signed out",
+    "  Correct? >choice",
+    "  Asking for code",
+    "  New password",
+    "  Locked",
+    "  Signed in",
+    "  Idle",
+    "  Expired",
+    "  Revoked",
+    "  End >end"
+  ],
+  "relationships": [
+    {
+      "from": "Start",
+      "kind": "transition",
+      "to": "Signed out"
+    },
+    {
+      "from": "Signed out",
+      "kind": "transition",
+      "label": "submit",
+      "to": "Correct?"
+    },
+    {
+      "from": "Correct?",
+      "kind": "transition",
+      "label": "[yes]",
+      "to": "Asking for code"
+    },
+    {
+      "from": "Correct?",
+      "kind": "transition",
+      "label": "[too old]",
+      "to": "New password"
+    },
+    {
+      "from": "Correct?",
+      "kind": "transition",
+      "label": "[fifth miss]",
+      "to": "Locked"
+    },
+    {
+      "from": "Asking for code",
+      "kind": "transition",
+      "label": "code fits",
+      "to": "Signed in"
+    },
+    {
+      "from": "New password",
+      "kind": "transition",
+      "label": "saved",
+      "to": "Signed in"
+    },
+    {
+      "from": "Signed in",
+      "kind": "transition",
+      "label": "5 min quiet",
+      "to": "Idle"
+    },
+    {
+      "from": "Signed in",
+      "kind": "transition",
+      "label": "8 hours",
+      "to": "Expired"
+    },
+    {
+      "from": "Signed in",
+      "kind": "transition",
+      "label": "admin acts",
+      "to": "Revoked"
+    },
+    {
+      "from": "Idle",
+      "kind": "transition",
+      "label": "25 min more",
+      "to": "End"
+    },
+    {
+      "from": "Expired",
+      "kind": "transition",
+      "to": "End"
+    },
+    {
+      "from": "Revoked",
+      "kind": "transition",
+      "label": "/ log it",
+      "to": "End"
+    },
+    {
+      "from": "Locked",
+      "kind": "transition",
+      "to": "End"
+    }
+  ],
+  "summary": "Sign in, idle, lock and expire",
+  "title": "Login session",
+  "type": "stateDiagram"
+}

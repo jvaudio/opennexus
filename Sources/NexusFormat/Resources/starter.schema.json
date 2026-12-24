@@ -26,7 +26,7 @@
       "uniqueItems": true
     },
     "boundaries": {
-      "description": "Boundaries around outline topics' branches: groups, zones, networks and trust boundaries.",
+      "description": "Boundaries around outline topics' branches: groups, zones, networks, trust boundaries and a C4 diagram's systems.",
       "items": {
         "additionalProperties": false,
         "properties": {
@@ -37,7 +37,10 @@
               "zone",
               "vpc",
               "subnet",
-              "trust"
+              "trust",
+              "enterprise",
+              "system",
+              "container"
             ]
           },
           "title": {
@@ -231,7 +234,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "A relationship kind, such as a sequence diagram's return message.",
+            "description": "A relationship kind: a sequence diagram's return message, or one of the type's edge kinds, such as inheritance, which it is then drawn as.",
             "minLength": 1,
             "type": "string"
           },
