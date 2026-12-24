@@ -46,6 +46,7 @@ ids: the `classes` inference provider, and the `classDiagram` drawing and chrome
 It also needed one new format key, `compartments`. The ER diagram needed two: the
 `entities` provider and the `er` Mermaid flavour. It names the class diagram's chrome, and no
 drawing. The state machine needed two: the `transitions` chrome and the `state` flavour.
+The network diagram needed two: the `links` chrome and the `network` flavour. It names the architecture's drawing for its icons.
 
 ## 1. The package and its manifest
 
@@ -105,8 +106,8 @@ diagram's identity and naming keys:
   package for a newer format is refused before anything else in it is read.
 - **`version`** is the package's own `major.minor.patch`.
 - **`order`** is the type's place in every list of types. It must not repeat another type's
-  order. Take the next number after the last type's: the state machine is 19, so the next
-  type is 20.
+  order. Take the next number after the last type's: the network diagram is 20, so the next
+  type is 21.
 - **`technical: true`** gives the type node kinds, and draws its tree edges as flows.
   Hierarchy types (mind map, org chart, tree, …) leave it out. Connect mode doesn't depend
   on it: every type has it.
@@ -117,9 +118,9 @@ diagram's identity and naming keys:
   structures.
 - **`convert`** puts the type in Convert (⌥⌘T). The `featured` tiles 1–8 are all taken, so
   a new type takes the next `more` tile. The class diagram took `more` 8, the ER diagram 9
-  and the state machine 10, so the next is 11. `words` are what the assistant converts by ("turn this into a class
+  the state machine 10 and the network diagram 11, so the next is 12. `words` are what the assistant converts by ("turn this into a class
   diagram"), in lower case. `wordOrder` is the type's turn among those words; take one no
-  type uses (1–14 are taken, so the next is 15).
+  type uses (1–15 are taken, so the next is 16).
 - **`home`** gives the type a card among Home's New cards. The class diagram has none:
   new types are reached through the starter picker, which lists every type (a proposed
   decision in `plans/0.6-uml-class.md`).
@@ -309,6 +310,11 @@ mode draws the first kind, the label editor that opens after it lists the names,
 committing a name sets the kind. Committing Mermaid's notation works too, but that is code
 (`CanvasController.relationshipKind`): it knows the class diagram's arrows, by edge kind id,
 and the ER diagram's cardinalities (`||--o{`), by the kinds' `ends`.
+
+The `links` chrome (the network diagram's) has both: Tab adds the next device and its link, and a
+kind's name typed as the link's label sets its kind. `/subnet` and `/zone` wrap the selection in a
+boundary with that meaning. Its kinds have `none` at both ends, which is also what tells the
+draw.io export to write the lines as links and every boundary (`DiagramDescriptor.drawsLinks`).
 
 With the `transitions` chrome (the state machine's), Connect mode draws the first kind too, and
 also offers the state it starts from, last, for a transition to itself. Its label is always a label: nothing typed there names a kind. Tab on a state adds the
@@ -553,7 +559,7 @@ One more part is code named by id, and one is data:
 ## 8. Mermaid: Copy as Mermaid and Export (OPN-299)
 
 `export.mermaid` names the Mermaid flavour that suits the type: `mindmap`, `flowchart`,
-`sequence`, `class`, `er` or `state` (`MermaidFormat.Flavour`, `DiagramKit.mermaidFlavours`). Every type
+`sequence`, `class`, `er`, `state` or `network` (`MermaidFormat.Flavour`, `DiagramKit.mermaidFlavours`). Every type
 must name one. The class diagram says `"export": { "mermaid": "class" }`, the ER diagram
 `"er"`. Settings › Export and the export sheet list every registered flavour by themselves.
 
@@ -578,6 +584,11 @@ the type `MermaidClass.type` finds: the first type with compartments and the `cl
 `MermaidER` (`MermaidER.swift`, beside it) does the same for the ER diagram and `er`.
 
 `MermaidState` does it for the state machine and `state` (`stateDiagram-v2`).
+
+`MermaidNetwork` does it for the network diagram and `network`, which is a Mermaid flowchart: two
+flavours open the same header. Such a flavour also gives `claims`, which looks at the lines after
+the header for a mark its exporter writes (`classDef openNexusNetwork`). A flavour that claims the
+text is asked first; without the mark it is `flowchart`'s.
 
 A type that needs a flavour Mermaid has but the exporter doesn't (`requirementDiagram`, say) is
 code. The ER diagram's `er` is the example to copy:
@@ -604,7 +615,7 @@ Nothing else lists flavours: the exporter, the importer, the export sheet and Se
 `allCases`. The catalog writer adds the name as a Settings option.
 
 PlantUML (`PlantUMLFormat.export`) follows the type's flavour: a flavour may register a
-`plantUML` writer. Only `sequence` and `flowchart` do. Class, ER and state diagrams export to
+`plantUML` writer. Only `sequence`, `flowchart` and `network` do. Class, ER and state diagrams export to
 PlantUML as mind maps.
 
 ## 9. Starters
@@ -671,8 +682,8 @@ diagrams have until OPN-143.
   (`git restore Tests/NexusCanvasTests/StarterGoldens` leaves untracked files alone).
 - **Three or more per type.** `StarterContentTests.everyTypeAndCollectionIsStocked` wants
   at least three templates for every type. A type with fewer needs an exemption by name in
-  `StarterContentTests.stocked` (`stockedLater`, which holds `classDiagram`, `erDiagram` and
-  `stateDiagram` today).
+  `StarterContentTests.stocked` (`stockedLater`, which holds `classDiagram`, `erDiagram`,
+  `stateDiagram` and `networkDiagram` today).
 - **A guide** is `guide.json` (`schema/guide.schema.json`), named by `guide`. Its steps may
   name only the type's kinds, and a `rules` step only the type's rule provider. A tip's
   `{command.id}` must be a real command, and the Blank starter must not already meet the

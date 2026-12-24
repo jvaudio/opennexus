@@ -43,7 +43,7 @@ extension CanvasController {
         }.map(\.end)
         // A state can lead to itself (`Idle --> Idle`): offered after every other, so ↩ alone
         // never picks it (OPN-371).
-        if diagramChrome.transitions, let state = source.topic, state != canvas.root { ranked.append(source) }
+        if diagramChrome.loops, let state = source.topic, state != canvas.root { ranked.append(source) }
         let hints = ConnectState.hints(count: ranked.count)
         var state = ConnectState(
             source: source,

@@ -14,6 +14,10 @@ extension MermaidFormat {
 
         /// Whether a diagram whose first line is `header`, in lower case, is this kind.
         let opens: @Sendable (_ header: String) -> Bool
+        /// For a kind that shares its header with another: whether the lines after the header are
+        /// this one's. It is asked before the kinds that have none (a network is a flowchart
+        /// with our mark, OPN-142).
+        let claims: (@Sendable (_ lines: [String]) -> Bool)?
         /// The canvas as this kind of diagram.
         let write: @Sendable (Canvas) -> String
         /// Reads the lines after the header. Nil when the type it reads as isn't loaded.
@@ -25,6 +29,7 @@ extension MermaidFormat {
 
         init(
             _ rawValue: String, opens: @escaping @Sendable (String) -> Bool,
+            claims: (@Sendable ([String]) -> Bool)? = nil,
             write: @escaping @Sendable (Canvas) -> String,
             read: @escaping @Sendable ([String], String, inout ImportReport) -> ICanvas?,
             plantUML: (@Sendable (Canvas) -> String)? = nil,
@@ -32,6 +37,7 @@ extension MermaidFormat {
         ) {
             self.rawValue = rawValue
             self.opens = opens
+            self.claims = claims
             self.write = write
             self.read = read
             self.plantUML = plantUML
@@ -45,7 +51,7 @@ extension MermaidFormat {
         }
 
         /// The registered flavours, in the order the export sheet and Settings list them.
-        public static let allCases: [Flavour] = [.mindmap, .flowchart, .sequence, .class, .er, .state]
+        public static let allCases: [Flavour] = [.mindmap, .flowchart, .sequence, .class, .er, .state, .network]
 
         public static func == (a: Flavour, b: Flavour) -> Bool { a.rawValue == b.rawValue }
         public func hash(into hasher: inout Hasher) { hasher.combine(rawValue) }

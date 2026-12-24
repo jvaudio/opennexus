@@ -194,8 +194,10 @@ public enum MermaidFormat {
         guard let head = body.first?.trimmed.lowercased() else { throw ImportError.empty(title) }
         report.sheets = 1
         // A flavour whose type isn't loaded reads nothing, and is reported as unsupported.
-        for flavour in Flavour.allCases where flavour.opens(head) {
-            if let canvas = flavour.read(Array(body.dropFirst()), title, &report) { return canvas }
+        let rest = Array(body.dropFirst())
+        let opened = Flavour.allCases.filter { $0.opens(head) }
+        for flavour in opened.filter({ $0.claims?(rest) == true }) + opened.filter({ $0.claims == nil }) {
+            if let canvas = flavour.read(rest, title, &report) { return canvas }
         }
         throw ImportError.invalid(title, "Mermaid \(head.split(separator: " ").first ?? "") diagrams aren’t supported")
     }
