@@ -402,6 +402,36 @@ public enum SnapshotStore {
         return left
     }
 
+    /// Copies the snapshots kept for `source` to `documentID`, a document with an id of its own from now
+    /// on (D876): those its own key `open` opens, and plain ones, written as its file will be (`seal`).
+    /// What's sealed is never written in the clear (D863). False when one couldn't be written.
+    public static func take(
+        from source: String, to documentID: String, open: PackageCrypto.Key?, seal: PackageCrypto.Key?,
+        base: URL? = nil
+    ) -> Bool {
+        let dir = directory(documentID: documentID, base: base)
+        for s in list(documentID: source, for: open, base: base) where !s.encrypted || seal != nil {
+            guard var data = try? Data(contentsOf: s.url) else { continue }
+            if s.encrypted {
+                // One that's damaged stays where it is.
+                guard belongs(data, to: s), let open, let content = try? PackageCrypto.open(data, with: open) else {
+                    continue
+                }
+                data = content
+            }
+            let to = dir.appending(path: fileName(s.name, seal))
+            guard !FileManager.default.fileExists(atPath: to.path(percentEncoded: false)) else { continue }
+            do {
+                if let seal { data = try PackageCrypto.seal(data, with: seal, as: binding(documentID, s.name)) }
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try data.write(to: to, options: .atomic)
+            } catch {
+                return false
+            }
+        }
+        return true
+    }
+
     /// The names of those kept for that id that a document with `key` isn't shown: sealed with another
     /// one, or set aside.
     public static func hidden(documentID: String, for key: PackageCrypto.Key?, base: URL? = nil) -> [String] {

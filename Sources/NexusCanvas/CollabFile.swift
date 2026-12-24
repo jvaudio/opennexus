@@ -21,13 +21,17 @@ public enum SessionFile {
         agreed: Bool = false
     ) -> CollabSession? {
         guard let documentID else { return nil }
-        controller.store.savedAt = fileURL
-        settle(controller.store, fileURL: fileURL)
-        defer { sayKept(controller.store, center: center) }
-        guard
-            let s = center.resume(
-                store: controller.store, documentID: documentID, fileURL: fileURL, agreed: agreed)
-        else {
+        let store = controller.store
+        store.savedAt = fileURL
+        store.center = center
+        // Before anything is read or written for that id (D876).
+        identify(store, at: fileURL, center: center, agreed: agreed)
+        let id = self.documentID(store) ?? documentID
+        if store.newID != nil || id != documentID { showKeptChats(store) }
+        settle(store, fileURL: fileURL)
+        defer { sayKept(store, center: center) }
+        guard let s = center.resume(store: store, documentID: id, fileURL: fileURL, agreed: agreed) else {
+            if !agreed { askAboutSession(store, id, at: fileURL, center: center) }
             // A copy of the session's file, or the same file in a second window: said so.
             if let note = center.takeNote() { controller.showToast(note) }
             return nil
@@ -49,6 +53,14 @@ public enum SessionFile {
     {
         var doc = store.model
         doc.encrypted = store.fileSeal.key != nil
+        if let new = store.newID, !takeAlong(store) {
+            // The file keeps the id it has, and nothing is kept under either: the next save tries again.
+            doc.manifestExtra["documentID"] = .string(new.inFile)
+            if prefs.string("privacy.keepChats") != "document" { doc.chats = [] }
+            store.say(
+                Loc.t("Couldn’t copy this document’s AI chats and recovery snapshots · the next save tries again"))
+            return doc
+        }
         switch prefs.string("privacy.keepChats") {
         case "mac":
             if case .removing = store.fileSeal {
@@ -93,6 +105,10 @@ public enum SessionFile {
         store.onWroteFile?(ticket, ok)
         guard ok else { return }
         if let fileURL { store.savedAt = fileURL }
+        let center = center ?? store.center
+        // Its file has the id now.
+        let taken = store.newID
+        if taken?.copied == true { store.newID = nil }
         switch store.fileSeal {
         case .removing(let old, let after) where ticket.number > after:
             store.fileSeal = .plain
@@ -102,7 +118,16 @@ public enum SessionFile {
             settleAfterChange(store, from: old, fileURL: fileURL, center: center)
         default: break
         }
-        if let id = documentID(store) { SideFiles.claim(id, fileURL) }
+        guard store.newID == nil, let id = documentID(store) else { return }
+        SideFiles.claim(id, fileURL)
+        if let fileURL {
+            let center = center ?? .shared
+            // Another device changed its id, and the session it was in here waits for an answer.
+            let was = taken.flatMap { $0.inFile == id && center.record($0.source) != nil ? $0.source : nil }
+            center.places.note(
+                id, fileURL, tag: store.fileSeal.key?.info.tag,
+                was: store.staysSeparate ? nil : was ?? center.places[id]?.was)
+        }
     }
 
     /// That save went through. `written`: what it wrote, when known.
@@ -139,6 +164,7 @@ public enum SessionFile {
             store.fileSeal = .plain
         }
         if let s = session(store) { s.fileReverted(doc) } else { store.replace(with: doc) }
+        identify(store, at: fileURL ?? store.savedAt, center: store.center ?? .shared)
         if let key, let old, old.info != key.info {
             // A version with another password: what's kept beside it follows, as when it's changed.
             settle(store, fileURL: fileURL, change: .init(old: old))
@@ -168,9 +194,19 @@ public enum SessionFile {
     /// The AI chats kept on this device (Settings › Privacy & Data › Keep AI chats), for a
     /// document that was read without any.
     private static func putBackChats(_ store: DocumentStore, _ keptChats: ((String) -> [AIChat])?) {
-        guard store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] else { return }
+        guard store.model.chats.isEmpty, var id = documentID(store) else { return }
+        if let new = store.newID, !new.copied { id = new.source }
         let chats = keptChats?(id) ?? ChatStore.load(documentID: id, seal: store.fileSeal)
-        if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
+        guard !chats.isEmpty else { return }
+        store.updateDocument { $0.chats = chats }
+        store.chatsKeptFor = id
+    }
+
+    /// Which document it is was settled after it was read: the window shows the chats kept for that one.
+    private static func showKeptChats(_ store: DocumentStore) {
+        let source = store.newID.flatMap { $0.copied ? nil : $0.source } ?? documentID(store)
+        if let shown = store.chatsKeptFor, shown != source { store.updateDocument { $0.chats = [] } }
+        putBackChats(store, nil)
     }
 
     /// The document read an encrypted file it has no password for yet: nothing about it is
@@ -264,7 +300,9 @@ public enum SessionFile {
         reseal(store, from: old, fileURL: fileURL, center: center)
         let done = settle(store, fileURL: fileURL, change: .init(old: old))
         // Never after a removal: what's kept is still sealed with it, and so may a copy be (OPN-385).
-        if done, store.fileSeal.key != nil, let old, !keepsAny(store, sealedWith: old.info, center: center) {
+        if done, store.newID == nil, store.fileSeal.key != nil, let old,
+            !keepsAny(store, sealedWith: old.info, center: center)
+        {
             RememberedPasswords.current.forget(old.info)
         }
         if store.chatsWait, let id = documentID(store) {
@@ -278,21 +316,26 @@ public enum SessionFile {
         sayKept(store, center: center)
     }
 
-    /// Whether a file that's kept is still sealed with that key. The names of chats and snapshots say
+    /// Whether a file that's kept, or another document's own, is still sealed with that key. The names of chats and snapshots say
     /// so, for every document; the headers of this one's session files do.
     private static func keepsAny(
         _ store: DocumentStore, sealedWith info: PackageCrypto.Info, center: CollabCenter?
     ) -> Bool {
         guard let id = documentID(store) else { return false }
+        let center = center ?? session(store)?.center ?? .shared
         return ChatStore.keepsAny(sealedWith: info) || SnapshotStore.keepsAny(sealedWith: info, documentID: id)
-            || (center ?? session(store)?.center ?? .shared).keepsAny(id, sealedWith: info)
+            || center.keepsAny(id, sealedWith: info)
+        // The document it's a copy of has that password too, whatever is kept beside it.
     }
 
     /// What's kept beside a document with a password is sealed with it: when it opens (`change` nil),
     /// and after the password was set or changed. True when all of it could be.
     @discardableResult
     static func settle(_ store: DocumentStore, fileURL: URL?, change: PasswordChange? = nil) -> Bool {
-        guard store.fileSeal.isSettled, let id = documentID(store), let key = store.fileSeal.key else { return true }
+        // Not before its first save with a new id: what's kept is the other document's until then.
+        guard store.newID == nil, store.fileSeal.isSettled, let id = documentID(store),
+            let key = store.fileSeal.key
+        else { return true }
         let another = SideFiles.areAnothers(id, fileURL)
         let shown = ChatStore.load(documentID: id, seal: store.fileSeal)
         var chats = ChatStore.settle(documentID: id, key: key, another: another, change: change)
@@ -326,7 +369,7 @@ public enum SessionFile {
     /// Something is kept for the document that isn't shown: said once for each new set of such files,
     /// so nobody takes them for lost (D790, D863).
     static func sayKept(_ store: DocumentStore, center: CollabCenter?) {
-        guard store.fileSeal.isSettled, let id = documentID(store),
+        guard store.newID == nil, store.fileSeal.isSettled, let id = documentID(store),
             SideFiles.mention(hidden(store, id, center: center), id)
         else { return }
         if let key = store.fileSeal.key { SnapshotStore.keepHidden(documentID: id, for: key) }
@@ -445,6 +488,7 @@ public enum SessionFile {
     ) -> CollabSession? {
         store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
         store.replace(with: doc)
+        identify(store, at: fileURL, center: center)
         // Maybe a version from before the password was removed, as in `read`.
         if let fileURL { settle(store, fileURL: fileURL) }
         // Chats kept on this device were left out of the sealed files: back, as on opening (OPN-349).
@@ -647,6 +691,10 @@ open class FileBaseDocument: NSDocument {
             }
             // It wasn't written, so the window is still the file it was, and what was asked about it holds.
             if isCopy, error != nil {
+                if case .string(let id)? = before {
+                    self.store.newID?.id = id
+                    if self.store.settledID != nil { self.store.settledID = id }
+                }
                 self.store.updateDocument { $0.manifestExtra["documentID"] = before }
                 self.store.passwordGone = asked
             }

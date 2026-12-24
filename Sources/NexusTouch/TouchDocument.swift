@@ -40,9 +40,7 @@ public final class TouchDocument: UIDocument {
 
     /// What tells this document from others if its file is renamed while it's open (D784).
     var marks: Set<String> {
-        FileIdentity.marks(
-            manifest: store.model.manifestExtra,
-            encryption: cryptoKey?.info ?? lockedFiles.flatMap { PackageCrypto.info($0) })
+        SessionFile.marks(store, encryption: cryptoKey?.info ?? lockedFiles.flatMap { PackageCrypto.info($0) })
     }
 
     var isJSON: Bool { fileURL.pathExtension.lowercased() == "nexusjson" }
@@ -229,7 +227,9 @@ public final class TouchDocument: UIDocument {
 
     /// Settings › Files › Snapshot every N seconds of editing (the screen's timer calls this).
     public func writeSnapshot() {
-        guard prefs.bool("files.snapshots"), lockedFiles == nil, store.revision != lastSnapshotRevision else { return }
+        guard prefs.bool("files.snapshots"), lockedFiles == nil, SessionFile.maySnapshot(store),
+            store.revision != lastSnapshotRevision
+        else { return }
         lastSnapshotRevision = store.revision
         _ = try? SnapshotStore.write(
             NexusPackage.files(for: modelForSaving()), documentID: documentID, topics: store.model.topicCount,
@@ -237,7 +237,7 @@ public final class TouchDocument: UIDocument {
     }
 
     public var snapshots: [RecoverySnapshot] {
-        SnapshotStore.list(documentID: documentID, for: store.fileSeal.sealingKey)
+        SessionFile.snapshots(store, documentID: documentID)
     }
 
     /// Restore is one undo step.

@@ -44,15 +44,21 @@ struct CollabSecrets: Codable {
 @MainActor
 @Observable
 public final class CollabCenter {
-    public static let shared = CollabCenter(
-        directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appending(path: "OpenNexus/Collab"))
+    public static let shared: CollabCenter = {
+        let center = CollabCenter(
+            directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+                .appending(path: "OpenNexus/Collab"))
+        center.libraryPlace = { SyncCenter.shared.place(of: $0, near: $1) }
+        return center
+    }()
 
     @ObservationIgnored let directory: URL?
     @ObservationIgnored public var share: ShareCenter
     @ObservationIgnored public var prefs: Preferences
     /// How sockets reach a relay (tests use one in memory).
     @ObservationIgnored public var connector: (any RoomConnector)?
+    /// Where the sync library that holds a file knows the document with that id to be (D876).
+    @ObservationIgnored var libraryPlace: (_ documentID: String, _ near: URL) -> URL? = { _, _ in nil }
     /// How long a session waits between saves of its replica.
     @ObservationIgnored public var saveDelay = Duration.seconds(1)
     /// Where a view-only copy's edits made while it was closed are kept when the folder
@@ -190,7 +196,7 @@ public final class CollabCenter {
                 switch Self.match(s.fileURL, fileURL) {
                 case .different:
                     // A Duplicate, or a copy of the file elsewhere: a document of its own now.
-                    Self.separate(store)
+                    Self.separate(store, from: fileURL == nil ? nil : documentID)
                     note = Self.separatedNote
                 case .same, .unknown:
                     // The same file open twice: it isn't separated (that would strand the
@@ -218,6 +224,14 @@ public final class CollabCenter {
         let seal = store.fileSeal.forSession(at: fileURL)
         // It lost the password those files were sealed with, and the person hasn't said how (D877).
         let unanswered = isUnanswered(documentID, seal)
+        if unanswered, agreed, networkOn, record(documentID) != nil {
+            // Plain files there were written by someone else, or are older than the sealed ones: none is
+            // believed, now or at a later opening (OPN-385).
+            for ext in Self.contentFiles where versions(documentID)?.isBound(ext) == true {
+                guard let d = try? Data(contentsOf: file(documentID, ext)) else { continue }
+                setAside(documentID, ext, d, seal)
+            }
+        }
         if seal.sealingKey != nil, agreed || !unanswered, isSessionsFile(fileURL, documentID) {
             convertFiles(documentID, to: seal)
         }
@@ -242,8 +256,10 @@ public final class CollabCenter {
         if let path = record.file {
             switch Self.match(URL(fileURLWithPath: path), fileURL) {
             case .same: break
+            // Moved, and another file lies where it was.
+            case .different where store.isNotedFile: break
             case .different:
-                Self.separate(store)
+                Self.separate(store, from: fileURL == nil ? nil : documentID)
                 note = Self.separatedNote
                 return nil
             case .unknown:
@@ -260,11 +276,6 @@ public final class CollabCenter {
                 return nil
             }
             if seal.sealingKey == nil {
-                // A plain file where a sealed one belongs was put there by someone else.
-                for ext in Self.contentFiles where versions(documentID)?.isBound(ext) == true {
-                    guard let d = try? Data(contentsOf: file(documentID, ext)) else { continue }
-                    setAside(documentID, ext, d, seal)
-                }
                 passwordRemoved(documentID)
             } else {
                 recordVersions(documentID, now: true) { $0.answered() }
@@ -370,8 +381,13 @@ public final class CollabCenter {
     }
 
     /// A document that carries a session's id but isn't its file: it gets an id of its own.
-    static func separate(_ store: DocumentStore) {
-        store.updateDocument { $0.manifestExtra["documentID"] = .string(UUID().uuidString) }
+    /// `from`: the id of the file it may be a copy of. It takes along what's kept for that one, with its
+    /// first save (D876).
+    static func separate(_ store: DocumentStore, from source: String? = nil) {
+        let id = UUID().uuidString
+        store.updateDocument { $0.manifestExtra["documentID"] = .string(id) }
+        if store.settledID != nil { store.settledID = id }
+        if let source { store.newID = NewID(id: id, source: source, inFile: source) } else { store.newID?.id = id }
         // Asked about the document it was (D880).
         store.passwordGone = nil
     }
@@ -606,6 +622,23 @@ public final class CollabCenter {
             FileManager.default.fileExists(atPath: path)
         else { return false }
         return Self.match(URL(fileURLWithPath: path), url) == .same
+    }
+
+    /// Whether that document's live session has recorded the file at that place.
+    func isRecorded(_ documentID: String, at url: URL) -> Bool {
+        guard hasSecret(documentID), let path = record(documentID)?.file else { return false }
+        return Places.same(URL(fileURLWithPath: path), url)
+    }
+
+    func hasSecret(_ documentID: String) -> Bool { share.secrets.secret(Self.account(documentID)) != nil }
+
+    /// Where each document's file is on this device.
+    var places: Places {
+        Places(
+            file: SnapshotStore.testBase?.appending(path: "Places.json")
+                ?? directory.map {
+                    $0.deletingLastPathComponent().appending(path: "\($0.lastPathComponent).places.json")
+                })
     }
 
     /// Seals the content files with the document's key. Each is read as sealed with it, as sealed with
