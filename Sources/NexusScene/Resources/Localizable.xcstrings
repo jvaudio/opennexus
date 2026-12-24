@@ -2445,7 +2445,7 @@
       "comment" : "UI text (SyncViews.swift)",
       "extractionState" : "migrated"
     },
-    "A live session keeps a password-protected document in memory while it’s locked. What it keeps on this Mac’s disk is sealed with the document’s password." : {
+    "A live session keeps a password-protected document in memory while it’s locked. What it keeps on this Mac’s disk is sealed with the document’s password once you’ve unlocked it in this version. Single-file documents (.nexusjson) aren’t sealed." : {
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },

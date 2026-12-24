@@ -51,19 +51,19 @@ extension CollabMac {
     func save(during: () throws -> Void = {}) throws {
         let save = fileBase.begin(inPlace: true)
         fileBase.writing(save, store: store)
-        try write(store.model, key: store.seal.key)
+        try write(store.model, key: store.fileSeal.key)
         try during()
         fileBase.finished(save, ok: true, store: store, url: fileURL)
     }
 
     /// `NexusDocument.lockNow`: what it holds in the window's place until the unlock.
     func lock() throws -> [String: Data] {
-        let key = try #require(store.seal.key)
+        let key = try #require(store.fileSeal.key)
         var d = store.model
         d.encrypted = true
         let files = try PackageCrypto.encrypt(NexusPackage.files(for: d), with: key)
         SessionFile.locked(store, placeholder: CollabFileTests.lockedPlaceholder)
-        #expect(store.seal.key == nil, "the key goes with the content")
+        #expect(store.fileSeal.key == nil, "the key goes with the content")
         return files
     }
 
@@ -364,7 +364,7 @@ extension CollabFileTests {
         func writeJSON() throws {
             var d = a.store.model
             d.idSuffix = ""
-            d.encrypted = a.store.seal.key != nil
+            d.encrypted = a.store.fileSeal.key != nil
             try Data(ViewerCopy.json(d, pretty: true, prefs: a.prefs).utf8).write(to: single, options: .atomic)
         }
         func readJSON() throws -> DocumentModel {
@@ -375,7 +375,7 @@ extension CollabFileTests {
             a.fileURL = url
             let save = a.fileBase.begin(inPlace: true)
             a.fileBase.writing(save, store: a.store)
-            if url == single { try writeJSON() } else { try a.write(a.store.model, key: a.store.seal.key) }
+            if url == single { try writeJSON() } else { try a.write(a.store.model, key: a.store.fileSeal.key) }
             a.fileBase.finished(save, ok: true, store: a.store, url: url)
         }
         a.open(m)
@@ -518,7 +518,7 @@ extension CollabFileTests {
         let old = CollabMac.key("An old one")
         a.rename(risks, "Risks (last)")
         SessionFile.openedLocked(a.store, inWindow: Self.lockedPlaceholder)
-        #expect(a.store.seal.key == nil && s.locked)
+        #expect(a.store.fileSeal.key == nil && s.locked)
         #expect(a.store.model.canvases["c1"]?.title == "Locked", "nothing of the document is on screen")
         let replica = try PackageCrypto.open(try a.sessionFile("replica"), with: key)
         #expect(try replicaText(replica, risks) == "Risks (last)", "kept before the key went")

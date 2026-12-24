@@ -18,7 +18,7 @@ final class NexusDocument: FileBaseDocument {
     /// The derived key while the document is password-protected and unlocked (kept in memory
     /// only, by the store, so its live session's files are sealed with it too: D730). It changes
     /// through `SessionFile`: read, unlocked, locked, passwordChanged.
-    var cryptoKey: PackageCrypto.Key? { store.seal.key }
+    var cryptoKey: PackageCrypto.Key? { store.fileSeal.key }
     /// An encrypted package waiting for its password (the window shows the unlock prompt).
     nonisolated(unsafe) var lockedFiles: [String: Data]?
     private var snapshotTimer: Timer?
@@ -245,6 +245,17 @@ final class NexusDocument: FileBaseDocument {
         }
         let files = NexusPackage.flatten(fileWrapper)
         if PackageCrypto.isEncrypted(files), let info = PackageCrypto.info(files) {
+            // Reverting an unlocked document whose password is the same: the key in memory opens
+            // it, whatever Touch ID and the Keychain say.
+            let inMemory = MainActor.assumeIsolated { SessionFile.keyInMemory(store, for: info) }
+            if let inMemory, let opened = try? PackageCrypto.decrypt(files, with: inMemory) {
+                let doc = try NexusPackage.read(files: opened)
+                MainActor.assumeIsolated {
+                    SessionFile.read(store, doc, key: inMemory)
+                    diskBase = doc
+                }
+                return
+            }
             // The Keychain may already know the password (Touch ID first, if required).
             let touchRequired = UserDefaults.standard.bool(forKey: "files.touchID")
             if !touchRequired, UserDefaults.standard.object(forKey: "files.keychain") as? Bool ?? true,
@@ -261,8 +272,12 @@ final class NexusDocument: FileBaseDocument {
             }
             MainActor.assumeIsolated {
                 lockedFiles = files
-                SessionFile.openedLocked(store)
                 isFreshBlank = false
+                // In an open window it locks as `lockNow` does, and the password is asked for;
+                // otherwise the window asks as it opens.
+                guard !windowControllers.isEmpty else { return SessionFile.openedLocked(store) }
+                SessionFile.openedLocked(store, inWindow: Self.lockedPlaceholder)
+                Task { @MainActor [weak self] in self?.askForPassword() }
             }
             return
         }
@@ -426,8 +441,16 @@ final class NexusDocument: FileBaseDocument {
         autosave(withImplicitCancellability: false) { _ in }
         lockedFiles = sealed
         // The key goes with the content (D730).
-        SessionFile.locked(
-            store, placeholder: DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")]))
+        SessionFile.locked(store, placeholder: Self.lockedPlaceholder)
+        askForPassword()
+    }
+
+    /// What a locked document's window shows.
+    static var lockedPlaceholder: DocumentModel {
+        DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")])
+    }
+
+    func askForPassword() {
         for wc in windowControllers { (wc as? DocumentWindowController)?.promptUnlock() }
     }
 

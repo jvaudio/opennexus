@@ -169,23 +169,24 @@ struct DeviceTextTests {
         #expect(logged.hasSuffix("In the last 7 days OpenNexus made 2 requests to s3.example.com."), "\(logged)")
     }
 
-    /// D730: while live sessions are on, the summary names what a password doesn't cover.
-    @Test func theSummarySaysWhatALiveSessionKeepsOfALockedDocument() {
+    /// D730: while live sessions are on, Privacy & Data names what a password doesn't cover.
+    @Test func theSessionNoteSaysWhatAPasswordDoesntCover() {
         let prefs = Preferences.isolated()
         prefs.set("network.collab", true)
-        let limit = "A live session keeps a password-protected document in memory while it’s locked."
-        #expect(!NetworkActivity.summary(prefs, log: [], on: .mac).contains(limit), "the network is off")
+        #expect(NetworkActivity.sessionNote(prefs, on: .mac) == nil, "the network is off")
         prefs.set("network.enabled", true)
         for device in [HostDevice.mac, .iPad, .iPhone] {
-            let text = NetworkActivity.summary(prefs, log: [], on: device)
-            #expect(text.contains(limit), "\(device): \(text)")
+            let text = NetworkActivity.sessionNote(prefs, on: device) ?? ""
+            let memory = "A live session keeps a password-protected document in memory while it’s locked."
+            #expect(text.hasPrefix(memory), "\(device): \(text)")
             #expect(text.contains(device.says("What it keeps on this Mac’s disk is sealed")), "\(device): \(text)")
             // Not everything is: said in the same breath.
             #expect(text.contains("once you’ve unlocked it in this version"), "\(device): \(text)")
-            #expect(text.contains("Single-file documents (.nexusjson) aren’t sealed."), "\(device): \(text)")
+            #expect(text.hasSuffix("Single-file documents (.nexusjson) aren’t sealed."), "\(device): \(text)")
+            #expect(device == .mac || !Self.namesTheMac(text), "\(device): \(text)")
         }
         prefs.set("network.collab", false)
-        #expect(!NetworkActivity.summary(prefs, log: [], on: .mac).contains(limit))
+        #expect(NetworkActivity.sessionNote(prefs, on: .mac) == nil)
     }
 
     @Test func theRecorderRefusesTheDevicesOwnShortcuts() {

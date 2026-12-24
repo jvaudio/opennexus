@@ -28,7 +28,7 @@ public final class TouchDocument: UIDocument {
     public private(set) var lockedFiles: [String: Data]?
     /// The key while the document is password-protected and unlocked (memory only, kept by the
     /// store, as on the Mac: D730).
-    var cryptoKey: PackageCrypto.Key? { store.seal.key }
+    var cryptoKey: PackageCrypto.Key? { store.fileSeal.key }
     /// The document was just made (it opens with the central topic in Edit mode).
     public var isFresh = false
     /// Changes made elsewhere that were merged ("Updated from iCloud · ⌘Z undoes").
@@ -142,7 +142,12 @@ public final class TouchDocument: UIDocument {
         switch doc {
         case .locked(let files):
             lockedFiles = files
-            SessionFile.openedLocked(store)
+            // On screen already (read again): it locks, and the password is asked for. As it
+            // opens, the document's model asks.
+            guard diskBase != nil else { return SessionFile.openedLocked(store) }
+            SessionFile.openedLocked(
+                store, inWindow: DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")]))
+            onLocked?()
         case .open(let model):
             lockedFiles = nil
             // A revert in a live session goes to the others (OPN-63).
@@ -342,6 +347,8 @@ public final class TouchDocument: UIDocument {
 
     /// Saving or reading failed (the screen shows it).
     public var onError: ((String) -> Void)?
+    /// The open document locked, and its password is needed.
+    public var onLocked: (() -> Void)?
     /// Something to tell the person that isn't an error (a toast).
     public var onNotice: ((String) -> Void)?
 

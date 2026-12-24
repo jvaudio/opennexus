@@ -100,7 +100,6 @@ public enum NetworkActivity {
                         list, Loc.n("%lld request", "%lld requests", log.count),
                         Set(log.map(\.host)).sorted().joined(separator: ", ")))
         }
-        s += sessionLimit(prefs)
         if updateChecksOn(prefs) {
             s +=
                 " "
@@ -155,16 +154,17 @@ public enum NetworkActivity {
                         list, Loc.n("%lld request", "%lld requests", log.count),
                         Set(log.map(\.host)).sorted().joined(separator: ", ")))
         }
-        return s + device.says(sessionLimit(prefs))
+        return s
     }
 
-    /// What a password doesn't cover while live sessions are on (D730).
-    static func sessionLimit(_ prefs: Preferences) -> String {
-        guard networkOn(prefs), prefs.bool("network.collab") else { return "" }
-        return " "
-            + Loc.t(
-                "A live session keeps a password-protected document in memory while it’s locked. What it keeps on this Mac’s disk is sealed with the document’s password."
-            )
+    /// What a password doesn't cover while live sessions are on (D730), under the summary.
+    /// Not part of it: the summary is about the network, this is about the disk and memory.
+    public static func sessionNote(_ prefs: Preferences, on device: HostDevice) -> String? {
+        guard networkOn(prefs), prefs.bool("network.collab") else { return nil }
+        return device.says(
+            Loc.t(
+                "A live session keeps a password-protected document in memory while it’s locked. What it keeps on this Mac’s disk is sealed with the document’s password once you’ve unlocked it in this version. Single-file documents (.nexusjson) aren’t sealed."
+            ))
     }
 
     /// The log as a Markdown table, newest first (Open log…).

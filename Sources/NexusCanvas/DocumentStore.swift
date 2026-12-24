@@ -41,8 +41,8 @@ public final class DocumentStore {
     /// How what's kept on disk about this document outside its own file is written, with the
     /// document's key while it has a password (D730). `SessionFile` sets it; the live session
     /// follows it.
-    @ObservationIgnored public internal(set) var seal: FileSeal = .plain {
-        didSet { (collab as? CollabSession)?.seal = seal }
+    @ObservationIgnored public internal(set) var fileSeal: FileSeal = .plain {
+        didSet { (collab as? CollabSession)?.seal = fileSeal }
     }
     /// The document's contents are being made for its own file (`SessionFile.willSave`), for
     /// the save with that ticket.

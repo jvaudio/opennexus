@@ -57,8 +57,8 @@ public enum SessionFile {
     ) {
         guard let ticket else { return }
         store.onWroteFile?(ticket, ok)
-        if ok, case .removing(let old, let after) = store.seal, ticket.number > after {
-            store.seal = .plain
+        if ok, case .removing(let old, let after) = store.fileSeal, ticket.number > after {
+            store.fileSeal = .plain
             reseal(store, from: old, fileURL: fileURL, center: center)
         }
     }
@@ -73,21 +73,34 @@ public enum SessionFile {
     /// restored, a reload). `key`: what it was decrypted with, if it's encrypted (D730).
     public static func read(_ store: DocumentStore, _ doc: DocumentModel, key: PackageCrypto.Key? = nil) {
         if let key {
-            let old = store.seal.sealingKey
-            store.seal = .key(key)
+            let old = store.fileSeal.sealingKey
+            store.fileSeal = .key(key)
             // A version from before the password was changed: what the session keeps follows.
             if let s = session(store), old?.info != key.info { s.center?.reseal(s, from: old) }
-        } else if store.seal.isWithheld {
-            store.seal = .plain
+        } else if store.fileSeal.isWithheld {
+            store.fileSeal = .plain
         }
         if let s = session(store) { s.fileReverted(doc) } else { store.replace(with: doc) }
         store.didRead()
     }
 
     /// The document read an encrypted file it has no password for yet: nothing about it is
-    /// written until it's unlocked (D730).
+    /// written until it's unlocked (D730). `inWindow`: the document is open (Revert To Saved, a
+    /// version restored), so it locks as an idle one does: its content leaves the window, which
+    /// shows this placeholder, and the app asks for the password.
     public static func openedLocked(_ store: DocumentStore, inWindow placeholder: DocumentModel? = nil) {
-        store.seal = .withheld
+        guard let placeholder else { return store.fileSeal = .withheld }
+        locked(store, placeholder: placeholder)
+        session(store)?.reverting = true
+    }
+
+    /// The key in memory, if it's the one for an encrypted file with these parameters: reading
+    /// the file again needs no password then, also when it was removed and the file hasn't been
+    /// saved without it yet.
+    public static func keyInMemory(_ store: DocumentStore, for info: PackageCrypto.Info) -> PackageCrypto.Key? {
+        guard let k = store.fileSeal.sealingKey, k.info.salt == info.salt, k.info.iterations == info.iterations
+        else { return nil }
+        return k
     }
 
     /// The document was given a password, another password, or (`key` nil) none (D730). What
@@ -98,17 +111,17 @@ public enum SessionFile {
     public static func passwordChanged(
         _ store: DocumentStore, to key: PackageCrypto.Key?, fileURL: URL?, center: CollabCenter? = nil
     ) {
-        guard !store.seal.isWithheld else { return }
-        let old = store.seal.sealingKey
+        guard !store.fileSeal.isWithheld else { return }
+        let old = store.fileSeal.sealingKey
         if let key {
-            store.seal = .key(key)
+            store.fileSeal = .key(key)
             reseal(store, from: old, fileURL: fileURL, center: center)
         } else if let old {
-            store.seal = .removing(old, after: store.savesStarted)
+            store.fileSeal = .removing(old, after: store.savesStarted)
         }
     }
 
-    /// What the session keeps on disk, written again as `store.seal` now says. Also for a
+    /// What the session keeps on disk, written again as `store.fileSeal` now says. Also for a
     /// document that isn't in its session at the moment (the network is off).
     private static func reseal(
         _ store: DocumentStore, from old: PackageCrypto.Key?, fileURL: URL?, center: CollabCenter?
@@ -118,7 +131,7 @@ public enum SessionFile {
         } else if case .string(let id)? = store.model.manifestExtra["documentID"] {
             let center = center ?? .shared
             if center.isSessionsFile(fileURL, id) {
-                center.convertFiles(id, to: store.seal.forSession(at: fileURL), from: old)
+                center.convertFiles(id, to: store.fileSeal.forSession(at: fileURL), from: old)
             }
         }
     }
@@ -132,7 +145,7 @@ public enum SessionFile {
     /// until the unlock (D730).
     public static func locked(_ store: DocumentStore, placeholder: DocumentModel) {
         session(store)?.lock()
-        store.seal = .withheld
+        store.fileSeal = .withheld
         var placeholder = placeholder
         if let id = store.model.manifestExtra["documentID"] { placeholder.manifestExtra["documentID"] = id }
         store.replace(with: placeholder)
@@ -152,7 +165,7 @@ public enum SessionFile {
         rejoin controller: CanvasController? = nil, fileURL: URL? = nil,
         center: CollabCenter = .shared, keptChats: (String) -> [AIChat] = { ChatStore.load(documentID: $0) }
     ) -> CollabSession? {
-        store.seal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
+        store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
         store.replace(with: doc)
         // Chats kept on this device were left out of the sealed files: back, as on opening (OPN-349).
         if store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] {
@@ -161,8 +174,14 @@ public enum SessionFile {
         }
         if let s = session(store) {
             s.unlock()
-            // What arrived while it was locked is written now (D730).
-            s.saveNow()
+            // It locked on reverting to `doc`: that's an edit of this window's, as in `read`.
+            if s.reverting {
+                s.reverting = false
+                s.fileReverted(doc)
+            }
+            // What arrived while it was locked is written now, with the key it was unlocked
+            // with, which may be another version's (D730).
+            s.center?.reseal(s, from: nil)
             return s
         }
         // Opened locked: the session couldn't be found before; it can now (OPN-347).
