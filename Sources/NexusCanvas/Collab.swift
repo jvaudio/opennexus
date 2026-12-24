@@ -60,6 +60,8 @@ public final class CollabCenter {
     @ObservationIgnored public var copiesFolderName: String?
     /// Such a copy was written (the app opens it).
     @ObservationIgnored public var onKeptCopy: ((URL) -> Void)?
+    /// How the session's files are written (tests make it fail, as a full disk would).
+    @ObservationIgnored var writeFile: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     public private(set) var sessions: [String: CollabSession] = [:]
 
     public init(directory: URL?, share: ShareCenter = .shared, prefs: Preferences = .shared) {
@@ -192,6 +194,14 @@ public final class CollabCenter {
                 return s
             }
         }
+        // Locked: there's no key to read or write the session's files with (D730).
+        guard !store.fileSeal.isWithheld else { return nil }
+        // An encrypted document's session files from before 0.5 are plain: sealed now, also
+        // when the session can't be joined (D730).
+        let seal = store.fileSeal.forSession(at: fileURL)
+        if seal.sealingKey != nil, isSessionsFile(fileURL, documentID) {
+            convertFiles(documentID, to: seal)
+        }
         guard networkOn, let record = record(documentID),
             let data = share.secrets.secret(Self.account(documentID)),
             let secrets = try? JSONDecoder().decode(CollabSecrets.self, from: data),
@@ -218,14 +228,15 @@ public final class CollabCenter {
         var saved = record.saved
         let replica: Replica
         let lost: Bool
-        if saved.lastSeq > 0, let d = try? Data(contentsOf: file(documentID, "replica")),
+        if saved.lastSeq > 0, let d = content(documentID, "replica", seal),
             let r = try? Replica(decoding: d)
         {
             replica = r
             lost = false
         } else {
-            // The replica is lost (or never had anything from the relay): start empty and take
-            // the session's state again when it arrives.
+            // The replica is lost, can't be opened with the document's key (D730), or never had
+            // anything from the relay: start empty and take the session's state again when it
+            // arrives.
             replica = Replica(id: record.replica)
             saved.lastSeq = 0
             saved.outbox = []
@@ -240,8 +251,8 @@ public final class CollabCenter {
         // What the session last knew was in the file: edits made to it while it was closed
         // are what differs from this (OPN-63).
         let base = Reopening.chooseBase(
-            file: store.model, base: (try? Data(contentsOf: file(documentID, "base"))).flatMap(Reopening.decodeBase),
-            next: (try? Data(contentsOf: file(documentID, "base-next"))).flatMap(Reopening.decodeBase))
+            file: store.model, base: content(documentID, "base", seal).flatMap(Reopening.decodeBase),
+            next: content(documentID, "base-next", seal).flatMap(Reopening.decodeBase))
         if lost {
             // Nothing is kept on disk for it until the session's state has arrived and the
             // file's version is merged with it (`reconcilePending`).
@@ -371,7 +382,7 @@ public final class CollabCenter {
         session.unbind()
         sessions[session.documentID] = nil
         share.secrets.deleteSecret(Self.account(session.documentID))
-        for ext in ["json", "replica", "base", "base-next"] {
+        for ext in ["json"] + Self.contentFiles + Self.contentFiles.map({ $0 + Self.unopened }) {
             try? FileManager.default.removeItem(at: file(session.documentID, ext))
         }
     }
@@ -389,20 +400,113 @@ public final class CollabCenter {
         return try? ShareStore.decoder.decode(CollabRecord.self, from: d)
     }
 
+    // MARK: Sealing (D730)
+    //
+    // `replica`, `base` and `base-next` hold the document's content. While it has a password
+    // each is sealed with the document's key (`FileSeal.seal`, `PackageCrypto.seal`) before it's
+    // written, so no plain copy exists even for a moment, and opened with `FileSeal.open`
+    // (`PackageCrypto.open`). The record (`json`) holds no content: its unsent edits are sealed
+    // with the room's key, which is in the Keychain.
+
+    /// The session's files that hold the document's content.
+    static let contentFiles = ["replica", "base", "base-next"]
+
+    /// Added to the name of one that couldn't be opened, when it's set aside.
+    static let unopened = ".unopened"
+
+    /// What one of them holds, or nil when it's missing or can't be opened (it's set aside
+    /// then). A plain one whose sealing failed (`convertFiles`) is read as it is.
+    func content(_ documentID: String, _ ext: String, _ seal: FileSeal) -> Data? {
+        guard let data = try? Data(contentsOf: file(documentID, ext)) else { return nil }
+        if seal.sealingKey == nil {
+            if Self.looksPlain(data) { return data }
+        } else if let opened = seal.open(data) {
+            return opened
+        } else if Self.readable(data, ext) {
+            return data
+        }
+        setAside(documentID, ext, data, seal)
+        return nil
+    }
+
+    /// Whether `data` is one of the content files, whole and in the clear.
+    static func readable(_ data: Data, _ ext: String) -> Bool {
+        ext == "replica" ? (try? Replica(decoding: data)) != nil : Reopening.decodeBase(data) != nil
+    }
+
+    /// Whether `data` is text rather than sealed bytes, even if it's damaged: they're all JSON.
+    static func looksPlain(_ data: Data) -> Bool {
+        data.starts(with: Data("{\"".utf8)) || String(data: data, encoding: .utf8) != nil
+    }
+
+    /// Keeps a file that can't be opened beside the others, in place of the last one set aside:
+    /// it may belong to another password (a copy of the document, or a password changed on
+    /// another device). Damaged plain text of a document with a password is sealed on the way,
+    /// so none is left in the clear. If it can't be set aside it stays where it is.
+    func setAside(_ documentID: String, _ ext: String, _ data: Data, _ seal: FileSeal) {
+        let url = file(documentID, ext)
+        let aside = file(documentID, ext + Self.unopened)
+        if seal.sealingKey != nil, Self.looksPlain(data) {
+            guard let sealed = seal.seal(data), (try? writeFile(sealed, aside)) != nil else { return }
+            try? FileManager.default.removeItem(at: url)
+        } else {
+            // Replaces what's there in one step.
+            _ = rename(url.path(percentEncoded: false), aside.path(percentEncoded: false))
+        }
+    }
+
+    /// Whether `url` may be the file of the session kept for that document (`match`): a copy
+    /// elsewhere, perhaps with a password of its own, leaves the session's files alone.
+    func isSessionsFile(_ url: URL?, _ documentID: String) -> Bool {
+        guard let path = record(documentID)?.file else { return true }
+        return Self.match(URL(fileURLWithPath: path), url) != .different
+    }
+
+    /// Writes the content files again as `seal` says. Each is read as `seal` has it, as sealed
+    /// with `old`, or as plain. The file is only ever replaced by its new form, in one step: if
+    /// that can't be written (the disk is full), it stays as it was for the next attempt, since
+    /// it may be all there is of edits not sent yet. One that can't be opened is set aside.
+    func convertFiles(_ documentID: String, to seal: FileSeal, from old: PackageCrypto.Key? = nil) {
+        guard directory != nil, !seal.isWithheld else { return }
+        for ext in Self.contentFiles {
+            let url = file(documentID, ext)
+            guard let data = try? Data(contentsOf: url) else { continue }
+            if seal.sealingKey != nil, seal.open(data) != nil { continue }
+            let content = old.flatMap { try? PackageCrypto.open(data, with: $0) } ?? data
+            guard Self.readable(content, ext) else {
+                setAside(documentID, ext, data, seal)
+                continue
+            }
+            if let out = seal.seal(content) { try? writeFile(out, url) }
+        }
+    }
+
+    /// The document's password changed: what's on disk is written again, then what the session
+    /// has now.
+    func reseal(_ s: CollabSession, from old: PackageCrypto.Key?) {
+        convertFiles(s.documentID, to: s.sessionSeal, from: old)
+        if s.fileBase != nil { s.baseDirty = true }
+        s.saveNow()
+    }
+
     func save(_ s: CollabSession) {
         // A lost replica waiting for the session's state, or a window that left to keep the
-        // file's edits: nothing on disk changes (OPN-63).
-        guard let directory, s.pending == nil, !s.detached else { return }
+        // file's edits: nothing on disk changes (OPN-63). Nor while the document is locked:
+        // what arrives then is written at the unlock (D730). The record goes with the replica,
+        // whose place in the session it holds, so neither is written without the other.
+        guard let directory, s.pending == nil, !s.detached, !s.locked,
+            let replica = (try? s.client.replica.encoded()).flatMap({ s.sessionSeal.seal($0) })
+        else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let r = CollabRecord(
             documentID: s.documentID, server: s.invite.server, room: s.invite.room, host: s.isHost,
             replica: s.client.replica.id, saved: s.client.saved, started: s.started,
             file: s.fileURL?.path(percentEncoded: false))
-        if let d = try? ShareStore.encoder.encode(r) { try? d.write(to: file(s.documentID, "json"), options: .atomic) }
-        if let d = try? s.client.replica.encoded() { try? d.write(to: file(s.documentID, "replica"), options: .atomic) }
+        if let d = try? ShareStore.encoder.encode(r) { try? writeFile(d, file(s.documentID, "json")) }
+        try? writeFile(replica, file(s.documentID, "replica"))
         // Only when it changed: a save of the file, or the file's edits merged or kept.
-        if s.baseDirty, let base = s.fileBase,
-            (try? Reopening.encodeBase(base).write(to: file(s.documentID, "base"), options: .atomic)) != nil
+        if s.baseDirty, let base = s.fileBase, let data = s.sessionSeal.seal(Reopening.encodeBase(base)),
+            (try? writeFile(data, file(s.documentID, "base"))) != nil
         {
             s.baseDirty = false
             if s.nextBase == nil { try? FileManager.default.removeItem(at: file(s.documentID, "base-next")) }
@@ -413,9 +517,9 @@ public final class CollabCenter {
     /// known to be done, so a crash in between can still tell its own save from an edit made
     /// elsewhere.
     func saveNext(_ s: CollabSession, _ model: DocumentModel) {
-        guard let directory else { return }
+        guard let directory, !s.locked, let data = s.sessionSeal.seal(Reopening.encodeBase(model)) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? Reopening.encodeBase(model).write(to: file(s.documentID, "base-next"), options: .atomic)
+        try? writeFile(data, file(s.documentID, "base-next"))
     }
 }
 
@@ -472,6 +576,15 @@ public final class CollabSession: CollabBinding {
     /// The window's encrypted document is locked (OPN-286): the store holds a placeholder, so
     /// the others' edits wait in the replica, and the window takes them when it's unlocked.
     @ObservationIgnored var locked = false
+    /// How what's kept on disk is written: the store's (`DocumentStore.fileSeal`), kept here too so
+    /// a last save after the window is gone is still sealed (D730).
+    @ObservationIgnored var seal: FileSeal = .plain
+    /// The same for the session's own files, which are plain when the document's file is
+    /// (`FileSeal.forSession`).
+    var sessionSeal: FileSeal { seal.forSession(at: fileURL) }
+    /// It locked because its window reverted to a version whose password wasn't at hand (D730):
+    /// unlocking makes that version everyone's, as a revert does.
+    @ObservationIgnored var reverting = false
     /// The window is closing (the iPad's close finishes later): reopening may take over.
     @ObservationIgnored var closing = false
     /// Something to say when the window attaches (the file may be a copy of the session's).
@@ -551,6 +664,7 @@ public final class CollabSession: CollabBinding {
     func bind(_ store: DocumentStore) {
         self.store = store
         store.collab = self
+        seal = store.fileSeal
         store.updateDocument { $0.idSuffix = client.replica.idSuffix }
         client.clearHistory()
     }
@@ -674,9 +788,17 @@ public final class CollabSession: CollabBinding {
         if pending == nil, !detached { saveNow() }
     }
 
+    /// The document's file is at `url` now. Saved as the other kind of file (a package, which its
+    /// password encrypts, or a single file, which it doesn't), what's kept on disk follows it.
+    func moved(to url: URL) {
+        let old = sessionSeal.sealingKey
+        fileURL = url
+        if (old == nil) != (sessionSeal.sealingKey == nil) { center?.reseal(self, from: old) }
+    }
+
     /// The window's document is at `url` (a session started or joined here).
     public func documentIsAt(_ url: URL?) {
-        if let url { fileURL = url }
+        if let url { moved(to: url) }
     }
 
     /// A save of the document's own file is starting, with `model`: kept until it's done.
@@ -691,7 +813,7 @@ public final class CollabSession: CollabBinding {
     /// since, so `nextBase` may be its version, not this one's).
     public func fileSaved(to url: URL?, written: DocumentModel? = nil) {
         guard pending == nil, !detached, let model = written ?? nextBase else { return }
-        if let url { fileURL = url }
+        if let url { moved(to: url) }
         // A later save still under way keeps its pending version.
         var later: DocumentModel?
         if let n = nextBase, let written, !Reopening.sameShared(n, written) { later = n }
@@ -926,19 +1048,21 @@ public final class CollabSession: CollabBinding {
     }
 
     /// Writes `doc` as "<file> (edited while closed).nexus" beside the document's file, or
-    /// else into the center's copies folder. Returns where, or nil when neither worked.
+    /// else into the center's copies folder, encrypted with the document's key while it has a
+    /// password (D730). Returns where, or nil when neither worked.
     func keepCopyBeside(_ doc: DocumentModel) -> URL? {
         var aside = doc
         aside.manifestExtra["documentID"] = nil
         aside.idSuffix = ""
+        guard let files = seal.package(aside) else { return nil }
         let stem = fileURL?.deletingPathExtension().lastPathComponent ?? Loc.t("Live Session")
         for folder in [fileURL?.deletingLastPathComponent(), center?.copiesFolder].compactMap({ $0 }) {
-            if let url = Self.writeCopy(aside, in: folder, stem: stem) { return url }
+            if let url = Self.writeCopy(files, in: folder, stem: stem) { return url }
         }
         return nil
     }
 
-    static func writeCopy(_ doc: DocumentModel, in folder: URL, stem: String) -> URL? {
+    static func writeCopy(_ files: [String: Data], in folder: URL, stem: String) -> URL? {
         let fm = FileManager.default
         let suffix = Loc.t("edited while closed")
         var out = folder.appending(path: "\(stem) (\(suffix)).nexus")
@@ -949,7 +1073,7 @@ public final class CollabSession: CollabBinding {
         }
         do {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            try NexusPackage.write(doc, to: out)
+            try NexusPackage.directoryWrapper(from: files).write(to: out, options: [.atomic], originalContentsURL: nil)
             return out
         } catch {
             return nil
@@ -969,8 +1093,12 @@ public final class CollabSession: CollabBinding {
         }
     }
 
-    /// The window's encrypted document locked: its store now holds a placeholder (OPN-286).
-    func lock() { locked = true }
+    /// The window's encrypted document is locking: its store is about to hold a placeholder
+    /// (OPN-286). What the session has is written while the key is still here (D730).
+    func lock() {
+        saveNow()
+        locked = true
+    }
 
     /// It was unlocked, and its store holds what it had when it locked: new ids take this
     /// replica's suffix again, and the window takes the session's state, which has everything

@@ -592,6 +592,11 @@ private struct NetworkLogCard: View {
             .accessibilityElement(children: .combine)
             Text(NetworkActivity.summary(prefs, log: recent))
                 .font(.chrome(12.5)).foregroundStyle(.white.opacity(0.7)).fixedSize(horizontal: false, vertical: true)
+            if let note = NetworkActivity.sessionNote(prefs, on: .current) {
+                Text(note)
+                    .font(.chrome(12.5)).foregroundStyle(.white.opacity(0.7))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Button("Open log…") { onAction("privacy.log") }
                 Button("Export Log…") { onAction("privacy.exportLog") }.disabled(log.entries.isEmpty)

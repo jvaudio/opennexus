@@ -51,7 +51,7 @@ extension HostedTests {
                 rootView: TouchDocumentScreen(model: m).environment(\.horizontalSizeClass, .compact))
             window.makeKeyAndVisible()
             window.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(for: .milliseconds(100), clock: .suspending)
             return window
         }
 
@@ -339,7 +339,7 @@ extension HostedTests {
             }
             // The screen is up before presenting starts, as in the app.
             tv.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(for: .milliseconds(100), clock: .suspending)
             ExternalDisplay.shared.connect()
             #expect(m.controller.perform(.present))
             #expect(m.presenting && m.presenterVisible)

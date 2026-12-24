@@ -11,7 +11,7 @@ import Testing
 /// Every frame the live sessions' sockets sent or received: what crossed the network, and when.
 final class Wire: @unchecked Sendable {
     struct Frame {
-        var at: ContinuousClock.Instant
+        var at: SuspendingClock.Instant
         var sent: Bool
         var text: String
     }
@@ -134,7 +134,7 @@ struct CollabLive {
 
         // Latency (A4): one person's rename until both others have it.
         let mains = a.store.model.canvases["c1"]!.nodes[a.store.model.canvases["c1"]!.root]!.children
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var samples: [Duration] = []
         var hops: [Duration] = []
         for i in 0..<30 {

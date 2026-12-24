@@ -39,7 +39,7 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
         var view: Data?
         /// Who sent each view, in order, and when it arrived.
         var views: [String] = []
-        var viewTimes: [ContinuousClock.Instant] = []
+        var viewTimes: [SuspendingClock.Instant] = []
     }
 
     let queue = DispatchQueue(label: "memory-relay")

@@ -89,6 +89,17 @@ date with `brand/`), and no AppKit, UIKit or SwiftUI in the modules the iPad app
 scripts/lint.sh
 ```
 
+Timing. CI runs the tests that check a time budget on every pull request, one at a time, and
+reports them: a missed budget is a warning on the run and doesn't fail it, because a busy
+laptop can't say whether a change made the app slower. The budgets are enforced by the
+"Timing (quiet)" workflow, on a push to a `perf/…` branch: it runs those tests three times
+and fails when one budget is missed in two or more. A budget is an expectation whose message
+comes from `timed(…)`; anything else that fails in a timing test fails CI as usual. Here:
+
+```bash
+scripts/test-timing.py
+```
+
 Build the shared modules, NexusCanvas included, for the iOS Simulator:
 
 ```bash
@@ -214,6 +225,14 @@ seconds behind. End Session deletes what the server kept; everyone keeps their c
 made to a session's document while it's closed are merged in when it reopens. Turn on "Live
 co-editing" in Settings › Privacy & Data › Network first.
 
+What a session keeps on your disk (its state, what it last saw in the file, and any "(edited
+while closed)" copy) is sealed with the document's password when it has one, and nothing is
+written for the session while the document is locked. Two things aren't sealed: what's kept for a
+single-file document (`.nexusjson`), and what an earlier version of OpenNexus kept, until you
+next open and unlock the document. A password has two more limits in a session: the session
+keeps the document in memory while it's locked, until you close it, and everyone you invite
+gets the content, in a copy that has no password unless they set one.
+
 ### AI and your data
 
 AI runs on Apple's on-device model by default, and nothing leaves your Mac. Other providers
@@ -241,6 +260,14 @@ ln -sf /Applications/OpenNexus.app/Contents/Helpers/nexus /usr/local/bin/nexus
 
 `nexus bundle` prints the viewer bundle that the browser and Obsidian draw: a map's viewer
 copy, or Markdown read as `nexus import` reads it, with each topic's source line.
+
+`nexus export` never writes over a file unless you ask it to. If the `--out` file, the file it
+would make beside the map, or any of the `--zones each` files already exists, it names the
+file, writes nothing and exits with status 1. Add `--force` to replace what's there:
+
+```bash
+nexus export Plan.nexus --to png --force
+```
 
 ### Obsidian
 

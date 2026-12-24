@@ -1,5 +1,6 @@
 import Foundation
 import NexusCanvas
+import NexusInterchange
 import Testing
 
 @testable import NexusAgent
@@ -489,6 +490,22 @@ final class Session {
         let (s4, report, _, _) = run(["import", "trip.md"], in: box.root)
         #expect(s4 == 0 && report.contains("1 canvases · 5 topics"), "\(report)")
         #expect(try MapFiles.read(box.root.appending(path: "trip.nexus")).orderedCanvases[0].nodes.count == 5)
+    }
+
+    /// The command line says what was only approximated, as the app's import report does: the
+    /// line for text read with the faster recogniser is one of these (OPN-331).
+    @Test func importSaysWhatWasApproximated() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let corpus = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "NexusInterchangeTests/Fixtures/xmind-corpus/zen-structure-variants.xmind")
+        try FileManager.default.copyItem(at: corpus, to: box.root.appending(path: "map.xmind"))
+        let lines = try Interchange.importFile(name: "map.xmind", data: Data(contentsOf: corpus)).report
+            .approximationLines
+        try #require(!lines.isEmpty, "the file has something to approximate")
+        let (status, out, _, _) = run(["import", "map.xmind"], in: box.root)
+        #expect(status == 0)
+        for l in lines { #expect(out.contains("  ~ \(l)\n"), "\(out)") }
     }
 
     /// M50: `nexus starter install` adds a starter file or pack to the user's own, which

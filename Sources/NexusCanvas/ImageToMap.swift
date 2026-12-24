@@ -22,13 +22,15 @@ public enum ImageToMap {
     /// with the report. `progress` gets (pages read, pages to read) after each page, and
     /// `grouping` is called once the reading is done if the on-device model then groups a
     /// flat list (D272). Cancelling the calling task stops the reading between pages.
-    /// `page` stands in for Vision on each page, for tests (`ImageText.recognize`).
+    /// `page` stands in for Vision on each page, and `recognise` for its recognisers, for
+    /// tests (`ImageText.recognize`).
     public static func importImage(
         _ data: Data, name: String, refine: Bool, progress: (@Sendable (Int, Int) -> Void)? = nil,
-        grouping: (@Sendable () -> Void)? = nil, page: (@Sendable (CGImage, Int) throws -> RecognisedImage)? = nil
+        grouping: (@Sendable () -> Void)? = nil, page: (@Sendable (CGImage, Int) throws -> RecognisedImage)? = nil,
+        recognise: ImageText.Recognise? = nil
     ) async throws -> Imported {
         let reading = Task.detached(priority: .userInitiated) {
-            try ImageOutline.read(data, name: name, progress: progress, page: page)
+            try ImageOutline.read(data, name: name, progress: progress, page: page, recognise: recognise)
         }
         let result = try await withTaskCancellationHandler {
             try await reading.value
@@ -136,6 +138,9 @@ public final class ImageImportProgress: Identifiable {
     @ObservationIgnored public var onShow: (() -> Void)?
     @ObservationIgnored public var showAfter = ImageImportProgress.showAfter
     @ObservationIgnored private var shown = false
+    /// The reader is done, whatever is still to be shown: too late to ask for a window for
+    /// taking long.
+    @ObservationIgnored private var readerDone = false
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let read: Reader
 
@@ -165,8 +170,8 @@ public final class ImageImportProgress: Identifiable {
             : Loc.t("Reading the text in the image…")
     }
 
-    /// Starts reading; `finish` gets the outcome once, on the main actor. The returned task
-    /// ends when it has.
+    /// Starts reading; `finish` gets the outcome once, on the main actor, after every step the
+    /// reader reported. The returned task ends when it has.
     @discardableResult
     public func start(
         _ data: Data, refine: Bool, finish: @escaping @MainActor (Outcome) -> Void
@@ -174,15 +179,28 @@ public final class ImageImportProgress: Identifiable {
         let read = read
         let name = name
         let t = Task { @MainActor [weak self] in
-            let outcome: Outcome
-            do {
-                let im = try await read(data, name, refine) { step in
-                    Task { @MainActor in self?.report(step) }
-                }
-                outcome = Task.isCancelled ? .cancelled : .imported(im)
-            } catch {
-                outcome = Task.isCancelled || error is CancellationError ? .cancelled : .failed(error)
+            // One task shows the steps, in the order they come, until the reading ends.
+            let (steps, reported) = AsyncStream<Step>.makeStream()
+            let showing = Task { @MainActor [weak self] in
+                for await step in steps { self?.report(step) }
             }
+            let result: Result<Imported, any Error>
+            do {
+                result = .success(try await read(data, name, refine) { reported.yield($0) })
+            } catch {
+                result = .failure(error)
+            }
+            self?.readerDone = true
+            // Every step is shown before the outcome, whatever order the main actor would run
+            // tasks in (OPN-331). A step can still cancel here (`onShow`), so ask after it.
+            reported.finish()
+            await showing.value
+            let outcome: Outcome =
+                switch result {
+                case _ where Task.isCancelled: .cancelled
+                case .success(let im): .imported(im)
+                case .failure(let error): error is CancellationError ? .cancelled : .failed(error)
+                }
             self?.finished = true
             finish(outcome)
         }
@@ -190,7 +208,7 @@ public final class ImageImportProgress: Identifiable {
         let delay = showAfter
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
-            self?.show()
+            if let self, !self.readerDone { self.show() }
         }
         return t
     }

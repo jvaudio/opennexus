@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusCore
@@ -144,12 +145,13 @@ import Testing
     @Test func largeMapsCostNothingUntilRead() {
         let h = CanvasHarness(model: bigDocument(mains: 20, subs: 25, leaves: 9))
         let v = h.host.canvasView
-        let d = ContinuousClock().measure {
+        let d = SuspendingClock().measure {
             let roots = v.accessibilityChildren() ?? []
             let mains = (roots.first as? TopicElement)?.accessibilityChildren() ?? []
             #expect(mains.count == 20)
             _ = (mains.first as? TopicElement)?.accessibilityLabel()
         }
-        #expect(ms(d) < 100, "first read \(ms(d)) ms")
+        let note = timed("first read", ms(d), under: 100)
+        #expect(ms(d) < 100, "\(note)")
     }
 }

@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
+import FoundationModels
 import Testing
+import TimingBudget
 
 @testable import NexusAI
 @testable import NexusCore
@@ -131,40 +133,105 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
     }
 
     @Suite struct AppleEngineTests {
-        /// Acceptance: the first ghost arrives in under 1.5 s on Apple silicon (warm session).
+        /// Acceptance: the first ghost arrives in under 1.5 s on Apple silicon (warm session; D81).
         /// Runs only where Apple Intelligence is ready, and alone, in ci.yml's `TIMED` list.
-        /// `prewarm()` returns at once with no signal when the model is loaded, so the test waits
-        /// 2 s. OPN-311's small sample was inconclusive on the wait (alone, asking at once was
-        /// faster than after 2 s), so the wait is kept as it was and should be measured again.
+        /// One request first, not judged: its answer is the signal that the model is loaded, which
+        /// `prewarm()` doesn't give, and a process's first request can take 1.8 s when the rest
+        /// take 1 s. Then the median of five, as a person asks: one engine, a new session each
+        /// time. The model answers one request at a time, so any one of them can wait behind another
+        /// app's; the median moves only when most of them are slow (OPN-314).
         @Test(.enabled(if: AppleEngine().availability == .ready)) func firstGhostUnderOneAndAHalfSeconds() async throws
         {
             let engine = AppleEngine()
             engine.prewarm()
-            try await Task.sleep(for: .seconds(2))
+            let warmUp = try await firstGhost(engine)
+            var latencies: [Duration] = []
+            for _ in 0..<5 { latencies.append(try await firstGhost(engine)) }
+            print("first ghost: warm-up \(warmUp), then \(latencies)")
+            let median = latencies.sorted()[latencies.count / 2] / .milliseconds(1)
+            let note = timed("first ghost, median of five", median, under: FirstGhostBudget.limit / .milliseconds(1))
+            #expect(FirstGhostBudget.met(latencies), "\(note)")
+        }
+
+        /// The time from asking for ideas under “Risks” to the first one.
+        private func firstGhost(_ engine: AppleEngine) async throws -> Duration {
             let c = canvas([("Pricing", ["Free tier", "Pro"]), ("Risks", ["Competitor response"])])
             let risks = c.nodes.first { $0.value.text == "Risks" }!.key
             let req = AIRequest(
                 action: .ideas, outline: MapContext.outline(c), anchorPath: MapContext.path(c, to: risks),
                 anchorText: "Risks",
                 existingChildren: ["Competitor response"])
-            let start = ContinuousClock.now
+            let start = SuspendingClock.now
             var first: Duration?
             var count = 0
             for try await idea in engine.ideas(req) {
-                if first == nil { first = ContinuousClock.now - start }
+                if first == nil { first = SuspendingClock.now - start }
                 #expect(!idea.text.isEmpty)
                 count += 1
             }
-            let latency = try #require(first)
-            print("first ghost: \(latency), \(count) ideas")
-            #expect(latency < .milliseconds(1500))
             #expect(count >= 3)
+            return try #require(first)
+        }
+
+        /// The verdict on rows measured on the CI Mac (docs/plans/0.5-ghost-latency-2.md): it must
+        /// pass a healthy row, and fail when every request gets half a second or so slower.
+        @Test func theFirstGhostBudgetFailsWhenTheEngineSlowsDown() {
+            let healthy = [984, 979, 1009, 973, 1013].map { Duration.milliseconds($0) }
+            #expect(FirstGhostBudget.met(healthy))
+            #expect(!FirstGhostBudget.met(healthy.map { $0 + .milliseconds(550) }))
+            // Two requests that waited behind another app's don't decide it; three do.
+            #expect(FirstGhostBudget.met(Array(healthy.dropLast(2)) + [.seconds(12), .seconds(13)]))
+            #expect(!FirstGhostBudget.met(Array(healthy.dropLast(3)) + [.seconds(12), .seconds(13), .seconds(12)]))
+            #expect(!FirstGhostBudget.met([]))
         }
 
         @Test func unavailableEngineExplains() async {
             let e = UnavailableEngine(.off)
             await #expect(throws: (any Error).self) { try await e.draft(AIRequest(action: .explain, prompt: "q")) }
         }
+    }
+}
+
+/// The product's promise for a warm engine: the median first ghost comes in under 1.5 s (D81).
+private enum FirstGhostBudget {
+    static let limit = Duration.milliseconds(1500)
+
+    static func met(_ latencies: [Duration]) -> Bool {
+        guard !latencies.isEmpty else { return false }
+        return latencies.sorted()[latencies.count / 2] < limit
+    }
+}
+
+/// OPN-313: ideas become ghosts in order, each as soon as the stream shows it finished, without
+/// waiting for the next idea to start. Snapshots are fed as the engine reads them from
+/// Foundation Models (each idea's text so far, and whether that string is complete).
+@Suite struct IdeaStreamTests {
+    @Test func aFinishedIdeaIsEmittedBeforeTheNextStarts() {
+        var s = IdeaStream()
+        // Seen on macOS 27: the first block of the ideas response often holds exactly one idea.
+        #expect(s.ready([("Supply chain disruption", true)]) == ["Supply chain disruption"])
+        #expect(s.ready([("Supply chain disruption", true), ("Regul", false)]) == [])
+        #expect(s.ready([("Supply chain disruption", true), ("Regulatory delay", true)]) == ["Regulatory delay"])
+        #expect(s.finish(["Supply chain disruption", "Regulatory delay", "User attrition"]) == ["User attrition"])
+    }
+
+    @Test func anUnfinishedIdeaWaitsForItsEndOrTheNextOne() {
+        var s = IdeaStream()
+        #expect(s.ready([("Technical bug", false)]) == [])
+        // The next idea has started, so the one before it is final (the rule D81 described).
+        #expect(s.ready([("Technical bug outbreak", false), ("Infra", false)]) == ["Technical bug outbreak"])
+        #expect(s.ready([("Technical bug outbreak", true), ("Infrastructure strain", false)]) == [])
+        #expect(s.finish(["Technical bug outbreak", "Infrastructure strain"]) == ["Infrastructure strain"])
+        #expect(s.finish(["Technical bug outbreak", "Infrastructure strain"]) == [])
+    }
+
+    @Test func readsEachIdeaAndWhetherItIsFinished() throws {
+        let raw = GeneratedContent(properties: ["ideas": ["Supply chain disruption", "Regulatory delay"]])
+        let items = IdeaStream.items(raw)
+        #expect(items.map { $0.text } == ["Supply chain disruption", "Regulatory delay"])
+        #expect(items.allSatisfy { $0.complete })
+        let other = GeneratedContent(properties: ["other": "x"])
+        #expect(IdeaStream.items(other).isEmpty)
     }
 }
 

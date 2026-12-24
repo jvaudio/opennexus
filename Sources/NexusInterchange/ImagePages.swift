@@ -14,6 +14,8 @@ public struct ImageImport: Sendable {
     public var blank = 0
     /// Page numbers and running headers or footers left out.
     public var furniture = 0
+    /// Pages read with the fast recogniser, the accurate one having failed (D733).
+    public var fast = 0
     /// The pages were read as one document, one after another.
     public var continuous = false
 
@@ -32,6 +34,7 @@ public struct ImageImport: Sendable {
         report.skip("Shapes, lines, colours and pictures (text only)")
         if furniture > 0 { report.skip("Page numbers, headers and footers", furniture) }
         if blank > 0 { report.skip("Pages with no text", blank) }
+        if fast > 0 { report.approximate("Text read with the faster recogniser, which can be rougher", fast) }
         if unread > 0 { report.skip("Pages after page \(ImageText.maxPages)", unread) }
         let list = canvases ?? outlines.map(\.canvas)
         return Imported(canvases: CanvasBuilder.build(list, report: &report), report: report)
@@ -47,6 +50,7 @@ extension ImageOutline {
     public static func build(pages: [RecognisedImage], title: String) -> ImageImport {
         var result = ImageImport(outlines: [], pages: max(pages.first?.pages ?? 1, pages.count))
         result.unread = result.pages - pages.count
+        result.fast = pages.filter(\.fast).count
         var pages = pages
         if pages.count > 1 { result.furniture = removeFurniture(&pages) }
         let read = pages.filter { $0.boxes.contains { $0.text.rangeOfCharacter(from: .alphanumerics) != nil } }
