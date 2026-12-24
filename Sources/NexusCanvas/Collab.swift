@@ -458,7 +458,7 @@ public final class CollabCenter {
     func content(_ documentID: String, _ ext: String, _ seal: FileSeal) -> Data? {
         guard let data = try? Data(contentsOf: file(documentID, ext)) else { return nil }
         if let key = seal.sealingKey {
-            if let opened = opened(documentID, ext, data, KeyRing([key])) { return opened.content }
+            if let opened = opened(documentID, ext, data, [key]) { return opened.content }
             if versions(documentID)?.isBound(ext) == false, Self.readable(data, ext) { return data }
         } else if Self.looksPlain(data) {
             return data
@@ -534,8 +534,8 @@ public final class CollabCenter {
             kept.contains(where: { FileManager.default.fileExists(atPath: file(documentID, $0).path) }),
             seal.sealingKey == nil || versions(documentID) != nil
         else { return }
-        // Those sealed with a password that's remembered are taken back too (D788).
-        let keys = RememberedPasswords.current.ring(seal.sealingKey, old)
+        // No other password is tried, remembered or not (D790).
+        let keys = [seal.sealingKey, old].compactMap { $0 }
         for ext in Self.contentFiles {
             guard let data = try? Data(contentsOf: file(documentID, ext)) else {
                 // Nothing sealed until now belongs in its place, if the document has a session.

@@ -233,25 +233,6 @@ extension CollabFileTests {
         #expect(secrets.secret("a") == Data("1".utf8))
     }
 
-    /// The password changed on another device, and this one remembers the one before: the session's
-    /// files are sealed again with the new one, not set aside.
-    @Test func aRememberedPasswordOpensTheSessionsFiles() async throws {
-        let (a, _, key, pricing) = try await sealedSession()
-        let id = a.documentID
-        await whenSaved(try #require(a.session)) { $0.outbox.isEmpty }
-        SessionFile.closed(documentID: id, center: a.center)
-        let new = CollabMac.key("Battery staple")
-        try a.write(try a.read(key: key), key: new)
-        let secrets = MemorySecrets()
-        secrets.setSecret(Data("Correct horse".utf8), key.info.keychainAccount)
-        let s = try RememberedPasswords.$current.withValue(.init(secrets: secrets, allowed: { true })) {
-            try a.open(key: new)
-        }
-        #expect(s != nil && s?.pending == nil && s?.reopened == nil && a.text(pricing) == Self.secretText)
-        #expect(setAside(a, id, "replica") == nil)
-        #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile("replica"), with: new) }
-    }
-
     /// A copy that's in a live session, so it keeps the original's id, loses its password: the
     /// original's snapshots stay sealed (D790).
     @Test func aCopyInASessionDoesntUnsealTheOriginalsSnapshots() async throws {

@@ -12109,6 +12109,10 @@
       "comment" : "Settings option",
       "extractionState" : "migrated"
     },
+    "Some AI chats, recovery snapshots or session files kept for this document can’t be opened now. They stay on this device." : {
+      "comment" : "UI text (CollabFile.swift)",
+      "extractionState" : "migrated"
+    },
     "Something went wrong" : {
       "comment" : "UI text (TouchScene.swift)",
       "extractionState" : "migrated"

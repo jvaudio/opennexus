@@ -66,6 +66,13 @@ public final class DocumentStore {
     /// The id this document had until its password changed: a copy's, shared with the original
     /// (D788). What was kept under it is copied once the file is saved.
     @ObservationIgnored var idBeforePassword: String?
+    /// What's kept beside this document is known to be its own, wherever its file goes while it's
+    /// open (`SideFiles`).
+    @ObservationIgnored var ownsSideFiles = false
+    /// Its chats came from those kept on this device, not from its file.
+    @ObservationIgnored var chatsWereKept = false
+    /// Chats waiting for a removed password's save before they're kept (`SessionFile.wrote`).
+    @ObservationIgnored var chatsWait = false
     /// Conflict copies merged into this document, until a save has written their merge
     /// (OPN-325). One per document, whichever window merges (OPN-338), and it lives as long as
     /// the store, so a save that ends after the window went away still counts (round 3, i2).

@@ -38,8 +38,9 @@ import Testing
         #expect(PackageCrypto.binding(of: sealed) == binding)
         // What its key was derived with goes along, so the password opens it on its own (D788).
         #expect(PackageCrypto.info(ofSealed: sealed) == info)
-        let ring = KeyRing([]) { PackageCrypto.derive(password: "correct horse", info: $0) }
-        #expect(ring.open(sealed)?.content == text)
+        let kept = try #require(PackageCrypto.info(ofSealed: sealed))
+        let typed = PackageCrypto.derive(password: "correct horse", info: kept)
+        #expect(try PackageCrypto.open(sealed, with: typed) == text)
         #expect(try PackageCrypto.open(sealed, with: key) == text)
         // Another role of the same length, and the older form made by leaving the header off.
         var altered = sealed

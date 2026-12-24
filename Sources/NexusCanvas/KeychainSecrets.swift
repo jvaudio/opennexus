@@ -58,34 +58,13 @@ public struct KeychainSecrets: SecretStore {
     }
 }
 
-/// The document passwords the person had remembered, in the Keychain (this app only). They're used
-/// here to open files beside a document that are sealed with a password it no longer has (D788).
+/// The document passwords the person had remembered, in the Keychain (this app only), as far as
+/// what's kept beside a document goes: none is ever used to open a file here (D790).
 public struct RememberedPasswords: Sendable {
     /// The app's; tests have their own.
-    @TaskLocal public static var current: RememberedPasswords = RememberedPasswords()
+    @TaskLocal static var current: RememberedPasswords = RememberedPasswords()
 
-    var secrets: any SecretStore
-    /// Settings › Security: whether one may be used without asking.
-    var allowed: @Sendable () -> Bool
-
-    public init(
-        secrets: any SecretStore = KeychainSecrets(service: "org.opennexus.document-password"),
-        allowed: @escaping @Sendable () -> Bool = {
-            let d = UserDefaults.standard
-            return d.object(forKey: "files.keychain") as? Bool ?? true && !d.bool(forKey: "files.touchID")
-        }
-    ) {
-        self.secrets = secrets
-        self.allowed = allowed
-    }
-
-    public func key(for info: PackageCrypto.Info) -> PackageCrypto.Key? {
-        guard allowed(), let data = secrets.secret(info.keychainAccount) else { return nil }
-        return PackageCrypto.derive(password: String(decoding: data, as: UTF8.self), info: info)
-    }
+    var secrets: any SecretStore = KeychainSecrets(service: "org.opennexus.document-password")
 
     func forget(_ info: PackageCrypto.Info) { secrets.deleteSecret(info.keychainAccount) }
-
-    /// `keys`, and those remembered.
-    func ring(_ keys: PackageCrypto.Key?...) -> KeyRing { KeyRing(keys) { self.key(for: $0) } }
 }

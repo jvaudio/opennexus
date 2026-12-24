@@ -422,7 +422,7 @@ final class NexusDocument: FileBaseDocument {
         autosave(withImplicitCancellability: false) { _ in }
         lockedFiles = sealed
         // The key goes with the content (D730).
-        SessionFile.locked(store, placeholder: Self.lockedPlaceholder)
+        SessionFile.locked(store, placeholder: Self.lockedPlaceholder, fileURL: fileURL)
         askForPassword()
     }
 

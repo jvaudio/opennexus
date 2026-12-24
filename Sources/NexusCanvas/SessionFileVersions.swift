@@ -112,14 +112,18 @@ extension CollabCenter {
 
     /// What a sealed file in `place` holds and the key that opened it; nil when none of `keys` does,
     /// or it isn't the one that belongs there.
-    func opened(_ documentID: String, _ place: String, _ data: Data, _ keys: KeyRing) -> (
+    func opened(_ documentID: String, _ place: String, _ data: Data, _ keys: [PackageCrypto.Key]) -> (
         content: Data, key: PackageCrypto.Key
     )? {
         guard let v = versions(documentID) else { return nil }
-        guard let b = PackageCrypto.binding(of: data) else { return v.isBound(place) ? nil : keys.open(data) }
-        guard v.accepts(b, document: documentID, in: place), let opened = keys.open(data) else { return nil }
-        if b.role == place { recordVersions(documentID) { $0.saw(place, b.version) } }
-        return opened
+        let b = PackageCrypto.binding(of: data)
+        guard b.map({ v.accepts($0, document: documentID, in: place) }) ?? !v.isBound(place) else { return nil }
+        for key in keys {
+            guard let content = try? PackageCrypto.open(data, with: key) else { continue }
+            if let b, b.role == place { recordVersions(documentID) { $0.saw(place, b.version) } }
+            return (content, key)
+        }
+        return nil
     }
 
     /// Writes one of the session's content files as `seal` says; false when it couldn't be, and
@@ -176,12 +180,12 @@ extension CollabCenter {
     /// at its word, until one that isn't has been written.
     func trusts(_ r: CollabRecord, _ seal: FileSeal) -> Bool {
         guard let key = seal.sealingKey else { return true }
-        return sealedWith(r, KeyRing([key])) != nil
+        return sealedWith(r, [key]) != nil
     }
 
     private enum Sealing { case nothing, key(PackageCrypto.Key) }
 
-    private func sealedWith(_ r: CollabRecord, _ keys: KeyRing) -> Sealing? {
+    private func sealedWith(_ r: CollabRecord, _ keys: [PackageCrypto.Key]) -> Sealing? {
         guard let s = r.seal else { return versions(r.documentID)?.isBound("json") == false ? .nothing : nil }
         guard let data = Data(base64Encoded: s), let opened = opened(r.documentID, "json", data, keys),
             opened.content == Self.digest(r)
@@ -191,7 +195,7 @@ extension CollabCenter {
 
     /// The record written again as `seal` says, with the content files (`convertFiles`). One that
     /// isn't to be trusted stays as it is.
-    func convertRecord(_ documentID: String, to seal: FileSeal, _ keys: KeyRing) {
+    func convertRecord(_ documentID: String, to seal: FileSeal, _ keys: [PackageCrypto.Key]) {
         guard let r = record(documentID), r.documentID == documentID, let sealed = sealedWith(r, keys) else { return }
         switch (sealed, seal.sealingKey) {
         case (.nothing, nil): return

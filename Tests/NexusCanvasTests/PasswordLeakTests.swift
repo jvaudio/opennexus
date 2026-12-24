@@ -173,43 +173,6 @@ import Testing
 
     // MARK: The password changed somewhere else (D788)
 
-    /// Runs with these passwords remembered.
-    func remembering(_ key: PackageCrypto.Key, allowed: Bool = true, _ body: () throws -> Void) throws {
-        let secrets = MemorySecrets()
-        secrets.setSecret(Data("Correct horse".utf8), key.info.keychainAccount)
-        try RememberedPasswords.$current.withValue(.init(secrets: secrets, allowed: { allowed })) { try body() }
-    }
-
-    /// The password changed on the iPad, and this Mac still remembers the one before.
-    @Test func keptChatsComeBackWithARememberedPassword() throws {
-        let (first, second) = (CollabMac.key(), CollabMac.key("Battery staple"))
-        try inFolder {
-            save(window(first))
-            try remembering(first, allowed: false) {
-                #expect(reopened(second).isEmpty, "Require Touch ID, or no passwords in the Keychain")
-            }
-            try remembering(first) { #expect(reopened(second) == [chat]) }
-            #expect(leaks().isEmpty)
-            #expect(chatsSurvive(second))
-            #expect(chatsSurvive(first))
-        }
-        // Removed there: this document is known to be the one that kept them.
-        try inFolder {
-            let url = try place("Plan.nexus")
-            save(window(first), to: url)
-            try remembering(first) { #expect(opened(nil, at: url).model.chats == [chat]) }
-        }
-        // A copy without a password doesn't write the original's chats in the clear.
-        try inFolder {
-            save(window(first), to: try place("Plan.nexus"))
-            let duplicate = try place("Plan copy.nexus")
-            try remembering(first) {
-                #expect(opened(nil, at: duplicate).model.chats.isEmpty)
-                #expect(leaks().isEmpty)
-            }
-        }
-    }
-
     /// A copy of a document without a password is given one: the original's chats and snapshots
     /// stay in the clear, as it is.
     @Test func aCopysFirstPasswordLeavesThePlainOriginalAlone() throws {
@@ -237,13 +200,13 @@ import Testing
     @Test func theOldPasswordIsRememberedUntilTheSave() throws {
         try inFolder {
             let first = CollabMac.key()
-            try remembering(first) {
+            try remembered(first) { secrets in
                 let store = window(first)
                 save(store)
                 SessionFile.passwordChanged(store, to: CollabMac.key("Battery staple"), fileURL: package)
-                #expect(RememberedPasswords.current.key(for: first.info) != nil)
+                #expect(secrets.secret(first.info.keychainAccount) != nil)
                 save(store)
-                #expect(RememberedPasswords.current.key(for: first.info) == nil)
+                #expect(secrets.secret(first.info.keychainAccount) == nil)
             }
         }
     }
@@ -251,10 +214,7 @@ import Testing
     /// Whether the chat is still on the disk, in some file that `key` opens.
     func chatsSurvive(_ key: PackageCrypto.Key) -> Bool {
         let all = try? FileManager.default.contentsOfDirectory(at: ChatStore.directory, includingPropertiesForKeys: nil)
-        return (all ?? []).contains { url in
-            let content = (try? Data(contentsOf: url)).flatMap { try? PackageCrypto.open($0, with: key) }
-            return content?.range(of: Data(Self.marker.utf8)) != nil
-        }
+        return (all ?? []).contains { opens($0, key) }
     }
 
     /// A document's own file, which is only looked at to tell it from its copy.
@@ -320,7 +280,13 @@ import Testing
     func remembered(_ key: PackageCrypto.Key, _ body: (LookupSecrets) throws -> Void) throws {
         let secrets = LookupSecrets()
         secrets.setSecret(Data("Correct horse".utf8), key.info.keychainAccount)
-        try RememberedPasswords.$current.withValue(.init(secrets: secrets, allowed: { true })) { try body(secrets) }
+        try RememberedPasswords.$current.withValue(.init(secrets: secrets)) { try body(secrets) }
+    }
+
+    /// Whether `key` opens that file, and it says the marker.
+    func opens(_ url: URL, _ key: PackageCrypto.Key) -> Bool {
+        let content = (try? Data(contentsOf: url)).flatMap { try? PackageCrypto.open($0, with: key) }
+        return content?.range(of: Data(Self.marker.utf8)) != nil
     }
 
     func noteOwner(_ url: URL) throws {
@@ -405,6 +371,52 @@ import Testing
         }
     }
 
+    /// Whatever is kept and not shown is said, each time the document opens, and the latest five
+    /// snapshots stay when they'd be too old.
+    @Test func whatIsKeptButNotShownIsSaid() throws {
+        func said(_ store: DocumentStore) -> [String] {
+            var said: [String] = []
+            store.onNotice = { said.append($0) }
+            return said
+        }
+        let (first, second) = (CollabMac.key(), CollabMac.key("Battery staple"))
+        try inFolder {
+            let url = try place("Plan.nexus")
+            prefs.set("privacy.keepChats", "document")
+            for n in 1...7 {
+                let date = Date(timeIntervalSince1970: 1_700_000_000 + Double(n) * 300)
+                try SnapshotStore.write(Self.snapshot, documentID: id, topics: n, date: date, key: first)
+            }
+            #expect(said(opened(first, at: url)).isEmpty, "they're all shown")
+            for key in [second, nil] { #expect(said(opened(key, at: url)) == [SessionFile.keptNotShown]) }
+            SnapshotStore.prune(olderThan: 7)
+            #expect(SnapshotStore.list(documentID: id).isEmpty)
+            #expect(said(opened(second, at: url)) == [SessionFile.keptNotShown], "still there")
+            let folder = SnapshotStore.directory(documentID: id)
+            let kept = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "unopened" }
+            let names = kept.map { String($0.lastPathComponent.prefix { $0 != "." }.suffix(2)) }.sorted()
+            #expect(names == ["3t", "4t", "5t", "6t", "7t"])
+            #expect(kept.allSatisfy { opens($0, first) })
+        }
+        // Changed here: every snapshot is shown in its new form, so there's nothing to say.
+        try inFolder {
+            let store = opened(nil, at: package)
+            prefs.set("privacy.keepChats", "document")
+            SessionFile.passwordChanged(store, to: first, fileURL: package)
+            save(store)
+            try writeSnapshots(first)
+            SessionFile.passwordChanged(store, to: second, fileURL: package)
+            save(store)
+            #expect(said(store).isEmpty)
+            #expect(said(opened(second, at: package)).isEmpty)
+        }
+        try inFolder {
+            save(window(first))
+            #expect(said(opened(second, at: package)) == [SessionFile.keptNotShown], "chats")
+        }
+    }
+
     /// Locked after a first password was set and before the save with it has landed.
     @Test func lockingBeforeTheSaveLeavesNothingInTheClear() throws {
         try inFolder {
@@ -484,6 +496,8 @@ import Testing
         try inFolder {
             let (first, second) = (CollabMac.key(), CollabMac.key("Battery staple"))
             let store = window(first)
+            // It's saved before there are any, so they're known to be its own.
+            save(store)
             try writeSnapshots(first)
             SessionFile.passwordChanged(store, to: second, fileURL: package)
             try expectSnapshots(first, "changed, and not saved yet")
@@ -501,7 +515,7 @@ import Testing
         write: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     ) -> SnapshotStore.Unconverted {
         SnapshotStore.settle(
-            documentID: id, key: key, keys: KeyRing([key, old]), owner: .me,
+            documentID: id, key: key, owner: .me,
             change: opening ? nil : PasswordChange(old: old), write: write)
     }
 
@@ -554,7 +568,7 @@ import Testing
             let names = try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
             #expect(names.filter { $0.hasSuffix(".nexuslock.unopened") }.count == 1)
             let name = plain[1].date.formatted(date: .abbreviated, time: .shortened)
-            #expect(said == ["Couldn’t open these recovery snapshots, set aside: \(name)"])
+            #expect(said == ["Couldn’t open these recovery snapshots, set aside: \(name)", SessionFile.keptNotShown])
         }
     }
 

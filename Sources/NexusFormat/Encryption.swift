@@ -233,37 +233,6 @@ public enum PackageCrypto {
     }
 }
 
-/// The keys at hand for opening what's kept beside a document: its own, the one it had, and those
-/// whose password is remembered (D788). It lives for one opening or conversion, so that a password
-/// is derived once for all the files it opens, and no key is kept longer.
-public final class KeyRing {
-    private var keys: [PackageCrypto.Key]
-    private var asked: Set<String> = []
-    private let remembered: (PackageCrypto.Info) -> PackageCrypto.Key?
-
-    public init(
-        _ keys: [PackageCrypto.Key?], remembered: @escaping (PackageCrypto.Info) -> PackageCrypto.Key? = { _ in nil }
-    ) {
-        self.keys = keys.compactMap { $0 }
-        self.remembered = remembered
-    }
-
-    /// What `data` holds and the key that opened it. A file from before the salt was kept with it
-    /// is tried with each key.
-    public func open(_ data: Data) -> (content: Data, key: PackageCrypto.Key)? {
-        func attempt() -> (content: Data, key: PackageCrypto.Key)? {
-            for k in keys { if let content = try? PackageCrypto.open(data, with: k) { return (content, k) } }
-            return nil
-        }
-        if let opened = attempt() { return opened }
-        guard let info = PackageCrypto.info(ofSealed: data), asked.insert(info.keychainAccount).inserted,
-            let key = remembered(info)
-        else { return nil }
-        keys.append(key)
-        return attempt()
-    }
-}
-
 // MARK: Recovery snapshots
 
 /// Whose the files kept beside a document are. A copy made in the Finder has the original's id, so
@@ -271,7 +240,7 @@ public final class KeyRing {
 public enum SideFileOwner: Sendable {
     /// This document's.
     case me
-    /// Not known: kept by an earlier version. The first to be saved takes them.
+    /// Not known: kept by an earlier version, or the file they were noted for is gone.
     case nobody
     /// Another file's, which is still there.
     case another
@@ -357,7 +326,7 @@ public enum SnapshotStore {
     public struct Unconverted: Sendable, Equatable {
         /// Not written in its new form (the disk is full, say): still there as it was.
         public var unwritten: [RecoverySnapshot] = []
-        /// No key at hand opens it: renamed, so it isn't offered, and never deleted.
+        /// No key at hand opens it: renamed, so it isn't offered, and kept (`keepsOthers`).
         public var setAside: [RecoverySnapshot] = []
         public init() {}
     }
@@ -374,32 +343,27 @@ public enum SnapshotStore {
         return (own + all.filter { !$0.encrypted && !names.contains($0.name) }).sorted { $0.date > $1.date }
     }
 
-    /// A document's snapshots follow its password (D786). What `keys` opens is written again as `key`
-    /// says, under a name of its own, and read back. Sealed ones stay beside it as they are: a copy
-    /// of the document may still have that password (D788), and they go when they're too old. Plain
-    /// ones go once they're sealed, unless another document is their `owner`.
+    /// A document's snapshots follow its password (D786). `change`: it was set, changed or removed
+    /// here, and those in the old form are written again in the new one, and read back. Nil: the
+    /// document opened, and only those that aren't sealed yet are.
     ///
-    /// `change`: the ones in the old form follow. Otherwise the document was opened, and earlier ones
-    /// are only taken when it has none of its own; in plain form only by their
-    /// owner, whose password was removed on another device.
+    /// Only the document's own key and the one it had until `change` open anything. Sealed ones are
+    /// written in the clear only when the document's own password is removed: `owner` is `.me`,
+    /// and the file says it's this document's (D790). Sealed ones stay as they are beside the new,
+    /// since a copy may still have that password (D788). Plain ones go once they're sealed, unless
+    /// another document is their `owner`.
     /// `source`: the id it had, when it was a copy and has just been given its own.
     /// `write`: how a file is written (tests make it fail).
     public static func settle(
-        documentID: String, key: PackageCrypto.Key?, keys: KeyRing, owner: SideFileOwner, change: PasswordChange?,
+        documentID: String, key: PackageCrypto.Key?, owner: SideFileOwner, change: PasswordChange?,
         from source: String? = nil, base: URL? = nil,
         write: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     ) -> Unconverted {
         var left = Unconverted()
+        // A document without a password doesn't read sealed files.
+        guard key != nil || (change != nil && source == nil) else { return left }
         let dir = directory(documentID: documentID, base: base)
         let all = list(documentID: source ?? documentID, base: base)
-        let hasOwn = list(documentID: documentID, base: base).contains {
-            $0.encrypted == (key != nil) && $0.tag == key?.info.tag
-        }
-        /// Whether one sealed with another key is to be written again.
-        func takes(_ tag: String?) -> Bool {
-            if let change { return tag == change.old?.info.tag }
-            return !hasOwn && (key != nil || owner == .me)
-        }
         // What was another document's under the old id stays as it is.
         let mayRemove = owner != .another && source == nil
         if source != nil, !all.isEmpty {
@@ -427,37 +391,69 @@ public enum SnapshotStore {
 
         for s in all {
             if !s.encrypted {
-                guard key != nil || source != nil else { continue }
+                guard key != nil else { continue }
                 guard let data = try? Data(contentsOf: s.url), put(data, s.name, key),
                     !mayRemove || (try? FileManager.default.removeItem(at: s.url)) != nil
                 else {
                     left.unwritten.append(s)
                     continue
                 }
-                continue
-            }
-            if let tag = s.tag, (source == nil && tag == key?.info.tag) || !takes(tag) { continue }
-            guard let data = try? Data(contentsOf: s.url), let opened = keys.open(data), belongs(data, to: s) else {
-                // One with another key in its name is another password's. One from before says
-                // nothing, so the person hears of it.
-                guard s.tag == nil, change != nil, source == nil else { continue }
-                if mayRemove, setAside(s) { left.setAside.append(s) } else { left.unwritten.append(s) }
-                continue
-            }
-            if s.tag == nil, source == nil {
-                // Sealed again with its own key, whose salt is then kept with it.
-                guard put(opened.content, s.name, opened.key),
-                    (try? FileManager.default.removeItem(at: s.url)) != nil
+            } else if let tag = s.tag {
+                guard let old = change?.old, tag == old.info.tag, key != nil || owner == .me else { continue }
+                guard let data = try? Data(contentsOf: s.url), belongs(data, to: s),
+                    let content = try? PackageCrypto.open(data, with: old), put(content, s.name, key)
                 else {
                     left.unwritten.append(s)
                     continue
                 }
-                guard opened.key.info.tag != key?.info.tag, takes(opened.key.info.tag) else { continue }
+            } else if let data = try? Data(contentsOf: s.url), belongs(data, to: s),
+                let (content, k) = [key, change?.old].compactMap({ $0 }).lazy
+                    .compactMap({ k in (try? PackageCrypto.open(data, with: k)).map { ($0, k) } }).first
+            {
+                // From before a snapshot said what it is: sealed again, and never written in the
+                // clear. With its own key, whose salt is then kept with it, unless it's a copy's.
+                guard key == nil || put(content, s.name, key) else {
+                    left.unwritten.append(s)
+                    continue
+                }
+                if source == nil, put(content, s.name, k) { try? FileManager.default.removeItem(at: s.url) }
+            } else if change != nil, source == nil {
+                if mayRemove, setAside(s) { left.setAside.append(s) } else { left.unwritten.append(s) }
             }
-            if !put(opened.content, s.name, key) { left.unwritten.append(s) }
         }
         if !all.isEmpty { prune(documentID: documentID, base: base) }
         return left
+    }
+
+    /// Whether any are kept for that id that a document with `key` isn't shown. The latest five
+    /// are linked under a name that doesn't age out (D790); the files themselves aren't read or
+    /// changed, as they may be a copy's.
+    public static func keepsOthers(documentID: String, than key: PackageCrypto.Key?, base: URL? = nil) -> Bool {
+        let own = key?.info.tag
+        let shown = list(documentID: documentID, for: key, base: base)
+        let names = Set(shown.map(\.name))
+        // What was written again when the password changed here is shown in its new form, or went as
+        // one of more than `keep`.
+        let oldest = shown.count >= keep ? shown.last?.date : nil
+        let hidden = list(documentID: documentID, base: base).filter {
+            $0.tag != nil && $0.tag != own && !names.contains($0.name) && $0.date >= oldest ?? .distantPast
+        }
+        for s in hidden.prefix(unopenedKept) {
+            try? FileManager.default.linkItem(at: s.url, to: s.url.appendingPathExtension(unopened))
+        }
+        let aside = allSetAside(directory(documentID: documentID, base: base))
+        for old in aside.dropFirst(unopenedKept) { try? FileManager.default.removeItem(at: old) }
+        return !hidden.isEmpty
+            || aside.contains { url in own.map { !url.lastPathComponent.contains(".\($0).nexuslock.") } ?? true }
+    }
+
+    /// How many are kept set aside for a document.
+    static let unopenedKept = 5
+
+    /// Those set aside, newest first: their names start with the time.
+    private static func allSetAside(_ dir: URL) -> [URL] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? []
+        return names.filter { $0.contains(".nexuslock.\(unopened)") }.sorted(by: >).map { dir.appending(path: $0) }
     }
 
     /// Whether a sealed snapshot is the one its name says.

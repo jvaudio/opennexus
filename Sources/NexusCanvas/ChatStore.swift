@@ -33,7 +33,11 @@ public enum ChatStore {
         let old = try? Data(contentsOf: place)
         if chats.isEmpty, old.flatMap({ parsed($0, documentID, seal.sealingKey) }) == nil { return }
         if let old, parsed(old, documentID, seal.sealingKey) == nil, !setAside(place) { return }
-        put(CanonicalJSON.data(.object(["chats": .array(chats.map(\.json))])), documentID, seal.sealingKey)
+        put(encoded(chats), documentID, seal.sealingKey)
+    }
+
+    private static func encoded(_ chats: [AIChat]) -> Data {
+        CanonicalJSON.data(.object(["chats": .array(chats.map(\.json))]))
     }
 
     /// The document's own. `seal`: the document's. Those kept in the clear are read until they've
@@ -50,38 +54,30 @@ public enum ChatStore {
 
     enum Settled { case nothingToTake, taken, failed }
 
-    /// The document's chats follow its password. When it has just changed (`change`) they're the
-    /// ones in the old form. Otherwise a document without a file of its own takes the latest one that
-    /// `keys` opens, or the plain one. It writes them as its own; the old one stays, since a copy may
-    /// still have that password. The plain one goes once it's sealed, unless it's another document's.
-    /// On opening, a document without a password takes a sealed one only if it's known to be the
-    /// one that kept it: its password was removed on another device.
+    /// The document's chats follow its password. `change`: it was set, changed or removed here, and
+    /// those in the old form are written again in the new one. Nil: the document opened, and only
+    /// plain ones are sealed, if it has none of its own.
+    ///
+    /// Sealed ones are written in the clear only when the document's own password is removed:
+    /// `owner` is `.me` (D790). A sealed file stays as it is, since a copy may still have that
+    /// password (D788). A plain one goes once it's sealed, unless it's another document's.
     /// `source`: the id it had, when it was a copy and has just been given its own.
     static func settle(
-        documentID: String, key: PackageCrypto.Key?, keys: KeyRing, owner: SideFileOwner, change: PasswordChange?,
+        documentID: String, key: PackageCrypto.Key?, owner: SideFileOwner, change: PasswordChange?,
         from source: String? = nil
     ) -> Settled {
+        guard key != nil || (change != nil && source == nil && owner == .me) else { return .nothingToTake }
         let own = url(documentID, key)
         var result = Settled.nothingToTake
-        let from = source ?? documentID
-        var candidates: [URL] = []
-        if let change {
-            // A plain file left from before the password had is older than what's sealed.
-            let replaces = key == nil && source == nil && owner != .another
-            if replaces || !exists(own) { candidates = [url(from, change.old)] }
-        } else if !exists(own) {
-            if key != nil || owner == .me { candidates = others(from, than: key) }
-            if key != nil { candidates.append(url(from)) }
-            candidates.sort { modified($0) > modified($1) }
-        }
-        for place in candidates where place != own {
-            guard let data = try? Data(contentsOf: place), let found = content(data, from, keys) else { continue }
+        // After a removal, a plain file left from before the password is older than what's sealed.
+        if key == nil || !exists(own), let data = try? Data(contentsOf: url(source ?? documentID, change?.old)),
+            let found = content(data, source ?? documentID, change?.old)
+        {
             result = put(found, documentID, key) ? .taken : .failed
-            break
         }
         let plain = url(documentID)
         if key != nil, source == nil, owner != .another, let left = try? Data(contentsOf: plain),
-            let data = try? Data(contentsOf: own), let ours = content(data, documentID, keys)
+            let data = try? Data(contentsOf: own), let ours = content(data, documentID, key)
         {
             // One that says something else (an earlier version wrote it since) is kept too, sealed.
             if ours == left || keep(left, documentID, key) { try? FileManager.default.removeItem(at: plain) }
@@ -89,7 +85,22 @@ public enum ChatStore {
         return result
     }
 
+    /// Whether any are kept for that id that a document with `key` isn't shown.
+    static func keepsOthers(_ documentID: String, than key: PackageCrypto.Key?) -> Bool {
+        !others(documentID, than: key).isEmpty
+            || names().contains { $0.hasPrefix("\(documentID).") && $0.contains(".unopened") }
+    }
+
+    /// Keeps the chats a window shows sealed with `key`, set aside: they may be another document's.
+    static func setAside(_ chats: [AIChat], documentID: String, key: PackageCrypto.Key) {
+        _ = keep(encoded(chats), documentID, key)
+    }
+
     // MARK: Files
+
+    private static func names() -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+    }
 
     private static func exists(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
@@ -100,14 +111,11 @@ public enum ChatStore {
     }
 
     /// Whether anything is kept for that id.
-    static func hasFiles(_ documentID: String) -> Bool {
-        exists(url(documentID)) || !others(documentID, than: nil).isEmpty
-    }
+    static func hasFiles(_ documentID: String) -> Bool { exists(url(documentID)) || keepsOthers(documentID, than: nil) }
 
     /// The document's files sealed with keys other than `key`.
     private static func others(_ documentID: String, than key: PackageCrypto.Key?) -> [URL] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
-        return names.filter {
+        names().filter {
             $0.hasPrefix("\(documentID).") && $0.hasSuffix(".json") && $0 != "\(documentID).json"
         }
         .map { directory.appending(path: $0) }
@@ -135,13 +143,14 @@ public enum ChatStore {
         return try? PackageCrypto.seal(content, with: key, as: .init(document: documentID, role: "chats", version: 1))
     }
 
-    /// What a file holds: as it is when it's in the clear; nil when no key opens it, it's another
+    /// What a file holds: as it is when it's in the clear; nil when `key` doesn't open it, it's another
     /// document's, or it's damaged.
-    private static func content(_ file: Data, _ documentID: String, _ keys: KeyRing) -> Data? {
+    private static func content(_ file: Data, _ documentID: String, _ key: PackageCrypto.Key?) -> Data? {
         var content = file
         if let b = PackageCrypto.binding(of: file) {
-            guard b.document == documentID, b.role == "chats", let opened = keys.open(file) else { return nil }
-            content = opened.content
+            guard b.document == documentID, b.role == "chats", let key, let c = try? PackageCrypto.open(file, with: key)
+            else { return nil }
+            content = c
         }
         return list(content) == nil ? nil : content
     }
@@ -152,7 +161,7 @@ public enum ChatStore {
     }
 
     private static func parsed(_ file: Data, _ documentID: String, _ key: PackageCrypto.Key?) -> [AIChat]? {
-        content(file, documentID, KeyRing([key])).flatMap(list)?.enumerated().compactMap {
+        content(file, documentID, key).flatMap(list)?.enumerated().compactMap {
             try? AIChat(json: $1, path: "chats[\($0)]")
         }
     }
@@ -162,8 +171,7 @@ public enum ChatStore {
     /// `<name>.unopened`, `.unopened-2` and so on, oldest first; the next one's number.
     private static func aside(_ url: URL) -> (kept: [URL], next: URL) {
         let base = url.lastPathComponent + ".unopened"
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
-        let numbered = names.compactMap { name -> (Int, URL)? in
+        let numbered = names().compactMap { name -> (Int, URL)? in
             guard name.hasPrefix(base) else { return nil }
             let rest = name.dropFirst(base.count)
             guard let n = rest.isEmpty ? 1 : Int(rest.dropFirst()) else { return nil }
