@@ -415,10 +415,12 @@ public enum SnapshotStore {
         list(documentID: documentID, base: base).filter { $0.tag != nil && $0.tag != tag }
     }
 
-    /// The latest five of those are linked under a name that doesn't age out (D790). The files
-    /// themselves aren't read or changed, as they may be a copy's.
+    /// The latest five of those that aren't shown in another form either are linked under a name that
+    /// doesn't age out (D790). The files themselves aren't read or changed, as they may be a copy's.
     public static func keepHidden(documentID: String, for key: PackageCrypto.Key?, base: URL? = nil) {
-        for s in others(documentID, key?.info.tag, base).prefix(unopenedKept) {
+        let shown = Set(list(documentID: documentID, for: key, base: base).map(\.name))
+        let missing = others(documentID, key?.info.tag, base).filter { !shown.contains($0.name) }
+        for s in missing.prefix(unopenedKept) {
             try? FileManager.default.linkItem(at: s.url, to: s.url.appendingPathExtension(unopened))
         }
         // Only for a document that seals: removing a password takes nothing sealed away (D863).
