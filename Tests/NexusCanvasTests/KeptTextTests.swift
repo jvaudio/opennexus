@@ -1,8 +1,10 @@
+import AppKit
 import Foundation
 import Testing
 
 @testable import NexusCanvas
 @testable import NexusCore
+@testable import NexusFormat
 @testable import NexusScene
 
 /// OPN-382: text being typed is never dropped because its topic or canvas was removed meanwhile.
@@ -107,9 +109,10 @@ import Testing
             h.store.applyRemote(with.canvasSetPatch(to: without, focus: "c1", actionName: ""))
             h.store.applyRemote(without.canvasSetPatch(to: with, focus: "c1", actionName: ""))
         }
-        #expect(h.store.model.canvases["c2"]?.nodes[root]?.text == "Risks we know")
         #expect(h.controller.keptTexts.isEmpty)
-        #expect(h.controller.canvasID == "c2", "and so does the person")
+        #expect(h.controller.canvasID == "c2" && h.controller.mode == .edit, "and so does the person")
+        h.controller.commitEdit()
+        #expect(h.store.model.canvases["c2"]?.nodes[root]?.text == "Risks we know")
     }
 
     /// A canvas the person deletes while typing on it takes the text with it, and undo brings both.
@@ -121,6 +124,166 @@ import Testing
         #expect(h.controller.keptTexts.isEmpty && h.store.model.canvasOrder == ["c1"])
         h.undo.undo(h.store)
         #expect(h.store.model.canvases["c2"]?.nodes[root]?.text == "Risks we know")
+    }
+
+    // MARK: D882
+
+    /// Another device's change to the first canvas comes in through the file while this person types
+    /// on the second. The change names the first canvas, as the iPad's did.
+    @Test func aChangeFromElsewhereLeavesAPersonTypingWhereTheyAre() throws {
+        h.controller.switchCanvas(to: "c2")
+        let root = h.canvas.root
+        type("Risks we know", in: root)
+        let base = h.store.model
+        var disk = base
+        for id in ["c1", "c2"] as [CanvasID] {
+            var e = CanvasEditor(try #require(disk.canvases[id]))
+            try e.addChild(of: e.canvas.root, text: "From the Mac")
+            disk.canvases[id] = e.canvas
+        }
+        #expect(h.store.mergeExternal(disk, base: base, focus: "c1") == [])
+        #expect(h.controller.canvasID == "c2" && h.controller.mode == .edit, "moved")
+        #expect(h.controller.edit?.text == "Risks we know" && h.controller.keptTexts.isEmpty)
+        #expect(h.controller.scene.nodes.count == 2, "what changed on this canvas is drawn")
+        h.controller.commitEdit()
+        #expect(h.store.model.canvases["c2"]?.nodes[root]?.text == "Risks we know")
+        #expect(h.store.model.canvases["c1"]?.nodes.values.contains { $0.text == "From the Mac" } == true)
+    }
+
+    /// With nobody typing, a merge of iCloud's versions stays on the canvas in view too.
+    @Test func mergingVersionsStaysOnTheCanvasInView() throws {
+        h.controller.switchCanvas(to: "c2")
+        let base = h.store.model
+        var theirs = base
+        theirs.canvases["c1"]?.title = "Launch plan (Mac)"
+        let url = URL(filePath: "/tmp/plan.nexus")
+        let versions = ArrivingVersions([url])
+        _ = ConflictCopies.mergeVersions(
+            of: url, into: h.store, base: base, focus: h.controller.canvasID, versions: versions
+        ) { _ in theirs }
+        #expect(h.store.model.canvases["c1"]?.title == "Launch plan (Mac)")
+        #expect(h.controller.canvasID == "c2")
+    }
+
+    /// The topic goes and comes back while a word is half typed: the next key continues it, at the
+    /// caret, through the real editor.
+    @Test func theEditorReopensWithTheCaretWhereItWas() throws {
+        let pricing = node("Pricing")
+        h.controller.select(pricing)
+        h.controller.beginEditing(replacingWith: "")
+        h.type("Hello wold")
+        h.host.canvasView.editor.setSelectedRange(NSRange(location: 8, length: 0))
+        let with = h.store.model
+        var without = with
+        var e = CanvasEditor(try #require(with.canvases["c1"]))
+        try e.delete([pricing])
+        without.canvases["c1"] = e.canvas
+        h.store.change {
+            h.store.applyRemote(with.canvasSetPatch(to: without, focus: "c1", actionName: ""))
+            h.store.applyRemote(without.canvasSetPatch(to: with, focus: "c1", actionName: ""))
+        }
+        h.type("r")
+        #expect(h.controller.edit?.text == "Hello world")
+        h.controller.commitEdit()
+        #expect(h.text(pricing) == "Hello world")
+    }
+
+    /// The rest of a word typed after its topic went doesn't replace the selected topic's text, and
+    /// Delete, Tab and Return do nothing to the map.
+    @Test func lettersTypedWhileTheCardShowsGoNowhere() throws {
+        let pricing = node("Pricing")
+        h.controller.select(pricing)
+        h.controller.beginEditing(replacingWith: "")
+        h.type("Hello wor")
+        try remotely { try $0.delete([pricing]) }
+        let before = h.store.model
+        h.type("ld")
+        h.press("delete")
+        h.press("tab")
+        #expect(h.controller.mode == .select && h.store.model.canvases == before.canvases)
+        #expect(h.controller.keptTexts == ["Hello wor"], "and the card stays")
+        h.press("return")
+        #expect(h.store.model.canvases == before.canvases)
+        #expect(pasteboard.string(forType: .string) == "Hello wor" && h.controller.keptTexts.isEmpty)
+        h.type("G")
+        #expect(h.controller.mode == .edit, "typing works again")
+    }
+
+    /// A card that still shows when the window goes: its text is a topic on the canvas in view, in
+    /// one undo step.
+    @Test func aCardStillShowingBecomesATopic() throws {
+        let pricing = node("Pricing")
+        type("Pricing in detail", in: pricing)
+        try remotely { try $0.delete([pricing]) }
+        h.controller.switchCanvas(to: "c2")
+        TypedText.keep(h.controller, undoManager: nil) {}
+        let children = h.canvas.nodes[h.canvas.root]?.children ?? []
+        #expect(children.compactMap { h.canvas.nodes[$0]?.text } == ["Pricing in detail"])
+        #expect(h.controller.keptTexts.isEmpty)
+        h.undo.undo(h.store)
+        #expect(h.canvas.nodes.count == 1)
+    }
+
+    @Test func aNoteWhoseTopicIsGoneBecomesATopic() throws {
+        let pricing = node("Pricing")
+        h.controller.typeNote("Why this price", on: pricing, canvas: "c1")
+        try remotely { try $0.delete([pricing]) }
+        TypedText.keep(h.controller, undoManager: nil) {}
+        #expect(h.canvas.nodes.values.contains { $0.text == "Why this price" })
+    }
+
+    static let placeholder = DocumentModel(canvases: [Canvas(id: "c1", title: "Locked", rootText: "Locked")])
+
+    /// What the Mac does before it seals an idle document: typed text and cards are in it.
+    @Test func whatsTypedIsInTheDocumentBeforeItLocks() throws {
+        let (pricing, channels) = (node("Pricing"), node("Channels"))
+        type("Pricing in detail", in: pricing)
+        try remotely { try $0.delete([pricing]) }
+        type("Channels we", in: channels)
+        h.controller.keepTypedText()
+        let sealed = h.store.model
+        SessionFile.locked(h.store, placeholder: Self.placeholder)
+        #expect(h.controller.keptTexts.isEmpty && h.controller.mode == .select)
+        let texts = sealed.canvases["c1"]?.nodes.values.map(\.text) ?? []
+        #expect(texts.contains("Pricing in detail") && texts.contains("Channels we"))
+    }
+
+    /// A lock that nothing prepared (the file was read again and has another password): no text shows
+    /// on the locked window, none goes into what's written, and it's there to copy once unlocked.
+    @Test func nothingTypedShowsWhileLocked() throws {
+        let (pricing, channels) = (node("Pricing"), node("Channels"))
+        type("Pricing in detail", in: pricing)
+        try remotely { try $0.delete([pricing]) }
+        h.controller.typeNote("Why this price", on: channels, canvas: "c1")
+        type("Launch pl", in: h.canvas.root)
+        var closed = 0
+        h.controller.onLocked = { closed += 1 }
+        let held = h.store.model
+        SessionFile.locked(h.store, placeholder: Self.placeholder)
+        #expect(h.controller.keptTexts.isEmpty && h.controller.edit == nil && closed == 1)
+        TypedText.keep(h.controller, undoManager: nil) {}
+        #expect(h.store.model.canvases == Self.placeholder.canvases)
+        SessionFile.unlocked(h.store, held)
+        #expect(Set(h.controller.keptTexts) == ["Pricing in detail", "Why this price", "Launch pl"])
+    }
+
+    /// Typing that isn't an edit yet keeps an idle document from locking.
+    @Test func typingCountsAsUse() {
+        let start = Date(timeIntervalSince1970: 1_798_000_000)
+        func at(_ minutes: Double) -> Date { start.addingTimeInterval(minutes * 60) }
+        var use = IdleClock(now: start)
+        func look(_ minutes: Double) {
+            use.look(revision: h.store.revision, typed: h.controller.typedCount, now: at(minutes))
+        }
+        look(0)
+        type("Pricing in detail", in: node("Pricing"))
+        look(4)
+        #expect(!use.isIdle(minutes: 5, now: at(8)), "typed four minutes ago")
+        look(8)
+        #expect(use.isIdle(minutes: 5, now: at(9.5)), "nothing since")
+        h.controller.typeNote("Why", on: node("Channels"), canvas: "c1")
+        look(10)
+        #expect(!use.isIdle(minutes: 5, now: at(11)) && !use.isIdle(minutes: 0, now: at(99)))
     }
 
     // MARK: The note's and the legend's popovers
@@ -184,10 +347,11 @@ extension CollabFileTests {
         let c = iPad.controller
         c.switchCanvas(to: copy.id)
         if inANote {
-            c.typeNote("Typed offline", on: pricing, canvas: copy.id)
+            c.typeNote("Typed off", on: pricing, canvas: copy.id)
         } else {
-            c.beginEditing(pricing)
-            c.editorTextDidChange("Typed offline")
+            c.select(pricing)
+            c.beginEditing(replacingWith: "")
+            iPad.harness?.type("Typed off")
         }
 
         mac.rename(pricing, "Pricing (Mac 2)")
@@ -201,14 +365,20 @@ extension CollabFileTests {
             let n = m.store.model.canvases[copy.id]?.nodes[pricing]
             return inANote ? n?.note?.text : n?.text
         }
-        try #require(typed(iPad) == "Typed offline", "the text is gone")
-        #expect(c.keptTexts.isEmpty && c.mode == .select)
+        try #require(typed(iPad) == "Typed off", "the text is gone")
+        #expect(c.keptTexts.isEmpty)
         #expect(c.toast?.text == Self.backLine)
-        if !inANote {
-            #expect(c.canvasID == copy.id && c.selection.primary == pricing, "the person is where they were")
-        }
-        await whenChanged(mac.store) { typed(mac) == "Typed offline" }
+        await whenChanged(mac.store) { typed(mac) == "Typed off" }
         #expect(mac.controller.toast?.text == Self.backLine)
+        if !inANote {
+            // The person is where they were, and their next letters finish the word (D882).
+            #expect(c.canvasID == copy.id && c.selection.primary == pricing)
+            try #require(c.mode == .edit, "the next letter would replace the text")
+            iPad.harness?.type("line")
+            c.commitEdit()
+            #expect(typed(iPad) == "Typed offline")
+            await whenChanged(mac.store) { typed(mac) == "Typed offline" }
+        }
         #expect(mac.store.model.canvases[newer.id]?.nodes[pricing]?.text == "Pricing (agent 2)")
         #expect(sharedCanonical(mac.store.model) == sharedCanonical(iPad.store.model))
     }

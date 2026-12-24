@@ -181,6 +181,8 @@ public final class TouchDocumentModel {
             guard let self else { return }
             self.document.restore(s, controller: self.controller)
         }
+        controller.onLocked = { [weak self] in if self?.request != nil { self?.closeRequest() } }
+        document.canvasInView = { [weak self] in self?.controller.canvasID }
         document.onLocked = { [weak self] in self?.needsPassword = true }
         document.store.onNotice = { [weak self] text in self?.controller.showToast(text) }
         document.onNotice = { [weak self] text in self?.controller.showToast(text) }

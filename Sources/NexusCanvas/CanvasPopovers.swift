@@ -124,6 +124,9 @@ final class CanvasPopovers: NSObject, NSPopoverDelegate {
         restoreFocus()
     }
 
+    /// The document locked: its content leaves the screen.
+    func locked() { if popover != nil { close() } }
+
     private func restoreFocus() {
         guard let v = anchorView ?? view else { return }
         v.window?.makeFirstResponder(v)
