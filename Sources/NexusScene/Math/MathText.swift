@@ -4,13 +4,6 @@ import Foundation
 import NexusCore
 import NexusTheme
 
-extension TextKey {
-    /// A typeset formula, on the U+FFFC that stands for it: a `MathRun`.
-    public static let math = NSAttributedString.Key("OpenNexusMath")
-    /// Over the source of a formula MathJax couldn't typeset: its message (a `String`).
-    public static let mathError = NSAttributedString.Key("OpenNexusMathError")
-}
-
 /// A formula placed in styled text: its glyphs at a size. Two runs are equal when they
 /// show the same source the same way, so redrawing a topic doesn't depend on which object
 /// carries it. The glyphs aren't compared: a source and mode always typeset the same, and
@@ -180,17 +173,7 @@ public enum MathText {
     }
 
     /// Whether styled text holds a typeset formula (and so is laid out by `MathLayout`).
-    public static func contains(_ s: NSAttributedString) -> Bool {
-        guard s.length > 0, (s.string as NSString).range(of: "\u{FFFC}").location != NSNotFound else { return false }
-        var found = false
-        s.enumerateAttribute(TextKey.math, in: NSRange(location: 0, length: s.length)) { v, _, stop in
-            if v != nil {
-                found = true
-                stop.pointee = true
-            }
-        }
-        return found
-    }
+    public static func contains(_ s: NSAttributedString) -> Bool { s.containsFormulas }
 
     /// The first error message in styled text, if a formula failed.
     public static func error(in s: NSAttributedString) -> String? {
