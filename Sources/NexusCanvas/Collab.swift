@@ -637,9 +637,9 @@ public final class CollabSession: CollabBinding {
     /// What reopening found: edits made to the file while it was closed, merged in or kept
     /// beside the session's (nil when there were none).
     public private(set) var reopened: Reopened?
-    /// The "(changed on disk)" canvas the last clash with the file left for each canvas, as it
-    /// was left (OPN-306), while the document is open.
-    @ObservationIgnored var diskCopies: [CanvasID: (copy: CanvasID, canvas: Canvas)] = [:]
+    /// The "(changed on disk)" canvases clashes with the file left for each canvas, oldest
+    /// first, while the document is open (`foldingDiskCopies`).
+    @ObservationIgnored var diskCopies: [CanvasID: [DiskCopy]] = [:]
     /// The clock that names when the file was read (tests set it).
     @ObservationIgnored var now: () -> Date = { Date() }
     /// The canvas this window last said it's on (`setPresence`).
@@ -871,7 +871,7 @@ public final class CollabSession: CollabBinding {
         // window's in place, the file's as a copy canvas; a theme both changed keeps the
         // window's, with the file's whole version written beside it first.
         var r = Reopening(file: disk, base: base, replica: store.model, copySuffix: Loc.t("changed on disk"))
-        r.model = reusingDiskCopies(r, disk: disk, base: base)
+        r.model = foldingDiskCopies(r, disk: disk, base: base)
         guard r.kind != .unchanged else {
             if pending == nil {
                 setBase(disk)
@@ -910,85 +910,6 @@ public final class CollabSession: CollabBinding {
         reopened = done
         onReopened?()
         return nil
-    }
-
-    /// One "(changed on disk)" canvas per canvas while the document is open (OPN-306): a new
-    /// clash's copy, the file's latest side, takes the place of the one the last clash left,
-    /// but only when that loses nothing (review of #37):
-    /// - nobody has changed the old copy since,
-    /// - nobody (here or elsewhere in the session) has it open, and
-    /// - everything that made the old copy differ from this window's canvas is in the new copy
-    ///   too, or was replaced since by the file itself (`supersedes`).
-    /// Otherwise the old one stays as it is and the new one goes beside it.
-    func reusingDiskCopies(_ r: Reopening, disk: DocumentModel, base: DocumentModel) -> DocumentModel {
-        guard let store else { return r.model }
-        var model = r.model
-        for (copy, source) in r.copiedFrom.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
-            guard let canvas = model.canvases[copy] else { continue }
-            if let last = diskCopies[source], last.copy != copy, store.model.canvases[last.copy] == last.canvas,
-                model.canvases[last.copy] == last.canvas, !isOpen(last.copy),
-                Self.supersedes(
-                    canvas, last.canvas, window: model.canvases[source], file: disk.canvases[source],
-                    base: base.canvases[source])
-            {
-                model.canvasOrder.removeAll { $0 == copy }
-                if let at = model.canvasOrder.firstIndex(of: last.copy) {
-                    model.canvasOrder[at] = copy
-                    model.canvases[last.copy] = nil
-                } else {
-                    model.canvasOrder.append(copy)
-                }
-            }
-            diskCopies[source] = (copy, canvas)
-        }
-        return model
-    }
-
-    /// Whether someone in the session, or this window, is on that canvas now.
-    func isOpen(_ canvas: CanvasID) -> Bool {
-        myCanvas == canvas || people.contains { $0.presence?.canvas == canvas.rawValue }
-    }
-
-    /// Whether dropping the copy canvas `old` loses nothing from the file's side (round 3 of
-    /// the review of #37), field by field: each stored field of each topic (its text, note,
-    /// links, style, markers and so on, its subtopics and its position each on their own) and
-    /// each canvas setting, as the document format writes them. For every field where `old`
-    /// holds a value v that the window's canvas doesn't, either `new` holds v too, or the
-    /// clash's `base` held exactly v in that field and the file now holds something else
-    /// there: the file itself replaced v, as a merge without any copy would also have taken.
-    /// Anything else keeps both copies.
-    nonisolated static func supersedes(
-        _ new: Canvas, _ old: Canvas, window: Canvas?, file: Canvas?, base: Canvas?
-    ) -> Bool {
-        func kept(
-            _ old: [String: JSONValue], window: [String: JSONValue]?, new: [String: JSONValue]?,
-            file: [String: JSONValue]?, base: [String: JSONValue]?
-        ) -> Bool {
-            for (field, v) in old where window?[field] != v {
-                if new?[field] == v { continue }
-                if base?[field] == v, file?[field] != v { continue }
-                return false
-            }
-            return true
-        }
-        func fields(_ node: Node?) -> [String: JSONValue]? { node?.json.objectValue }
-        for (id, node) in old.nodes where window?.nodes[id] != node {
-            guard
-                kept(
-                    fields(node) ?? [:], window: fields(window?.nodes[id]), new: fields(new.nodes[id]),
-                    file: fields(file?.nodes[id]), base: fields(base?.nodes[id]))
-            else { return false }
-        }
-        // The canvas's settings: everything the format writes for it but its topics, id and
-        // title (a copy's own).
-        func settings(_ c: Canvas?) -> [String: JSONValue]? {
-            guard var o = c?.json.objectValue else { return nil }
-            for k in ["nodes", "id", "title"] { o[k] = nil }
-            return o
-        }
-        return kept(
-            settings(old) ?? [:], window: settings(window), new: settings(new), file: settings(file),
-            base: settings(base))
     }
 
     /// No copy of the file's version could be written: the window takes it and leaves the

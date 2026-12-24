@@ -30,6 +30,11 @@ public struct ResolveState: Identifiable {
     public var copySuffix: String
     public var origin: Origin
 
+    /// The sheet is about conflict copies: closing it keeps both versions (`closeResolve`).
+    public var isAboutCopies: Bool {
+        if case .copies = origin { true } else { false }
+    }
+
     public func choice(_ c: MergeClash) -> MergeClash.Choice { choices[c.id] ?? .mine }
 }
 
@@ -98,10 +103,37 @@ extension CanvasController {
         finishResolve(s)
     }
 
-    /// Closes the sheet; the clashes keep this document's side and stay listed.
+    /// Closes the sheet. Clashes from sync keep this document's side and stay listed. Conflict
+    /// copies are finished (Trash, or remembered): merged already, they'd only be offered again,
+    /// so both versions of everything still open in the sheet are kept first, each copy's side on
+    /// an extra canvas titled with its label, as one undo step (OPN-324, D724).
     public func closeResolve() {
+        guard let s = resolveState else { return }
+        let open = [s] + resolveQueue
         resolveState = nil
         resolveQueue = []
+        guard case .copies(let copies) = s.origin else { return }
+        if let session = collabSession, !session.canEdit {
+            return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
+        }
+        var kept = store.model
+        for s in open {
+            let both = Dictionary(s.clashes.map { ($0.id, MergeClash.Choice.both) }) { a, _ in a }
+            let m = DocumentMerge(
+                base: s.base, current: s.mine, disk: s.theirs, choices: both, copySuffix: s.copySuffix)
+            for (id, source) in m.copiedFrom.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+                guard let canvas = m.model.canvases[id] else { continue }
+                kept.add([canvas], after: kept.canvasOrder.firstIndex(of: source))
+            }
+        }
+        store.commitDocument(Loc.t("Keep Both"), focus: canvasID) { d in
+            d.canvases = kept.canvases
+            d.canvasOrder = kept.canvasOrder
+        }
+        let count = open.reduce(0) { $0 + $1.clashes.count }
+        showToast(Loc.f("Kept both versions of %@ · ⌘Z undoes", Loc.n("%lld thing", "%lld things", count)))
+        // After the toast: finishing says so if a copy couldn't be moved to the Trash.
+        copiesDone(copies)
     }
 
     func finishResolve(_ s: ResolveState) {
