@@ -231,6 +231,7 @@ final class NexusDocument: FileBaseDocument {
                 ? Loc.t("Updated from disk · ⌘Z undoes") : Loc.f("Updated from disk · kept your version of %@", kept))
     }
 
+    /// Chats kept on this Mac come back in `SessionFile.read`, on every way through here.
     nonisolated override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
         if fileWrapper.isRegularFile, let data = fileWrapper.regularFileContents {
             let doc = try DocumentJSON.parse(data, name: fileWrapper.filename ?? "document")
@@ -239,7 +240,6 @@ final class NexusDocument: FileBaseDocument {
                 // Revert To Saved or a version restored in a live session goes to the others.
                 SessionFile.read(store, doc)
                 diskBase = doc
-                loadChatsFromMac()
             }
             return
         }
@@ -284,16 +284,8 @@ final class NexusDocument: FileBaseDocument {
             isFreshBlank = false
             SessionFile.read(store, doc)
             diskBase = doc
-            loadChatsFromMac()
             Integrations.shared.documentOpened(self)
         }
-    }
-
-    /// Chats kept on this Mac come back when the document opens.
-    func loadChatsFromMac() {
-        guard store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] else { return }
-        let chats = ChatStore.load(documentID: id)
-        if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
     }
 
     // MARK: Closing and saving

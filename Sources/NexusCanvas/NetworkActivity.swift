@@ -167,11 +167,13 @@ public enum NetworkActivity {
             ))
     }
 
-    /// What Open log… shows, as Markdown: the summary, then every request in the log.
+    /// What Open log… shows, as Markdown: the summary, the note on live sessions that the card
+    /// has under it, then every request in the log.
     public static func report(
         _ prefs: Preferences, recent: [NetLogEntry], all: [NetLogEntry], on device: HostDevice
     ) -> String {
-        [summary(prefs, log: recent, on: device), table(all)].joined(separator: "\n\n")
+        [summary(prefs, log: recent, on: device), sessionNote(prefs, on: device), table(all)]
+            .compactMap { $0 }.joined(separator: "\n\n")
     }
 
     /// The log as a Markdown table, newest first (Open log…).

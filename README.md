@@ -215,9 +215,15 @@ What a session keeps on your disk (its state, what it last saw in the file, and 
 while closed)" copy) is sealed with the document's password when it has one, and nothing is
 written for the session while the document is locked. Two things aren't sealed: what's kept for a
 single-file document (`.nexusjson`), and what an earlier version of OpenNexus kept, until you
-next open and unlock the document. A password has two more limits in a session: the session
-keeps the document in memory while it's locked, until you close it, and everyone you invite
-gets the content, in a copy that has no password unless they set one.
+next open and unlock the document. If sealing those older files fails then (the disk is full, say),
+they stay unsealed until a later opening can write the sealed ones, so that no edits are lost. A
+password has two more limits in a session: the session keeps the document in memory while it's
+locked, until you close it, and everyone you invite gets the content, in a copy that has no
+password unless they set one.
+
+A session file that the document's password can't open is kept rather than deleted, the latest
+five of each kind, also after you leave the session or it ends. OpenNexus has no way to open them
+yet.
 
 ### Command-line tool
 

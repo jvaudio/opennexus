@@ -124,13 +124,6 @@ public final class TouchDocument: UIDocument {
         return doc
     }
 
-    /// Chats kept on this device come back when the document opens.
-    func loadChatsFromDevice() {
-        guard store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] else { return }
-        let chats = ChatStore.load(documentID: id)
-        if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
-    }
-
     /// Called on the main queue after a background read.
     public nonisolated override func load(fromContents contents: Any, ofType typeName: String?) throws {
         nonisolated(unsafe) let (me, contents) = (self, contents)
@@ -150,10 +143,10 @@ public final class TouchDocument: UIDocument {
             onLocked?()
         case .open(let model):
             lockedFiles = nil
-            // A revert in a live session goes to the others (OPN-63).
+            // A revert in a live session goes to the others (OPN-63). Chats kept on this device
+            // come back with it.
             SessionFile.read(store, model, key: cryptoKey)
             diskBase = model
-            loadChatsFromDevice()
         }
     }
 

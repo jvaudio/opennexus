@@ -71,7 +71,9 @@ public enum SessionFile {
 
     /// The document read its file: opening, or while open (Revert To Saved, a version
     /// restored, a reload). `key`: what it was decrypted with, if it's encrypted (D730).
-    /// `keptChats`: the AI chats kept on this device for a document id, as for `unlocked`.
+    /// Chats kept on this device aren't in the file, so they're put back, whichever way the file
+    /// was opened: without them the next save would write none over them (OPN-348's follow-ups).
+    /// `keptChats`: those kept for a document id, as for `unlocked`.
     public static func read(
         _ store: DocumentStore, _ doc: DocumentModel, key: PackageCrypto.Key? = nil,
         keptChats: (String) -> [AIChat] = { ChatStore.load(documentID: $0) }
@@ -85,7 +87,16 @@ public enum SessionFile {
             store.fileSeal = .plain
         }
         if let s = session(store) { s.fileReverted(doc) } else { store.replace(with: doc) }
+        putBackChats(store, keptChats)
         store.didRead()
+    }
+
+    /// The AI chats kept on this device (Settings › Privacy & Data › Keep AI chats), for a
+    /// document that was read without any.
+    private static func putBackChats(_ store: DocumentStore, _ keptChats: (String) -> [AIChat]) {
+        guard store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] else { return }
+        let chats = keptChats(id)
+        if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
     }
 
     /// The document read an encrypted file it has no password for yet: nothing about it is
@@ -187,16 +198,14 @@ public enum SessionFile {
         store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
         store.replace(with: doc)
         // Chats kept on this device were left out of the sealed files: back, as on opening (OPN-349).
-        if store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] {
-            let chats = keptChats(id)
-            if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
-        }
+        putBackChats(store, keptChats)
         if let s = session(store) {
             s.unlock()
             // It locked on reverting to `doc`: that's an edit of this window's, as in `read`.
             if s.reverting {
                 s.reverting = false
                 s.fileReverted(doc)
+                putBackChats(store, keptChats)
             }
             // What arrived while it was locked is written now, with the key it was unlocked
             // with, which may be another version's (D730).
