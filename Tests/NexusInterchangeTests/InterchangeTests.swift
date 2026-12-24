@@ -385,6 +385,29 @@ import Testing
         ] { #expect(Interchange.sniff(text: text) == .text, "\(text)") }
     }
 
+    /// Text that only begins like a header is no diagram, and neither is a header with nothing under
+    /// it: both paste as the text they are (D883).
+    @Test func textThatLooksLikeAHeaderStaysText() throws {
+        for text in [
+            "StateDiagramReport.swift", "ClassDiagramView", "sequenceDiagram.png", "erDiagram:\n  tables: 3",
+            "erDiagrams", "mindmaps\n\tIdea", "C4ContextMenu", "Mindmap\n\tIdea", "erdiagram", "graph:",
+        ] { #expect(Interchange.sniff(text: text) == .text, "\(text)") }
+        let (tables, _) = try #require(Interchange.parsePasted("erDiagram:\n  tables: 3"))
+        #expect(tables.root.text == "erDiagram:" && tables.root.children.map(\.text) == ["tables: 3"])
+        for text in [
+            "StateDiagramReport.swift", "erDiagram", "stateDiagram", "stateDiagram-v2", "classDiagram", "C4Context",
+            "sequenceDiagram", "mindmap", "flowchart TD", "graph LR", "erDiagram\n", "stateDiagram\n%% nothing yet",
+        ] { #expect(Interchange.parsePasted(text)?.0.type.rawValue ?? "mindmap" == "mindmap", "\(text)") }
+        for text in ["erDiagram", "stateDiagram", "sequenceDiagram", "mindmap", "flowchart TD"] {
+            #expect(Interchange.parsePasted(text) == nil, "one line is one topic: \(text)")
+        }
+        // A diagram of one thing isn't empty.
+        for text in ["mindmap\n  Idea", "flowchart TD\n  A[One]", "erDiagram\n  A", "C4Context\n  Person(a, \"A\")"] {
+            let (ic, _) = try #require(Interchange.parsePasted(text))
+            #expect(["Idea", "One", "A"].contains((ic.root.children.first ?? ic.root).text), "\(text)")
+        }
+    }
+
     /// The two that weren't known, pasted.
     @Test func pastedEntitiesAndStates() throws {
         let (er, _) = try #require(Interchange.parsePasted("erDiagram\n    A ||--o{ B : has\n"))

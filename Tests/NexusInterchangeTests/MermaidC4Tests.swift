@@ -238,9 +238,9 @@ import Testing
                 """)
     }
 
-    /// Mermaid 11 draws a code in an element as it is written (`#58;`) unless the text also holds
-    /// markup, so one with a code ends in `</b>`, which neither version draws; two colons need no
-    /// code, and an element with no name is an empty text (OPN-399). Checked as drawn, in a browser.
+    /// Codes only where Mermaid needs them: two colons have none, and an element with no name is an
+    /// empty text (OPN-399). Nothing else is added to a text, whose codes 11.17 shows as they are
+    /// written (D883).
     @Test func elementsAreDrawnAsTheyAreNamed() throws {
         var e = blank()
         let a = try add(&e, "Auth::Token\n[C++ std::map]\nSays \"yes\"", "container")
@@ -254,19 +254,16 @@ import Testing
             e.canvas,
             """
             C4Container
-                Container(AuthToken, "Auth::Token", "C++ std::map", "Says #quot;yes#quot;</b>")
+                Container(AuthToken, "Auth::Token", "C++ std::map", "Says #quot;yes#quot;")
                 System_Boundary(ABCD, "A #quot;b#quot; c::d") {
-                    System(TheCoreApp, "The #quot;core#quot; app</b>")
+                    System(TheCoreApp, "The #quot;core#quot; app")
                 }
                 Person(Element, "")
-                System(AB1B, "a #60;b> #35;1;#60;/b></b>", "One<br/>Two")
+                System(AB1B, "a #60;b> #35;1;#60;/b>", "One<br/>Two")
                 Rel(AuthToken, TheCoreApp, "Asks #quot;why#quot;", "a::b")
                 Rel(Element, TheCoreApp, "#32;")
 
             """)
-        // Markup of somebody else's stays as it is.
-        let (other, _) = try load("C4Context\n    Person(a, \"<b>#quot;A#quot;</b>\")\n    Person(b, \"B</b>\")\n")
-        #expect(Model(other).elements == ["<b>\"A\"</b> (person)", "B</b> (person)"])
     }
 
     /// A relationship with no arrowheads: Mermaid has none, so it draws one with an arrow, and a tag
@@ -549,6 +546,6 @@ import Testing
         }
         // The texts are the ones Mermaid's parsers accepted. When the export changes on purpose, run
         // the new ones through them as the plan says, then change the hash.
-        #expect(MermaidNamesTests.hash(texts.joined()) == "11f316814c530f5c")
+        #expect(MermaidNamesTests.hash(texts.joined()) == "70a77ea895a4bea1")
     }
 }

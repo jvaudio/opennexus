@@ -352,6 +352,64 @@ import Testing
         }
     }
 
+    /// Text that isn't a diagram isn't lost: a file name, YAML and a header alone paste as they are,
+    /// under the title and at the pointer (D883).
+    @Test func textThatLooksLikeAHeaderPastes() throws {
+        for (text, topics) in [
+            ("StateDiagramReport.swift", ["StateDiagramReport.swift"]), ("ClassDiagramView", ["ClassDiagramView"]),
+            ("sequenceDiagram.png", ["sequenceDiagram.png"]), ("erDiagram:\n  tables: 3", ["erDiagram:", "tables: 3"]),
+            ("erDiagram", ["erDiagram"]), ("stateDiagram", ["stateDiagram"]),
+        ] {
+            for atPoint in [false, true] {
+                let h = CanvasHarness(model: .blank(type: Self.type, title: "Branch"), width: 1200, height: 800)
+                h.controller.pasteboard = MemoryPasteboard()
+                h.controller.pasteboard.setString(text, forType: .string)
+                if atPoint { h.controller.paste(at: CGPoint(x: 400, y: 300)) } else { h.controller.paste() }
+                let added = h.canvas.nodes.filter { $0.key != h.canvas.root }.map(\.value.text)
+                #expect(added.sorted() == topics.sorted(), "\(text)")
+            }
+        }
+    }
+
+    /// While a name is being edited the slash menu leaves out what wraps or sits beside a topic: it
+    /// can't be made there (D883). In Select mode it is all there.
+    @Test func boundariesAreNotOfferedWhileEditing() throws {
+        let h = CanvasHarness(model: .blank(type: Self.type, title: "Office"), width: 1200, height: 800)
+        let left: Set<String> = ["boundary", "summary", "callout", "zone", "subnet"]
+        #expect(left.isSubset(of: h.controller.slashItems().map(\.slug)))
+        h.press("tab")
+        h.type("/")
+        #expect(h.controller.slash?.inEditor == true)
+        let offered = Set(h.controller.slashResults.map(\.slug))
+        #expect(offered.isDisjoint(with: left) && offered.isSuperset(of: ["router", "math", "note"]))
+        h.type("subnet")
+        #expect(h.controller.slashResults.isEmpty)
+        h.press("return")
+        #expect(h.controller.edit?.text == "/subnet", "the text stays")
+    }
+
+    /// A relationship to the title isn't in the Mermaid text, and Copy says so.
+    @Test func aRelationshipToTheTitleIsReported() throws {
+        for type in ["architecture", "dfd", "threatModel", "networkDiagram"] {
+            var c = Canvas(id: "c1", title: "Shop", type: DiagramType(rawValue: type), rootText: "Shop")
+            var undo = UndoStack()
+            try c.edit("Sample", undo: &undo) { e in
+                let a = try e.addChild(of: e.canvas.root, text: "Web")
+                let b = try e.addChild(of: e.canvas.root, text: "API")
+                e.connect(a, to: b)
+            }
+            let h = CanvasHarness(model: DocumentModel(canvases: [c]))
+            h.controller.pasteboard = MemoryPasteboard()
+            h.controller.copyMermaid()
+            #expect(h.controller.toast?.text == "Copied as Mermaid", "\(type)")
+            h.controller.perform("Connect") { e in
+                e.connect(e.canvas.nodes[e.canvas.root]!.children[0], to: e.canvas.root)
+            }
+            h.controller.copyMermaid()
+            #expect(h.controller.toast?.text == "Copied as Mermaid · 1 item not carried over", "\(type)")
+        }
+    }
+
     /// Reset Style keeps what a boundary is: a subnet stays a subnet, a trust boundary its level
     /// (OPN-397).
     @Test func resetStyleKeepsABoundarysMeaning() throws {

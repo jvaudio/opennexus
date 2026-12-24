@@ -74,6 +74,22 @@ import Testing
         }
     }
 
+    /// A fragment from elsewhere that lists a topic twice, or a topic and one under it, gives one copy
+    /// with one parent (D883).
+    @Test func aTopicListedTwicePastesOnce() throws {
+        var c = sampleCanvas()
+        var undo = UndoStack()
+        let (pricing, channels, free) = (id(c, "Pricing"), id(c, "Channels"), id(c, "Free tier"))
+        let risks = id(c, "Risks")
+        var f = c.fragment([pricing, channels])
+        f.nodes[f.root]?.children = [pricing, channels, pricing, free]
+        let count = c.nodes.count
+        let tops = try c.edit("Paste", undo: &undo) { try $0.paste(f, under: risks) }
+        #expect(tops.map { c.nodes[$0]?.text } == ["Pricing", "Channels"])
+        #expect(c.nodes.count == count + f.subtree(pricing).count + f.subtree(channels).count)
+        #expect(c.validate().isEmpty, "\(c.validate())")
+    }
+
     @Test func copiedRootPastesAsTopic() throws {
         var c = sampleCanvas()
         var undo = UndoStack()
