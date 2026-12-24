@@ -1,5 +1,6 @@
 import Foundation
 import NexusFormat
+import NexusInterchange
 import Testing
 
 @testable import NexusCanvas
@@ -345,6 +346,67 @@ extension CollabFileTests {
         #expect(base?.canvases["c1"]?.nodes[pricing]?.text == Self.secretText)
         SessionFile.closed(documentID: a.documentID, center: a.center)
         let again = try #require(try a.openFile())
+        #expect(again.pending == nil && again.reopened == nil && a.text(pricing) == Self.secretText)
+    }
+
+    /// A single-file document (`.nexusjson`) is written in the clear whatever its password
+    /// (`NexusDocument.fileWrapper`), and opens without one. So its session's files are kept
+    /// plain too, and the next opening, which has no key, still finds its session. Saved as a
+    /// package they're sealed with it, and saved as a single file again they're plain again.
+    @Test func aSingleFileDocumentWithAPasswordKeepsItsSession() async throws {
+        let a = CollabMac("Ana", relay: relay)
+        let single = folder("Ana").appending(path: "Plan.nexusjson")
+        a.fileURL = single
+        var m = launchPlanDocument()
+        m.manifestExtra["documentID"] = .string(a.documentID)
+        func writeJSON() throws {
+            var d = a.store.model
+            d.idSuffix = ""
+            d.encrypted = a.store.seal.key != nil
+            try Data(ViewerCopy.json(d, pretty: true, prefs: a.prefs).utf8).write(to: single, options: .atomic)
+        }
+        func readJSON() throws -> DocumentModel {
+            try DocumentJSON.parse(try Data(contentsOf: single), name: single.lastPathComponent)
+        }
+        /// A save to `url`: in place, or Save As.
+        func save(to url: URL) throws {
+            a.fileURL = url
+            let save = a.fileBase.begin(inPlace: true)
+            a.fileBase.writing(save, store: a.store)
+            if url == single { try writeJSON() } else { try a.write(a.store.model, key: a.store.seal.key) }
+            a.fileBase.finished(save, ok: true, store: a.store, url: url)
+        }
+        a.open(m)
+        try FileManager.default.createDirectory(at: folder("Ana"), withIntermediateDirectories: true)
+        try writeJSON()
+        a.fileBase.read(m)
+        let s = try await a.start()
+        await whenReplica(s) { s.status == .live }
+        let key = CollabMac.key()
+        SessionFile.passwordChanged(a.store, to: key, fileURL: single)
+        let pricing = try topic(a, "Pricing")
+        a.rename(pricing, Self.secretText)
+        try save(to: single)
+        #expect(try readJSON().canvases["c1"]?.nodes[pricing]?.text == Self.secretText, "the file is plain")
+        #expect(try replicaText(try a.sessionFile("replica"), pricing) == Self.secretText)
+        #expect(Reopening.decodeBase(try a.sessionFile("base")) != nil)
+
+        // Save As a package: that one is encrypted, so the session's files are sealed.
+        try save(to: folder("Ana").appending(path: "Plan.nexus"))
+        let replica = try PackageCrypto.open(try a.sessionFile("replica"), with: key)
+        #expect(try replicaText(replica, pricing) == Self.secretText)
+        #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile("base"), with: key) }
+
+        // And as a single file again: plain, and the next opening finds the session.
+        try save(to: single)
+        SessionFile.closed(documentID: a.documentID, center: a.center)
+        #expect(try replicaText(try a.sessionFile("replica"), pricing) == Self.secretText)
+        let doc = try readJSON()
+        a.open(.blank())
+        SessionFile.read(a.store, doc)
+        a.fileBase.read(doc)
+        let again = try #require(
+            SessionFile.opened(a.controller, documentID: a.currentID, fileURL: single, center: a.center))
         #expect(again.pending == nil && again.reopened == nil && a.text(pricing) == Self.secretText)
     }
 
