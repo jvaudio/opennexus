@@ -302,8 +302,9 @@ public struct AIDestination: Codable, Equatable, Sendable {
     public var name: String
     /// The model runs on this device: in this process, or a server on its loopback.
     public var onDevice: Bool
-    /// The request is masked before it leaves (Settings › Privacy & Data › Data masking):
-    /// every request that goes off the device, and none that stays.
+    /// The request is masked before it leaves (Settings › Privacy & Data › Data masking): it
+    /// goes off the device, and the masking options, as read when it was routed, could mask
+    /// something. With every kind off and no pattern, nothing is masked and this is false.
     public var masked: Bool
     /// The document was locked (or its lock couldn't be read) when the request was routed,
     /// so it stays on the device.
@@ -406,20 +407,34 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
     /// it was chosen: the request goes to the on-device model (a server on this device still
     /// answers while the document is locked). Keep `destination` with the answer.
     public func routed() -> Routed {
-        let locked = lock.read() != false
-        if let p = provider, p.id != .apple, p.isOn, !(p.locality.leavesDevice && locked) {
-            let leaves = p.locality.leavesDevice
+        let (chosen, locked) = pick()
+        if let (p, leaves) = chosen {
+            let masked = leaves && p.policy.masking().masksAnything
             return Routed(
                 engine: ProviderEngine(p),
-                destination: AIDestination(name: p.name, onDevice: !leaves, masked: leaves, locked: locked))
+                destination: AIDestination(name: p.name, onDevice: !leaves, masked: masked, locked: locked))
         }
         let name = (onDevice as? any ModelProvider)?.name ?? AppleEngine.displayName
         return Routed(
             engine: onDevice, destination: AIDestination(name: name, onDevice: true, masked: false, locked: locked))
     }
 
-    /// The engine for the next request (`routed()`).
-    public func route() -> any AIEngine { routed().engine }
+    /// The provider the next request goes to and whether that is off this device, nil for the
+    /// on-device model; and whether the document counts as locked. One reading of each.
+    private func pick() -> (chosen: (provider: GuardedProvider, leaves: Bool)?, locked: Bool) {
+        let locked = lock.read() != false
+        guard let p = provider, p.id != .apple, p.isOn else { return (nil, locked) }
+        let leaves = p.locality.leavesDevice
+        if leaves && locked { return (nil, locked) }
+        return ((provider: p, leaves: leaves), locked)
+    }
+
+    /// The engine for the next request, chosen as `routed()` chooses it, without reading what
+    /// only its destination needs: the interface asks this whenever it reads `availability`.
+    public func route() -> any AIEngine {
+        if let (p, _) = pick().chosen { return ProviderEngine(p) }
+        return onDevice
+    }
 
     /// Where the next request would go, before it's sent (`routed()`).
     public var destination: AIDestination { routed().destination }

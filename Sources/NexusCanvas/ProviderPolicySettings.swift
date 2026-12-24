@@ -74,7 +74,8 @@ extension ProviderSettings {
     ) -> @Sendable () -> Bool {
         nonisolated(unsafe) let d = defaults
         let key = configsKey
-        return { d.data(forKey: key).flatMap(decode)?.first { $0.id == id }?.enabled ?? false }
+        let on = DecodedOnce<Bool> { data in decode(data)?.first { $0.id == id }?.enabled ?? false }
+        return { d.data(forKey: key).map { on.value($0) } ?? false }
     }
 
     /// The providers' saved settings, or nil when they can't be read.
