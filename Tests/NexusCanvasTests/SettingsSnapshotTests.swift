@@ -25,7 +25,7 @@ import Testing
         w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         w.contentView = NSHostingView(rootView: view)
         w.orderFrontRegardless()
-        try await Task.sleep(for: .milliseconds(900))
+        try await Task.sleep(for: .milliseconds(900), clock: .suspending)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l", "\(w.windowNumber)", Self.dir!.appendingPathComponent("m8-\(name).png").path]
@@ -103,14 +103,14 @@ import Testing
         h.press("return")
         h.press("tab")
         h.type("Cart")
-        try await Task.sleep(for: .milliseconds(1000))
+        try await Task.sleep(for: .milliseconds(1000), clock: .suspending)
         h.snapshot(to: Self.dir!.appendingPathComponent("m8-31-tour.png"))
         h.press("esc")
         tour.pause()
         h.snapshot(to: Self.dir!.appendingPathComponent("m8-31-tour-paused.png"))
         tour.resume()
         for _ in 0..<6 { tour.skipLesson() }
-        try await Task.sleep(for: .milliseconds(400))
+        try await Task.sleep(for: .milliseconds(400), clock: .suspending)
         h.snapshot(to: Self.dir!.appendingPathComponent("m8-31-tour-finish.png"))
         // The tip toast after the third mouse use.
         let h2 = CanvasHarness(model: launchPlanDocument())

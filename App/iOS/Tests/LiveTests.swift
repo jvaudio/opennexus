@@ -26,8 +26,8 @@ struct LiveTests {
     }
 
     static func waitFor(_ what: String, seconds: Double, _ check: @MainActor () -> Bool) async throws {
-        let end = ContinuousClock.now + .seconds(seconds)
-        while !check(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
+        let end = SuspendingClock.now + .seconds(seconds)
+        while !check(), SuspendingClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
         #expect(check(), "timed out: \(what)")
         if !check() { throw CancellationError() }
     }
@@ -68,7 +68,7 @@ struct LiveTests {
         #expect(error == nil)
         try await Self.waitFor("the iPad merges the Mac's save", seconds: 20) { conflicts != nil }
         // `UIDocument` asks to revert once the writer is done; merged, not reverted (D409).
-        try await Task.sleep(for: .seconds(1))
+        try await Task.sleep(for: .seconds(1), clock: .suspending)
         #expect(conflicts == [])
         let merged = Self.texts(doc.store.model)
         #expect(merged.contains("iPad idea") && merged.contains("Pricing (Mac)"), "\(merged)")

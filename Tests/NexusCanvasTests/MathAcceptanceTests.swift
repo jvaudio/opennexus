@@ -5,6 +5,7 @@ import NexusCore
 import NexusFormat
 import NexusTheme
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusInterchange
@@ -279,7 +280,7 @@ import Testing
         try NexusPackage.write(bigDocument(mains: 8, subs: 5, leaves: 4), to: plain)
         try NexusPackage.write(Self.formulaDocument(nonce), to: maths)
         func open(_ url: URL) -> Duration {
-            ContinuousClock().measure {
+            SuspendingClock().measure {
                 let h = CanvasHarness(model: try! NexusPackage.read(from: url))
                 h.host.layoutSubtreeIfNeeded()
                 CATransaction.flush()
@@ -290,13 +291,14 @@ import Testing
         let without = open(plain)
         let with = open(maths)
         print("open 209 topics: \(ms(without)) ms; with 208 formulas \(ms(with)) ms")
-        #expect(ms(with) - ms(without) < 1_000)
+        let note = timed("208 formulas add to opening", ms(with) - ms(without), under: 1_000)
+        #expect(ms(with) - ms(without) < 1_000, "\(note)")
     }
 
     /// Key press to a new topic with a live caret, in a map where every topic has a formula.
     @Test func keyToCaretWithFormulasUnder16ms() throws {
         let h = CanvasHarness(model: Self.formulaDocument(Int.random(in: 1_000...999_999)))
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var samples: [Duration] = []
         for i in 0..<30 {
             let main = h.canvas.nodes[h.canvas.root]!.children[i % 8]
@@ -307,7 +309,8 @@ import Testing
         }
         let m = median(samples)
         print("key→caret with formulas: median \(ms(m)) ms, max \(ms(samples.max()!)) ms")
-        #expect(ms(m) < 16)
+        let note = timed("key→caret median with formulas", ms(m), under: 16)
+        #expect(ms(m) < 16, "\(note)")
     }
 
     /// Typing inside a formula: each key makes a new formula, typeset for the topic and
@@ -319,7 +322,7 @@ import Testing
         h.press("tab")
         h.type("$x$")
         h.press("left")
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         var samples: [Duration] = []
         for ch in "+abcdefghijklmnopqrstuvwxyz+abc" {
             samples.append(clock.measure { h.type(String(ch)) })
@@ -329,6 +332,7 @@ import Testing
         #expect(h.controller.mathPreview().map { MathText.runs(in: $0.text).count } == 1)
         let m = median(samples)
         print("key in a formula: median \(ms(m)) ms, max \(ms(samples.max()!)) ms")
-        #expect(ms(m) < 16)
+        let note = timed("key in a formula, median", ms(m), under: 16)
+        #expect(ms(m) < 16, "\(note)")
     }
 }

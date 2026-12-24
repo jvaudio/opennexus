@@ -191,7 +191,7 @@ func mixedCanvas() -> Canvas {
                 let r = v.camera.toView(h.controller.scene.nodes[node(h, "Q1 · Discover")]!.frame.rect)
                 v.updateFoldHover(CGPoint(x: r.midX, y: r.midY))
             }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            runMainLoop(for: 0.4)
             let rep = try #require(h.renderOffscreen(scale: 1))
             try #require(rep.representation(using: .png, properties: [:]))
                 .write(to: dir.appendingPathComponent("m32-\(name).png"))
