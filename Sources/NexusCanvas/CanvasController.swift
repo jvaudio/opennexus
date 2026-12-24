@@ -127,6 +127,12 @@ public final class CanvasController {
     public internal(set) var previewPlan: ChangePlan?
     /// "Apple Intelligence is off…": shown in place when an entry point can't run.
     public internal(set) var aiNotice: String?
+    /// The consent sheet: the provider an AI request is waiting to be sent to (OPN-171).
+    public internal(set) var aiConsent: AIConsentAsk?
+    /// The request waiting for it. In memory only, and gone with the sheet.
+    @ObservationIgnored var aiHeld: AIHeldRequest?
+    /// Where the request the panel is waiting for goes.
+    var aiGoing: AIDestination?
     /// Time from ⌥Space to the first ghost, for the performance budget.
     public internal(set) var lastGhostLatency: TimeInterval?
     @ObservationIgnored var aiTask: Task<Void, Never>?
@@ -809,6 +815,7 @@ public final class CanvasController {
     public func handleKey(_ chord: KeyChord, characters: String?) -> KeyResult {
         if !hasPressedKey { hasPressedKey = true }
         if tip != nil { tip = nil }
+        if aiConsent != nil { return handleConsentKey(chord) ? .handled : .ignored }
         if palette != nil { return handlePaletteKey(chord, characters: characters) ? .handled : .ignored }
         if jump != nil { return handleJumpKey(chord, characters: characters) ? .handled : .ignored }
         if present != nil, mode == .select {

@@ -254,33 +254,42 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
     /// The ChatGPT plan route refused the request, for a documented reason (OPN-130).
     case plan(PlanRefusal)
 
+    /// The line people see. In the catalog like the rest of the interface's text (OPN-345),
+    /// except what a provider says itself.
     public var errorDescription: String? {
         switch self {
-        case .noKey: "Add an API key for this provider in Settings › AI."
-        case .badKey: "The provider didn’t accept the API key. Check it in Settings › AI."
-        case .rateLimited(let s?): "Too many requests. Try again in \(s) seconds."
-        case .rateLimited(nil): "Too many requests. Try again in a moment."
-        case .usageLimit: "This account has reached its usage limit with the provider."
-        case .contextTooLong: "The map is too long for this model. Try Quick depth or a smaller branch."
-        case .overloaded: "The provider is busy. Try again in a moment."
-        case .server(let s): "The provider had a problem (\(s)). Try again in a moment."
-        case .badRequest(let why): "The provider refused the request\(why.isEmpty ? "." : ": \(why)")"
-        case .malformedStream: "The answer stopped early. Try again."
-        case .unusableAnswer: "The model’s answer couldn’t be used. Try again."
-        case .answerTooLarge: "The answer was too large to read."
-        case .hostNotAllowed(let h): "\(h) isn’t allowed yet. Allow it in Settings › AI."
-        case .localOnly: "AI for this document uses only on-device models, so cloud providers are off for it."
+        case .noKey: CoreText.t("Add an API key for this provider in Settings › AI.")
+        case .badKey: CoreText.t("The provider didn’t accept the API key. Check it in Settings › AI.")
+        case .rateLimited(let s?): CoreText.f("Too many requests. Try again in %@ seconds.", "\(s)")
+        case .rateLimited(nil): CoreText.t("Too many requests. Try again in a moment.")
+        case .usageLimit: CoreText.t("This account has reached its usage limit with the provider.")
+        case .contextTooLong:
+            CoreText.t("The map is too long for this model. Try Quick depth or a smaller branch.")
+        case .overloaded: CoreText.t("The provider is busy. Try again in a moment.")
+        case .server(let s): CoreText.f("The provider had a problem (%@). Try again in a moment.", "\(s)")
+        case .badRequest(let why):
+            why.isEmpty
+                ? CoreText.t("The provider refused the request.")
+                : CoreText.f("The provider refused the request: %@", why)
+        case .malformedStream: CoreText.t("The answer stopped early. Try again.")
+        case .unusableAnswer: CoreText.t("The model’s answer couldn’t be used. Try again.")
+        case .answerTooLarge: CoreText.t("The answer was too large to read.")
+        case .hostNotAllowed(let h): CoreText.f("%@ isn’t allowed yet. Allow it in Settings › AI.", h)
+        case .localOnly:
+            CoreText.t("AI for this document uses only on-device models, so cloud providers are off for it.")
         case .localOnlyCloudModel:
-            "This model runs in the cloud, so it’s off for this document, which uses only on-device AI."
+            CoreText.t(
+                "This model runs in the cloud, so it’s off for this document, which uses only on-device AI.")
         case .localOnlyUncheckedModel:
-            "OpenNexus couldn’t check where this model runs, so it’s off for this document, which uses only "
-                + "on-device AI."
-        case .wrongDocument: "This provider was set up for another document."
-        case .providerOff: "This provider is turned off in Settings › AI."
-        case .noConsent: "You haven’t agreed to send AI requests to this provider yet."
-        case .unsupported(let what): "This model can’t \(what)."
-        case .unreachable(let why): "Couldn’t reach the provider: \(why)"
-        case .timedOut: "The provider stopped answering. Try again."
+            CoreText.t(
+                "OpenNexus couldn’t check where this model runs, so it’s off for this document, which uses only on-device AI."
+            )
+        case .wrongDocument: CoreText.t("This provider was set up for another document.")
+        case .providerOff: CoreText.t("This provider is turned off in Settings › AI.")
+        case .noConsent: CoreText.t("You haven’t agreed to send AI requests to this provider yet.")
+        case .unsupported(let what): CoreText.f("This model can’t %@.", what)
+        case .unreachable(let why): CoreText.f("Couldn’t reach the provider: %@", why)
+        case .timedOut: CoreText.t("The provider stopped answering. Try again.")
         case .plan(let why): why.message
         }
     }

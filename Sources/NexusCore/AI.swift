@@ -258,16 +258,64 @@ public struct ChangePlan: Hashable, Sendable, JSONRepresentable {
 
 // MARK: Chats (artboard 28 / 52)
 
+/// What answered a request, as the provider's guard reported it with the answer (OPN-125,
+/// OPN-170): never worked out from the settings, which may have changed since. The AI panel's
+/// badge reads it, and a chat keeps it with the message, in the document.
+public struct AIVia: Hashable, Sendable, JSONRepresentable {
+    public enum Place: String, Sendable {
+        /// Apple's model, in this process.
+        case device
+        /// A server on this device (Ollama, LM Studio).
+        case server
+        /// Off this device, or a model a server on it marks, or might mark, as a cloud model.
+        case cloud
+    }
+
+    /// The provider's name, as people see it ("Apple on-device", "DeepSeek").
+    public var name: String
+    public var place: Place
+    /// How many items were masked before the request left. 0 for one that stayed.
+    public var masked: Int
+
+    public init(name: String, place: Place, masked: Int = 0) {
+        self.name = name
+        self.place = place
+        self.masked = masked
+    }
+
+    public init(json: JSONValue, path: String) throws {
+        var r = try ObjectReader(json, path: path)
+        name = try r.string("name")
+        guard let p = Place(rawValue: try r.string("runs")) else {
+            throw ModelDecodingError(path: "\(path).runs", "expected device, server or cloud")
+        }
+        place = p
+        masked = try r.optionalInt("masked", in: 0...1_000_000) ?? 0
+    }
+
+    public var json: JSONValue {
+        var w = ObjectWriter(extra: [:])
+        w.set("name", name)
+        w.set("runs", place.rawValue)
+        if place == .cloud { w.set("masked", Double(masked)) }
+        return w.value
+    }
+}
+
 public struct AIMessage: Hashable, Sendable, JSONRepresentable {
     public var role: String  // user | assistant
     public var text: String
     public var plan: ChangePlan?
     public var applied: Bool = false
+    /// What answered (an assistant's message). Nil for one kept by an earlier version, or for a
+    /// request that was refused before it went anywhere.
+    public var via: AIVia?
 
-    public init(role: String, text: String, plan: ChangePlan? = nil) {
+    public init(role: String, text: String, plan: ChangePlan? = nil, via: AIVia? = nil) {
         self.role = role
         self.text = text
         self.plan = plan
+        self.via = via
     }
 
     public init(json: JSONValue, path: String) throws {
@@ -276,6 +324,8 @@ public struct AIMessage: Hashable, Sendable, JSONRepresentable {
         text = try r.optionalString("text") ?? ""
         if let p = r.raw("plan"), p != .null { plan = try ChangePlan(json: p, path: "\(path).plan") }
         applied = try r.bool("applied", default: false)
+        // One that can't be read shows no badge rather than a wrong one, and costs no chat.
+        if let v = r.raw("via"), v != .null { via = try? AIVia(json: v, path: "\(path).via") }
     }
 
     public var json: JSONValue {
@@ -284,6 +334,7 @@ public struct AIMessage: Hashable, Sendable, JSONRepresentable {
         w.set("text", text)
         if let plan { w.set("plan", plan.json) }
         w.set("applied", applied, omitting: false)
+        if let via { w.set("via", via.json) }
         return w.value
     }
 }

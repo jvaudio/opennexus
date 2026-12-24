@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import NexusAI
 import NexusCore
 import NexusKeys
 import NexusScene
@@ -44,6 +45,10 @@ extension CanvasController {
         profile = p
         customBindings = custom.custom
         prefsRevision += 1
+        // Another provider chosen, or the chosen one changed: whether AI can run may have too.
+        if aiRouter === store.ai.router, store.ai.updateChoice(), aiAvailability != .working {
+            aiAvailability = ai.availability
+        }
         rebuildScene()
         onSceneChange?(false)
     }

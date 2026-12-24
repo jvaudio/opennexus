@@ -18,7 +18,8 @@ extension CanvasController {
         if mode == .edit { commitEdit() }
         switch s {
         case .translate, .mask, .removeBackground: break
-        default: guard aiCanRun() else { return }
+        // These use Apple's frameworks, whatever provider is chosen.
+        default: guard aiCanRun(onDevice: true) else { return }
         }
         aiSheet = s
     }
@@ -115,7 +116,8 @@ extension CanvasController {
 
     // MARK: Record to map (SpeechAnalyzer)
 
-    /// The transcript becomes the root's note (one undo); key points arrive as ghosts.
+    /// The transcript becomes the root's note (one undo); key points arrive as ghosts, by
+    /// themselves, so what was said isn't sent off the device whatever provider is chosen (D737).
     public func finishRecording(_ transcript: String) {
         let t = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
@@ -127,6 +129,8 @@ extension CanvasController {
             }
         }
         select(root)
-        requestGhosts(.ideas, prompt: "Key points from this recording, as topics: \(t.prefix(4000))")
+        beginGhosts(
+            .ideas, prompt: "Key points from this recording, as topics: \(t.prefix(4000))", anchor: root,
+            origin: .byItself)
     }
 }

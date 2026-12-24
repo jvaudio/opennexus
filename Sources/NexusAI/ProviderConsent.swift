@@ -12,8 +12,8 @@ import Foundation
 /// OpenNexus reaches.
 ///
 /// The guard reads it at each request (`ProviderPolicy.consent`) and refuses with
-/// `ProviderError.noConsent` before anything is masked or sent. Nothing in routing R3 records
-/// one: the sheet that asks is R4's, and records through `ProviderSettings.recordConsent`.
+/// `ProviderError.noConsent` before anything is masked or sent. Only the consent sheet records
+/// one (`CanvasController.agreeToSend`), through `ProviderSettings.recordConsent`.
 public struct ProviderConsent: Codable, Equatable, Sendable {
     /// The consent text's version the person agreed to.
     public var version: Int
@@ -25,8 +25,8 @@ public struct ProviderConsent: Codable, Equatable, Sendable {
         self.host = host.lowercased()
     }
 
-    /// The consent text's version now. Changing the text means raising this, so everyone is
-    /// asked again.
+    /// The version of the consent sheet's text now (`AIConsentText`, D739). Changing the text
+    /// means raising this, so everyone is asked again.
     public static let textVersion = 1
 
     /// Where preferences keep provider `id`'s consent.

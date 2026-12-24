@@ -24,23 +24,38 @@ public struct ProviderPolicy: Sendable {
     package let cloudListing: CloudListing
     /// The consent text's version a request needs (`ProviderConsent.textVersion`).
     package let consentVersion: Int
+    /// For Test connection, which has seen for itself that the provider is on (`noRequests`):
+    /// it may list models and check the key, and stream nothing.
+    let checksOnly: Bool
 
     package init(
         isOn: @escaping @Sendable () -> Bool, consent: @escaping @Sendable () -> ProviderConsent?,
         masking: @escaping @Sendable () -> Masker.Options, cloudListing: CloudListing,
         consentVersion: Int = ProviderConsent.textVersion
     ) {
+        self.init(
+            isOn: isOn, consent: consent, masking: masking, cloudListing: cloudListing,
+            consentVersion: consentVersion, checksOnly: false)
+    }
+
+    private init(
+        isOn: @escaping @Sendable () -> Bool, consent: @escaping @Sendable () -> ProviderConsent?,
+        masking: @escaping @Sendable () -> Masker.Options, cloudListing: CloudListing, consentVersion: Int,
+        checksOnly: Bool
+    ) {
         self.isOn = isOn
         self.consent = consent
         self.masking = masking
         self.cloudListing = cloudListing
         self.consentVersion = consentVersion
+        self.checksOnly = checksOnly
     }
 
     /// For a provider that never streams (Test connection lists models and checks the key):
     /// off, with no consent, so any request it were asked for would be refused.
     package static let noRequests = ProviderPolicy(
-        isOn: { false }, consent: { nil }, masking: { Masker.Options() }, cloudListing: CloudListing())
+        isOn: { false }, consent: { nil }, masking: { Masker.Options() }, cloudListing: CloudListing(),
+        consentVersion: ProviderConsent.textVersion, checksOnly: true)
 }
 
 /// The one place every request to a provider other than Apple's passes (OPN-120, OPN-126,
@@ -96,6 +111,9 @@ public struct GuardedProvider: ModelProvider {
     /// The network's switches (D550), as the gate reads them.
     let remoteAllowed: @Sendable () -> Bool
     let policy: ProviderPolicy
+    /// A request nobody asked for (D737): one that would leave the device is refused, whatever
+    /// the lock and consent say, also when that's found out only once the listing is read.
+    private(set) var staysOnDevice = false
 
     init(
         _ inner: any ModelProvider, host: String?, fromPreset: Bool, model: String? = nil,
@@ -129,6 +147,17 @@ public struct GuardedProvider: ModelProvider {
         guard onLoopback else { return .remote }
         return mark == .unmarked ? .loopback : .remote
     }
+
+    /// This provider for a request that must not leave the device.
+    func stayingOnDevice() -> GuardedProvider {
+        var p = self
+        p.staysOnDevice = true
+        return p
+    }
+
+    /// What is known of where the model runs, for a provider on this device's loopback; nil for
+    /// any other. For what the interface says.
+    package var localMark: CloudModel.Mark? { onLoopback ? mark : nil }
 
     /// What is known now of where the model runs, on a server on this device.
     private var mark: CloudModel.Mark { CloudModel.mark(model, on: preset, listing: policy.cloudListing) }
@@ -166,11 +195,13 @@ public struct GuardedProvider: ModelProvider {
     /// listing documents no such mark. No document content.
     func cloudMarks() async throws -> CloudMarks? {
         guard fromPreset, let lister = inner as? any ModelLister else { return nil }
+        try mayList()
         return try await lister.cloudMarks()
     }
 
     /// An adopted provider that states no host isn't bound to the network it was adopted with
-    /// (`AIRouter.adopt`), so it may not even list its models.
+    /// (`AIRouter.adopt`), so it may not even list its models. Nor may one that's off in
+    /// Settings › AI, which says so instead (OPN-345, item 3): listing sends its key.
     private func mayList() throws {
         guard fromPreset || host != nil else { throw ProviderError.unsupported("list models") }
     }
@@ -193,17 +224,34 @@ public struct GuardedProvider: ModelProvider {
         let local = onLoopback ? mark : nil
         if local == .unmarked { return nil }
         guard remoteAllowed() else { throw ProviderError.networkOff }
-        guard lock.read() == false else {
-            switch local {
-            case .unknown: throw ProviderError.localOnlyUncheckedModel
-            case .marked: throw ProviderError.localOnlyCloudModel
-            default: throw ProviderError.localOnly
-            }
-        }
+        guard lock.read() == false else { throw Self.lockRefusal(local) }
         guard policy.consent()?.covers(host: host, version: policy.consentVersion) == true else {
             throw ProviderError.noConsent
         }
         return policy.masking()
+    }
+
+    /// The lock's own line, for a model of which `local` is known: nil off this device.
+    private static func lockRefusal(_ local: CloudModel.Mark?) -> ProviderError {
+        switch local {
+        case .unknown: .localOnlyUncheckedModel
+        case .marked: .localOnlyCloudModel
+        default: .localOnly
+        }
+    }
+
+    /// Why a locked document's request doesn't go to this provider.
+    var lockRefusal: ProviderError { Self.lockRefusal(localMark) }
+
+    /// Why a request would be refused now, before anything is masked or sent; nil when it would
+    /// go. Asked before the consent sheet; the request itself is checked again.
+    var refusal: ProviderError? {
+        do {
+            _ = try admit()
+            return nil
+        } catch {
+            return error as? ProviderError
+        }
     }
 
     public func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {

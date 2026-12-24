@@ -320,11 +320,13 @@ extension ProviderSettingsTests {
         #expect(settings.modelMessage("ollama") == nil && plain.locality == .loopback)
     }
 
-    /// No code in the app records a consent, or makes a policy, outside the two places R3
-    /// defines them: until R4's sheet exists, no production path grants consent.
+    /// One place in the app records a consent, the consent sheet's Send button, and it does so
+    /// once; no code makes a consent or a policy outside the places R3 defines them.
     @Test func noProductionCodeGrantsConsent() throws {
+        let sheet = "CanvasController+AI.swift"
         let allowed: [String: Set<String>] = [
-            "recordConsent(": ["ProviderPolicySettings.swift"],
+            "recordConsent(": ["ProviderPolicySettings.swift", sheet],
+            "agreeToSend(": [sheet, "AIViews.swift"],
             "ProviderConsent(version:": ["ProviderPolicySettings.swift"],
             "ProviderConsent.key(": ["ProviderPolicySettings.swift", "ProviderConsent.swift"],
             "ai.consent.": ["ProviderConsent.swift", "ProviderPolicySettings.swift"],
@@ -336,6 +338,11 @@ extension ProviderSettingsTests {
                 for (needle, files) in allowed where text.contains(needle) {
                     #expect(files.contains(f.lastPathComponent), "\(f.lastPathComponent) uses \(needle)")
                 }
+                guard f.lastPathComponent == sheet else { continue }
+                #expect(text.components(separatedBy: "recordConsent(").count == 2, "one call")
+                let agree = try #require(text.range(of: "public func agreeToSend() {"))
+                let end = try #require(text[agree.upperBound...].range(of: "\n    }\n"))
+                #expect(text[agree.upperBound..<end.lowerBound].contains("recordConsent("), "in the Send button's")
             }
         }
     }

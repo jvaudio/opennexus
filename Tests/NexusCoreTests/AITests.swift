@@ -61,6 +61,27 @@ private func id(_ c: Canvas, _ text: String) -> NodeID { c.nodes.first { $0.valu
         #expect(try AIChat(json: chat.json, path: "c") == chat)
     }
 
+    /// OPN-170: what answered is kept with the answer. A value that can't be read (a later
+    /// version's, a damaged file's) shows no badge, never a wrong one, and loses no message.
+    @Test func whatAnsweredIsKeptWithTheAnswer() throws {
+        for via in [
+            AIVia(name: "Apple on-device", place: .device), AIVia(name: "Ollama", place: .server),
+            AIVia(name: "OpenAI", place: .cloud, masked: 3), AIVia(name: "OpenAI", place: .cloud),
+        ] {
+            let m = AIMessage(role: "assistant", text: "x", via: via)
+            #expect(try AIMessage(json: m.json, path: "m") == m)
+        }
+        #expect(try AIMessage(json: ["role": "assistant", "text": "x"], path: "m").via == nil)
+        let bad: [JSONValue] = [
+            "OpenAI", ["name": "OpenAI", "runs": "moon"], ["runs": "cloud"],
+            ["name": "OpenAI", "runs": "cloud", "masked": 1e300], ["name": "OpenAI", "runs": "cloud", "masked": -1],
+        ]
+        for v in bad {
+            let m = try AIMessage(json: ["role": "assistant", "text": "x", "via": v], path: "m")
+            #expect(m.via == nil && m.text == "x")
+        }
+    }
+
     @Test func draftResolvesNames() {
         let c = sampleCanvas()
         let pricing = id(c, "Pricing")

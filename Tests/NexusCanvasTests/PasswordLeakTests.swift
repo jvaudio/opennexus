@@ -91,6 +91,24 @@ import Testing
         }
     }
 
+    /// What answered (OPN-170) goes where the answer goes: in a document with a password, only
+    /// into sealed files.
+    @Test func whatAnsweredIsSealedWithTheChat() throws {
+        try inFolder {
+            let key = CollabMac.key()
+            let store = window(key)
+            var answered = chat
+            answered.messages = [
+                AIMessage(role: "assistant", text: "x", via: AIVia(name: Self.marker, place: .cloud, masked: 2))
+            ]
+            store.updateDocument { $0.chats = [answered] }
+            save(store)
+            #expect(FileManager.default.fileExists(atPath: ChatStore.url(id, key).path(percentEncoded: false)))
+            #expect(leaks().isEmpty)
+            #expect(reopened(key) == [answered])
+        }
+    }
+
     /// Kept before there was a password, or by an earlier version: sealed when the password is
     /// set, and when a document that has one is opened.
     @Test func chatsKeptInTheClearAreSealed() throws {

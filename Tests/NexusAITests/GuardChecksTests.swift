@@ -370,6 +370,60 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         #expect(kept == before)
     }
 
+    // MARK: Routing R4
+
+    /// The receipt holds what the guard said of the request that answered: the provider and its
+    /// count for one that left, nothing for one refused, Apple's model for a locked document,
+    /// and a server on this device for one that stayed there.
+    @MainActor @Test func theReceiptIsWhatTheGuardReported() async {
+        func run(_ g: Guarded, _ r: AIRequest = Self.summary) async -> AIVia? {
+            let receipt = AIReceipt()
+            let engine = g.router.routed(receipt: receipt).engine
+            _ = await texts(engine.text(r))
+            return receipt.via
+        }
+        let lock = DocumentLock(false)
+        let g = Guarded(lock: lock)
+        let mail = AIRequest(action: .summarize, outline: "- Mail maria.lopez@acme.io", anchorText: "Plan")
+        #expect(await run(g, mail) == AIVia(name: "OpenAI", place: .cloud, masked: 1))
+        #expect(await run(g) == AIVia(name: "OpenAI", place: .cloud, masked: 0))
+        g.network.value = false
+        #expect(await run(g) == nil)
+        lock.set(true)
+        #expect(await run(g) == AIVia(name: AppleEngine.displayName, place: .device))
+        #expect(await run(Guarded(.ollama)) == AIVia(name: "Ollama", place: .server))
+    }
+
+    /// OPN-345, item 3: a provider that's off lists no models, and says it's off; Test
+    /// connection's own provider, which can stream nothing, still may.
+    @Test func aProviderThatsOffListsNoModels() async {
+        let g = Guarded()
+        g.on.value = false
+        await #expect(throws: ProviderError.providerOff) { _ = try await g.provider.listModels() }
+        await #expect(throws: ProviderError.providerOff) { try await g.provider.verifyKey() }
+        #expect(g.transport.requests.isEmpty)
+        let t = RecordedTransport([.init(text: #"{"data":[{"id":"m"}]}"#)])
+        let config = ProviderConfig(id: "openai", preset: .openAI, model: "m", enabled: true)
+        let outcome = await ProviderCheck.run(
+            config, allowList: HostAllowList(), network: ProviderNetwork(gating: t) { true }, key: { "sk-test" })
+        #expect(outcome == .works(models: ["m"]))
+        #expect(t.requests.map(\.body).allSatisfy(\.isEmpty), "the key, and no content")
+    }
+
+    /// D737 in the guard itself: a request nobody asked for is refused if its model turns out to
+    /// run off the device only once the listing is read, with consent given and no lock.
+    @Test func aRequestNobodyAskedForNeverLeaves() async {
+        let g = Guarded()
+        #expect(g.router.routed(.byItself).engine is ScriptedEngine)
+        #expect(await refusal(g.provider.stayingOnDevice()) == .localOnly)
+        let marked = Guarded(.ollama)
+        #expect(marked.router.routed(.byItself).engine is ProviderEngine)
+        marked.listing.record(CloudMarks(names: ["m"]))
+        #expect(marked.router.routed(.byItself).engine is ScriptedEngine)
+        #expect(await refusal(marked.provider.stayingOnDevice()) == .localOnlyCloudModel)
+        #expect(g.transport.requests.isEmpty && marked.transport.requests.isEmpty)
+    }
+
     // MARK: Row (e): where a request goes, before it's sent
 
     /// The router says where the next request goes before anything is sent: Apple's model with

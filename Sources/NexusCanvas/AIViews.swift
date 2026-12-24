@@ -33,6 +33,9 @@ struct GhostHintsView: View {
                     .padding(.vertical, 5)
                     .background(Capsule().fill(Color.black.opacity(0.85)))
                 }
+                if let who = g.via?.badge(on: .current) ?? g.going?.name {
+                    Text(Loc.f("via %@", who)).foregroundStyle(controller.aiColor)
+                }
                 if !g.ideas.isEmpty {
                     Keycap(text: "⌃⇧↩")
                     Text("accept all ·").foregroundStyle(controller.aiColor)
@@ -48,6 +51,7 @@ struct GhostHintsView: View {
                 Loc.n(
                     "%lld suggestion. Control Return accepts, Escape dismisses.",
                     "%lld suggestions. Control Return accepts, Escape dismisses.", g.ideas.count))
+            .accessibilityValue(g.via.map { Loc.f("Answered by %@", $0.badge(on: .current)) } ?? "")
         }
     }
 }
@@ -240,6 +244,9 @@ struct AIPanelView: View {
                                 HStack(spacing: 6) {
                                     ProgressView().controlSize(.small)
                                     Text(busy + "…").foregroundStyle(.chromeSecondary)
+                                    if let going = controller.aiGoing {
+                                        Text(Loc.f("via %@", going.name)).foregroundStyle(.chromeSecondary)
+                                    }
                                     Button("Stop") { controller.stopAI() }.buttonStyle(.plain).foregroundStyle(.red)
                                 }
                                 .font(.chrome(13))
@@ -253,6 +260,11 @@ struct AIPanelView: View {
                     .onChange(of: chat?.messages.count) { _, _ in proxy.scrollTo("end") }
                 }
                 Divider()
+                // Here rather than over the canvas: on the iPhone the panel is a sheet of its own.
+                if let ask = controller.aiConsent, let prefs = controller.store.ai.followedPrefs {
+                    AIConsentView(controller: controller, ask: ask, prefs: prefs).padding(16)
+                    Divider()
+                }
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Ask, or type @ to reference a node…", text: $draft, axis: .vertical)
                         .textFieldStyle(.plain)
@@ -269,17 +281,7 @@ struct AIPanelView: View {
                     if let partial = mentionQuery {
                         mentionSuggestions(partial)
                     }
-                    HStack {
-                        Circle().fill(controller.aiAvailability.canRun ? Color.green : .secondary).frame(
-                            width: 7, height: 7)
-                        Text(
-                            controller.aiAvailability.canRun
-                                ? Loc.t("Apple on-device model") : controller.aiAvailability.chip)
-                        Spacer()
-                        Text(HostDevice.current.says(Loc.t("Nothing leaves this Mac")))
-                    }
-                    .font(.chrome(12))
-                    .foregroundStyle(.chromeSecondary)
+                    destination
                 }
                 .padding(16)
             }
@@ -288,6 +290,32 @@ struct AIPanelView: View {
             .background(.background)
             .overlay(alignment: .leading) { Rectangle().fill(.separator).frame(width: 1) }
         }
+    }
+
+    /// Where the next question goes, before it's sent (OPN-170).
+    var destination: some View {
+        let route = controller.aiRoute
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Circle().fill(controller.aiAvailability.canRun ? Color.green : .secondary).frame(width: 7, height: 7)
+                Text(
+                    controller.aiAvailability.canRun
+                        ? route?.name(on: .current) ?? Loc.t("Apple on-device model") : controller.aiAvailability.chip)
+                Spacer()
+                Text(controller.aiLeaves)
+            }
+            if let note = route?.note {
+                Text(note)
+                    .foregroundStyle(
+                        route?.passedOver == nil ? AnyShapeStyle(.chromeSecondary) : AnyShapeStyle(.orange)
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.chrome(12))
+        .foregroundStyle(.chromeSecondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ai.destination")
     }
 
     /// The document's AI lock (OPN-126), as File › Use Only On-Device AI for This Document. It
@@ -344,6 +372,13 @@ struct AIPanelView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(highlightTopics(m.text)).font(.chrome(14.5))
                 if let plan = m.plan { planCard(plan, chat: chat, index: index, applied: m.applied) }
+                // What answered, as the guard reported it then: never today's setting.
+                if let via = m.via {
+                    Text(verbatim: via.badge(on: .current))
+                        .font(.chrome(12))
+                        .foregroundStyle(.chromeSecondary)
+                        .accessibilityLabel(Loc.f("Answered by %@", via.badge(on: .current)))
+                }
             }
         }
     }
@@ -444,11 +479,73 @@ struct AIPanelView: View {
 
 // MARK: AI+ sheets (artboard 52)
 
+/// The first request to a cloud provider waits for this (OPN-171, D739): what is sent and to
+/// whom, and Data masking to set before anything goes (OPN-172), the same settings as Settings ›
+/// Privacy & Data. Sending is ⌘↩, never ↩ alone.
+struct AIConsentView: View {
+    var controller: CanvasController
+    var ask: AIConsentAsk
+    /// The settings the provider's guard reads.
+    var prefs: Preferences
+
+    var body: some View {
+        let masking = MaskingSettings.options(bool: { prefs.bool($0) }, string: { prefs.string($0) })
+        VStack(alignment: .leading, spacing: 12) {
+            Text(AIConsentText.title(ask.name))
+                .font(.chrome(17, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text(AIConsentText.body(ask.name, masking: masking, on: .current))
+                .font(.chrome(13.5))
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Loc.t("Data masking")).font(.chrome(13, weight: .semibold))
+                Toggle(Loc.t("Email addresses"), isOn: mask("privacy.maskEmails"))
+                Toggle(Loc.t("Phone numbers"), isOn: mask("privacy.maskPhones"))
+                Toggle(Loc.t("API keys, tokens and secrets"), isOn: mask("privacy.maskKeys"))
+                Toggle(Loc.t("Person names"), isOn: mask("privacy.maskNames"))
+            }
+            .font(.chrome(13))
+            HStack {
+                Spacer()
+                Button(Loc.t("Cancel")) { controller.declineToSend() }
+                    .keyboardShortcut(.cancelAction)
+                Button(AIConsentText.send(ask.name)) { controller.agreeToSend() }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .buttonStyle(.borderedProminent)
+                Keycap(text: "⌘↩")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ai.consent")
+    }
+
+    func mask(_ key: String) -> Binding<Bool> {
+        Binding(get: { prefs.bool(key) }, set: { prefs.set(key, $0) })
+    }
+}
+
 struct AISheetView: View {
     var controller: CanvasController
 
+    /// The panel shows the consent sheet itself while it's open.
+    var consent: (AIConsentAsk, Preferences)? {
+        let panel = controller.aiPanelVisible && !controller.zen && controller.present == nil
+        guard !panel, let ask = controller.aiConsent, let prefs = controller.store.ai.followedPrefs else {
+            return nil
+        }
+        return (ask, prefs)
+    }
+
     var body: some View {
-        if let sheet = controller.aiSheet {
+        if let (ask, prefs) = consent {
+            AIConsentView(controller: controller, ask: ask, prefs: prefs)
+                .padding(22)
+                .fixedWidth(460)
+                .background(.background, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(.separator))
+                .shadow(color: .black.opacity(0.2), radius: 24, y: 10)
+                .onEscape { controller.declineToSend() }
+        } else if let sheet = controller.aiSheet {
             Group {
                 switch sheet {
                 case .translate: TranslateSheet(controller: controller)
