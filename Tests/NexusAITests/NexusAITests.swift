@@ -132,40 +132,70 @@ private func canvas(_ tree: [(String, [String])], notes: [String: String] = [:])
     }
 
     @Suite struct AppleEngineTests {
-        /// Acceptance: the first ghost arrives in under 1.5 s on Apple silicon (warm session).
-        /// Runs only where Apple Intelligence is ready, and alone, in ci.yml's `TIMED` list.
-        /// `prewarm()` returns at once with no signal when the model is loaded, so the test waits
-        /// 2 s. OPN-311's small sample was inconclusive on the wait (alone, asking at once was
-        /// faster than after 2 s), so the wait is kept as it was and should be measured again.
+        /// Acceptance: the first ghost arrives in under 1.5 s on Apple silicon (warm session; D81,
+        /// D585). Runs only where Apple Intelligence is ready, and alone, in ci.yml's `TIMED` list.
+        /// One request first, not judged: its answer is the signal that the model is loaded, which
+        /// `prewarm()` doesn't give, and a process's first request can take 1.8 s when the rest
+        /// take 1 s. Then the median of five, as a person asks: one engine, a new session each
+        /// time. The model answers one request at a time, so any one of them can wait behind another
+        /// app's; the median moves only when most of them are slow (OPN-314).
         @Test(.enabled(if: AppleEngine().availability == .ready)) func firstGhostUnderOneAndAHalfSeconds() async throws
         {
             let engine = AppleEngine()
             engine.prewarm()
-            try await Task.sleep(for: .seconds(2))
+            let warmUp = try await firstGhost(engine)
+            var latencies: [Duration] = []
+            for _ in 0..<5 { latencies.append(try await firstGhost(engine)) }
+            print("first ghost: warm-up \(warmUp), then \(latencies)")
+            #expect(FirstGhostBudget.met(latencies), "warm-up \(warmUp), then \(latencies)")
+        }
+
+        /// The time from asking for ideas under “Risks” to the first one.
+        private func firstGhost(_ engine: AppleEngine) async throws -> Duration {
             let c = canvas([("Pricing", ["Free tier", "Pro"]), ("Risks", ["Competitor response"])])
             let risks = c.nodes.first { $0.value.text == "Risks" }!.key
             let req = AIRequest(
                 action: .ideas, outline: MapContext.outline(c), anchorPath: MapContext.path(c, to: risks),
                 anchorText: "Risks",
                 existingChildren: ["Competitor response"])
-            let start = ContinuousClock.now
+            let start = SuspendingClock.now
             var first: Duration?
             var count = 0
             for try await idea in engine.ideas(req) {
-                if first == nil { first = ContinuousClock.now - start }
+                if first == nil { first = SuspendingClock.now - start }
                 #expect(!idea.text.isEmpty)
                 count += 1
             }
-            let latency = try #require(first)
-            print("first ghost: \(latency), \(count) ideas")
-            #expect(latency < .milliseconds(1500))
             #expect(count >= 3)
+            return try #require(first)
+        }
+
+        /// The verdict on rows measured on the CI Mac (docs/plans/0.5-ghost-latency-2.md): it must
+        /// pass a healthy row, and fail when every request gets half a second or so slower.
+        @Test func theFirstGhostBudgetFailsWhenTheEngineSlowsDown() {
+            let healthy = [984, 979, 1009, 973, 1013].map { Duration.milliseconds($0) }
+            #expect(FirstGhostBudget.met(healthy))
+            #expect(!FirstGhostBudget.met(healthy.map { $0 + .milliseconds(550) }))
+            // Two requests that waited behind another app's don't decide it; three do.
+            #expect(FirstGhostBudget.met(Array(healthy.dropLast(2)) + [.seconds(12), .seconds(13)]))
+            #expect(!FirstGhostBudget.met(Array(healthy.dropLast(3)) + [.seconds(12), .seconds(13), .seconds(12)]))
+            #expect(!FirstGhostBudget.met([]))
         }
 
         @Test func unavailableEngineExplains() async {
             let e = UnavailableEngine(.off)
             await #expect(throws: (any Error).self) { try await e.draft(AIRequest(action: .explain, prompt: "q")) }
         }
+    }
+}
+
+/// The product's promise for a warm engine: the median first ghost comes in under 1.5 s (D81, D585).
+private enum FirstGhostBudget {
+    static let limit = Duration.milliseconds(1500)
+
+    static func met(_ latencies: [Duration]) -> Bool {
+        guard !latencies.isEmpty else { return false }
+        return latencies.sorted()[latencies.count / 2] < limit
     }
 }
 
