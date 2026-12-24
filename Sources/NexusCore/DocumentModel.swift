@@ -71,6 +71,7 @@ public struct DocumentModel: Equatable, Sendable {
                 ai["localOnly"] = .bool(true)
             } else {
                 ai.removeValue(forKey: "localOnly")
+                ai.removeValue(forKey: Self.lockReasonKey)
             }
             if ai.isEmpty {
                 manifestExtra.removeValue(forKey: "ai")
@@ -79,6 +80,18 @@ public struct DocumentModel: Equatable, Sendable {
             }
         }
     }
+
+    /// Why the document is locked, when it wasn't someone's choice on this copy (D878): a word
+    /// beside the lock in `ai`, which readers that don't know it keep. Goes with the lock.
+    public var aiLockReason: String? {
+        get { manifestExtra["ai"]?.objectValue?[Self.lockReasonKey]?.stringValue }
+        set {
+            guard aiLocalOnly, var ai = manifestExtra["ai"]?.objectValue else { return }
+            ai[Self.lockReasonKey] = newValue.map(JSONValue.string)
+            manifestExtra["ai"] = .object(ai)
+        }
+    }
+    private static let lockReasonKey = "localOnlyReason"
 
     /// Whether a new document starts locked to on-device AI (`aiLocalOnly`): the one place
     /// that decides it. Off: whether encrypted documents should start locked is a decision

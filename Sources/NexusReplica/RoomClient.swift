@@ -57,8 +57,10 @@ public final class RoomClient {
         case joined(member: String)
         case left(member: String, Presence?)
         case presence(member: String, Presence)
-        /// A batch couldn't be read: the replica may lack something (`Saved.missed`).
-        case missed
+        /// Whether this copy has all the room has changed (`knowsAll`), with nothing else to say so.
+        case knowing
+        /// The relay has the batch that locks the document (`Saved.unsentLock`).
+        case lockSent
         /// The relay turned something down (a view-only participant's edit, a message too
         /// large): its words.
         case refused(String)
@@ -71,9 +73,43 @@ public final class RoomClient {
         public var nextBatch = 1
         public var outbox: [Outgoing] = []
         /// True once a batch or snapshot from the room couldn't be read: what the replica has
-        /// may lack something, the AI lock too (D741). Nil otherwise, as in records from before.
+        /// may lack something, the AI lock too (D741). Also after a gap the relay didn't fill when
+        /// asked again. Nil otherwise, as in records from before.
         public var missed: Bool?
+        /// True once the relay had less than it had before (restored from a copy, say): what it
+        /// lost may have been the lock (D878).
+        public var wentBack: Bool?
+        /// Which batches of each other participant have arrived, by replica (D878).
+        public var heard: [String: Heard]?
+        /// True when that count started in the middle (a record or a snapshot from before it was
+        /// kept): each one's then starts with the first heard, not with 1.
+        public var loose: Bool?
+        /// The batch with this participant's lock, until the relay has it. It's never thrown away
+        /// while there's a room to send it to (D878).
+        public var unsentLock: Int?
         public init() {}
+    }
+
+    /// One participant's batches as they've arrived. Each is numbered by its maker, inside the
+    /// seal, so one the relay left out shows even if the relay numbers the rest again.
+    public struct Heard: Codable, Equatable, Sendable {
+        /// Every batch up to this one is here.
+        public var through: Int
+        /// Those that came before one still missing.
+        public var early: [Int] = []
+
+        mutating func hear(_ n: Int) {
+            guard n > through, !early.contains(n) else { return }
+            early = (early + [n]).sorted()
+            while early.first == through + 1 { through = early.removeFirst() }
+        }
+
+        /// A snapshot has them all up to `n`.
+        mutating func has(_ n: Int) {
+            through = max(through, n)
+            early.removeAll { $0 <= through }
+            while early.first == through + 1 { through = early.removeFirst() }
+        }
     }
 
     public struct Outgoing: Codable, Equatable, Sendable {
@@ -95,6 +131,18 @@ public final class RoomClient {
     /// welcome, and until the connection drops. It stays true when the session ends for
     /// everyone or this client leaves while connected.
     public private(set) var isCurrent = false
+    /// The room was asked again for something it left out; it isn't asked twice.
+    private var askedAgain = false
+
+    /// Whether nothing the room had is missing here (D878): connected and up to date, and never
+    /// a gap, an unreadable batch or a relay that went back. Only then is "nobody has locked the
+    /// document" known.
+    public var knowsAll: Bool { isCurrent && isWhole && saved.wentBack != true }
+
+    /// Whether the replica lacks nothing it knows of.
+    private var isWhole: Bool {
+        saved.missed != true && (saved.heard ?? [:]).values.allSatisfy(\.early.isEmpty)
+    }
     public var onEvent: ((Event) -> Void)?
     /// The replica or `saved` changed: time to persist (the app debounces).
     public var onSave: (() -> Void)?
@@ -175,7 +223,10 @@ public final class RoomClient {
         case .opened:
             send(.hello(cap: invite.write ?? invite.read, since: saved.lastSeq))
         case .text(let t):
-            guard let f = RelayFrame(text: t) else { return }
+            guard let f = RelayFrame(text: t) else {
+                if RelayFrame.isBroken(t) { gap() }
+                return
+            }
             handle(f)
         case .closed:
             socket = nil
@@ -201,32 +252,64 @@ public final class RoomClient {
         switch f {
         case .welcome(let w):
             guard w.version >= RoomProtocol.version else { return refuse(.relay) }
+            if w.seq < saved.lastSeq {
+                // It has less than it had. All of it is asked for again, since what it has now may
+                // not be what was here.
+                saved.wentBack = true
+                startOver()
+                return reconnect()
+            }
+            if !w.follows(saved.lastSeq) {
+                if !askedAgain {
+                    askedAgain = true
+                    startOver()
+                    return reconnect()
+                }
+                saved.missed = true
+            }
             role = w.role
             member = w.member
             people = [:]
             unnamed = Set(w.members.filter { $0 != w.member })
             var ops: [Op] = []
-            if let s = w.snapshot { ops += read { try RoomSeal.openSnapshot(s.data, key: key) } }
-            for b in w.ops { ops += read { try RoomSeal.openOps(b.data, key: key) } }
+            if saved.heard == nil {
+                saved.heard = [:]
+                saved.loose = saved.lastSeq > 0 ? true : nil
+            }
+            if let s = w.snapshot { ops += readSnapshot(s.data) }
+            for b in w.ops { ops += readBatch(b.data) }
+            let toldOfLock = ops.contains(where: Self.locks)
             if !ops.isEmpty { receive(ops) }
-            saved.lastSeq = max(saved.lastSeq, w.seq)
+            saved.lastSeq = w.seq
             isCurrent = true
             attempt = 0
             setStatus(.live)
             for b in saved.outbox { send(.ops(id: b.id, data: b.data)) }
+            // A relay that went back may have lost the lock: whoever has it says it again. It's the
+            // same op, so it changes nothing where it's known.
+            if role == .edit, !toldOfLock, saved.unsentLock == nil, let lock = replica.lockOp {
+                enqueue([lock], again: true)
+            }
             if presence != nil { sendPresenceSoon(now: true) }
             onSave?()
         case .ops(let s):
-            let missed = saved.missed
-            let ops = read { try RoomSeal.openOps(s.data, key: key) }
+            guard s.seq == saved.lastSeq + 1 || askedAgain else { return gap() }
+            let knew = knowsAll
+            if s.seq != saved.lastSeq + 1 { saved.missed = true }
+            let ops = readBatch(s.data)
             if !ops.isEmpty { receive(ops) }
-            // Not known any more whether it's locked: the app hears so now.
-            if saved.missed != missed { onEvent?(.missed) }
             saved.lastSeq = max(saved.lastSeq, s.seq)
+            if knowsAll != knew { onEvent?(.knowing) }
             onSave?()
         case .ack(let id, let seq):
+            // The relay has it, whatever else is missing.
             saved.outbox.removeAll { $0.id == id }
-            saved.lastSeq = max(saved.lastSeq, seq)
+            let sent = saved.unsentLock == id
+            if sent { saved.unsentLock = nil }
+            let known = askedAgain
+            if seq != saved.lastSeq + 1 { gap() }
+            if seq == saved.lastSeq + 1 || known { saved.lastSeq = max(saved.lastSeq, seq) }
+            if sent { onEvent?(.lockSent) }
             onSave?()
         case .presence(let m, let data):
             guard m != member, let p = try? RoomSeal.openPresence(data, key: key) else { return }
@@ -267,19 +350,76 @@ public final class RoomClient {
     /// or sent to it.
     func refuse(_ who: Outdated) {
         stopped = true
+        isCurrent = false
         setStatus(.outdated(who))
         socket?.close()
         socket = nil
     }
 
-    /// The ops `open` reads, or none, noted (`Saved.missed`), when it can't.
-    func read(_ open: () throws -> [Op]) -> [Op] {
-        do {
-            return try open()
-        } catch {
+    /// Something from the room is missing or can't be read. The relay is asked, once, for
+    /// everything after the last batch that came in order; if that has a gap too, it's noted
+    /// (`Saved.missed`).
+    func gap() {
+        guard !stopped else { return }
+        if !askedAgain {
+            askedAgain = true
+            return reconnect()
+        }
+        guard saved.missed != true else { return }
+        saved.missed = true
+        onEvent?(.knowing)
+        onSave?()
+    }
+
+    /// The next welcome is for everything the room has.
+    private func startOver() {
+        saved.lastSeq = 0
+        saved.heard = nil
+        saved.loose = nil
+    }
+
+    /// Drops this connection, as if it had failed, and makes another.
+    private func reconnect() {
+        generation += 1
+        socket?.close()
+        onSave?()
+        handle(.closed(nil))
+    }
+
+    /// The ops of a batch, or none, noted (`Saved.missed`), when it can't be read. Its number
+    /// among its maker's is counted (`Saved.heard`).
+    private func readBatch(_ data: Data) -> [Op] {
+        guard let b = try? RoomSeal.openBatch(data, key: key) else {
             saved.missed = true
             return []
         }
+        if b.replica != replica.id {
+            let before = saved.loose == true ? b.seq - 1 : 0
+            saved.heard?[b.replica, default: Heard(through: before)].hear(b.seq)
+        }
+        return b.ops
+    }
+
+    /// The ops of a snapshot, as `readBatch`, and what it says it holds of each participant's.
+    private func readSnapshot(_ data: Data) -> [Op] {
+        guard let s = try? RoomSeal.openWhole(data, key: key) else {
+            saved.missed = true
+            return []
+        }
+        // Whatever came before it is in it.
+        if let through = s.through {
+            saved.loose = nil
+            for (r, n) in through where r != replica.id { saved.heard?[r, default: Heard(through: 0)].has(n) }
+        } else {
+            saved.loose = true
+            saved.heard = [:]
+        }
+        return s.ops
+    }
+
+    /// Whether an op locks the document to on-device AI.
+    static func locks(_ op: Op) -> Bool {
+        if case .set(.aiLocalOnly, let v) = op.change { ReplicaState.locks(v) } else { false }
     }
 
     /// Someone else's ops, and what this replica answers with (a folded copy canvas that comes
@@ -342,22 +482,32 @@ public final class RoomClient {
     /// Sends ops made elsewhere: the host's seed (the whole document, the room's first batch).
     public func send(_ ops: [Op]) { enqueue(ops) }
 
-    func enqueue(_ ops: [Op]) {
+    /// `again`: something the room was already sent.
+    func enqueue(_ ops: [Op], again: Bool = false) {
         guard !ops.isEmpty, let data = try? RoomSeal.sealOps(ops, replica: replica.id, seq: saved.nextBatch, key: key)
         else { return }
         let b = Outgoing(id: saved.nextBatch, data: data)
         saved.nextBatch += 1
         saved.outbox.append(b)
+        if !again, ops.contains(where: Self.locks) { saved.unsentLock = b.id }
         if status == .live { send(.ops(id: b.id, data: b.data)) }
         onSave?()
     }
 
     func sendSnapshot() {
         // Not one that may lack something: it would replace the batches that have it.
-        guard status == .live, role == .edit, saved.missed != true,
-            let data = try? RoomSeal.sealSnapshot(replica.snapshot(), key: key)
+        guard status == .live, role == .edit, isWhole,
+            let data = try? RoomSeal.sealSnapshot(replica.snapshot(), through: through, key: key)
         else { return }
         send(.snapshot(seq: saved.lastSeq, data: data))
+    }
+
+    /// The last batch of each participant that this copy has, its own included; nil when the
+    /// count didn't start with the room.
+    private var through: [String: Int]? {
+        guard saved.loose != true, var out = saved.heard?.mapValues(\.through) else { return nil }
+        out[replica.id] = (saved.outbox.first?.id ?? saved.nextBatch) - 1
+        return out
     }
 
     /// The join page's read-only view: a sealed viewer bundle (the host sends it now and then).

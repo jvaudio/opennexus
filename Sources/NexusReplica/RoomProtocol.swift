@@ -111,6 +111,13 @@ public enum RelayFrame: Equatable, Sendable {
             self.version = version
         }
 
+        /// Whether it holds everything after `since`, in order, up to the sequence it says the
+        /// room is at. An entry that couldn't be read is missing here, so it's a gap too.
+        func follows(_ since: Int) -> Bool {
+            let start = snapshot?.seq ?? since
+            return seq == start + ops.count && ops.enumerated().allSatisfy { $1.seq == start + $0 + 1 }
+        }
+
         public static func == (a: Welcome, b: Welcome) -> Bool {
             a.role == b.role && a.member == b.member && a.members == b.members && a.snapshot?.seq == b.snapshot?.seq
                 && a.snapshot?.data == b.snapshot?.data && a.ops == b.ops && a.seq == b.seq
@@ -128,6 +135,21 @@ public enum RelayFrame: Equatable, Sendable {
     case snapshot
     case ended
     case error(code: String, message: String)
+
+    /// The kinds of frame this build knows. One of another kind is a later relay's, and is
+    /// passed over; one of these that can't be read is something lost.
+    static let kinds: Set = [
+        "welcome", "ops", "ack", "presence", "joined", "left", "snapshot", "ended", "error",
+    ]
+
+    /// Whether `text`, which isn't a frame this build can read, is one it should have been able
+    /// to read.
+    static func isBroken(_ text: String) -> Bool {
+        guard let o = try? CanonicalJSON.parse(Data(text.utf8)).objectValue, let t = o["t"]?.stringValue else {
+            return true
+        }
+        return kinds.contains(t)
+    }
 
     public init?(text: String) {
         guard let o = try? CanonicalJSON.parse(Data(text.utf8)).objectValue, let t = o["t"]?.stringValue else {
@@ -334,6 +356,21 @@ public enum RoomSeal {
             key: key)
     }
 
+    /// A batch, with who made it and its number among theirs.
+    struct Batch {
+        var replica: String
+        var seq: Int
+        var ops: [Op]
+    }
+
+    static func openBatch(_ data: Data, key: SymmetricKey) throws -> Batch {
+        let o = try open(data, types: opsTypes, key: key)
+        guard let ops = o["ops"].flatMap(Op.decode), let replica = o["replica"]?.stringValue,
+            let seq = Frame.int(o["seq"])
+        else { throw Sealed.SealError.damaged }
+        return Batch(replica: replica, seq: seq, ops: ops)
+    }
+
     public static func openOps(_ data: Data, key: SymmetricKey) throws -> [Op] {
         guard let ops = try open(data, types: opsTypes, key: key)["ops"].flatMap(Op.decode) else {
             throw Sealed.SealError.damaged
@@ -341,15 +378,21 @@ public enum RoomSeal {
         return ops
     }
 
-    public static func sealSnapshot(_ ops: [Op], key: SymmetricKey) throws -> Data {
-        try seal(.object(["ops": Op.encode(ops)]), type: snapshotType, key: key)
+    /// `through`: the last batch of each participant that's in it, when its sender knows.
+    public static func sealSnapshot(_ ops: [Op], through: [String: Int]? = nil, key: SymmetricKey) throws -> Data {
+        var o: [String: JSONValue] = ["ops": Op.encode(ops)]
+        if let through { o["through"] = .object(through.mapValues { .number(Double($0)) }) }
+        return try seal(.object(o), type: snapshotType, key: key)
     }
 
     public static func openSnapshot(_ data: Data, key: SymmetricKey) throws -> [Op] {
-        guard let ops = try open(data, types: snapshotTypes, key: key)["ops"].flatMap(Op.decode) else {
-            throw Sealed.SealError.damaged
-        }
-        return ops
+        try openWhole(data, key: key).ops
+    }
+
+    static func openWhole(_ data: Data, key: SymmetricKey) throws -> (ops: [Op], through: [String: Int]?) {
+        let o = try open(data, types: snapshotTypes, key: key)
+        guard let ops = o["ops"].flatMap(Op.decode) else { throw Sealed.SealError.damaged }
+        return (ops, o["through"]?.objectValue?.compactMapValues { Frame.int($0) })
     }
 
     public static func sealPresence(_ p: Presence, key: SymmetricKey) throws -> Data {

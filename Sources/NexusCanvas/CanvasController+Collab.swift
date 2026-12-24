@@ -137,6 +137,7 @@ extension CanvasController {
     public func endCollab() async {
         guard let s = collabSession else { return }
         await collabCenter.end(s)
+        if stillParting(s) { return }
         collabEnded(s.ending(Loc.t("Ended the live session · this document is yours alone again")))
     }
 
@@ -144,7 +145,16 @@ extension CanvasController {
     public func leaveCollab() {
         guard let s = collabSession else { return }
         collabCenter.leave(s)
+        if stillParting(s) { return }
         collabEnded(s.ending(Loc.t("Left the live session · this copy stays as it is")))
+    }
+
+    /// The session goes on until a lock from this copy has reached the others (D878): says so.
+    private func stillParting(_ s: CollabSession) -> Bool {
+        guard let text = s.partingText else { return false }
+        collabSheet = nil
+        showToast(text)
+        return true
     }
 
     /// The session is over here (ended, left or refused): its undo history goes too.

@@ -1,0 +1,122 @@
+import Foundation
+import NexusCore
+
+/// Why a document counts as locked to on-device AI, besides someone here turning that on (D878).
+/// Kept in the file beside the lock (`DocumentModel.aiLockReason`), so it still says so later.
+public enum AILockReason: String, Sendable {
+    /// Someone in its live session locked it.
+    case session
+    /// Its live session is over for this copy, which couldn't tell whether someone had.
+    case sessionUnknown
+}
+
+/// Why it isn't known whether a document's live session is locked, while this copy isn't in that
+/// session (D878). It counts as locked. It isn't written to the file: the session may yet say.
+public enum SessionDoubt: Equatable, Sendable {
+    /// The document is or has been in a session that can't be resumed now.
+    case unresumed
+    /// The session is in another window on the same document.
+    case otherWindow
+}
+
+/// What this device remembers of a document's live session, for the AI lock (D878). It's in the
+/// Keychain, by document id, and not with the session's files: it's what's left when those are
+/// gone, can't be opened or were altered, and it can be written while the document's content is
+/// sealed. It holds none of the content.
+enum SessionLockMemory: String {
+    /// The document is in a session, as far as this device knows.
+    case open
+    /// The same, and the person has unlocked this copy since the session was last here.
+    case lifted
+    /// The session is over for this copy, which is locked, and its file doesn't say so yet. The
+    /// reason follows from which.
+    case owed
+    case owedUnknown
+    /// The session is over for this copy, which had everything up to the end and wasn't locked. Its
+    /// files are about to go.
+    case ended
+
+    var reason: AILockReason { self == .owed ? .session : .sessionUnknown }
+}
+
+extension CollabCenter {
+    static func lockAccount(_ documentID: String) -> String { "collab-lock:\(documentID)" }
+
+    func remember(_ documentID: String, _ memory: SessionLockMemory?) {
+        if let memory {
+            _ = share.secrets.storeSecret(Data(memory.rawValue.utf8), Self.lockAccount(documentID))
+        } else {
+            share.secrets.deleteSecret(Self.lockAccount(documentID))
+        }
+    }
+
+    /// The document isn't in its session: nothing says it was in one, or it can't be resumed. This
+    /// is the one place that decides what its AI lock is then. Anything that doesn't say how the
+    /// session ended leaves it in doubt.
+    func settleLock(_ store: DocumentStore, _ documentID: String, fileURL: URL?) {
+        switch share.secrets.lookUp(Self.lockAccount(documentID)) {
+        case .missing:
+            // From before this was kept: its files, or its invite, say there was a session.
+            let known =
+                ["json", "replica"].contains { ext in
+                    FileManager.default.fileExists(atPath: file(documentID, ext).path(percentEncoded: false))
+                } || share.secrets.hasSecret(Self.account(documentID))
+            if known { doubt(store, documentID, fileURL: fileURL) }
+        case .failed: doubt(store, documentID, fileURL: fileURL)
+        case .found(let data):
+            switch SessionLockMemory(rawValue: String(decoding: data, as: UTF8.self)) {
+            case .lifted?: break
+            case .ended?:
+                removeFiles(documentID)
+                remember(documentID, nil)
+            case .owed?: owe(store, documentID, .owed)
+            case .owedUnknown?: owe(store, documentID, .owedUnknown)
+            case .open?, nil: doubt(store, documentID, fileURL: fileURL)
+            }
+        }
+    }
+
+    /// Counts as locked until its session can say, or the person unlocks it.
+    func doubt(_ store: DocumentStore, _ documentID: String, fileURL: URL?) {
+        store.doubt(.unresumed) { [weak self, weak store] in
+            guard let self, let store else { return }
+            // A copy of the session's file is a document of its own from here: unlocking it says
+            // nothing of the original.
+            if isSessionsFile(fileURL, documentID) {
+                remember(documentID, .lifted)
+            } else {
+                Self.separate(store)
+            }
+        }
+    }
+
+    /// The window says why its document counts as locked (`takeNote`).
+    func addDoubtNote(_ store: DocumentStore) {
+        guard let why = store.ai.doubtNote else { return }
+        note = [note, why].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Locks the copy, and remembers that until its file says so too.
+    func owe(_ store: DocumentStore, _ documentID: String, _ memory: SessionLockMemory) {
+        // Its file may say so by now: another save was in time.
+        guard store.lockCopy(memory.reason) else { return remember(documentID, nil) }
+        store.onLockSettled = { [weak self] in self?.remember(documentID, nil) }
+    }
+}
+
+extension DocumentAI {
+    /// What the person is told of the doubt.
+    var doubtNote: String? {
+        switch doubt {
+        case nil: nil
+        case .unresumed:
+            Loc.t(
+                "This document’s live session can’t be checked now, so its AI requests use only on-device models, in case someone in it turned this on. You can turn this off."
+            )
+        case .otherWindow:
+            Loc.t(
+                "This document’s live session is in another window, so in this one its AI requests use only on-device models"
+            )
+        }
+    }
+}

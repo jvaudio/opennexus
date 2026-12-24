@@ -59,6 +59,16 @@ public final class DocumentStore {
     @ObservationIgnored public weak var collab: (any CollabBinding)? {
         didSet { ai.session(collab?.aiLock) }
     }
+    /// The person unlocked a document whose session couldn't be checked (`doubt`).
+    @ObservationIgnored private var onDoubtLifted: (() -> Void)?
+    /// The lock its session left on this copy is in its file, or the person has taken it off: it
+    /// needn't be remembered elsewhere (D878).
+    @ObservationIgnored var onLockSettled: (() -> Void)?
+    /// The first of the latest saves whose contents had the lock.
+    @ObservationIgnored private var lockedSave: SaveTicket?
+    /// Writes the document's own file now, and says whether that worked. The app sets it; the
+    /// session's files go once it's done (D878).
+    @ObservationIgnored public var onSaveNow: (@MainActor (@escaping @MainActor (Bool) -> Void) -> Void)?
     /// How what's kept on disk about this document outside its own file is written, with the
     /// document's key while it has a password (D730). `SessionFile` sets it; the live session
     /// follows it.
@@ -238,6 +248,7 @@ public final class DocumentStore {
         let kept = ai.read(fileFlag: model.aiLocalOnly)
         let lockKept = kept != model.aiLocalOnly
         model.aiLocalOnly = kept
+        if lockKept { model.aiLockReason = (ai.keptReason?.rawValue ?? self.model.aiLockReason) }
         self.model = model
         revision += 1
         // Read whole as read-only (OPN-297): no step before it may be undone over it.
@@ -374,15 +385,47 @@ public final class DocumentStore {
     /// control: marked edited, so the next save writes it. While the content is sealed it's
     /// kept for when it's read again. False when it was locked already.
     @discardableResult
-    func lockCopy() -> Bool {
+    func lockCopy(_ why: AILockReason? = nil) -> Bool {
         if ai.sealed {
-            ai.keepLockForReading()
+            ai.keepLockForReading(why)
             return false
         }
         guard !model.aiLocalOnly else { return false }
-        updateDocument { $0.aiLocalOnly = true }
+        updateDocument {
+            $0.aiLocalOnly = true
+            $0.aiLockReason = why?.rawValue
+        }
         onEditedOutsideUndo?()
         return true
+    }
+
+    /// It isn't known whether the document's session, which this copy isn't in, is locked: it
+    /// counts as locked (D878). `lifted`: the person unlocked it all the same.
+    func doubt(_ why: SessionDoubt, lifted: (() -> Void)? = nil) {
+        onDoubtLifted = lifted
+        ai.setDoubt(why)
+    }
+
+    /// The document is in its session, which says.
+    func noDoubt() {
+        onDoubtLifted = nil
+        ai.setDoubt(nil)
+    }
+
+    /// A save of the document's own file is starting.
+    func willSaveLock(_ ticket: SaveTicket) {
+        lockedSave = model.aiLocalOnly && !ai.sealed ? lockedSave ?? ticket : nil
+    }
+
+    /// That save wrote the file.
+    func wroteLock(_ ticket: SaveTicket) {
+        guard let first = lockedSave, ticket.number >= first.number else { return }
+        settledLock()
+    }
+
+    private func settledLock() {
+        onLockSettled?()
+        onLockSettled = nil
     }
 
     /// A lock this copy has, however it got it, goes to everyone in its session (D741).
@@ -409,9 +452,14 @@ public final class DocumentStore {
     @discardableResult
     public func setAILocalOnly(_ on: Bool) -> Bool {
         guard ai.flagGoverns || (on && ai.canChangeLock) else { return false }
+        if !on, ai.doubt != nil {
+            onDoubtLifted?()
+            noDoubt()
+        }
         guard model.aiLocalOnly != on else { return true }
         updateDocument { $0.aiLocalOnly = on }
         onEditedOutsideUndo?()
+        if !on { settledLock() }
         return true
     }
 

@@ -178,7 +178,7 @@ extension ProtocolVersionTests {
         let c = joiner()
         c.handle(welcome())
         var heard = 0
-        c.onEvent = { if case .missed = $0 { heard += 1 } }
+        c.onEvent = { if case .knowing = $0 { heard += 1 } }
         let unknown = try RoomSeal.seal(
             .object(["ops": .array([.array(["z", "from a later build"])])]), type: RoomSeal.opsType,
             key: invite.symmetricKey)
@@ -202,9 +202,10 @@ extension ProtocolVersionTests {
         c.handle(.closed(nil))
         c.setAILocalOnly(true)
         #expect(c.saved.outbox.count == 1)
+        #expect(c.saved.unsentLock == 1)
         c.connect()
         c.handle(.opened)
-        c.handle(welcome())
+        c.handle(try hello([], seq: 1))
         guard case .ops(_, let data)? = relay.sent.last.flatMap(ClientFrame.init(text:)) else {
             Issue.record("nothing sent")
             return
@@ -213,5 +214,109 @@ extension ProtocolVersionTests {
             Issue.record("not the lock")
             return
         }
+    }
+
+    // MARK: What a relay left out (D878)
+
+    func edit(_ n: Int, seq: Int) throws -> RelayFrame.Sequenced {
+        let op = Op(Stamp(time: Int64(n), count: 0, replica: "peer1a"), .set(.canvas("c1", "title"), "Plan"))
+        let data = try RoomSeal.sealOps([op], replica: "peer1a", seq: n, key: invite.symmetricKey)
+        return .init(seq: seq, member: "m1", data: data)
+    }
+
+    /// A relay that leaves a batch out and numbers the rest again: the batches' own numbers, inside
+    /// the seal, show it, until the one left out arrives.
+    @Test func aBatchLeftOutShowsByItsMakersNumber() throws {
+        let c = joiner()
+        c.handle(welcome([try edit(1, seq: 1)]))
+        #expect(c.knowsAll)
+        var heard = 0
+        c.onEvent = { if case .knowing = $0 { heard += 1 } }
+        c.handle(.text(RelayFrame.ops(try edit(3, seq: 2)).text))
+        #expect(!c.knowsAll && c.isCurrent && heard == 1)
+        let sent = relay.sent.count
+        c.handle(.text(RelayFrame.snapshot.text))
+        #expect(relay.sent.count == sent, "no snapshot that lacks it")
+        c.handle(.text(RelayFrame.ops(try edit(2, seq: 3)).text))
+        #expect(c.knowsAll && heard == 2)
+        // One sent again is no gap; and someone's first batch has to be their first.
+        c.handle(.text(RelayFrame.ops(try edit(3, seq: 4)).text))
+        #expect(c.knowsAll)
+        let late = joiner()
+        late.handle(welcome([try edit(2, seq: 1)]))
+        #expect(late.status == .live && !late.knowsAll)
+    }
+
+    /// A snapshot says which batches of each participant it holds, so the count goes on after it.
+    /// One from before that says nothing, and the count starts with what follows.
+    @Test func aSnapshotSaysWhichBatchesItHolds() throws {
+        let c = joiner()
+        c.handle(welcome([try edit(1, seq: 1), try edit(2, seq: 2)]))
+        c.handle(.text(RelayFrame.snapshot.text))
+        guard case .snapshot(2, let whole)? = relay.sent.last.flatMap(ClientFrame.init(text:)) else {
+            Issue.record("no snapshot")
+            return
+        }
+        #expect(try RoomSeal.openWhole(whole, key: invite.symmetricKey).through == ["peer1a": 2, "join01": 0])
+        let old = try RoomSeal.sealSnapshot(c.replica.snapshot(), key: invite.symmetricKey)
+        for (data, next, known) in [(whole, 3, true), (whole, 4, false), (old, 4, true)] {
+            let d = joiner()
+            d.handle(
+                .text(
+                    RelayFrame.welcome(
+                        .init(
+                            role: .edit, member: "m3", members: [], snapshot: (2, data),
+                            ops: [try edit(next, seq: 3)], seq: 3)
+                    ).text))
+            #expect(d.status == .live && d.knowsAll == known, "\(next)")
+        }
+    }
+
+    /// A relay with less than it had: everything is asked for again, whether it's locked stays
+    /// unknown, also after a restart, and a copy that has the lock says it again.
+    @Test func aRelayThatWentBackIsAskedAgainAndToldOfTheLock() throws {
+        let c = joiner()
+        let locked = try batch(Replica.seed(document(locked: true), id: "host01").1, seq: 1)
+        c.handle(welcome([locked, try edit(2, seq: 2)]))
+        #expect(c.knowsAll && c.saved.outbox.isEmpty, "it was just told")
+        c.handle(.closed(nil))
+        c.connect()
+        c.handle(.opened)
+        c.handle(welcome([]))
+        #expect(c.status == .reconnecting && c.saved.lastSeq == 0)
+        c.connect()
+        c.handle(.opened)
+        c.handle(welcome([]))
+        #expect(c.status == .live && !c.knowsAll && c.saved.wentBack == true)
+        guard case .ops(_, let data)? = relay.sent.last.flatMap(ClientFrame.init(text:)) else {
+            Issue.record("nothing sent")
+            return
+        }
+        #expect(try RoomSeal.openOps(data, key: invite.symmetricKey).contains(where: RoomClient.locks))
+        #expect(c.saved.unsentLock == nil, "not one of its own to wait for")
+        let kept = try JSONDecoder().decode(RoomClient.Saved.self, from: try JSONEncoder().encode(c.saved))
+        #expect(kept == c.saved)
+    }
+
+    /// Asked again, the relay still leaves a gap: the session goes on, and it stays unknown.
+    @Test func aGapThatStaysIsRemembered() throws {
+        let c = joiner()
+        c.handle(welcome([try edit(1, seq: 1), try edit(3, seq: 3)]))
+        #expect(c.status == .reconnecting && c.saved.missed == nil)
+        c.connect()
+        c.handle(.opened)
+        c.handle(welcome([try edit(1, seq: 1), try edit(3, seq: 3)]))
+        #expect(c.status == .live && !c.knowsAll && c.saved.missed == true && c.saved.lastSeq == 3)
+        // A frame of a kind it doesn't know is a later relay's, not a gap.
+        let d = joiner()
+        d.handle(welcome())
+        d.handle(.text(#"{"t":"weather"}"#))
+        #expect(d.knowsAll)
+    }
+
+    func document(locked: Bool) -> DocumentModel {
+        var d = sampleDocument()
+        d.aiLocalOnly = locked
+        return d
     }
 }

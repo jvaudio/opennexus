@@ -332,10 +332,15 @@ extension CanvasController {
     /// What the lock control says under its title, true in each state.
     public var aiLocalOnlyNote: String {
         if store.ai.sealed { return Loc.t("Enter the document’s password to change this") }
+        if let doubt = store.ai.doubtNote { return doubt }
         switch store.ai.sessionLock {
         case .unknown:
             return Loc.t(
                 "Until this copy has caught up with the live session, AI requests for this document use only on-device models"
+            )
+        case .locked(sent: false):
+            return Loc.t(
+                "AI requests for this document use only on-device models. The others in the live session get this once this copy is connected."
             )
         case .locked:
             return Loc.t(
@@ -348,6 +353,17 @@ extension CanvasController {
                 ) : Loc.t("This session is view only: only someone who can edit can turn this on")
         case nil, .unlocked: break
         }
+        // Not anyone's choice on this copy: it says why (D878).
+        if store.model.aiLocalOnly, !store.ai.inSession {
+            switch store.model.aiLockReason.flatMap(AILockReason.init(rawValue:)) {
+            case .session?: return Loc.t("Someone in a live session turned this on. You can turn it off for this copy.")
+            case .sessionUnknown?:
+                return Loc.t(
+                    "This copy couldn’t tell whether someone in its live session had turned this on, so it’s on. You can turn it off."
+                )
+            case nil: break
+            }
+        }
         return Loc.t("AI requests for this document use only on-device models")
     }
 
@@ -357,7 +373,7 @@ extension CanvasController {
     @discardableResult
     public func toggleAILocalOnly() -> Bool {
         guard aiLocalOnlyCanChange else { return false }
-        store.setAILocalOnly(!store.model.aiLocalOnly)
+        store.setAILocalOnly(!store.ai.locksCloud)
         return true
     }
 

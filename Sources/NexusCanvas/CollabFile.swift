@@ -70,6 +70,7 @@ public enum SessionFile {
         store.savesStarted += 1
         let ticket = SaveTicket(number: store.savesStarted)
         store.onWillSaveFile?(ticket)
+        store.willSaveLock(ticket)
         session(store)?.fileWillSave(store.model)
         return ticket
     }
@@ -87,6 +88,7 @@ public enum SessionFile {
         guard let ticket else { return }
         store.onWroteFile?(ticket, ok)
         guard ok else { return }
+        store.wroteLock(ticket)
         switch store.fileSeal {
         case .removing(let old, let after) where ticket.number > after:
             store.fileSeal = .plain

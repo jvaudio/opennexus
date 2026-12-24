@@ -80,6 +80,12 @@ public struct Replica: Sendable {
     /// doesn't say: nothing has arrived, or the room is from before the session carried it.
     public var aiLocalOnly: Bool? { state.register(.aiLocalOnly).map { ReplicaState.locks($0.value) } }
 
+    /// The op that locked it, if it's locked.
+    var lockOp: Op? {
+        guard aiLocalOnly == true, let r = state.register(.aiLocalOnly) else { return nil }
+        return Op(r.stamp, .set(.aiLocalOnly, r.value))
+    }
+
     /// Says it in the session, outside undo. Returns the op to send; none when the session
     /// already says so, or when it's locked, since nothing here unlocks it.
     public mutating func setAILocalOnly(_ on: Bool) -> [Op] {

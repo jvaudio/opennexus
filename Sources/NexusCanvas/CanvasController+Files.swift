@@ -227,6 +227,10 @@ extension CanvasController {
     /// The exported copy: masked, without AI provenance or chats, per Settings.
     func exportModel(_ s: ExportState) -> DocumentModel {
         var m = store.model
+        if store.ai.locksCloud, !m.aiLocalOnly {
+            m.aiLocalOnly = true
+            m.aiLockReason = AILockReason.sessionUnknown.rawValue
+        }
         if s.mask {
             for (id, c) in m.canvases {
                 var masked = Masker.maskedCopy(
@@ -1256,7 +1260,9 @@ extension CanvasController {
     public func saveCanvasAsDocument() {
         var doc = DocumentModel(canvases: [canvas], theme: store.model.theme)
         // A canvas of a document kept on this device stays on it in its own document.
-        doc.aiLocalOnly = store.model.aiLocalOnly
+        // While it isn't known whether it's locked, that counts as locked here too (D878).
+        doc.aiLocalOnly = store.ai.locksCloud
+        doc.aiLockReason = store.model.aiLocalOnly ? store.model.aiLockReason : AILockReason.sessionUnknown.rawValue
         let used = Set(
             canvas.nodes.values.flatMap { n in
                 [n.image?.asset, n.sticker?.asset, n.audio?.asset].compactMap { $0 } + n.attachments.map(\.asset)

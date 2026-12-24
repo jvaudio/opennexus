@@ -945,6 +945,38 @@
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
+    "AI requests for this document use only on-device models. The others in the live session get this once this copy is connected." : {
+      "comment" : "UI text (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "Someone in a live session turned this on. You can turn it off for this copy." : {
+      "comment" : "UI text (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "This copy couldn’t tell whether someone in its live session had turned this on, so it’s on. You can turn it off." : {
+      "comment" : "UI text (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "Your on-device AI setting hasn’t reached the others yet. The session ends once it has." : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "Your on-device AI setting hasn’t reached the others yet. You leave the session once it has." : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "Your on-device AI setting didn’t reach the others" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s live session can’t be checked now, so its AI requests use only on-device models, in case someone in it turned this on. You can turn this off." : {
+      "comment" : "UI text (SessionLockMemory.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s live session is in another window, so in this one its AI requests use only on-device models" : {
+      "comment" : "UI text (SessionLockMemory.swift)",
+      "extractionState" : "migrated"
+    },
     "Enter the document’s password to change this" : {
       "comment" : "UI text (CanvasController+AI.swift)",
       "extractionState" : "migrated"

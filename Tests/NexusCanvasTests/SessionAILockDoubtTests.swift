@@ -183,7 +183,107 @@ extension CollabFileTests {
         await whenLocked(b.store) { isLocked(b) }
     }
 
+    /// The Keychain can't be read when Ben opens his document, whether or not anything on disk says
+    /// it was in a session: his copy counts as locked, and he's told.
+    @Test(arguments: [false, true]) func aKeychainThatCantBeReadLeavesItInDoubt(filesGone: Bool) async throws {
+        let (a, _) = try await unlockedSession()
+        let secrets = FailingSecrets()
+        let b = CollabMac("Cal", relay: relay, secrets: secrets)
+        b.fileURL = folder("Cal").appending(path: "Launch plan.nexus")
+        try await b.join(try #require(a.controller.inviteLink(canEdit: true)))
+        try b.closeFile()
+        if filesGone { try FileManager.default.removeItem(at: b.center.file(b.documentID, "json")) }
+        b.prefs.set("network.collab", false)
+        secrets.failing = true
+        #expect(try b.openFile() == nil)
+        #expect(b.store.ai.lock.read() == true && !b.store.model.aiLocalOnly && toast(b) == note(b))
+    }
+
+    /// A document that was never in a session isn't in doubt, and neither is one whose session
+    /// ended while this copy had everything: nothing of it is left to remember.
+    @Test func aSessionKnownToHaveEndedUnlockedLeavesNoDoubt() async throws {
+        let (a, b) = try await unlockedSession()
+        let bens = try #require(b.session)
+        let account = CollabCenter.lockAccount(b.documentID)
+        #expect(b.share.secrets.hasSecret(account))
+        await a.controller.endCollab()
+        await whenReplica(bens) { b.store.collab == nil }
+        #expect(b.store.ai.lock.read() == false && !b.share.secrets.hasSecret(account))
+        for m in [a, b] {
+            try m.closeFile()
+            #expect(try m.openFile() == nil)
+            #expect(m.store.ai.lock.read() == false && !m.store.model.aiLocalOnly)
+        }
+    }
+
+    /// Ana locks and ends the session at once, without waiting: Ben is locked all the same.
+    @Test func aLockSetJustBeforeTheEndIsEveryones() async throws {
+        let (a, b) = try await unlockedSession()
+        let bens = try #require(b.session)
+        try #require(a.store.setAILocalOnly(true))
+        await a.controller.endCollab()
+        #expect(a.store.collab == nil)
+        await whenReplica(bens) { b.store.collab == nil }
+        #expect(isLocked(a) && isLocked(b))
+    }
+
+    /// A copy of a session's document elsewhere becomes a document of its own. Its session can't
+    /// say how the lock stands for it, so it's locked, and says why.
+    @Test func aCopyThatBecomesItsOwnDocumentIsLocked() async throws {
+        let (_, b) = try await unlockedSession()
+        try b.closeFile()
+        let original = try #require(b.fileURL)
+        b.fileURL = folder("Elsewhere").appending(path: "Launch plan.nexus")
+        try CollabMac.write(try NexusPackage.read(from: original), to: try #require(b.fileURL))
+        let id = b.documentID
+        #expect(try b.openFile() == nil)
+        #expect(b.currentID != id && isLocked(b))
+        #expect(b.store.model.aiLockReason == "sessionUnknown")
+    }
+
+    /// The document says why it's locked, when nobody chose that on this copy, also once it's saved
+    /// and opened again; turning the lock off takes the reason with it.
+    @Test func theDocumentSaysWhyItWasLocked() async throws {
+        let (a, b) = try await unlockedSession()
+        try #require(a.store.setAILocalOnly(true))
+        await whenLocked(b.store) { isLocked(b) }
+        b.controller.leaveCollab()
+        try b.closeFile()
+        #expect(try b.openFile() == nil)
+        #expect(isLocked(b))
+        #expect(note(b) == "Someone in a live session turned this on. You can turn it off for this copy.")
+        #expect(a.store.model.aiLockReason == nil, "Ana's own choice")
+        #expect(useControl(b) && b.store.model.aiLockReason == nil && !b.store.model.aiLocalOnly)
+        try b.saveToDisk()
+        #expect(try b.readFile().manifestExtra["ai"] == nil)
+    }
+
     // MARK: Follow-ups
+
+    /// When the session is over, the document is saved, and only then do the session's files go.
+    /// What's owed to the document is remembered until it's written.
+    @Test func theDocumentIsSavedBeforeItsSessionIsForgotten() async throws {
+        let (a, b) = try await unlockedSession()
+        let id = b.documentID
+        let account = CollabCenter.lockAccount(id)
+        try #require(a.store.setAILocalOnly(true))
+        await whenLocked(b.store) { isLocked(b) }
+        try #require(b.session).saveNow()
+        var steps: [String] = []
+        var finish: (@MainActor (Bool) -> Void)?
+        b.store.onSaveNow = { done in
+            steps.append(b.center.record(id) == nil ? "files gone" : "asked to save, files there")
+            finish = done
+        }
+        b.controller.leaveCollab()
+        #expect(steps == ["asked to save, files there"] && b.store.collab == nil)
+        #expect(b.share.secrets.secret(account) == Data("owed".utf8))
+        try b.saveToDisk()
+        #expect(!b.share.secrets.hasSecret(account), "the file says it now")
+        #expect(b.center.record(id) != nil)
+        finish?(true)
+        #expect(b.center.record(id) == nil)
+    }
 
     /// A canvas saved as a document while it isn't known whether the session is locked.
     @Test func aCanvasSavedInDoubtIsLocked() async throws {

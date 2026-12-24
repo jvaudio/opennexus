@@ -241,7 +241,12 @@ extension CollabFileTests {
         #expect(
             note(v) == "This session is view only: only someone who can edit can turn this on")
         try #require(useControl(a))
+        #expect(
+            note(a)
+                == "AI requests for this document use only on-device models. The others in the live session get this once this copy is connected."
+        )
         await whenLocked(v.store) { isLocked(v) }
+        await whenSaved(try #require(a.session)) { $0.unsentLock == nil }
         let locked =
             "AI requests for this document use only on-device models, for everyone in the live session. This can’t be turned off during the session."
         #expect(note(a) == locked && note(v) == locked)
