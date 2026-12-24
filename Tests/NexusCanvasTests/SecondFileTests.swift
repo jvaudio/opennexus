@@ -432,6 +432,53 @@ import Testing
         }
     }
 
+    /// A chat is added to an encrypted copy and its password changed, all before its first save: the new
+    /// chat is among those the next opening shows.
+    @Test(arguments: [false, true]) func aFirstSaveWithANewPasswordKeepsTheNewestChats(_ password: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let key = password ? CollabMac.key() : nil
+        let url = try original(mac, key)
+        let duplicate = try copy(url, to: "Plan copy.nexus")
+        let before = kept(mac, id)
+        let c = try open(mac, duplicate, key)
+        c.setChats(["One", "Two", "Newest"])
+        let new = CollabMac.key("Battery staple")
+        c.setPassword(new)
+        try c.save()
+        let again = try open(mac, duplicate, new)
+        #expect(again.chats == ["One", "Two", "Newest"] && again.snapshots == [2, 1])
+        let tag = new.info.tag
+        #expect(
+            kept(mac, c.id).keys.filter { !$0.hasSuffix("/owner") }.allSatisfy { $0.contains(".\(tag).") },
+            "all with the key the file has")
+        #expect(kept(mac, id) == before)
+    }
+
+    /// The copies fail while the copy's password is changed: the file has the new password and the old
+    /// id, and the next save takes everything along.
+    @Test func copiesThatFailDuringAPasswordChangeAreTakenLater() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let key = CollabMac.key()
+        let url = try original(mac, key)
+        let duplicate = try copy(url, to: "Plan copy.nexus")
+        let chats = mac.kept.appending(path: "Chats")
+        let c = try open(mac, duplicate, key)
+        let new = CollabMac.key("Battery staple")
+        c.setPassword(new)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: chats.path)
+        try c.save()
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chats.path)
+        #expect(try Self.read(duplicate, new).manifestExtra["documentID"] == .string(id))
+        #expect(kept(mac, c.id).isEmpty)
+        try c.save()
+        #expect(try Self.read(duplicate, new).manifestExtra["documentID"] == .string(try #require(c.id)))
+        let again = try open(mac, duplicate, new)
+        #expect(again.id == c.id && again.chats == ["One", "Two"] && again.snapshots == [2, 1])
+        #expect(leaks(mac).isEmpty)
+    }
+
     /// The copies can't be written (a full disk): the file is saved with the id it had, nothing is kept
     /// under either, and the person is told. The next save tries again.
     @Test func whenTheCopiesCantBeWrittenTheFileKeepsItsId() throws {
@@ -558,6 +605,49 @@ import Testing
         if password { #expect(leaks(mac).isEmpty) }
     }
 
+    /// Another device gave the file an id of its own and another password. What was kept here is sealed with
+    /// the earlier one: it stays, and that's said, once (D790).
+    @Test func whatAnEarlierPasswordSealedIsSaidAfterTheIdChanged() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let (key, new) = (CollabMac.key(), CollabMac.key("Battery staple"))
+        let url = try original(mac, key)
+        var m = try Self.read(url, key)
+        m.manifestExtra["documentID"] = .string("\(id)-new")
+        try Self.write(m, to: url, new)
+        let before = kept(mac, "\(id).").merging(kept(mac, "\(id)/")) { a, _ in a }
+        #expect(!before.isEmpty)
+        let w = try open(mac, url, new)
+        #expect(w.chats.isEmpty && w.snapshots.isEmpty)
+        try w.save()
+        #expect(w.said.contains { $0.contains(SessionFile.keptNotShown) })
+        let again = try open(mac, url, new)
+        #expect(again.said.isEmpty, "once for these files")
+        #expect(kept(mac).filter { before[$0.key] != nil } == before)
+    }
+
+    /// The file had another id here for a while, and says the old one again (an earlier version of it):
+    /// what was kept meanwhile is shown.
+    @Test func whatWasKeptSinceIsShownWhenTheOldIdComesBack() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try original(mac)
+        let earlier = try Self.read(url, nil)
+        var m = earlier
+        m.manifestExtra["documentID"] = .string("\(id)-new")
+        try Self.write(m, to: url, nil)
+        let w = try open(mac, url)
+        w.setChats(["One", "Two", "Three"])
+        try w.save()
+        try snapshot(mac, "\(id)-new", topics: 7)
+        try Self.write(earlier, to: url, nil)
+        let again = try open(mac, url)
+        #expect(again.chats == ["One", "Two", "Three"] && again.snapshots == [7, 2, 1])
+        again.setChats(["One", "Two", "Three", "Four"])
+        try again.save()
+        #expect(try open(mac, url).chats == ["One", "Two", "Three", "Four"])
+    }
+
     /// An earlier version of a copy is restored, from before it had its own id: it's that copy again.
     @Test func anEarlierVersionOfACopyIsStillThatCopy() throws {
         defer { try? FileManager.default.removeItem(at: root) }
@@ -656,6 +746,113 @@ extension CollabFileTests {
         #expect(try a.openFile() != nil)
         #expect(b.session != nil)
         try a.closeFile()
+    }
+
+    /// The session's own file is kept as a backup, and a version of it from elsewhere put in its place. The
+    /// app can't tell that from a copy put where a renamed original was, so it asks, and until the answer
+    /// nothing is written for the session.
+    @Test(arguments: PasswordGone.Answer.allCases)
+    func aSessionsFileReplacedWhileTheOldOneIsKeptIsAskedAbout(_ answer: PasswordGone.Answer) async throws {
+        let (a, b) = try await session()
+        let id = try #require(a.currentID)
+        let pricing = try topic(a, "Pricing")
+        await whenSaved(try #require(a.session)) { $0.outbox.isEmpty }
+        try a.closeFile()
+        let before = try keptOf(a, id)
+        let url = try #require(a.fileURL)
+        let edited = editedFile(try a.readFile(), pricing, "Pricing (iPad)")
+        try FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appending(path: "Plan old.nexus"))
+        try CollabMac.write(edited, to: url)
+        for _ in 0..<2 {
+            #expect(try a.openFile() == nil)
+            let asked = try #require(a.store.passwordGone)
+            #expect(asked.documentID == id && asked.otherID == a.currentID && !asked.lostPassword)
+            #expect(a.controller.toast == nil, "the question says it")
+            #expect(try keptOf(a, id) == before)
+            guard answer == .later else { break }
+            // Put off, saved meanwhile, and asked again.
+            SessionFile.answer(.later, a.controller)
+            let own = try #require(a.currentID)
+            _ = SessionFile.modelForSaving(a.store, documentID: own, fileURL: url, prefs: a.prefs)
+            try a.closeFile()
+            #expect(try keptOf(a, id) == before)
+            a.relaunch()
+        }
+        switch answer {
+        case .later: break
+        case .separate:
+            SessionFile.answer(.separate, a.controller)
+            let own = try #require(a.currentID)
+            _ = SessionFile.modelForSaving(a.store, documentID: own, fileURL: url, prefs: a.prefs)
+            try a.closeFile()
+            #expect(try a.openFile() == nil)
+            #expect(own != id && a.currentID == own && a.store.passwordGone == nil)
+            #expect(try keptOf(a, id) == before)
+        case .rejoin:
+            let s = try #require(SessionFile.answer(.rejoin, a.controller))
+            #expect(a.currentID == id && a.store.collab === s)
+            await whenChanged(b.store) { b.text(pricing) == "Pricing (iPad)" }
+            try a.closeFile()
+            #expect(try a.readFile().manifestExtra["documentID"] == .string(id))
+            #expect(try a.openFile() != nil && a.store.passwordGone == nil)
+            try a.closeFile()
+        }
+    }
+
+    /// The same with the old file in the Trash: that one is gone, as far as the person is concerned, so
+    /// the file in its place is the session's, and what was edited elsewhere is merged in (OPN-63).
+    @Test func aSessionsFileReplacedWithTheOldOneInTheTrashIsStillIt() async throws {
+        let (a, b) = try await session()
+        let id = try #require(a.currentID)
+        let pricing = try topic(a, "Pricing")
+        await whenSaved(try #require(a.session)) { $0.outbox.isEmpty }
+        try a.closeFile()
+        let url = try #require(a.fileURL)
+        let edited = editedFile(try a.readFile(), pricing, "Pricing (iPad)")
+        let trash = root.appending(path: ".Trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: url, to: trash.appending(path: url.lastPathComponent))
+        try CollabMac.write(edited, to: url)
+        let s = try #require(try a.openFile())
+        #expect(a.currentID == id && a.store.collab === s && a.store.passwordGone == nil)
+        await whenChanged(b.store) { b.text(pricing) == "Pricing (iPad)" }
+        try a.closeFile()
+    }
+
+    /// The file had an id of its own for a while, and is the session's again: what was kept meanwhile comes
+    /// back with it, beside what the session's document had.
+    @Test func theSessionsFileComingBackBringsWhatWasKeptSince() async throws {
+        let (a, _) = try await session()
+        let id = try #require(a.currentID)
+        await whenSaved(try #require(a.session)) { $0.outbox.isEmpty }
+        try a.closeFile()
+        a.prefs.set("privacy.keepChats", "mac")
+        let side = folder("Side")
+        func here<T>(_ body: () throws -> T) rethrows -> T {
+            try ChatStore.$testDirectory.withValue(side.appending(path: "Chats")) { try body() }
+        }
+        func changeID(_ new: String) throws {
+            var m = try a.readFile()
+            m.manifestExtra["documentID"] = .string(new)
+            try CollabMac.write(m, to: try #require(a.fileURL))
+        }
+        let (first, second) = (SecondFileTests.chat("First"), SecondFileTests.chat("Second"))
+        here { ChatStore.save([first], documentID: id, seal: .plain) }
+        try changeID("\(id)-new")
+        try here {
+            #expect(try a.openFile() == nil)
+            SessionFile.answer(.separate, a.controller)
+            #expect(a.store.model.chats == [first])
+            a.store.updateDocument { $0.chats = [second] }
+            _ = SessionFile.modelForSaving(a.store, documentID: "\(id)-new", fileURL: a.fileURL, prefs: a.prefs)
+            try a.closeFile()
+        }
+        try changeID(id)
+        try here {
+            #expect(try a.openFile() != nil && a.currentID == id)
+            #expect(Set(a.store.model.chats.map(\.title)) == ["First", "Second"])
+            try a.closeFile()
+        }
     }
 
     /// Rejoin takes the file back into the session, with the id it had here.
