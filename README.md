@@ -246,8 +246,9 @@ AI chats kept on this device (Settings › Privacy & Data › Keep AI chats) are
 document's password too, except a single-file document's.
 
 A session file that the document's password can't open is kept rather than deleted, the latest
-five of each kind, also after you leave the session or it ends. OpenNexus has no way to open them
-yet.
+five of each kind, also after you leave the session or it ends. So are chats and snapshots sealed
+with a password the document had before. The window says so when it opens; OpenNexus never tries a
+password it remembers on them, and has no way to open them yet.
 
 ### Command-line tool
 

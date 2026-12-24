@@ -48,11 +48,15 @@ import Testing
         }
     }
 
-    /// Every file written that holds the marker's bytes.
+    /// Every file written that holds the marker's bytes, also inside a zip, where they may be
+    /// deflated.
     func leaks() -> [String] {
         let items = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
-        return (items?.allObjects as? [URL] ?? []).filter {
-            (try? Data(contentsOf: $0))?.range(of: Data(Self.marker.utf8)) != nil
+        let marker = Data(Self.marker.utf8)
+        return (items?.allObjects as? [URL] ?? []).filter { url in
+            guard let data = try? Data(contentsOf: url) else { return false }
+            let inside = (try? Zip.read(data)).map { Array($0.values) } ?? []
+            return ([data] + inside).contains { $0.range(of: marker) != nil }
         }
         .map(\.lastPathComponent).sorted()
     }

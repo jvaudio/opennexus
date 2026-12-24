@@ -268,9 +268,9 @@ public enum SessionFile {
             if chats == .nothingToTake {
                 chats = ChatStore.settle(documentID: id, key: key, owner: owner, change: change, from: source)
             }
-            left.unwritten += SnapshotStore.settle(
-                documentID: id, key: key, owner: owner, change: change, from: source
-            ).unwritten
+            let copied = SnapshotStore.settle(
+                documentID: id, key: key, owner: owner, change: change, from: source)
+            left.unwritten += copied.unwritten
             store.idBeforePassword = nil
         }
         if chats == .taken { putBackChats(store, nil) }
