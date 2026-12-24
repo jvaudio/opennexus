@@ -429,6 +429,22 @@
       "comment" : "Text with values filled in (DFD.swift)",
       "extractionState" : "migrated"
     },
+    "“%@” is already open in another window" : {
+      "comment" : "Text with values filled in (TouchScene.swift)",
+      "extractionState" : "migrated"
+    },
+    "“%@” is open in another window that couldn’t be brought forward" : {
+      "comment" : "Text with values filled in (TouchScene.swift)",
+      "extractionState" : "migrated"
+    },
+    "“%@” looks like the file already open here, so it wasn’t opened again" : {
+      "comment" : "Text with values filled in (TouchScene.swift)",
+      "extractionState" : "migrated"
+    },
+    "“%@” was imported and saved · open it from Home" : {
+      "comment" : "Text with values filled in (TouchScene.swift)",
+      "extractionState" : "migrated"
+    },
     "“%@” is an empty starter pack." : {
       "comment" : "Text with values filled in (MyStarters.swift)",
       "extractionState" : "migrated"

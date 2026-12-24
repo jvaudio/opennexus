@@ -18,7 +18,7 @@ public enum XmindSwitch {
     public static var pickerMessage: String { Loc.t("Choose an .xmind file from Xmind 2020 or later, or XMind 8.") }
 
     /// Reads each chosen file: a new document per file (`into`), or why it couldn't be read.
-    /// The iPad's picker hands over security-scoped URLs: each is read inside its access.
+    /// The Mac's; the iPad reads its one file off the main actor (`FileImport`, OPN-350).
     public static func open(
         _ urls: [URL], timeZone: TimeZone = .current, into opened: (Imported) -> Void,
         failed: (String, any Error) -> Void

@@ -11,7 +11,7 @@ import Vision
 
 extension HostedTests {
     /// OPN-292: the iPad and iPhone Home offers Open Xmind File… as the Mac's does (OPN-56),
-    /// through the same importer (`XmindSwitch.open`) and the same import report. The
+    /// through the same importer and the same import report. The
     /// document picker itself is the system's; these tests stand in for its answer.
     @MainActor
     @Suite(.serialized) struct XmindHomeTests {
@@ -58,9 +58,12 @@ extension HostedTests {
         }
 
         /// Anything else the picker could be talked into is refused with a reason.
-        @Test func aFileThatIsntXmindIsRefused() {
+        @Test func aFileThatIsntXmindIsRefused() async {
             let scene = TouchScene()
-            scene.openXmind(Self.fixtures.appending(path: "outline.opml"))
+            let reading = scene.openXmind(Self.fixtures.appending(path: "outline.opml"))
+            #expect(scene.busy, "the window shows it's busy while the file is read")
+            await reading.value
+            #expect(!scene.busy)
             #expect(scene.document == nil)
             #expect(scene.error?.contains("outline.opml") == true, "\(scene.error ?? "nil")")
         }
