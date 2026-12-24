@@ -16,6 +16,21 @@ public struct DiagramChrome: Sendable, Equatable {
         case openThreats
     }
 
+    /// A boundary with a meaning of the type's own, by its `Boundary.meaning`.
+    public enum BoundaryKind: String, Sendable {
+        case subnet, zone
+        case enterprise, system, container
+
+        /// What the slash menu finds it by. A C4 boundary has a kind of element's name, so its
+        /// slug says which is meant.
+        var slug: String {
+            switch self {
+            case .subnet, .zone: rawValue
+            case .enterprise, .system, .container: "\(rawValue)-boundary"
+            }
+        }
+    }
+
     /// Tab on a decision adds a branch with its edge label open ("Yes", then "No").
     public var branches = false
     /// Tab on a participant adds a message; Tab, ↩, ⌥↩, ↑ and ↓ on a selected message.
@@ -46,9 +61,9 @@ public struct DiagramChrome: Sendable, Equatable {
     public var transitions = false
     /// Connect mode offers the topic it starts from, for a transition to itself (OPN-371).
     public var loops = false
-    /// `/subnet` and `/zone` wrap the selected topics in a boundary with that meaning and open
-    /// its title (OPN-142).
-    public var networkBoundaries = false
+    /// The boundaries the slash menu offers: each wraps the selected topics in a boundary with
+    /// that meaning and opens its title (`/subnet`, OPN-142; `/system-boundary`, OPN-141).
+    public var boundaryKinds: [BoundaryKind] = []
     public var recentDetail: RecentDetail?
 
     /// A type that names none.
@@ -63,7 +78,9 @@ public struct DiagramChrome: Sendable, Equatable {
         "threatModel": DiagramChrome(ruleCard: true, stride: true, recentDetail: .openThreats),
         "classDiagram": DiagramChrome(members: true, relationshipKinds: true),
         "transitions": DiagramChrome(transitions: true, loops: true),
-        "links": DiagramChrome(relationshipKinds: true, transitions: true, networkBoundaries: true),
+        "links": DiagramChrome(relationshipKinds: true, transitions: true, boundaryKinds: [.subnet, .zone]),
+        "systems": DiagramChrome(
+            relationshipKinds: true, transitions: true, boundaryKinds: [.enterprise, .system, .container]),
     ]
 
     /// The chrome a type names, else none.
