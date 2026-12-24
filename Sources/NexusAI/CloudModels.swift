@@ -36,7 +36,7 @@ package enum CloudModel {
         guard let model, let preset else { return .unknown }
         if isNamed(model) { return .marked }
         guard preset.marksCloudModels else { return .unmarked }
-        guard let marks = listing.marks else { return .unmarked }
+        guard let marks = listing.marks else { return .unknown }
         return marks.covers(model) ? .marked : .unmarked
     }
 
@@ -105,13 +105,19 @@ package struct CloudMarks: Equatable, Sendable {
                 digests.insert(d)
                 named = true
             }
-            _ = named
+            guard named else { return nil }
         }
     }
 
     /// Whether a mark's value says anything: not missing, null, or an empty text, list or object.
     private static func holds(_ value: Any?) -> Bool {
-        !((value as? String) ?? "").isEmpty
+        switch value {
+        case nil, is NSNull: false
+        case let s as String: !s.isEmpty
+        case let a as [Any]: !a.isEmpty
+        case let o as [String: Any]: !o.isEmpty
+        default: true
+        }
     }
 
     /// Whether `model` is one of these, however it's written: in another letter case, with or
