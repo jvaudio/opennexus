@@ -760,8 +760,8 @@ struct TypeGlyph: View {
     /// the same names (a test holds them together). "mindmap", an unknown name and none draw
     /// a hub with spokes.
     static let drawings = [
-        "architecture", "brace", "classDiagram", "dataFlow", "fishbone", "flowchart", "logic", "matrix", "mindmap",
-        "org", "sequence", "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
+        "architecture", "brace", "classDiagram", "dataFlow", "erDiagram", "fishbone", "flowchart", "logic", "matrix",
+        "mindmap", "org", "sequence", "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
     ]
 
     /// The drawing a type's cards show.
@@ -861,6 +861,14 @@ struct TypeGlyph: View {
             p.addLine(to: CGPoint(x: w * 0.56, y: h * 0.47))
             p.addLine(to: CGPoint(x: w * 0.44, y: h * 0.47))
             p.closeSubpath()
+        case "erDiagram":
+            // Two entities, a header over their columns, joined one (two bars) to many (a crow's foot).
+            for x in [0.0, 0.64] {
+                box(x, 0.16, 0.36, 0.64); line((x, 0.32), (x + 0.36, 0.32)); line((x, 0.48), (x + 0.36, 0.48))
+            }
+            line((0.36, 0.56), (0.64, 0.56))
+            line((0.41, 0.49), (0.41, 0.63)); line((0.45, 0.49), (0.45, 0.63))
+            line((0.56, 0.56), (0.64, 0.49)); line((0.56, 0.56), (0.64, 0.63))
         case "sequence":
             for x in [0.05, 0.38, 0.71] { box(x, 0.0, 0.24, 0.18); line((x + 0.12, 0.18), (x + 0.12, 0.98)) }
             line((0.17, 0.45), (0.83, 0.45)); line((0.17, 0.28), (0.5, 0.28))

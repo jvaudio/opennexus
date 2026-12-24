@@ -135,6 +135,9 @@ extension NodeType {
     // Class diagram (OPN-138)
     public static let attribute: NodeType = "attribute"
     public static let method: NodeType = "method"
+    // Entity relationship diagram (OPN-139); its entities are `entity`, as a DFD's are.
+    public static let primaryKey: NodeType = "key"
+    public static let column: NodeType = "column"
 }
 
 /// What a node type looks like and how it is named (artboards 13, 19–23).
@@ -255,6 +258,17 @@ public struct DiagramInferenceProvider: Sendable {
         let p = parents ?? canvas.parentMap()
         guard let parent = p[id], parent != canvas.root else { return .umlClass }
         return node.text.contains("(") ? .method : .attribute
+    }
+
+    /// Entity relationship diagrams (OPN-139): the root's children and floating topics are
+    /// entities, and every topic under one is a column of it: a key when it is written as a
+    /// primary key (`int id PK`), else a column.
+    public static let entities = DiagramInferenceProvider(id: "entities", kinds: [.entity, .primaryKey, .column]) {
+        id, node, canvas, parents in
+        guard id != canvas.root else { return nil }
+        let p = parents ?? canvas.parentMap()
+        guard let parent = p[id], parent != canvas.root else { return .entity }
+        return ERColumn(node.text)?.isPrimaryKey == true ? .primaryKey : .column
     }
 }
 

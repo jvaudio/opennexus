@@ -1,5 +1,4 @@
 import CoreGraphics
-import CoreText
 import Foundation
 import NexusCore
 import NexusLayout
@@ -278,8 +277,8 @@ public struct SceneBoundary: Equatable {
         return (text.uppercased(), true)
     }
 
-    public static func titleFont(technical: Bool) -> CTFont {
-        technical ? Fonts.mono(10.5, .semibold) : Fonts.system(11.5, .semibold)
+    public static func titleFont(technical: Bool) -> SceneFont {
+        technical ? .mono(10.5, .semibold) : .system(11.5, .semibold)
     }
 }
 
@@ -355,12 +354,7 @@ public struct Scene {
 
     /// A technical caption's width as drawn (mono 9.5, tracked 1.2; `NodeLayer`).
     static func captionWidth(_ caption: String) -> CGFloat {
-        let attributes: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(kCTFontAttributeName as String): Fonts.mono(9.5, .medium),
-            NSAttributedString.Key(kCTKernAttributeName as String): 1.2,
-        ]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: caption, attributes: attributes))
-        return ceil(CTLineGetTypographicBounds(line, nil, nil, nil))
+        ceil(TextEngines.current.lineWidth(caption, font: .mono(9.5, .medium), kern: 1.2))
     }
 
     /// Everything drawn, as one box. Taken as the min and max of every edge
@@ -435,14 +429,14 @@ public struct SceneBuilder {
     package nonisolated static let todoWidth: CGFloat = 21
     package nonisolated static let markerWidth: CGFloat = 22
     package nonisolated static let stickerWidth: CGFloat = 30
-    package nonisolated static var kickerFont: CTFont { Fonts.mono(10.5, .semibold) }
-    package nonisolated static var badgeFont: CTFont { Fonts.mono(10.5, .bold) }
+    package nonisolated static var kickerFont: SceneFont { .mono(10.5, .semibold) }
+    package nonisolated static var badgeFont: SceneFont { .mono(10.5, .bold) }
     package nonisolated static let kickerHeight: CGFloat = 15
     package nonisolated static let boundaryPad: CGFloat = 14
     package nonisolated static let boundaryTitle: CGFloat = 16
     package nonisolated static let indicatorWidth: CGFloat = 18
     package nonisolated static let labelHeight: CGFloat = 18
-    package nonisolated static var labelFont: CTFont { Fonts.system(11, .medium) }
+    package nonisolated static var labelFont: SceneFont { .system(11, .medium) }
 
     public struct EditingState: Equatable {
         public var node: NodeID
@@ -683,7 +677,7 @@ public struct SceneBuilder {
                     boxPaint[id] = (
                         appearance.fill,
                         appearance.border == .none ? nil : appearance.borderColor, width,
-                        DecorRenderer.dash(appearance.border, width: width), appearance.shadow
+                        appearance.border.dash(width: width), appearance.shadow
                     )
                     appearance.fill = .none
                     appearance.border = .none
@@ -780,7 +774,7 @@ public struct SceneBuilder {
                     pinned.isEmpty
                     ? 0
                     : ceil(
-                        pinnedText.width(in: Fonts.mono(10.5)))
+                        pinnedText.width(in: .mono(10.5)))
                 // Image (above or beside the title).
                 var imageSize = CGSize.zero
                 if let img = node.image {

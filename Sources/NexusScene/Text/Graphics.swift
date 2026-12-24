@@ -2,24 +2,6 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-/// The colours that follow the system's appearance (light, dark, more contrast) and so
-/// can only be resolved by the platform, at draw time.
-public enum SystemColor: String, Sendable, CaseIterable {
-    case label, secondaryLabel, accent, teal, red, gray, white, clear
-}
-
-/// How text is laid out when measured or drawn in a rect (TextKit's string drawing options).
-public struct TextOptions: OptionSet, Hashable, Sendable {
-    public let rawValue: Int
-    public init(rawValue: Int) { self.rawValue = rawValue }
-    /// Wrap to the rect's width and stack lines from its top.
-    public static let lineFragmentOrigin = TextOptions(rawValue: 1 << 0)
-    /// Use the font's leading in line heights.
-    public static let fontLeading = TextOptions(rawValue: 1 << 1)
-    /// End the last line that fits with an ellipsis.
-    public static let truncatesLastLine = TextOptions(rawValue: 1 << 2)
-}
-
 /// What only the platform can do for a scene: measure and draw text with its own engine,
 /// resolve system colours, and decode images. The Mac installs its TextKit engine (and
 /// the iPad UIKit's), so a map measures and draws exactly as the system's text does;
