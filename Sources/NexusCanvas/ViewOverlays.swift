@@ -44,7 +44,7 @@ struct PaletteView: View {
                     Image(systemName: "magnifyingglass").foregroundStyle(.chromeSecondary)
                     Text(p.query.isEmpty ? Loc.t("Type a command…") : p.query)
                         .font(.chrome(20))
-                        .foregroundStyle(p.query.isEmpty ? .tertiary : .primary)
+                        .foregroundStyle(p.query.isEmpty ? AnyShapeStyle(.chromeTertiary) : AnyShapeStyle(.primary))
                     Spacer()
                     Text(Loc.f("Selection: %@", controller.canvas.nodes[controller.selection.primary]?.text ?? ""))
                         .font(.chrome(12))
@@ -162,7 +162,7 @@ struct JumpView: View {
                         .background(RoundedRectangle(cornerRadius: 6).fill(Color.black))
                     Text(j.query.isEmpty ? Loc.t("Jump to a topic, edge or canvas") : j.query)
                         .font(.chrome(20))
-                        .foregroundStyle(j.query.isEmpty ? .tertiary : .primary)
+                        .foregroundStyle(j.query.isEmpty ? AnyShapeStyle(.chromeTertiary) : AnyShapeStyle(.primary))
                     Spacer()
                     let nodes = rows.filter { $0.node != nil }.count
                     Text(

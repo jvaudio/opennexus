@@ -62,7 +62,7 @@ extension DocumentWindowController {
             controller.exportState == nil, controller.shareState == nil, controller.shareNotice == nil,
             !controller.manageLinks, controller.resolveState == nil, controller.syncHistory == nil,
             controller.conflictCopies.isEmpty, controller.collabSheet == nil, controller.joinSheet == nil,
-            controller.collabNotice == nil, controller.store.passwordGone == nil
+            controller.collabNotice == nil, controller.store.passwordGone == nil, controller.keptTexts.isEmpty
         {
             w.makeFirstResponder(host.canvasView)
         }
@@ -79,6 +79,12 @@ extension DocumentWindowController {
         window?.titlebarAppearsTransparent = !glass ? false : window?.titlebarAppearsTransparent ?? false
         tabsView?.layer?.backgroundColor = glass ? nil : NSColor.windowBackgroundColor.cgColor
         tabsView?.wantsLayer = true
+    }
+
+    /// A window's typed text is its own: another window may keep the document open (D882).
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        document_.keepTypedText()
+        return true
     }
 
     /// "Use last skeleton, node style and colour theme" remembers the look of the

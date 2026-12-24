@@ -181,6 +181,8 @@ public final class TouchDocumentModel {
             guard let self else { return }
             self.document.restore(s, controller: self.controller)
         }
+        controller.onLocked = { [weak self] in if self?.request != nil { self?.closeRequest() } }
+        document.canvasInView = { [weak self] in self?.controller.canvasID }
         document.onLocked = { [weak self] in self?.needsPassword = true }
         document.store.onNotice = { [weak self] text in self?.controller.showToast(text) }
         document.store.onNeedsSave = { [weak self] in self?.document.updateChangeCount(.done) }
@@ -596,12 +598,14 @@ public final class TouchDocumentModel {
 
     func chooseMergeFiles() {
         PlatformOpen.choose(TouchLibrary.importTypes, multiple: true) { [weak self] urls in
-            for url in urls {
-                let ok = url.startAccessingSecurityScopedResource()
-                self?.controller.addMergeSource(url)
-                if ok { url.stopAccessingSecurityScopedResource() }
-            }
+            self?.addMergeFiles(urls)
         }
+    }
+
+    /// The chosen files join the merge sheet, each read off the main actor (OPN-373).
+    @discardableResult
+    func addMergeFiles(_ urls: [URL]) -> [Task<Void, Never>] {
+        urls.compactMap { controller.readMergeSource($0) }
     }
 
     /// Export: PDF · PowerPoint · Video (Keynote opens PowerPoint files).

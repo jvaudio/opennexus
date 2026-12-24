@@ -29,7 +29,7 @@ struct SlashMenuView: View {
                     Text("/").font(.chrome(13, weight: .bold, design: .monospaced)).foregroundStyle(.chromeSecondary)
                     Text(s.query.isEmpty ? Loc.t("Type to filter") : s.query)
                         .font(.chrome(13, design: .monospaced))
-                        .foregroundStyle(s.query.isEmpty ? .tertiary : .primary)
+                        .foregroundStyle(s.query.isEmpty ? AnyShapeStyle(.chromeTertiary) : AnyShapeStyle(.primary))
                     Spacer()
                     Keycap(text: "esc")
                 }
@@ -143,7 +143,7 @@ struct ConvertSheetView: View {
                 Spacer()
                 Text(s.filter.isEmpty ? Loc.t("Filter types") : s.filter)
                     .font(.chrome(13))
-                    .foregroundStyle(s.filter.isEmpty ? .tertiary : .primary)
+                    .foregroundStyle(s.filter.isEmpty ? AnyShapeStyle(.chromeTertiary) : AnyShapeStyle(.primary))
                     .frame(width: 200, alignment: .leading)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)

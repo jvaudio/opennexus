@@ -938,35 +938,16 @@ public struct MapTools {
             + "Choose another “out”, or remove \(one ? "it" : "them") first."
     }
 
-    /// Writes new files, never replacing one (OPN-285), as `create_map` does: each is
-    /// written beside its target, then moved in, which fails rather than replace a file
-    /// that arrived meanwhile (approval can take a while). If any can't move in, the ones
-    /// this call moved in are removed, so an export writes all its files or none.
+    /// Writes new files, never replacing one (OPN-285), as `create_map` does (`NewFileMover`): a
+    /// file that arrived meanwhile stays (approval can take a while), and an export writes all
+    /// its files or none.
     func writeNew(_ files: [(url: URL, data: Data)], out: String, zones: Bool) throws {
-        let fm = FileManager.default
-        var temps: [URL] = []
-        var placed: [URL] = []
-        defer { for t in temps { try? fm.removeItem(at: t) } }
-        do {
-            for file in files {
-                let temp = file.url.deletingLastPathComponent().appending(
-                    path: ".\(UUID().uuidString).\(file.url.pathExtension)")
-                temps.append(temp)
-                try MapFiles.write(file.data, to: temp)
+        do { try mover.write(files) } catch let blocked as NewFileMover.Blocked {
+            let name = blocked.url.lastPathComponent
+            if blocked.error is NewFileMover.Exists {
+                throw ToolError(zones ? Self.exists([name], in: out) : Self.exists([out]))
             }
+            throw ToolError("Couldn't write \(zones ? name : out): \(blocked.error)")
         } catch { throw ToolError("Couldn't write \(out): \(error)") }
-        for (file, temp) in zip(files, temps) {
-            do {
-                try mover.move(temp, to: file.url)
-                placed.append(file.url)
-            } catch {
-                for p in placed { try? fm.removeItem(at: p) }
-                let name = file.url.lastPathComponent
-                if error is NewFileMover.Exists {
-                    throw ToolError(zones ? Self.exists([name], in: out) : Self.exists([out]))
-                }
-                throw ToolError("Couldn't write \(zones ? name : out): \(error)")
-            }
-        }
     }
 }

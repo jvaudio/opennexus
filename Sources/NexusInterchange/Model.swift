@@ -226,6 +226,29 @@ public struct ImportReport: Sendable, Equatable {
         }
     }
 
+    /// One report for files merged together (OPN-360): their counts added up, and each line after
+    /// the name of the file it's about. One file's is its own report; none, nil.
+    public static func merged(_ reports: [ImportReport]) -> ImportReport? {
+        guard let first = reports.first, reports.count > 1 else { return reports.first }
+        let sameFormat = reports.allSatisfy { $0.format == first.format }
+        var out = ImportReport(
+            source: reports.map(\.source).joined(separator: ", "), format: sameFormat ? first.format : "")
+        for r in reports {
+            for count in Self.counters { out[keyPath: count] += r[keyPath: count] }
+            for (what, n) in r.skipped { out.skip("\(r.source): \(what)", n) }
+            for (what, n) in r.approximated { out.approximate("\(r.source): \(what)", n) }
+        }
+        return out
+    }
+
+    /// The counters, in declaration order.
+    static var counters: [WritableKeyPath<ImportReport, Int>] {
+        [
+            \.sheets, \.canvases, \.topics, \.markers, \.notes, \.tasks, \.dependencies, \.comments, \.labels, \.links,
+            \.images, \.attachments, \.relationships, \.boundaries, \.summaries, \.callouts,
+        ]
+    }
+
     public var notConverted: Int { skipped.reduce(0) { $0 + $1.1 } }
     public var approximations: Int { approximated.reduce(0) { $0 + $1.1 } }
 
@@ -237,12 +260,7 @@ public struct ImportReport: Sendable, Equatable {
 
     /// Every counter, in declaration order; `==` compares them all, and a test checks a new
     /// stored counter can't be left out.
-    public var counts: [Int] {
-        [
-            sheets, canvases, topics, markers, notes, tasks, dependencies, comments, labels, links, images, attachments,
-            relationships, boundaries, summaries, callouts,
-        ]
-    }
+    public var counts: [Int] { Self.counters.map { self[keyPath: $0] } }
 
     public static func == (a: ImportReport, b: ImportReport) -> Bool {
         a.source == b.source && a.format == b.format && a.counts == b.counts

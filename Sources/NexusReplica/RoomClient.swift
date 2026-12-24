@@ -274,6 +274,16 @@ public final class RoomClient {
         return ops
     }
 
+    /// Makes an edit on a copy canvas that was folded away while it was being typed, and places the
+    /// canvas again with it (`Replica.editFolded`): the app hears of it as `.changes`. False when
+    /// the canvas wasn't folded, or the edit changes nothing.
+    public func editFolded(_ canvas: CanvasID, _ edit: (inout CanvasEditor) throws -> Void) -> Bool {
+        guard canEdit, let changes = replica.editFolded(canvas, edit) else { return false }
+        enqueue(changes.ops)
+        deliver(changes)
+        return true
+    }
+
     public var canUndo: Bool { replica.canUndo }
     public var canRedo: Bool { replica.canRedo }
 

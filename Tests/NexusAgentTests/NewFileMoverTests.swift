@@ -109,6 +109,32 @@ import Testing
         #expect(fm.contentsEqual(atPath: newFolder.path, andPath: box.plan.path))
     }
 
+    /// OPN-362: `nexus export` without `--force` keeps a file that arrives after its check, and of
+    /// several files writes all or none; `--force` replaces.
+    @Test func theCommandLinesExportKeepsAFileThatArrivesJustBeforeTheMove() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        final class Said { var out = "", err = "" }
+        func export(_ extra: [String], arriving name: String) -> (Int32, Said) {
+            let said = Said()
+            let io = NexusCLI.IO(
+                out: { said.out += String(decoding: $0, as: UTF8.self) }, err: { said.err += $0 },
+                readLine: { nil }, stdoutIsTerminal: false)
+            var env = NexusCLI.Environment(cwd: box.root, home: box.root, variables: [:], team: nil)
+            env.mover.beforeRename = { if $0.lastPathComponent == name { try? Self.theirs.write(to: $0) } }
+            return (NexusCLI.run(["export", box.plan.path] + extra, io: io, env: env), said)
+        }
+        let one = box.root.appending(path: "plan.md")
+        let toOne = ["--to", "md", "--out", "plan.md"]
+        let (status, said) = export(toOne, arriving: "plan.md")
+        #expect(status == 1 && said.out.isEmpty)
+        #expect(said.err == "nexus export: \(one.path) already exists (use --force to replace it)\n", "\(said.err)")
+        #expect(try Data(contentsOf: one) == Self.theirs)
+        #expect(try hidden(box.root).isEmpty, "no temporary file is left")
+        #expect(export(toOne + ["--force"], arriving: "").0 == 0)
+        #expect(try Data(contentsOf: one) != Self.theirs)
+    }
+
     /// D728: a volume without the exclusive rename still gets its files, by the check and then
     /// a rename, and one already there is still refused. Any other failure isn't retried.
     @Test(arguments: [ENOTSUP, EINVAL]) func aVolumeWithoutTheExclusiveRenameFallsBack(_ code: Int32) throws {

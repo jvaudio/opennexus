@@ -170,4 +170,78 @@ import Testing
         #expect(!shown.isStill(first))
         #expect(shown.isStill(shown.now))
     }
+
+    // MARK: Merge Documents on the iPad (OPN-373)
+
+    /// Holds a read until the test lets it go.
+    final class Held: @unchecked Sendable {
+        private let gate = DispatchSemaphore(value: 0)
+        func wait() { gate.wait() }
+        func letGo() { gate.signal() }
+    }
+
+    static func merging() -> CanvasController {
+        let c = CanvasController(store: DocumentStore(model: launchPlanDocument()))
+        c.host = MemoryCanvasHost()
+        c.prefs = .isolated()
+        c.openMerge()
+        return c
+    }
+
+    /// The row is there at once, Merge waits for it, and the file is read off the main thread.
+    @Test func aFileToMergeIsReadOffTheMainActor() async throws {
+        let (log, held) = (Log(), Held())
+        var file = Self.logged(log)
+        let read = file.read
+        file.read = {
+            held.wait()
+            return try read($0)
+        }
+        let c = Self.merging()
+        let reading = c.readMergeSource(Self.fixtures.appending(path: "outline.opml"), with: file)
+        let row = try #require(c.mergeState?.sources.first)
+        #expect(row.name == "outline.opml" && row.kind == "OP" && row.progress == 0)
+        #expect(c.mergeState?.reading == true)
+        c.applyMerge()
+        #expect(c.mergeState != nil, "Merge waits for the reading")
+        held.letGo()
+        await reading?.value
+        let done = try #require(c.mergeState?.sources.first)
+        #expect(done.progress == nil && done.canvases.count == 1 && c.mergeState?.sources.count == 1)
+        #expect(log.steps == ["begin", "read", "convert", "end"])
+        #expect(log.onMain == ["begin"])
+        c.applyMerge()
+        #expect(c.store.model.canvasOrder.count == 3, "the outline's canvas and the map of content")
+        #expect(c.importReport?.source == "outline.opml")
+    }
+
+    /// A row removed while its file is read, or a sheet closed and opened again, doesn't get it.
+    @Test(arguments: [false, true]) func aFileNoLongerWantedDoesntJoinTheMerge(_ closed: Bool) async throws {
+        let held = Held()
+        var file = FileImport()
+        let read = file.read
+        file.read = {
+            held.wait()
+            return try read($0)
+        }
+        let c = Self.merging()
+        let reading = c.readMergeSource(Self.fixtures.appending(path: "outline.opml"), with: file)
+        if closed {
+            c.closeMerge()
+            c.openMerge()
+        } else {
+            c.removeMergeSource("outline.opml")
+        }
+        await reading?.value
+        #expect(c.mergeState?.sources.isEmpty == true && c.toast == nil)
+        held.letGo()
+    }
+
+    /// A file that can't be read says why, and its row goes.
+    @Test func aFileThatCantBeMergedSaysWhy() async throws {
+        let c = Self.merging()
+        await c.readMergeSource(Self.fixtures.appending(path: "no-such-file.opml"))?.value
+        #expect(c.mergeState?.sources.isEmpty == true)
+        #expect(c.toast?.text.hasPrefix("no-such-file.opml: ") == true)
+    }
 }
