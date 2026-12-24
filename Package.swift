@@ -123,7 +123,10 @@ let package = Package(
         // The timing tests' figures and budgets, as scripts/test-timing.py reads them (D754).
         .target(name: "TimingBudget", path: "Tests/TimingBudget", swiftSettings: strict),
         .testTarget(name: "NexusCoreTests", dependencies: ["NexusCore"]),
-        .testTarget(name: "NexusLayoutTests", dependencies: ["NexusLayout"]),
+        // GraphFrames.txt is where the technical starters are placed, read by path.
+        .testTarget(
+            name: "NexusLayoutTests", dependencies: ["NexusLayout", "NexusCore", "TimingBudget"],
+            exclude: ["GraphFrames.txt"]),
         .testTarget(
             name: "NexusFormatTests",
             dependencies: ["NexusFormat"],

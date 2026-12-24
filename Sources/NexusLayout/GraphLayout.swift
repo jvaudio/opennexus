@@ -17,6 +17,9 @@ public enum GraphLayout {
         public var frames: [NodeID: NodeFrame] = [:]
         /// Swimlane bands (one per lane), in canvas coordinates.
         public var bands: [CGRect] = []
+        /// Each link's line, by its id. A link without one (an end that isn't laid out) is
+        /// drawn as an edge that isn't routed (D779).
+        public var routes: [String: Route] = [:]
         /// Every frame, the same in any dictionary order (`BoundingBox`, OPN-328).
         public var bounds: CGRect { CGRect.enclosing(frames.values.lazy.map(\.rect)) }
     }
@@ -34,11 +37,19 @@ public enum GraphLayout {
         public var laneCount: Int = 0
         public var lanePadding: CGFloat = 36
         public var laneHeader: CGFloat = 32
+        /// How links against the flow are drawn.
+        public var feedback: RankRouter.Feedback = .direct
+        /// Room lines keep before and after a node across the flow, for a caption there.
+        public var clearance: [NodeID: (before: CGFloat, after: CGFloat)] = [:]
         public init() {}
     }
 
+    /// `edges` rank and align the nodes; `links` are the lines drawn between them, which get a
+    /// route each and whatever room between ranks they need. Without `links` nothing is routed
+    /// and no gap grows.
     public static func layout(
-        nodes: [NodeID: CGSize], order: [NodeID], edges: [(NodeID, NodeID)], options: Options = Options()
+        nodes: [NodeID: CGSize], order: [NodeID], edges: [(NodeID, NodeID)], links: [RankRouter.Link] = [],
+        options: Options = Options()
     ) -> Result {
         let ids = order.filter { nodes[$0] != nil }
         guard !ids.isEmpty else { return Result() }
