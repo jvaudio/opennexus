@@ -553,7 +553,8 @@
             "sequence",
             "class",
             "er",
-            "state"
+            "state",
+            "network"
           ]
         },
         "plantuml": {

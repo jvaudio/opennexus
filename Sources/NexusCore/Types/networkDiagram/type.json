@@ -70,7 +70,7 @@
     }
   ],
   "export": {
-    "mermaid": "flowchart"
+    "mermaid": "network"
   },
   "format": 1,
   "hints": [

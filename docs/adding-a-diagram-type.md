@@ -46,7 +46,7 @@ ids: the `classes` inference provider, and the `classDiagram` drawing and chrome
 It also needed one new format key, `compartments`. The ER diagram needed two: the
 `entities` provider and the `er` Mermaid flavour. It names the class diagram's chrome, and no
 drawing. The state machine needed two: the `transitions` chrome and the `state` flavour.
-The network diagram needed one, the `links` chrome; it names the architecture's drawing for its icons.
+The network diagram needed two: the `links` chrome and the `network` flavour. It names the architecture's drawing for its icons.
 
 ## 1. The package and its manifest
 
@@ -529,7 +529,7 @@ One more part is code named by id, and one is data:
 ## 8. Mermaid: Copy as Mermaid and Export (OPN-299)
 
 `export.mermaid` names the Mermaid flavour that suits the type: `mindmap`, `flowchart`,
-`sequence`, `class`, `er` or `state` (`MermaidFormat.Flavour`, `DiagramKit.mermaidFlavours`). Every type
+`sequence`, `class`, `er`, `state` or `network` (`MermaidFormat.Flavour`, `DiagramKit.mermaidFlavours`). Every type
 must name one. The class diagram says `"export": { "mermaid": "class" }`, the ER diagram
 `"er"`. Settings › Export and the export sheet list every registered flavour by themselves.
 
@@ -554,6 +554,11 @@ the type `MermaidClass.type` finds: the first type with compartments and the `cl
 `MermaidER` (`MermaidER.swift`, beside it) does the same for the ER diagram and `er`.
 
 `MermaidState` does it for the state machine and `state` (`stateDiagram-v2`).
+
+`MermaidNetwork` does it for the network diagram and `network`, which is a Mermaid flowchart: two
+flavours open the same header. Such a flavour also gives `claims`, which looks at the lines after
+the header for a mark its exporter writes (`classDef openNexusNetwork`). A flavour that claims the
+text is asked first; without the mark it is `flowchart`'s.
 
 A type that needs a flavour Mermaid has but the exporter doesn't (`requirementDiagram`, say) is
 code. The ER diagram's `er` is the example to copy:
@@ -580,7 +585,7 @@ Nothing else lists flavours: the exporter, the importer, the export sheet and Se
 `allCases`. The catalog writer adds the name as a Settings option.
 
 PlantUML (`PlantUMLFormat.export`) follows the type's flavour: a flavour may register a
-`plantUML` writer. Only `sequence` and `flowchart` do. Class, ER and state diagrams export to
+`plantUML` writer. Only `sequence`, `flowchart` and `network` do. Class, ER and state diagrams export to
 PlantUML as mind maps.
 
 ## 9. Starters

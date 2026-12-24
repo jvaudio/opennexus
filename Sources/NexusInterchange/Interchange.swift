@@ -318,6 +318,13 @@ public enum Interchange {
         {
             return .mermaid
         }
+        // Mermaid's front matter, which our own exports begin with when the diagram has a title.
+        if let m = t.prefixMatch(of: /---[ \t]*\r?\n(?s:.*?)\n---[ \t]*\r?\n\s*([^\r\n]+)/),
+            m.1.trimmed.lowercased().wholeMatch(
+                of: /(?:flowchart|graph)\s+(?:tb|td|bt|lr|rl)|mindmap|sequencediagram|classdiagram/) != nil
+        {
+            return .mermaid
+        }
         if first.hasPrefix("@startmindmap") || first.hasPrefix("@startuml") || first.hasPrefix("@startwbs") {
             return .plantuml
         }

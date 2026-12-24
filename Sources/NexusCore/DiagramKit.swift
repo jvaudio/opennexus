@@ -707,5 +707,5 @@ public enum DiagramKit {
 
     /// The Mermaid flavours a package's `export.mermaid` can name: those registered in
     /// NexusInterchange (`MermaidFormat.Flavour`), held to this list by a test.
-    public static let mermaidFlavours = ["mindmap", "flowchart", "sequence", "class", "er", "state"]
+    public static let mermaidFlavours = ["mindmap", "flowchart", "sequence", "class", "er", "state", "network"]
 }

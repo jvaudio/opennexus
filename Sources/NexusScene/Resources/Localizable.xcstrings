@@ -1,6 +1,22 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Arrows on a network’s links (the links are kept)" : {
+      "comment" : "UI text (MermaidNetwork.swift)",
+      "extractionState" : "migrated"
+    },
+    "Network diagram statement" : {
+      "comment" : "UI text (MermaidNetwork.swift)",
+      "extractionState" : "migrated"
+    },
+    "Subnets and zones with nothing in them" : {
+      "comment" : "UI text (MermaidNetwork.swift)",
+      "extractionState" : "migrated"
+    },
+    "network" : {
+      "comment" : "Settings option",
+      "extractionState" : "migrated"
+    },
     "DEVICE" : {
       "comment" : "Caption over a node of this type (Network Diagram), in capitals",
       "extractionState" : "migrated"
