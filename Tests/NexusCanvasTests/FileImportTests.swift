@@ -123,4 +123,50 @@ import Testing
         }
         #expect(other.steps == ["begin", "end"], "refused without reading it")
     }
+
+    // MARK: Cancelling, and landing late (D784)
+
+    /// A Files provider that never answers: Cancel ends the import at once. The access is
+    /// ended when the read lets go, and nothing is converted.
+    @Test func aStalledImportCanBeCancelled() async throws {
+        let log = Log()
+        var f = Self.logged(log)
+        let gate = DispatchSemaphore(value: 0)
+        let (reading, started) = AsyncStream<Void>.makeStream()
+        let (ending, ended) = AsyncStream<Void>.makeStream()
+        f.read = { _ in
+            started.finish()
+            // Bounded only so that a Cancel that doesn't work fails here instead of hanging.
+            _ = gate.wait(timeout: .now() + 5)
+            log.add("read")
+            return .data(Data("# Late".utf8))
+        }
+        f.end = { _ in
+            log.add("end")
+            ended.finish()
+        }
+        var failure: (any Error)?
+        let task = f.start(Self.fixtures.appending(path: "notes.md")) { result in
+            log.add("done")
+            if case .failure(let error) = result { failure = error }
+        }
+        for await _ in reading {}
+        task.cancel()
+        await task.value
+        #expect(log.steps == ["begin", "done"], "answered while the read was still stuck")
+        #expect(failure is CancellationError)
+        gate.signal()
+        for await _ in ending {}
+        #expect(log.steps == ["begin", "done", "read", "end"])
+    }
+
+    /// The window opened something else, or was asked to, while the import ran.
+    @Test func anImportKnowsWhenTheWindowHasMovedOn() {
+        var shown = ShownDocument()
+        let first = shown.now
+        #expect(shown.isStill(first))
+        shown.changed()
+        #expect(!shown.isStill(first))
+        #expect(shown.isStill(shown.now))
+    }
 }

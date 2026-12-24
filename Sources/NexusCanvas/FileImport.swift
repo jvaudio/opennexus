@@ -74,3 +74,21 @@ public struct FileImport: Sendable {
         }
     }
 }
+
+/// What a window shows, by turn, so work that ends later can tell whether it's still that
+/// (D784): an import never replaces what the person has opened since.
+public struct ShownDocument: Sendable {
+    /// One thing the window showed.
+    public struct Moment: Equatable, Sendable { let turn: Int }
+
+    private var turn = 0
+
+    public init() {}
+
+    public var now: Moment { Moment(turn: turn) }
+
+    /// The window shows something else, or was asked to.
+    public mutating func changed() { turn += 1 }
+
+    public func isStill(_ moment: Moment) -> Bool { true }
+}

@@ -1,4 +1,5 @@
 import Foundation
+import NexusFormat
 import Testing
 
 @testable import NexusCanvas
@@ -10,7 +11,17 @@ import Testing
     final class Window: FileWindow {
         var heldFiles: [URL]
         var isConnected = true
+        /// Its document's marks (one document in these tests).
+        var marks: Set<String> = []
+        /// Runs as the window is told to close what it has, before it lets go of it.
+        var closing: () -> Void = {}
         init(_ files: URL...) { heldFiles = files }
+
+        func marks(of held: URL) -> Set<String> { marks }
+        func letGo() {
+            closing()
+            heldFiles = []
+        }
     }
 
     let folder: URL
@@ -116,7 +127,136 @@ import Testing
         #expect(describe(windows.ask(plan, from: second), first) == "elsewhere", "its own path is still its own")
     }
 
+    // MARK: A file renamed while it's open (D784)
+
+    /// A document's package that says which document it is, as a saved one does.
+    func document(_ path: String, id: String) throws -> URL {
+        let url = try package(path)
+        try Data(#"{"documentID": "\#(id)", "format": "opennexus"}"#.utf8).write(
+            to: url.appending(path: "manifest.json"))
+        return url
+    }
+
+    /// Files renames it, and the window hasn't heard: the place it holds is gone, but the
+    /// document's own id says the file is the one it has open.
+    @Test func aRenamedFileIsStillTheWindows() throws {
+        let plan = try document("Plan.nexus", id: "A")
+        let (first, second) = (Window(plan), Window())
+        first.marks = FileIdentity.marks(manifest: ["documentID": "A"], encryption: nil)
+        windows.add(first)
+        windows.add(second)
+        let renamed = folder.appending(path: "Launch.nexus")
+        try FileManager.default.moveItem(at: plan, to: renamed)
+        #expect(describe(windows.ask(renamed, from: second), first) == "elsewhere")
+        #expect(describe(windows.ask(renamed, from: first)) == "here")
+        // Another document is still another, whatever it's called.
+        #expect(describe(windows.ask(try document("Other.nexus", id: "B"), from: second)) == "open")
+        #expect(describe(windows.ask(try document("Work/Plan.nexus", id: "C"), from: second)) == "open")
+    }
+
+    @Test func aRenamedJSONFileIsStillTheWindows() throws {
+        let (plan, renamed) = (folder.appending(path: "Plan.nexusjson"), folder.appending(path: "Launch.nexusjson"))
+        try Data(#"{"manifest": {"documentID": "A"}, "canvases": []}"#.utf8).write(to: renamed)
+        let (first, second) = (Window(plan), Window())
+        first.marks = FileIdentity.marks(manifest: ["documentID": "A"], encryption: nil)
+        windows.add(first)
+        windows.add(second)
+        #expect(describe(windows.ask(renamed, from: second), first) == "elsewhere")
+    }
+
+    /// An encrypted document's id is sealed; its salt tells it.
+    @Test func aRenamedEncryptedFileIsStillTheWindows() throws {
+        let key = PackageCrypto.derive(password: "p", info: PackageCrypto.newInfo(hint: nil))
+        let files = try PackageCrypto.encrypt(["manifest.json": Data("{}".utf8)], with: key)
+        let renamed = try package("Launch.nexus")
+        for (name, data) in files { try data.write(to: renamed.appending(path: name)) }
+        let (first, second) = (Window(folder.appending(path: "Plan.nexus")), Window())
+        first.marks = FileIdentity.marks(manifest: ["documentID": "A"], encryption: key.info)
+        windows.add(first)
+        windows.add(second)
+        #expect(describe(windows.ask(renamed, from: second), first) == "elsewhere")
+    }
+
+    /// A copy made in Files carries the original's id. With the original still in its place
+    /// they're two files, which two windows may have.
+    @Test func aCopyBesideTheOpenOriginalOpens() throws {
+        let plan = try document("Plan.nexus", id: "A")
+        let copy = folder.appending(path: "Plan copy.nexus")
+        try FileManager.default.copyItem(at: plan, to: copy)
+        let (first, second) = (Window(plan), Window())
+        first.marks = FileIdentity.marks(manifest: ["documentID": "A"], encryption: nil)
+        windows.add(first)
+        windows.add(second)
+        #expect(describe(windows.ask(copy, from: second)) == "open")
+    }
+
+    /// The file couldn't be read when it was asked for (still in iCloud); once it has been, its
+    /// marks settle it.
+    @Test func aFileReadSinceIsToldByItsOwnMarks() throws {
+        let marks = FileIdentity.marks(manifest: ["documentID": "A"], encryption: nil)
+        let (first, second) = (Window(folder.appending(path: "Plan.nexus")), Window())
+        first.marks = marks
+        windows.add(first)
+        windows.add(second)
+        let renamed = folder.appending(path: "Launch.nexus")
+        #expect(windows.holder(of: renamed, except: second) == nil)
+        #expect(windows.holder(of: renamed, marks: marks, except: second) === first)
+    }
+
+    /// Two files that can't be compared are told by name. When that keeps one from opening in
+    /// the window that has the other, the answer says it isn't sure, so the person is told.
+    @Test func aFileRefusedForItsNameSaysSo() throws {
+        let plan = try package("Plan.nexus")
+        let window = Window(plan)
+        windows.add(window)
+        let unreadable = folder.appending(path: "Cloud/Plan.nexus")
+        guard case .here(let sure) = windows.ask(unreadable, from: window) else {
+            Issue.record("the name should decide")
+            return
+        }
+        #expect(!sure)
+        guard case .here(let its) = windows.ask(plan, from: window) else {
+            Issue.record("its own file")
+            return
+        }
+        #expect(its)
+    }
+
     // MARK: Which windows count
+
+    /// D784: a window that has gone saves and closes its document before the file is anyone
+    /// else's, so an edit made just before isn't lost.
+    @Test func aWindowThatGoesClosesItsDocumentFirst() throws {
+        let plan = try package("Plan.nexus")
+        let (first, second) = (Window(plan), Window())
+        windows.add(first)
+        windows.add(second)
+        var heldAsItCloses: [String] = []
+        first.closing = { [windows] in
+            heldAsItCloses.append(windows.holder(of: plan, except: second) === first ? "held" : "free")
+        }
+        windows.windowGone(first)
+        #expect(heldAsItCloses == ["held"], "closed once, and the file its own until then")
+        #expect(first.heldFiles.isEmpty)
+        #expect(describe(windows.ask(plan, from: second)) == "open")
+        windows.windowGone(first)
+        #expect(heldAsItCloses.count == 1)
+    }
+
+    /// The file is asked for before the system's word that the window has gone has arrived.
+    @Test func aGoneWindowIsClosedWhenItsFileIsAskedFor() throws {
+        let plan = try package("Plan.nexus")
+        let (first, second) = (Window(plan), Window())
+        windows.add(first)
+        windows.add(second)
+        var closed = 0
+        first.closing = { closed += 1 }
+        first.isConnected = false
+        #expect(describe(windows.ask(plan, from: second)) == "open")
+        #expect(closed == 1)
+        windows.windowGone(first)
+        #expect(closed == 1)
+    }
 
     /// A closed window can't be brought forward, so it mustn't keep its file from opening.
     @Test func aClosedWindowHoldsNothing() throws {
