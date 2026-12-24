@@ -71,7 +71,11 @@
     "sequence",
     "whiteboard"
   ],
-  "routers": {},
+  "routers": {
+    "classDiagram": "ranks",
+    "erDiagram": "ranks",
+    "stateDiagram": "ranks"
+  },
   "starters": [
     "c4",
     "apiFlow",

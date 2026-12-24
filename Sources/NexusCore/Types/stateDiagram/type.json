@@ -194,6 +194,10 @@
     }
   ],
   "order": 19,
+  "relationships": {
+    "feedback": "loop",
+    "router": "ranks"
+  },
   "root": {
     "isTitle": true,
     "text": "States"

@@ -263,7 +263,7 @@ public enum SVGExporter {
             )
             for (i, kind) in r.relationship.ends.enumerated() where kind != "none" {
                 let tip = i == 0 ? g.start : g.end
-                let angle = i == 0 ? g.startAngle + .pi : g.endAngle
+                let angle = i == 0 ? g.startAngle : g.endAngle
                 let (cap, filled) = RelationshipGeometry.cap(
                     kind, at: tip, angle: angle, width: CGFloat(r.relationship.width))
                 if let cap {
