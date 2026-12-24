@@ -62,7 +62,7 @@ extension DocumentWindowController {
             controller.exportState == nil, controller.shareState == nil, controller.shareNotice == nil,
             !controller.manageLinks, controller.resolveState == nil, controller.syncHistory == nil,
             controller.conflictCopies.isEmpty, controller.collabSheet == nil, controller.joinSheet == nil,
-            controller.collabNotice == nil, controller.keptTexts.isEmpty
+            controller.collabNotice == nil, controller.store.passwordGone == nil, controller.keptTexts.isEmpty
         {
             w.makeFirstResponder(host.canvasView)
         }

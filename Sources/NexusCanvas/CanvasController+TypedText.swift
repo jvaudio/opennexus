@@ -125,15 +125,19 @@ extension CanvasController {
 
     /// Another document took this one's place: the locked one's placeholder, or what it held once
     /// it's unlocked. Nothing that was typed shows on a locked window. What isn't in the document by
-    /// then stays in memory, never on disk, until it's unlocked.
+    /// then stays in memory, never on disk, until a password opens it again: a plain file read in an
+    /// encrypted one's place (D877) doesn't get the text either.
     func hideOrShowTexts() {
-        guard store.fileSeal.isWithheld else {
+        let sealed = isEncrypted
+        if store.fileSeal.isWithheld || textsAreSecret && !sealed {
+            hiddenTexts += keptTexts
+            keptTexts = []
+        } else if sealed, !hiddenTexts.isEmpty {
             keptTexts += hiddenTexts
             hiddenTexts = []
-            return
+            textsAreSecret = true
         }
-        hiddenTexts += keptTexts
-        keptTexts = []
+        guard store.fileSeal.isWithheld else { return }
         if let d = popoverDraft {
             hiddenTexts.append(Self.text(.draft(d)))
             popoverDraft = nil
@@ -148,6 +152,9 @@ extension CanvasController {
         hiddenTexts.removeAll(where: \.isEmpty)
         onLocked?()
     }
+
+    /// The document has a password, or is losing one that its file still has.
+    private var isEncrypted: Bool { store.fileSeal.key != nil || store.fileSeal.sealingKey != nil }
 
     // MARK: Where it goes
 
@@ -168,7 +175,10 @@ extension CanvasController {
             return
         }
         let text = Self.text(u)
-        if !text.isEmpty { keptTexts.append(text) }
+        guard !text.isEmpty else { return }
+        if keptTexts.isEmpty { textsAreSecret = false }
+        if isEncrypted { textsAreSecret = true }
+        keptTexts.append(text)
     }
 
     /// The place a person was typing in is there again, and so are they: the editor opens with the

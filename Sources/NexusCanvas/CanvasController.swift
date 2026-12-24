@@ -152,6 +152,8 @@ public final class CanvasController {
     public internal(set) var keptTexts: [String] = []
     /// The same while the document is locked: in memory only, and shown again once it's unlocked.
     @ObservationIgnored var hiddenTexts: [String] = []
+    /// The texts on the card were typed into an encrypted document: they go into no other kind.
+    @ObservationIgnored var textsAreSecret = false
     /// Counts what's typed, in a topic or a popover, so the idle lock knows that someone is here.
     @ObservationIgnored public internal(set) var typedCount = 0
     /// The document locked: the host closes the popovers that show its content.

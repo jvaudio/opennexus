@@ -185,6 +185,7 @@ public final class TouchDocumentModel {
         document.canvasInView = { [weak self] in self?.controller.canvasID }
         document.onLocked = { [weak self] in self?.needsPassword = true }
         document.store.onNotice = { [weak self] text in self?.controller.showToast(text) }
+        document.store.onNeedsSave = { [weak self] in self?.document.updateChangeCount(.done) }
         document.onNotice = { [weak self] text in self?.controller.showToast(text) }
         document.onMerged = { [weak self] conflicts in
             guard let self else { return }
