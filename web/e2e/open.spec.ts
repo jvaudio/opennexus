@@ -80,7 +80,33 @@ async function state(page: Page): Promise<string> {
 }
 
 async function pick(page: Page, c: Case): Promise<void> {
-  await page.locator(c.how === "folder" ? "#open-folder" : "#open-file").setInputFiles(path.join(dir, c.path));
+  if (c.how === "folder") await pickFolder(page, path.join(dir, c.path));
+  else await page.locator("#open-file").setInputFiles(path.join(dir, c.path));
+}
+
+/**
+ * Picks a folder, and waits until the page has it.
+ *
+ * `setInputFiles` with a folder ends once Playwright has seen the input's `input` event. In
+ * WebKit, Playwright 1.64.1 sends the files first and the listener after them (WKPage's
+ * `setInputFilePaths` sends at once; the listener's evaluate waits for a round trip that puts
+ * Playwright's script in the page). When the event comes before the listener, the page opens
+ * the folder and `setInputFiles` waits for ever: the test ran out its 90 s with the document
+ * open on the page (OPN-308). Playwright 1.66.1 listens first.
+ *
+ * So the test listens for itself, and the listener is in the page before the files are sent.
+ * It waits for `change`, the event the page opens a folder on. A `setInputFiles` that fails
+ * still fails the test; one still waiting is let go, and ends with the page.
+ */
+async function pickFolder(page: Page, folder: string): Promise<void> {
+  const input = page.locator("#open-folder");
+  const picked = await input.evaluateHandle((node) => ({
+    changed: new Promise<void>((resolve) => {
+      node.addEventListener("change", () => { resolve(); }, { once: true });
+    }),
+  }));
+  const changed = picked.evaluate((p) => p.changed);
+  await Promise.race([changed, input.setInputFiles(folder).then(() => changed)]);
 }
 
 /** Drops the case's file, or its folder as the browser's entry API hands one over. */
