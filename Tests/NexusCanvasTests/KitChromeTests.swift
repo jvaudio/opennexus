@@ -352,7 +352,7 @@ import Testing
         for d in DiagramDescriptor.builtIn {
             var shown = [d.name, d.summary] + DiagramCatalog.nodeTypes(for: d.type).map(\.name)
             if let row = d.colorModeRow { shown.append(row.label) }
-            shown += (d.kit?.hints ?? []).map(\.label)
+            shown += (d.kit?.hints ?? []).map(\.label) + (d.kit?.nodeKinds ?? []).map(\.caption)
             shown += ((d.ruleSource ?? d.kit)?.connections ?? []).compactMap(\.why)
             for text in shown {
                 #expect(sources.contains(text), "\(d.type.rawValue): “\(text)” isn’t among the catalog’s sources")

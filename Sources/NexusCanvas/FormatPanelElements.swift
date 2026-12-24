@@ -88,6 +88,14 @@ struct RelationshipSection: View {
         ("message", Loc.t("Message")), ("association", Loc.t("Association")), ("inheritance", Loc.t("Inheritance")),
     ]
 
+    /// The kinds "Technical type" offers.
+    var kindOptions: [(String, String)] { Self.kinds }
+
+    /// Makes the relationship the kind chosen in "Technical type".
+    func choose(_ kind: String) { set { $0.kind = kind == "relationship" ? nil : kind } }
+
+    static func capName(_ id: String) -> String { id.replacingOccurrences(of: "-", with: " ").capitalized }
+
     var body: some View {
         PanelSection(
             Loc.t("Relationship / edge"), key: "rel.shape",
@@ -175,11 +183,9 @@ struct RelationshipSection: View {
             PanelRow(label: Loc.t("Technical type")) {
                 Picker(
                     "",
-                    selection: Binding(
-                        get: { rel.kind ?? "relationship" },
-                        set: { v in set { $0.kind = v == "relationship" ? nil : v } })
+                    selection: Binding(get: { rel.kind ?? "relationship" }, set: { choose($0) })
                 ) {
-                    ForEach(Self.kinds, id: \.0) { Text($0.1).tag($0.0) }
+                    ForEach(kindOptions, id: \.0) { Text($0.1).tag($0.0) }
                 }
                 .labelsHidden()
                 .frame(maxWidth: 160)
@@ -210,7 +216,7 @@ struct RelationshipSection: View {
             } content: {
                 PathIcon(d: d, lineWidth: 1.4, filled: filled)
             }
-            .help(id.replacingOccurrences(of: "-", with: " ").capitalized)
+            .help(Self.capName(id))
             .accessibilityLabel(index == 0 ? Loc.f("Start cap %@", id) : Loc.f("End cap %@", id))
         }
     }
