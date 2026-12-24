@@ -114,6 +114,45 @@ import Testing
         #expect(h.store.model.canvasOrder == ["c1"])
     }
 
+    /// OPN-360: what File › Import says about a file, Merge says too, for each file.
+    @Test(arguments: [false, true]) func mergeShowsEachFilesReport(_ intoThisCanvas: Bool) throws {
+        func imported(_ name: String, _ note: (inout ImportReport) -> Void) -> Imported {
+            var r = ImportReport(source: name, format: InterchangeFormat.detect(name: name)?.title ?? "")
+            r.topics = 1
+            note(&r)
+            return Imported(canvases: [Canvas(id: "c1", title: name, rootText: name)], report: r)
+        }
+        let scan = imported("scan.pdf") {
+            $0.approximate("Text on page 2 read with the faster recogniser, which can be rougher")
+        }
+        let h = harness()
+        func merge(_ files: [(String, Imported)]) {
+            h.controller.openMerge()
+            h.controller.mergeState?.intoThisCanvas = intoThisCanvas
+            for (name, im) in files { h.controller.addMergeSource(name: name, im) }
+            h.controller.applyMerge()
+        }
+        merge([("scan.pdf", scan)])
+        #expect(h.controller.importReport == scan.report, "one file's report, as its import shows it")
+        h.controller.closeImportReport()
+
+        merge([
+            ("scan.pdf", scan), ("map.xmind", imported("map.xmind") { $0.skip("Audio note") }),
+            ("Ours.nexus", imported("Ours.nexus") { _ in }),
+        ])
+        let r = try #require(h.controller.importReport)
+        #expect(r.lines == ["map.xmind: Audio note"])
+        #expect(
+            r.approximationLines == [
+                "scan.pdf: Text on page 2 read with the faster recogniser, which can be rougher"
+            ])
+        #expect(r.source == "scan.pdf, map.xmind", "an OpenNexus document converts nothing")
+        h.controller.closeImportReport()
+
+        merge([("Ours.nexus", imported("Ours.nexus") { _ in })])
+        #expect(h.controller.importReport == nil)
+    }
+
     @Test func canvasTabOperationsAreUndoable() throws {
         let h = harness()
         let pricing = node(h, "Pricing")

@@ -173,9 +173,12 @@ public struct MergeSource: Identifiable, Equatable, Sendable {
     public var assets: [String: Data]
     /// While a picture's text is being read: the share of its pages done (0–1).
     public var progress: Double?
+    /// What its import converted, for the report after Merge (OPN-360); nil while it's read.
+    public var report: ImportReport?
 
     public static func == (a: MergeSource, b: MergeSource) -> Bool {
         a.name == b.name && a.detail == b.detail && a.progress == b.progress && a.canvases == b.canvases
+            && a.report == b.report
     }
 }
 
@@ -1030,13 +1033,53 @@ extension CanvasController {
         return nil
     }
 
-    func readMergeImage(_ data: Data, name: String) -> Task<Void, Never> {
-        mergeReads[name]?.cancel()
+    /// The iPad's `addMergeSource(_:)`: the file is read and converted off the main actor, inside
+    /// its security-scoped access (`FileImport`, OPN-373). Its row shows at once and Merge waits
+    /// for it. The returned task ends when the file has been read; a picture's text comes after.
+    @discardableResult
+    public func readMergeSource(_ url: URL, with file: FileImport = FileImport()) -> Task<Void, Never>? {
+        guard mergeState != nil else { return nil }
+        let name = url.lastPathComponent
+        startMergeRow(name, detail: Loc.f("Reading %@", name))
+        let task = file.start(url) { [weak self] result in
+            // Its row was removed, or the sheet closed.
+            guard let self, !Task.isCancelled else { return }
+            self.mergeReads[name] = nil
+            switch result {
+            case .success(.document(let im)): self.addMergeSource(name: name, im)
+            case .success(.image(let data)): _ = self.readMergeImage(data, name: name)
+            case .failure(let error):
+                self.mergeState?.sources.removeAll { $0.name == name }
+                self.showToast(name + ": " + String(describing: error))
+            }
+        }
+        mergeReads[name] = task
+        return task
+    }
+
+    /// A row for a file that's being read, in place of one with its name.
+    private func startMergeRow(_ name: String, detail: String) {
+        mergeReads.removeValue(forKey: name)?.cancel()
         mergeState?.sources.removeAll { $0.name == name }
         mergeState?.sources.append(
             MergeSource(
-                name: name, kind: "IM", detail: Loc.t("Reading the text in the image…"), canvases: [], assets: [:],
-                progress: 0))
+                name: name, kind: Self.mergeKind(name), detail: detail, canvases: [], assets: [:], progress: 0))
+    }
+
+    /// The two letters on a file's row.
+    private static func mergeKind(_ name: String) -> String {
+        let format = InterchangeFormat.detect(name: name)
+        return switch format {
+        case .nexus?: "NX"
+        case .xmind?: "XM"
+        case .markdown?: "MD"
+        case .opml?: "OP"
+        default: String((format?.title ?? "??").prefix(2)).uppercased()
+        }
+    }
+
+    func readMergeImage(_ data: Data, name: String) -> Task<Void, Never> {
+        startMergeRow(name, detail: Loc.t("Reading the text in the image…"))
         let refine = prefs.bool(ImageToMap.refineKey)
         let task = Task { @MainActor [weak self] in
             do {
@@ -1079,15 +1122,9 @@ extension CanvasController {
                     InterchangeFormat.image.title)
             default: Loc.f("%@ · %@ import", Loc.n("%lld topic", "%lld topics", topics), fmt?.title ?? "")
             }
-        let kind: String =
-            switch fmt {
-            case .nexus?: "NX"
-            case .xmind?: "XM"
-            case .markdown?: "MD"
-            case .opml?: "OP"
-            default: String((fmt?.title ?? "??").prefix(2)).uppercased()
-            }
-        let source = MergeSource(name: name, kind: kind, detail: detail, canvases: im.canvases, assets: im.assets)
+        let source = MergeSource(
+            name: name, kind: Self.mergeKind(name), detail: detail, canvases: im.canvases, assets: im.assets,
+            report: im.report)
         if let i = mergeState?.sources.firstIndex(where: { $0.name == name }) {
             mergeState?.sources[i] = source
         } else {
@@ -1117,6 +1154,14 @@ extension CanvasController {
     public func applyMerge() {
         guard let m = mergeState, !m.sources.isEmpty, !m.reading else { return }
         mergeState = nil
+        // An OpenNexus document converts nothing, so it has a part in the report only if its own
+        // import had something to say.
+        defer {
+            let native = InterchangeFormat.nexus.title
+            let reports = m.sources.compactMap(\.report)
+                .filter { $0.format != native || !$0.lines.isEmpty || !$0.approximationLines.isEmpty }
+            _ = ImportReport.merged(reports)
+        }
         if m.intoThisCanvas {
             let target = canvas.root
             let incoming = m.sources.flatMap(\.canvases)

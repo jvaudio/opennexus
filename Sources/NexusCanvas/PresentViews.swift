@@ -273,7 +273,7 @@ struct SlideStripView: View {
                 .font(.chrome(12))
                 .lineLimit(1)
                 .frame(width: 170, alignment: .leading)
-                .foregroundStyle(s.skipped ? .tertiary : .primary)
+                .foregroundStyle(s.skipped ? AnyShapeStyle(.chromeTertiary) : AnyShapeStyle(.primary))
         }
         .opacity(s.skipped ? 0.55 : 1)
         .accessibilityLabel(

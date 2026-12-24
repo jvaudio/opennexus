@@ -6,7 +6,7 @@ import Testing
 @testable import NexusCanvas
 @testable import NexusTheme
 
-/// OPN-287: the Mac's secondary chrome text (`.chromeSecondary`) on the opaque backgrounds it
+/// OPN-287, OPN-354: the Mac's secondary and tertiary chrome text on the opaque backgrounds it
 /// sits on, in light and dark: as drawn, at least 4.5:1 on each (D732). Apple documents no
 /// values for the macOS label and background colours, so they're read from AppKit on the
 /// machine that runs the test, and the style itself is drawn with `ImageRenderer` to see what
@@ -66,11 +66,12 @@ import Testing
     /// The style filling a square on a background, as text in it is drawn.
     struct Swatch: View {
         var ground: Color
+        var ink = AnyShapeStyle(.chromeSecondary)
 
         var body: some View {
             ZStack {
                 ground
-                Rectangle().fill(.chromeSecondary)
+                Rectangle().fill(ink)
             }
         }
     }
@@ -141,13 +142,50 @@ import Testing
         }
     }
 
-    /// D732 is about the secondary text only: the tertiary still draws as the system's.
-    @Test func tertiaryTextIsStillTheSystems() throws {
+    /// OPN-354: tertiary text says things too (a hint, "No threat recorded", a field's prompt), so
+    /// it meets the same bar, and is still lighter than the secondary.
+    @Test func tertiaryTextMeetsTheBarOnTheMacsBackgrounds() throws {
         for (mode, name) in Self.appearances {
             let dark = name == .darkAqua
-            let ours = try #require(Self.drawn(Rectangle().fill(.chromeTertiary), name, dark: dark))
-            let system = try #require(Self.drawn(Rectangle().fill(.tertiary), name, dark: dark))
-            #expect(ours == system, "\(mode): \(Self.text(ours)), the system's \(Self.text(system))")
+            for (bgName, _, swiftUI) in Self.backgrounds {
+                let ground = try #require(Self.drawn(Rectangle().fill(swiftUI), name, dark: dark))
+                let ink = try #require(
+                    Self.drawn(Swatch(ground: swiftUI, ink: AnyShapeStyle(.chromeTertiary)), name, dark: dark),
+                    "chromeTertiary on \(bgName) in \(mode)")
+                let secondary = try #require(Self.drawn(Swatch(ground: swiftUI), name, dark: dark))
+                Self.log("\(mode) ratio drawn chromeTertiary on \(bgName): \(Self.ratio(ink, ground))")
+                #expect(
+                    Contrast.ratio(ink, ground) >= 4.5,
+                    "chromeTertiary on \(bgName) in \(mode): \(Self.ratio(ink, ground))")
+                #expect(Contrast.ratio(ink, ground) < Contrast.ratio(secondary, ground))
+            }
+        }
+        // The system's `.tertiary`, which it drew before, is far under it.
+        let white = try #require(Self.drawn(Rectangle().fill(Color.windowBackground), .aqua, dark: false))
+        let old = try #require(
+            Self.drawn(Swatch(ground: .windowBackground, ink: AnyShapeStyle(.tertiary)), .aqua, dark: false))
+        Self.log("light ratio drawn .tertiary on windowBackgroundColor: \(Self.ratio(old, white))")
+        #expect(Contrast.ratio(old, white) < 3)
+    }
+
+    /// OPN-362: on a selected row the greys give way to the selected text's colour, as the folder
+    /// icon in Settings › Integrations › Allowed folders needs: 3:1 is the bar for an icon. The
+    /// colour is the accent chosen on the Mac that runs the test.
+    @Test func greysOnASelectedRowCanBeSeen() throws {
+        let row = Color(nsColor: .selectedContentBackgroundColor)
+        for (mode, name) in Self.appearances {
+            let dark = name == .darkAqua
+            let ground = try #require(Self.drawn(Rectangle().fill(row), name, dark: dark))
+            for level in [1, 2] {
+                let style = level == 1 ? "chromeSecondary" : "chromeTertiary"
+                let swatch = Swatch(ground: row, ink: AnyShapeStyle(ChromeTextStyle(level: level)))
+                let before = try #require(Self.drawn(swatch, name, dark: dark))
+                let selected = swatch.environment(\.backgroundProminence, .increased)
+                let now = try #require(Self.drawn(selected, name, dark: dark))
+                let figures = "\(Self.ratio(before, ground)) as a grey, \(Self.ratio(now, ground)) drawn"
+                Self.log("\(mode) ratio \(style) on a selected row: \(figures)")
+                #expect(Contrast.ratio(now, ground) >= 3, "\(style) in \(mode): \(Self.ratio(now, ground))")
+            }
         }
     }
 }

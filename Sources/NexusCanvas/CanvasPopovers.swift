@@ -145,7 +145,19 @@ struct NotePopover: View {
     var controller: CanvasController
     let node: NodeID
     var close: () -> Void
-    @State private var text = ""
+    /// The canvas it was opened on, which the person may leave while it's open.
+    @State private var canvas: CanvasID
+    /// What's typed; nil while the note is as it was.
+    @State private var typed: String?
+
+    init(controller: CanvasController, node: NodeID, close: @escaping () -> Void) {
+        self.controller = controller
+        self.node = node
+        self.close = close
+        _canvas = State(initialValue: controller.canvasID)
+    }
+
+    private var text: String { typed ?? controller.store.canvas(canvas)?.nodes[node]?.note?.text ?? "" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -155,12 +167,20 @@ struct NotePopover: View {
                 Spacer()
                 Button("Done") { save() }.keyboardShortcut(.defaultAction)
             }
-            TextEditor(text: $text)
-                .font(.chrome(13))
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.textBackground))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
+            TextEditor(
+                text: Binding(
+                    get: { text },
+                    set: {
+                        guard $0 != text else { return }
+                        typed = $0
+                        controller.typeNote($0, on: node, canvas: canvas)
+                    })
+            )
+            .font(.chrome(13))
+            .scrollContentBackground(.hidden)
+            .padding(6)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.textBackground))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
             if Preferences.shared.bool("editing.typesetMath"), !MathMarkup.scan(text).formulas.isEmpty {
                 // The note's formulas as they'll show (M48).
                 ScrollView { MathNoteText(text: text, size: 13).frame(maxWidth: .infinity, alignment: .leading) }
@@ -173,13 +193,12 @@ struct NotePopover: View {
                 .secondary)
         }
         .padding(14)
-        .onAppear { text = controller.canvas.nodes[node]?.note?.text ?? "" }
-        .onDisappear { save(closing: false) }
+        .onDisappear { controller.savePopoverDraft() }
     }
 
-    func save(closing: Bool = true) {
-        if text != (controller.canvas.nodes[node]?.note?.text ?? "") { controller.setNote(text, on: node) }
-        if closing { close() }
+    func save() {
+        controller.savePopoverDraft()
+        close()
     }
 }
 

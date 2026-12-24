@@ -1,6 +1,6 @@
 import Foundation
 
-/// The text still being typed in a topic, kept when its document closes or the app leaves the
+/// The text still being typed in a topic, or in the note's or the legend's popover, kept when its document closes or the app leaves the
 /// screen (D784). Here rather than in NexusTouch so the package tests reach it on the Mac.
 @MainActor
 public enum TypedText {

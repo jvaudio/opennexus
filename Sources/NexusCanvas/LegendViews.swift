@@ -36,7 +36,20 @@ struct ProgressPie: Shape {
 struct LegendPopover: View {
     var controller: CanvasController
     var close: () -> Void
-    @State private var drafts: [String: String] = [:]
+    /// The canvas it was opened on, which the person may leave while it's open.
+    @State private var canvas: CanvasID
+    /// What's typed, by marker.
+    @State private var typed: [String: String] = [:]
+
+    init(controller: CanvasController, close: @escaping () -> Void) {
+        self.controller = controller
+        self.close = close
+        _canvas = State(initialValue: controller.canvasID)
+    }
+
+    func description(_ marker: String) -> String {
+        typed[marker] ?? controller.store.canvas(canvas)?.legend?.markers[marker] ?? ""
+    }
 
     var markers: [String] { MarkerLibrary.order(controller.canvas.legendContents.markers) }
     var labels: [String] { controller.canvas.legendContents.labels }
@@ -47,7 +60,7 @@ struct LegendPopover: View {
                 Text("Legend").font(.headline)
                 Spacer()
                 Button("Done") {
-                    save()
+                    controller.savePopoverDraft()
                     close()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -67,10 +80,16 @@ struct LegendPopover: View {
                             MarkerDisc(id: m).frame(width: 18, height: 18).accessibilityHidden(true)
                             TextField(
                                 MarkerLibrary.name(m),
-                                text: Binding(get: { drafts[m] ?? "" }, set: { drafts[m] = $0 })
+                                text: Binding(
+                                    get: { description(m) },
+                                    set: {
+                                        guard $0 != description(m) else { return }
+                                        typed[m] = $0
+                                        controller.typeLegend($0, for: m, canvas: canvas)
+                                    })
                             )
                             .textFieldStyle(.roundedBorder)
-                            .onSubmit(save)
+                            .onSubmit { controller.savePopoverDraft() }
                             .accessibilityLabel(Loc.f("Description for %@", MarkerLibrary.name(m)))
                         }
                     }
@@ -91,14 +110,7 @@ struct LegendPopover: View {
             }
         }
         .padding(14)
-        .onAppear { drafts = controller.canvas.legend?.markers ?? [:] }
-        .onDisappear(perform: save)
-    }
-
-    func save() {
-        for m in markers where (drafts[m] ?? "") != (controller.canvas.legend?.markers[m] ?? "") {
-            controller.setLegendDescription(drafts[m] ?? "", for: m)
-        }
+        .onDisappear { controller.savePopoverDraft() }
     }
 }
 

@@ -48,7 +48,9 @@ struct WidgetAndBadgeTests {
     }
 
     /// Ink in a rendered view, a band of rows at a time (top to bottom): each band's highest
-    /// contrast against the background, which is the corner pixel.
+    /// contrast against the background, which is the corner pixel. Read from a copy redrawn in
+    /// sRGB: a picture with only greys in it is a grey image, which `colorAt` reads at another
+    /// gamma, so greys on white came out lower than they are (OPN-362).
     static func bands(_ view: some View) throws -> [Double] {
         let r = ImageRenderer(content: view.padding(8).background(Color.controlBackground))
         r.scale = 2
@@ -71,6 +73,21 @@ struct WidgetAndBadgeTests {
             }
         }
         return bands
+    }
+
+    /// The reader itself: a grey square on the card's background has the contrast its two colours
+    /// have. The figure for the system's `.secondary`, which OPN-64 gave as 3.1:1, goes to the log.
+    @Test func bandsReadGreysAsTheyAre() throws {
+        let ground = try #require(SecondaryTextContrastTests.resolved(.controlBackgroundColor, .aqua))
+        for white in [0.36, 0.43, 0.5] {
+            let square = Rectangle().fill(Color(white: white)).frame(width: 20, height: 20)
+            let read = try Self.bands(square.environment(\.colorScheme, .light))
+            let real = Contrast.ratio(RGBA(r: white, g: white, b: white, a: 1), ground)
+            #expect(read.count == 1 && abs((read.first ?? 0) - real) < 0.1, "\(white): \(read), really \(real)")
+        }
+        let system = Rectangle().fill(.secondary).frame(width: 20, height: 20)
+        let old = try Self.bands(system.environment(\.colorScheme, .light))
+        print("SECONDARY-CONTRAST a Settings row's old grey, read right: \(old)")
     }
 
     @Test func theWatermarkRowMeetsTheContrastBar() throws {

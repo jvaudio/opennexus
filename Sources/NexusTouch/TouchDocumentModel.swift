@@ -595,12 +595,15 @@ public final class TouchDocumentModel {
 
     func chooseMergeFiles() {
         PlatformOpen.choose(TouchLibrary.importTypes, multiple: true) { [weak self] urls in
-            for url in urls {
-                let ok = url.startAccessingSecurityScopedResource()
-                self?.controller.addMergeSource(url)
-                if ok { url.stopAccessingSecurityScopedResource() }
-            }
+            self?.addMergeFiles(urls)
         }
+    }
+
+    /// The chosen files join the merge sheet, each read off the main actor (OPN-373).
+    @discardableResult
+    func addMergeFiles(_ urls: [URL]) -> [Task<Void, Never>] {
+        for url in urls { controller.addMergeSource(url) }
+        return []
     }
 
     /// Export: PDF · PowerPoint · Video (Keynote opens PowerPoint files).

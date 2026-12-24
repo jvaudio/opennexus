@@ -153,19 +153,31 @@ extension CanvasController {
 
     func commitElementText(_ ref: ElementRef, _ text: String) {
         onEditChange?(nil)
+        if let name = Self.elementTextAction(ref) { perform(name) { Self.setElementText(ref, text, in: &$0) } }
+        selectedElement = ref
+        onSceneChange?(true)
+    }
+
+    /// The undo step's name for an element's text; nil for an element without one.
+    static func elementTextAction(_ ref: ElementRef) -> String? {
+        switch ref {
+        case .relationship: Loc.t("Label")
+        case .boundary: Loc.t("Boundary Title")
+        case .zone: Loc.t("Zone Title")
+        default: nil
+        }
+    }
+
+    static func setElementText(_ ref: ElementRef, _ text: String, in e: inout CanvasEditor) {
         switch ref {
         case .relationship(let id) where id.hasPrefix("t:"):
             // A tree edge drawn as a flow: its label lives on the child.
-            let child = NodeID(String(id.dropFirst(2)))
-            perform(Loc.t("Label")) { $0.update(child) { $0.edgeLabel = text.isEmpty ? nil : text } }
-        case .relationship(let id): perform(Loc.t("Label")) { $0.updateRelationship(id) { $0.label = text } }
-        case .boundary(let id): perform(Loc.t("Boundary Title")) { $0.updateBoundary(id) { $0.title = text } }
-        case .zone(let id):
-            perform(Loc.t("Zone Title")) { $0.updateZone(id) { $0.title = text.isEmpty ? Loc.t("Zone") : text } }
+            e.update(NodeID(String(id.dropFirst(2)))) { $0.edgeLabel = text.isEmpty ? nil : text }
+        case .relationship(let id): e.updateRelationship(id) { $0.label = text }
+        case .boundary(let id): e.updateBoundary(id) { $0.title = text }
+        case .zone(let id): e.updateZone(id) { $0.title = text.isEmpty ? Loc.t("Zone") : text }
         default: break
         }
-        selectedElement = ref
-        onSceneChange?(true)
     }
 
     // MARK: Element commands

@@ -393,6 +393,10 @@
       "comment" : "Text with values filled in (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
+    "The place you were typing in was removed. Copy your text to use it somewhere else." : {
+      "comment" : "UI text (CanvasController+TypedText.swift)",
+      "extractionState" : "migrated"
+    },
     "The same service also connects for %@, only to the servers and buckets you set up." : {
       "comment" : "Text with values filled in (NetworkActivity.swift)",
       "extractionState" : "migrated"
@@ -407,6 +411,14 @@
     },
     "Your keys work the same: %@. %@ adds a child, %@ a sibling." : {
       "comment" : "Text with values filled in (XmindSwitch.swift)",
+      "extractionState" : "migrated"
+    },
+    "Your text" : {
+      "comment" : "UI text (CanvasController+TypedText.swift)",
+      "extractionState" : "migrated"
+    },
+    "Your text was kept" : {
+      "comment" : "UI text (CanvasController+TypedText.swift)",
       "extractionState" : "migrated"
     },
     "Zones, audio notes and markers with no match here don’t import." : {
@@ -438,6 +450,10 @@
       "extractionState" : "migrated"
     },
     "“%@” is open in another window that couldn’t be brought forward" : {
+      "comment" : "Text with values filled in (TouchScene.swift)",
+      "extractionState" : "migrated"
+    },
+    "“%@” is ready · open it from Home" : {
       "comment" : "Text with values filled in (TouchScene.swift)",
       "extractionState" : "migrated"
     },

@@ -29,6 +29,8 @@ public struct EditSession: Equatable, Sendable {
     public var selectAll: Bool
     /// Text to insert on open (typing over a selection starts with this character).
     public var pendingInput: String?
+    /// Something was typed since the editor opened.
+    public var typed = false
     /// After this session commits, edit this topic (a decision branch: label, then step).
     public var then: NodeID?
 }
@@ -136,6 +138,11 @@ public final class CanvasController {
     /// Pictures the merge sheet is reading, by name (D191).
     @ObservationIgnored var mergeReads: [String: Task<Void, Never>] = [:]
     public internal(set) var importReport: ImportReport?
+    /// Texts whose topic or canvas was removed while they were being typed (OPN-382), until the
+    /// person closes the card that shows them.
+    public internal(set) var keptTexts: [String] = []
+    /// What's typed in the note's or the legend's popover and not yet in the document.
+    @ObservationIgnored var popoverDraft: PopoverDraft?
     /// File › Share Link… (M44): the sheet, why it can't open, and Manage Share Links….
     public internal(set) var shareState: ShareState?
     public var shareNotice: ShareCenter.Failure?
@@ -462,6 +469,7 @@ public final class CanvasController {
         // that exists, preferring the one the change is about.
         // Someone else's edit in a live session (M46) never moves this person to its canvas.
         let remote = store.applyingRemote
+        let ended = !committingOwnPatch && endEditingWithoutAPlace(patch)
         if patch.changesCanvasSet {
             if store.canvas(canvasID) == nil
                 || (patch.canvases[patch.canvasID]?.after != nil && !committingOwnPatch && !remote)
@@ -474,12 +482,16 @@ public final class CanvasController {
                     mode = .select
                     rebuildScene()
                     onSceneChange?(false)
+                    if ended { onEditChange?(nil) }
                     return
                 }
             }
         }
         guard patch.canvasID == canvasID || (remote && patch.canvases[canvasID] != nil), !committingOwnPatch
-        else { return }
+        else {
+            if ended { onEditChange?(nil) }
+            return
+        }
         if !remote, let s = patch.selectionAfter {
             let c = canvas
             let valid = s.nodes.filter { c.nodes[$0] != nil }
@@ -495,11 +507,7 @@ public final class CanvasController {
             let zones = Set(canvas.zones.map(\.id))
             zoneGroup.removeAll { !zones.contains($0) }
         }
-        if let e = edit, canvas.nodes[e.node] == nil {
-            edit = nil
-            mode = .select
-            onEditChange?(nil)
-        }
+        if ended { onEditChange?(nil) }
         rebuildScene()
         onSceneChange?(true)
         if !remote { onReveal?(selection.primary) }
@@ -583,6 +591,7 @@ public final class CanvasController {
         e.text = text
         if let marks { e.marks = marks }
         e.pendingInput = nil
+        e.typed = true
         edit = e
         updateSlashFromEditor(text)
         rebuildScene()

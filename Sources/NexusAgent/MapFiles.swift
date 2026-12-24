@@ -97,6 +97,36 @@ struct NewFileMover {
         }
     }
 
+    /// A file `write` couldn't put in place, and why (`Exists` when one is there).
+    struct Blocked: Error {
+        var url: URL
+        var error: any Error
+    }
+
+    /// Writes new files, all or none, never replacing one: each is written beside its target,
+    /// then moved in. If any can't be, the ones already moved in are removed.
+    func write(_ files: [(url: URL, data: Data)]) throws {
+        let fm = FileManager.default
+        var temps: [URL] = []
+        var placed: [URL] = []
+        defer { for t in temps { try? fm.removeItem(at: t) } }
+        for file in files {
+            let temp = file.url.deletingLastPathComponent().appending(
+                path: ".\(UUID().uuidString).\(file.url.pathExtension)")
+            temps.append(temp)
+            try MapFiles.write(file.data, to: temp)
+        }
+        for (file, temp) in zip(files, temps) {
+            do {
+                try move(temp, to: file.url)
+                placed.append(file.url)
+            } catch {
+                for p in placed { try? fm.removeItem(at: p) }
+                throw Blocked(url: file.url, error: error)
+            }
+        }
+    }
+
     /// Renames a file or a folder in one step that fails with `EEXIST` if `to` exists.
     static func exclusiveRename(_ from: URL, _ to: URL) -> Int32 {
         from.withUnsafeFileSystemRepresentation { old in
