@@ -321,9 +321,10 @@ import Testing
         #expect(from.controller.perform(.copyMermaid))
         let h = CanvasHarness(model: .blank(type: Self.type, title: "Branch"), width: 1200, height: 800)
         h.controller.pasteboard = pasteboard
+        let title = h.text(h.canvas.root)
         h.controller.paste()
         #expect(Set(devices(h.canvas)) == Set(devices(from.canvas)))
-        #expect(h.canvas.nodes[h.canvas.root]?.text == "Branch")
+        #expect(h.text(h.canvas.root) == title)
     }
 
     /// draw.io gets the network as drawn: a cell a device, each link once with its label and look
