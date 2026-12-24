@@ -136,14 +136,80 @@ public enum PackageCrypto {
         return try decrypt(files, with: derive(password: password, info: info))
     }
 
-    /// Opaque bytes for a recovery snapshot of an encrypted document (same key).
+    // MARK: Files beside the document
+
+    /// What a sealed file is: the document it belongs to, what it's for, and which writing of it
+    /// this is. Sealed with the content, so a file put in another's place can be told (OPN-365).
+    public struct Binding: Sendable, Equatable {
+        public var document: String
+        public var role: String
+        public var version: Int
+        public init(document: String, role: String, version: Int) {
+            self.document = document
+            self.role = role
+            self.version = version
+        }
+
+        var json: JSONValue {
+            .object(["document": .string(document), "role": .string(role), "version": .number(Double(version))])
+        }
+
+        init?(json: JSONValue) {
+            guard let o = json.objectValue, case .string(let document)? = o["document"],
+                case .string(let role)? = o["role"], let version = Sealed.int(o["version"])
+            else { return nil }
+            self.init(document: document, role: role, version: version)
+        }
+    }
+
+    /// How a bound file starts. The older form starts with its random nonce, so one starting
+    /// like this by chance is a matter of 1 in 2^64.
+    static let boundMagic = Array("ONXBOUND".utf8)
+
+    /// `data` sealed with the document's key as `binding` says:
+    ///
+    ///     "ONXBOUND" | header length (UInt32, big-endian) | header | nonce (12) | ciphertext | tag (16)
+    ///
+    /// Everything before the nonce is the associated data: readable without the key, but not
+    /// altered or taken off without the tag failing.
+    public static func seal(_ data: Data, with key: Key, as binding: Binding) throws -> Data {
+        let json = Data(CanonicalJSON.compact(binding.json).utf8)
+        var header = Data(boundMagic)
+        withUnsafeBytes(of: UInt32(json.count).bigEndian) { header.append(contentsOf: $0) }
+        header += json
+        guard let c = try AES.GCM.seal(data, using: key.key, authenticating: header).combined else {
+            throw CryptoError.damaged
+        }
+        return header + c
+    }
+
+    /// What a bound file says it is; nil for the older form. True once `open` has opened it.
+    public static func binding(of data: Data) -> Binding? { bound(data)?.binding }
+
+    private static func bound(_ data: Data) -> (header: Data, binding: Binding, sealed: Data)? {
+        let d = Data(data)  // indices from 0
+        guard d.count >= 12, d.starts(with: boundMagic) else { return nil }
+        let end = 12 + d[8..<12].reduce(0) { $0 << 8 | Int($1) }
+        guard end <= d.count, let json = try? CanonicalJSON.parse(d[12..<end]), let b = Binding(json: json)
+        else { return nil }
+        return (d[0..<end], b, d[end...])
+    }
+
+    /// Opaque bytes for a recovery snapshot of an encrypted document (same key), bound to
+    /// nothing.
     public static func seal(_ data: Data, with key: Key) throws -> Data {
         guard let c = try AES.GCM.seal(data, using: key.key).combined else { throw CryptoError.damaged }
         return c
     }
 
+    /// What either `seal` made. Whether a bound file is the one expected is the caller's to check
+    /// (`binding(of:)`).
     public static func open(_ data: Data, with key: Key) throws -> Data {
         do {
+            if let b = bound(data) {
+                return try AES.GCM.open(
+                    try AES.GCM.SealedBox(combined: b.sealed), using: key.key, authenticating: b.header)
+            }
             return try AES.GCM.open(try AES.GCM.SealedBox(combined: data), using: key.key)
         } catch {
             throw CryptoError.wrongPassword
@@ -161,6 +227,8 @@ public struct RecoverySnapshot: Sendable, Equatable, Identifiable {
     public var topics: Int
     public var encrypted: Bool
     public var id: URL { url }
+    /// The document it's of: the name of its folder.
+    public var documentID: String { url.deletingLastPathComponent().lastPathComponent }
 }
 
 public enum SnapshotStore {

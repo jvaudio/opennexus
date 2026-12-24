@@ -9,7 +9,7 @@ import Testing
 extension CollabMac {
     /// The session's files as a build from before OPN-365 leaves them: with nothing recorded in
     /// the Keychain about which is the latest.
-    func forgetFileVersions(_ id: String) { share.secrets.deleteSecret("collab-files:\(id)") }
+    func forgetFileVersions(_ id: String) { center.forgetVersions(id) }
 }
 
 /// OPN-365: a live session's sealed files are opened only as what they were sealed as (this
@@ -56,6 +56,51 @@ extension CollabFileTests {
         #expect(try leaks(a).isEmpty)
         await whenReplica(again) { again.status == .live && again.pending == nil }
         #expect(a.text(risks) == "Risks (later)")
+    }
+
+    /// The replica of another document with the same password (a copy has the same key, and could
+    /// have a later version).
+    @Test func anotherDocumentsReplicaIsntOpened() async throws {
+        let (a, _, key, _) = try await sealedSession()
+        let id = a.documentID
+        SessionFile.closed(documentID: id, center: a.center)
+        let content = try PackageCrypto.open(try a.sessionFile("replica"), with: key)
+        let other = try PackageCrypto.seal(
+            content, with: key, as: .init(document: "another", role: "replica", version: Int(1e14)))
+        try other.write(to: a.center.file(id, "replica"), options: .atomic)
+        let s = try #require(try a.open(key: key))
+        #expect(s.pending != nil)
+        #expect(setAside(a, id, "replica") == other)
+    }
+
+    /// The rules for the record alone, without a session.
+    @Test func theRecordOfVersionsAcceptsOnlyTheLatestFiles() throws {
+        var v = SessionFileVersions()
+        func file(_ role: String, _ version: Int) -> PackageCrypto.Binding {
+            .init(document: "d", role: role, version: version)
+        }
+        #expect(!v.isBound("base") && v.accepts(file("base", 1), document: "d", in: "base"), "nothing recorded")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = v.next(now: now)
+        v.wrote("base", first)
+        let next = v.next(now: now.addingTimeInterval(-60))
+        #expect(next > first, "also when the clock goes back")
+        v.wrote("base-next", next)
+        #expect(v.accepts(file("base", first), document: "d", in: "base"))
+        #expect(v.accepts(file("base", next + 1), document: "d", in: "base"), "written, and not recorded yet")
+        #expect(!v.accepts(file("base", first - 1), document: "d", in: "base"))
+        #expect(!v.accepts(file("base", first), document: "other", in: "base"))
+        #expect(!v.accepts(file("base-next", next), document: "d", in: "base"), "not confirmed")
+        v.confirm()
+        #expect(v.accepts(file("base-next", next), document: "d", in: "base"))
+        #expect(!v.accepts(file("base", first), document: "d", in: "base"), "the base before it")
+        #expect(!v.accepts(file("base-next", next), document: "d", in: "base-next"), "it moved")
+        let kept = try JSONDecoder().decode(SessionFileVersions.self, from: try JSONEncoder().encode(v))
+        #expect(kept == v)
+        v.wrote("base", v.next(now: now))
+        #expect(!v.accepts(file("base-next", next), document: "d", in: "base"), "the base was written since")
+        v.unbind("base")
+        #expect(!v.isBound("base") && v.isBound("base-next"))
     }
 
     /// Files sealed before they were bound still open, once: they're bound then.

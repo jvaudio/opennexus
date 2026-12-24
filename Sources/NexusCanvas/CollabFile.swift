@@ -34,7 +34,8 @@ public enum SessionFile {
     }
 
     /// The model as written: AI chats go in the file, on this device, or nowhere
-    /// (Settings › Privacy & Data › Keep AI chats).
+    /// (Settings › Privacy & Data › Keep AI chats). On this device they're sealed as what a live
+    /// session keeps is (D730). `fileURL`: the document's own file.
     public static func modelForSaving(_ store: DocumentStore, documentID: String, fileURL: URL?, prefs: Preferences)
         -> DocumentModel
     {
@@ -42,7 +43,7 @@ public enum SessionFile {
         doc.encrypted = store.fileSeal.key != nil
         switch prefs.string("privacy.keepChats") {
         case "mac":
-            ChatStore.save(doc.chats, documentID: documentID)
+            ChatStore.save(doc.chats, documentID: documentID, seal: store.fileSeal.forSession(at: fileURL))
             doc.chats = []
         case "none":
             doc.chats = []
@@ -69,16 +70,19 @@ public enum SessionFile {
     /// which is ignored. The Mac says so from `FileBase.finished`, the iPad from its
     /// `UIDocument` save's completion (round 3 of the review of #37, i1).
     /// The first save to write the file without its removed password also ends the sealing of
-    /// what the session keeps (D730). `fileURL`: where the file is.
+    /// what's kept beside it (D730). `fileURL`: where the file is.
     public static func wrote(
         _ store: DocumentStore, ok: Bool, ticket: SaveTicket?, fileURL: URL? = nil, center: CollabCenter? = nil
     ) {
         guard let ticket else { return }
         store.onWroteFile?(ticket, ok)
+        let key = store.fileSeal.sealingKey
         if ok, case .removing(let old, let after) = store.fileSeal, ticket.number > after {
             store.fileSeal = .plain
             reseal(store, from: old, fileURL: fileURL, center: center)
         }
+        // Also after Save As between a package and a single file.
+        if ok { resealChats(store, from: key, fileURL: fileURL) }
     }
 
     /// That save went through. `written`: what it wrote, when known.
@@ -94,10 +98,10 @@ public enum SessionFile {
     /// `keptChats`: those kept for a document id, as for `unlocked`.
     public static func read(
         _ store: DocumentStore, _ doc: DocumentModel, key: PackageCrypto.Key? = nil,
-        keptChats: (String) -> [AIChat] = { ChatStore.load(documentID: $0) }
+        keptChats: ((String) -> [AIChat])? = nil
     ) {
+        let old = store.fileSeal.sealingKey
         if let key {
-            let old = store.fileSeal.sealingKey
             store.fileSeal = .key(key)
             // A version from before the password was changed: what the session keeps follows.
             if let s = session(store), old?.info != key.info { s.center?.reseal(s, from: old) }
@@ -105,16 +109,24 @@ public enum SessionFile {
             store.fileSeal = .plain
         }
         if let s = session(store) { s.fileReverted(doc) } else { store.replace(with: doc) }
+        if key != nil { resealChats(store, from: old, fileURL: nil) }
         putBackChats(store, keptChats)
         store.didRead()
     }
 
     /// The AI chats kept on this device (Settings › Privacy & Data › Keep AI chats), for a
     /// document that was read without any.
-    private static func putBackChats(_ store: DocumentStore, _ keptChats: (String) -> [AIChat]) {
+    private static func putBackChats(_ store: DocumentStore, _ keptChats: ((String) -> [AIChat])?) {
         guard store.model.chats.isEmpty, case .string(let id)? = store.model.manifestExtra["documentID"] else { return }
-        let chats = keptChats(id)
+        let chats = keptChats?(id) ?? ChatStore.load(documentID: id, seal: store.fileSeal)
         if !chats.isEmpty { store.updateDocument { $0.chats = chats } }
+    }
+
+    /// The chats kept on this device, written again as `store.fileSeal` now says, whatever Keep
+    /// AI chats says now: they may have been kept when it said something else (D730).
+    private static func resealChats(_ store: DocumentStore, from old: PackageCrypto.Key?, fileURL: URL?) {
+        guard case .string(let id)? = store.model.manifestExtra["documentID"] else { return }
+        ChatStore.reseal(documentID: id, to: store.fileSeal.forSession(at: fileURL), from: old)
     }
 
     /// The document read an encrypted file it has no password for yet: nothing about it is
@@ -141,7 +153,7 @@ public enum SessionFile {
     /// nil, with nothing changed, when that key isn't the file's.
     public static func readWithKeyInMemory(
         _ store: DocumentStore, _ files: [String: Data],
-        keptChats: (String) -> [AIChat] = { ChatStore.load(documentID: $0) }
+        keptChats: ((String) -> [AIChat])? = nil
     ) throws -> DocumentModel? {
         guard let info = PackageCrypto.info(files), let key = keyInMemory(store, for: info),
             let opened = try? PackageCrypto.decrypt(files, with: key)
@@ -164,6 +176,7 @@ public enum SessionFile {
         if let key {
             store.fileSeal = .key(key)
             reseal(store, from: old, fileURL: fileURL, center: center)
+            resealChats(store, from: old, fileURL: fileURL)
         } else if let old {
             store.fileSeal = .removing(old, after: store.savesStarted)
         }
@@ -211,10 +224,11 @@ public enum SessionFile {
     public static func unlocked(
         _ store: DocumentStore, _ doc: DocumentModel, key: PackageCrypto.Key? = nil,
         rejoin controller: CanvasController? = nil, fileURL: URL? = nil,
-        center: CollabCenter = .shared, keptChats: (String) -> [AIChat] = { ChatStore.load(documentID: $0) }
+        center: CollabCenter = .shared, keptChats: ((String) -> [AIChat])? = nil
     ) -> CollabSession? {
         store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
         store.replace(with: doc)
+        resealChats(store, from: nil, fileURL: fileURL)
         // Chats kept on this device were left out of the sealed files: back, as on opening (OPN-349).
         putBackChats(store, keptChats)
         if let s = session(store) {

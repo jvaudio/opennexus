@@ -232,6 +232,13 @@ password has two more limits in a session: the session keeps the document in mem
 locked, until you close it, and everyone you invite gets the content, in a copy that has no
 password unless they set one.
 
+Sealed session files say, inside the seal, which document and which file they are and which writing
+of it. The latest is noted in the Keychain, so one that's been swapped or replaced with an older
+one isn't used.
+
+AI chats kept on this device (Settings › Privacy & Data › Keep AI chats) are sealed with the
+document's password too, except a single-file document's.
+
 A session file that the document's password can't open is kept rather than deleted, the latest
 five of each kind, also after you leave the session or it ends. OpenNexus has no way to open them
 yet.

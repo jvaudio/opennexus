@@ -105,6 +105,68 @@ import Testing
         }
     }
 
+    /// Changed, they follow. Removed, they stay sealed until the file is written without it.
+    @Test func keptChatsFollowThePassword() throws {
+        try inFolder {
+            let (first, second) = (CollabMac.key(), CollabMac.key("Battery staple"))
+            let store = window(first)
+            save(store)
+            SessionFile.passwordChanged(store, to: second, fileURL: package)
+            #expect(reopened(second) == [chat])
+            #expect(reopened(first).isEmpty, "the old password doesn't open them")
+            SessionFile.passwordChanged(store, to: nil, fileURL: package)
+            #expect(leaks().isEmpty, "the file is still the encrypted one")
+            save(store)
+            #expect(reopened(nil) == [chat])
+        }
+    }
+
+    /// While it's locked nothing is written, and an empty window's chats don't replace them.
+    @Test func keptChatsAreLeftAloneWhileLocked() throws {
+        try inFolder {
+            let key = CollabMac.key()
+            let store = window(key)
+            save(store)
+            let kept = try Data(contentsOf: ChatStore.url(id))
+            SessionFile.locked(store, placeholder: .blank())
+            save(store)
+            #expect(try Data(contentsOf: ChatStore.url(id)) == kept)
+            SessionFile.unlocked(store, document(), key: key)
+            #expect(store.model.chats == [chat])
+        }
+    }
+
+    /// Sealed with a password changed on another device: set aside, not written over.
+    @Test func keptChatsThatCantBeOpenedAreSetAside() throws {
+        try inFolder {
+            save(window(CollabMac.key()))
+            let kept = try Data(contentsOf: ChatStore.url(id))
+            let new = CollabMac.key("Battery staple")
+            #expect(reopened(new).isEmpty)
+            save(window(new))
+            #expect(reopened(new) == [chat])
+            #expect(try Data(contentsOf: ChatStore.url(id).appendingPathExtension("unopened")) == kept)
+        }
+    }
+
+    /// A single-file document opens without a password, so its chats have to as well (D760).
+    /// Saved as a package they're sealed with it, and the other way round.
+    @Test func keptChatsFollowTheKindOfFile() throws {
+        try inFolder {
+            let single = URL(fileURLWithPath: "/tmp/Plan.nexusjson")
+            let key = CollabMac.key()
+            let store = window(key)
+            save(store, to: single)
+            #expect(reopened(nil) == [chat])
+            let ticket = SessionFile.willSave(store, inPlace: true)
+            SessionFile.wrote(store, ok: true, ticket: ticket, fileURL: package)
+            #expect(leaks().isEmpty)
+            #expect(reopened(key) == [chat])
+            SessionFile.wrote(store, ok: true, ticket: ticket, fileURL: single)
+            #expect(reopened(nil) == [chat])
+        }
+    }
+
     /// OPN-357, waiting for a decision: whether the older snapshots are sealed or removed. This
     /// records the defect, and fails once it's fixed.
     @Test func snapshotsFromBeforeThePasswordStayInTheClear() throws {
@@ -137,9 +199,29 @@ import Testing
             // Its file, as `fileWrapper` makes it: encrypted when the store has a key.
             #expect(copy.fileSeal.key != nil)
             for (name, data) in try #require(copy.fileSeal.package(copy.model)) {
-                try data.write(to: root.appending(path: name))
+                let url = root.appending(path: "Copy.nexus").appending(path: name)
+                try FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url)
             }
             #expect(leaks().isEmpty)
+            #expect(copy.model.manifestExtra["documentID"] != .string(id), "what's kept beside it is its own")
+        }
+    }
+
+    /// The document in front has a password now, and the snapshot is from before.
+    @Test func aCopyOfAnOlderSnapshotTakesThePassword() throws {
+        try inFolder {
+            let store = window(CollabMac.key())
+            try SnapshotStore.write(NexusPackage.files(for: document()), documentID: id, topics: 1)
+            try SnapshotStore.write(NexusPackage.files(for: document()), documentID: "another", topics: 1)
+            let copy = DocumentStore(model: .blank())
+            try SnapshotCopy.fill(copy, from: try #require(SnapshotStore.list(documentID: id).first), open: store)
+            #expect(copy.fileSeal.key != nil)
+            let other = DocumentStore(model: .blank())
+            let snapshot = try #require(SnapshotStore.list(documentID: "another").first)
+            try SnapshotCopy.fill(other, from: snapshot, open: store)
+            #expect(other.fileSeal.key == nil, "another document's, which has none")
         }
     }
 }

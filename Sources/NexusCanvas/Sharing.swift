@@ -87,7 +87,13 @@ struct NoNetwork: ShareTransport, RoomConnector {
 public protocol SecretStore: Sendable {
     func secret(_ account: String) -> Data?
     func setSecret(_ data: Data, _ account: String)
+    /// `setSecret` for one that's written often: what was there stays until it's replaced.
+    func updateSecret(_ data: Data, _ account: String)
     func deleteSecret(_ account: String)
+}
+
+extension SecretStore {
+    public func updateSecret(_ data: Data, _ account: String) { setSecret(data, account) }
 }
 
 /// Secrets in memory (tests).

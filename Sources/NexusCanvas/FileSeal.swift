@@ -3,8 +3,8 @@ import NexusCore
 import NexusFormat
 
 /// How what's kept on disk about a document, outside its own file, is written (D730): the
-/// live session's `replica`, `base` and `base-next`, and "(edited while closed)" copies. The
-/// key is the document's own, in memory only, and everything is sealed and opened with
+/// live session's `replica`, `base` and `base-next`, "(edited while closed)" copies, and the AI
+/// chats kept on this device (`ChatStore`). The key is the document's own, in memory only, and everything is sealed and opened with
 /// `PackageCrypto`. A `DocumentStore` holds one, and it's the only place the key is kept
 /// while the document is unlocked.
 public enum FileSeal: Sendable {
@@ -49,13 +49,6 @@ public enum FileSeal: Sendable {
         if isWithheld { return nil }
         guard let k = sealingKey else { return data }
         return try? PackageCrypto.seal(data, with: k)
-    }
-
-    /// What `seal` wrote; nil when it can't be opened (another key, damaged, or locked).
-    func open(_ data: Data) -> Data? {
-        if isWithheld { return nil }
-        guard let k = sealingKey else { return data }
-        return try? PackageCrypto.open(data, with: k)
     }
 
     /// The files of a package holding `doc`, encrypted as the document's own are; nil when it

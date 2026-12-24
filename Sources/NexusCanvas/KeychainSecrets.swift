@@ -33,6 +33,13 @@ public struct KeychainSecrets: SecretStore {
         SecItemAdd(q as CFDictionary, nil)
     }
 
+    public func updateSecret(_ data: Data, _ account: String) {
+        let new = [kSecValueData as String: data]
+        if SecItemUpdate(query(account) as CFDictionary, new as CFDictionary) == errSecItemNotFound {
+            setSecret(data, account)
+        }
+    }
+
     public func deleteSecret(_ account: String) {
         SecItemDelete(query(account) as CFDictionary)
     }

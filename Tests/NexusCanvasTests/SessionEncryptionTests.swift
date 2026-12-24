@@ -275,6 +275,7 @@ extension CollabFileTests {
             try plain.write(to: a.center.file(id, ext), options: .atomic)
             if ext == "base" { try plain.dropLast().write(to: a.center.file(id, "base-next"), options: .atomic) }
         }
+        a.forgetFileVersions(id)
         #expect(try leaks(a).count == 3, "as the last build left them")
         a.prefs.set("network.collab", false)
         #expect(try a.open(key: key) == nil)
@@ -440,6 +441,7 @@ extension CollabFileTests {
             plain[ext] = try PackageCrypto.open(try a.sessionFile(ext), with: key)
             try plain[ext]?.write(to: a.center.file(id, ext), options: .atomic)
         }
+        a.forgetFileVersions(id)
         let write = a.center.writeFile
         a.center.writeFile = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
         let again = try #require(try a.open(key: key))

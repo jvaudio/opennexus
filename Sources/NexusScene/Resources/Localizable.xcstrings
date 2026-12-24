@@ -3901,6 +3901,10 @@
       "comment" : "UI text (SettingsActions.swift)",
       "extractionState" : "migrated"
     },
+    "Chats kept outside the document are sealed with its password if it has one, except for .nexusjson files" : {
+      "comment" : "Settings row detail",
+      "extractionState" : "migrated"
+    },
     "Check before you approve" : {
       "comment" : "Starter summary (Home's template shelf, starter picker)",
       "extractionState" : "migrated"
