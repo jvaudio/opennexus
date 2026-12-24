@@ -1,5 +1,6 @@
 import Foundation
 import NexusCore
+import NexusScene
 
 /// Why a document counts as locked to on-device AI, besides someone here turning that on (D878).
 /// Kept in the file beside the lock (`DocumentModel.aiLockReason`), so it still says so later.
