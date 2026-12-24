@@ -23,6 +23,16 @@ public protocol CollabBinding: AnyObject {
     func committed(_ patch: Patch, store: DocumentStore)
     /// An edit was turned away (view only).
     func refused(_ patch: Patch)
+    /// What the session says of the document's AI lock (D741).
+    var aiLock: SessionAILock { get }
+    /// This copy is locked to on-device AI: the session is told, if it isn't locked yet.
+    func copyIsLocked()
+}
+
+extension CollabBinding {
+    /// A session that says nothing of the lock counts as locked.
+    public var aiLock: SessionAILock { .unknown }
+    public func copyIsLocked() {}
 }
 
 /// Owns the document model. Every change, including undo and redo, arrives as a
@@ -44,10 +54,10 @@ public final class DocumentStore {
     /// the app's document marks itself edited, so autosave writes it. Called on the main
     /// actor, and isolated to it, so the document it captures stays there.
     @ObservationIgnored public var onEditedOutsideUndo: (@MainActor () -> Void)?
-    /// The live session this document is in, if any (M46). The document's AI counts it as
-    /// locked meanwhile (`DocumentAI`).
+    /// The live session this document is in, if any (M46). The document's AI follows the lock
+    /// the session carries (`DocumentAI`, D741).
     @ObservationIgnored public weak var collab: (any CollabBinding)? {
-        didSet { ai.session(collab != nil) }
+        didSet { ai.session(collab?.aiLock) }
     }
     /// How what's kept on disk about this document outside its own file is written, with the
     /// document's key while it has a password (D730). `SessionFile` sets it; the live session
@@ -235,6 +245,7 @@ public final class DocumentStore {
         notifyReplaced()
         step(nil)
         if lockKept { onEditedOutsideUndo?() }
+        tellSessionOfLock()
     }
 
     /// Shows `placeholder` in place of content that is sealed again (an encrypted document
@@ -348,13 +359,35 @@ public final class DocumentStore {
             m.theme = merge.model.theme
             m.assets = merge.model.assets
         }
-        // A lock set in the file elsewhere is taken; one lifted elsewhere isn't: this copy
-        // stays locked until it's unlocked here (the lock fails closed).
-        if disk.aiLocalOnly, !base.aiLocalOnly, !model.aiLocalOnly, !ai.sealed {
-            updateDocument { $0.aiLocalOnly = true }
-            onEditedOutsideUndo?()
-        }
+        takeLock(from: disk, base: base)
         return merge.conflicts
+    }
+
+    /// The file changed on disk: a lock set in it elsewhere is taken; one lifted elsewhere
+    /// isn't: this copy stays locked until it's unlocked here (the lock fails closed, D684).
+    func takeLock(from disk: DocumentModel, base: DocumentModel) {
+        guard disk.aiLocalOnly, !base.aiLocalOnly, !ai.sealed else { return }
+        lockCopy()
+    }
+
+    /// Locks this copy to on-device AI because the live session or its file says so, not the
+    /// control: marked edited, so the next save writes it. While the content is sealed it's
+    /// kept for when it's read again. False when it was locked already.
+    @discardableResult
+    func lockCopy() -> Bool {
+        if ai.sealed {
+            ai.keepLockForReading()
+            return false
+        }
+        guard !model.aiLocalOnly else { return false }
+        updateDocument { $0.aiLocalOnly = true }
+        onEditedOutsideUndo?()
+        return true
+    }
+
+    /// A lock this copy has, however it got it, goes to everyone in its session (D741).
+    private func tellSessionOfLock() {
+        if model.aiLocalOnly, !ai.sealed { collab?.copyIsLocked() }
     }
 
     /// Document-level changes outside undo (chats, assets, the AI lock).
@@ -362,6 +395,7 @@ public final class DocumentStore {
         body(&model)
         ai.flag(model.aiLocalOnly)
         revision += 1
+        tellSessionOfLock()
     }
 
     /// Sets whether AI requests for this document use only on-device models (OPN-126): the
@@ -369,10 +403,12 @@ public final class DocumentStore {
     /// chats: outside undo, it marks the document edited and is saved in the manifest.
     /// Refused, as the control is, wherever the document's own flag doesn't govern
     /// (`DocumentAI.flagGoverns`): while the content is sealed (the placeholder's flag isn't
-    /// the document's), in a live session, once closed. Returns whether it applied.
+    /// the document's), in a live session, once closed. In a live session an editor may lock
+    /// it, which locks every participant's copy (D741), and nobody may unlock it. Returns
+    /// whether it applied.
     @discardableResult
     public func setAILocalOnly(_ on: Bool) -> Bool {
-        guard ai.flagGoverns else { return false }
+        guard ai.flagGoverns || (on && ai.canChangeLock) else { return false }
         guard model.aiLocalOnly != on else { return true }
         updateDocument { $0.aiLocalOnly = on }
         onEditedOutsideUndo?()

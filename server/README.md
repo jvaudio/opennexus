@@ -44,6 +44,11 @@ between them and can't read any of them.
 - **What it keeps.** Each room's numbered op batches since the last snapshot, the latest
   snapshot and the latest view (sent by whoever edited last): sealed bytes, on disk under `OPENNEXUS_ROOMS_DIR`. When the
   batches since the last snapshot pass 200, it asks a member for a new snapshot.
+- **Versions.** The app and the server each say which version of the session protocol they
+  speak (`v` in `hello` and `welcome`; now 2). Since version 2 a session carries its document's
+  "Use Only On-Device AI" setting, as a sealed op like any edit. An app that speaks an older
+  version is told to update and can't join, and the app doesn't join through an older server.
+  So update the server and the apps together; rooms and their contents are kept.
 - **Rooms go away.** When the host ends the session, or when nobody has joined for
   `OPENNEXUS_ROOM_IDLE_DAYS`.
 - **Limits.** Message size, room size, members per room, rooms, and messages per second

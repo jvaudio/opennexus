@@ -263,6 +263,7 @@ public final class CollabCenter {
             replica = Replica(id: record.replica)
             saved.lastSeq = 0
             saved.outbox = []
+            saved.missed = nil
             lost = true
             unsent = !trusted || !record.saved.outbox.isEmpty
         }
@@ -386,6 +387,7 @@ public final class CollabCenter {
         s.saveTask?.cancel()
         s.saveTask = nil
         s.client.leave()
+        s.keepLock()
         s.unbind()
         if sessions[s.documentID] === s { sessions[s.documentID] = nil }
     }
@@ -411,6 +413,7 @@ public final class CollabCenter {
     /// The session is over for this device: its files go. Those set aside (`setAside`) stay, since
     /// one may hold the only copy of edits never sent.
     func forget(_ session: CollabSession) {
+        session.keepLock()
         session.unbind()
         sessions[session.documentID] = nil
         share.secrets.deleteSecret(Self.account(session.documentID))
@@ -704,6 +707,8 @@ public final class CollabSession: CollabBinding {
     /// It locked because its window reverted to a version whose password wasn't at hand (D730):
     /// unlocking makes that version everyone's, as a revert does.
     @ObservationIgnored var reverting = false
+    /// This copy was locked to on-device AI because it left the session without having caught up.
+    @ObservationIgnored private var lockedUnheard = false
     /// The window is closing (the iPad's close finishes later): reopening may take over.
     @ObservationIgnored var closing = false
     /// Something to say when the window attaches (the file may be a copy of the session's).
@@ -780,7 +785,76 @@ public final class CollabSession: CollabBinding {
         case .ended: return Loc.t("Session ended")
         case .failed(let why): return why
         case .left: return Loc.t("Left the session")
+        case .outdated: return Loc.t("Update needed")
         }
+    }
+
+    /// What a participant is told when this build and the server don't speak the same version
+    /// of the session (D741).
+    static func updateText(_ who: RoomClient.Outdated) -> String {
+        switch who {
+        case .app: Loc.t("This live session needs a newer version of OpenNexus. Update OpenNexus, then try again.")
+        case .relay:
+            Loc.t(
+                "This live session’s server is too old for this version of OpenNexus. Update the server, then try again."
+            )
+        }
+    }
+
+    // MARK: The AI lock (D741)
+
+    /// What the session says of the document's AI lock. A lock is taken as soon as it's here;
+    /// that there's none is believed only while this copy has all the session has: not while
+    /// it's connecting or offline, when someone may have locked it since, nor after something
+    /// from the room couldn't be read.
+    public var aiLock: SessionAILock {
+        switch client.replica.aiLocalOnly {
+        case true?: .locked
+        case false? where client.isCurrent && client.saved.missed != true: .unlocked(canLock: client.canEdit)
+        default: .unknown
+        }
+    }
+
+    /// Brings this copy's lock and the session's together: a lock on either side is taken by
+    /// the other, and nothing is unlocked. A view-only copy's own lock stays its own. A room
+    /// from before the session carried the lock says nothing: its host's copy says it. Returns
+    /// whether the session just locked this copy.
+    @discardableResult
+    func syncLock() -> Bool {
+        guard let store else { return false }
+        var locked = false
+        if client.replica.aiLocalOnly == true {
+            locked = store.lockCopy()
+        } else if client.canEdit, pending == nil, !store.ai.sealed {
+            if store.model.aiLocalOnly {
+                client.setAILocalOnly(true)
+            } else if isHost {
+                client.setAILocalOnly(false)
+            }
+        }
+        store.ai.session(aiLock)
+        return locked
+    }
+
+    public func copyIsLocked() { syncLock() }
+
+    /// This copy goes on without the session. A lock the session had stays on it. If the
+    /// session ended, or this copy left it, before it had caught up, someone may have locked
+    /// the document without it hearing: it's locked too, and the person can unlock it (said in
+    /// `ending`). Not when it was never in the session.
+    func keepLock() {
+        syncLock()
+        guard let store, aiLock == .unknown, client.saved.lastSeq > 0 else { return }
+        if store.lockCopy() { lockedUnheard = true }
+    }
+
+    /// `why` the session is over here, and that this copy was locked with it, if it was.
+    func ending(_ why: String) -> String {
+        guard lockedUnheard else { return why }
+        return why + " · "
+            + Loc.t(
+                "It wasn’t up to date with the session, so its AI requests now use only on-device models. You can turn this off."
+            )
     }
 
     // MARK: Binding
@@ -793,6 +867,7 @@ public final class CollabSession: CollabBinding {
         seal = store.fileSeal
         store.updateDocument { $0.idSuffix = client.replica.idSuffix }
         client.clearHistory()
+        syncLock()
     }
 
     /// Binds a document opened from its file. The replica is the session's truth: it's saved
@@ -911,6 +986,7 @@ public final class CollabSession: CollabBinding {
         guard let p = pending, client.status == .live, !locked else { return }
         pending = nil
         reconcile(base: p.base)
+        syncLock()
         if pending == nil, !detached { saveNow() }
     }
 
@@ -954,6 +1030,8 @@ public final class CollabSession: CollabBinding {
     public func fileChanged(_ disk: DocumentModel, base: DocumentModel, focus: CanvasID) -> [String]? {
         guard let store else { return nil }
         defer { folding = [:] }
+        // A lock set in the file elsewhere is this copy's, and so the session's (D684, D741).
+        store.takeLock(from: disk, base: base)
         // A view-only window can't send it: the file's version is kept apart (`keepAside`).
         if !client.canEdit, pending == nil {
             keepAside(disk)
@@ -1102,6 +1180,8 @@ public final class CollabSession: CollabBinding {
         var aside = doc
         aside.manifestExtra["documentID"] = nil
         aside.idSuffix = ""
+        // The session's lock holds for a copy of its document too (D690, D741).
+        if client.replica.aiLocalOnly == true || store?.model.aiLocalOnly == true { aside.aiLocalOnly = true }
         guard let files = seal.package(aside) else { return nil }
         let stem = fileURL?.deletingPathExtension().lastPathComponent ?? Loc.t("Live Session")
         for folder in [fileURL?.deletingLastPathComponent(), center?.copiesFolder].compactMap({ $0 }) {
@@ -1158,6 +1238,7 @@ public final class CollabSession: CollabBinding {
         guard let store else { return }
         store.updateDocument { $0.idSuffix = client.replica.idSuffix }
         if pending == nil { pullReplica() } else { reconcilePending() }
+        syncLock()
         // A view owed while locked goes now, built from the document (OPN-347).
         if viewDirtySince != nil { sendViewNow() }
     }
@@ -1212,21 +1293,38 @@ public final class CollabSession: CollabBinding {
         case .status(let s):
             status = s
             role = client.role
+            syncLock()
             if s == .live { reconcilePending() }
             // The host's first view, and edits made while offline that the view doesn't have.
             if s == .live, isHost || viewDirtySince != nil { sendViewNow() }
             readyIfPossible()
             switch s {
             case .ended:
-                onEnded?(Loc.t("The host ended the live session. This copy is yours to keep."))
+                keepLock()
+                onEnded?(ending(Loc.t("The host ended the live session. This copy is yours to keep.")))
                 center?.forget(self)
             case .failed(let why):
-                onEnded?(why)
+                keepLock()
+                onEnded?(ending(why))
+                center?.forget(self)
+            case .outdated(let who):
+                // A copy that's open stays in the session, with all that's kept for it, until
+                // one side is updated; someone joining has nothing to keep.
+                guard store == nil else {
+                    onNotice?(Self.updateText(who))
+                    break
+                }
+                onEnded?(Self.updateText(who))
                 center?.forget(self)
             default: break
             }
         case .changes(let c):
             guard let store else { return readyIfPossible() }
+            // The lock before the content that came with it.
+            if syncLock() {
+                onNotice?(Loc.t("This document now uses only on-device AI, for everyone in the live session"))
+            }
+            if c.patches.isEmpty, c.assets.isEmpty, c.back.isEmpty { return }
             // Waiting to merge with the file's version: the replica has them, and the window
             // gets them with the merge.
             guard pending == nil else { return reconcilePending() }
@@ -1251,6 +1349,8 @@ public final class CollabSession: CollabBinding {
             refreshPeople()
             if !known { announce?(Loc.f("%@ joined", p.name)) }
             onPresenceChange?()
+        case .missed:
+            syncLock()
         case .refused(let why):
             refusal = why
             onRefused?(why)
@@ -1264,6 +1364,8 @@ public final class CollabSession: CollabBinding {
         var doc = client.replica.doc
         doc.manifestExtra["documentID"] = .string(documentID)
         doc.idSuffix = ""
+        // Locked from the first moment it's open (D741).
+        doc.aiLocalOnly = client.replica.aiLocalOnly == true
         onReady?(doc)
     }
 

@@ -5,8 +5,9 @@ import NexusCore
 /// document it materialises. Local edits arrive as the `Patch`es the app already makes and
 /// leave as ops; remote ops arrive and leave as `Patch`es, so the app needs no new paths.
 ///
-/// The document here is only what's shared: canvases, tab order, theme and assets. Chats,
-/// the manifest's other keys and a password stay with each copy.
+/// The document here is only what's shared: canvases, tab order, theme and assets. The AI
+/// lock is shared too, beside the document (`aiLocalOnly`, D741). Chats, the manifest's other
+/// keys and a password stay with each copy.
 public struct Replica: Sendable {
     public let id: String
     public var clock: HybridClock
@@ -65,11 +66,28 @@ public struct Replica: Sendable {
         var p = empty.canvasSetPatch(to: document, focus: document.canvasOrder.first ?? "c1", actionName: "")
         p.themeBefore = .object([:])
         p.themeAfter = document.theme
-        let ops = r.record(p, assets: document.assets, undoable: false)
+        // The lock is in the first batch, so nobody ever has the content without it (D741).
+        let lock = r.setAILocalOnly(document.aiLocalOnly)
+        let ops = lock + r.record(p, assets: document.assets, undoable: false)
         return (r, ops)
     }
 
     public var idSuffix: String { ReplicaID.suffix(id) }
+
+    // MARK: The AI lock (D741)
+
+    /// Whether the session says AI for this document uses only on-device models. Nil when it
+    /// doesn't say: nothing has arrived, or the room is from before the session carried it.
+    public var aiLocalOnly: Bool? { state.register(.aiLocalOnly).map { ReplicaState.locks($0.value) } }
+
+    /// Says it in the session, outside undo. Returns the op to send; none when the session
+    /// already says so, or when it's locked, since nothing here unlocks it.
+    public mutating func setAILocalOnly(_ on: Bool) -> [Op] {
+        if let now = aiLocalOnly, now || !on { return [] }
+        let op = Op(clock.tick(), .set(.aiLocalOnly, .bool(on)))
+        state.apply(op)
+        return [op]
+    }
 
     // MARK: Remote ops
 
@@ -79,6 +97,7 @@ public struct Replica: Sendable {
     /// that are in the result, to send.
     public mutating func receive(_ ops: [Op], placing: Bool = false) -> Changes {
         let folded = foldedCanvases()
+        let lock = aiLocalOnly
         for op in ops {
             clock.observe(op.stamp)
             state.apply(op)
@@ -87,6 +106,7 @@ public struct Replica: Sendable {
         var out = materialize()
         out.back = back.canvases
         out.ops = back.ops
+        out.aiLock = aiLocalOnly != lock
         return out
     }
 
@@ -99,7 +119,9 @@ public struct Replica: Sendable {
         public var back: [CanvasID] = []
         /// Ops this replica made in answer, to send.
         public var ops: [Op] = []
-        public var isEmpty: Bool { patches.isEmpty && assets.isEmpty && back.isEmpty }
+        /// What the session says of the AI lock changed (`Replica.aiLocalOnly`).
+        public var aiLock = false
+        public var isEmpty: Bool { patches.isEmpty && assets.isEmpty && back.isEmpty && !aiLock }
     }
 
     // MARK: Snapshot
@@ -108,6 +130,7 @@ public struct Replica: Sendable {
     /// move, and the assets. Applying them to any replica is a state merge.
     public func snapshot() -> [Op] {
         var out: [Op] = []
+        for (k, r) in state.document { out.append(Op(r.stamp, .set(.document(k), r.value))) }
         for (k, r) in state.theme { out.append(Op(r.stamp, .set(.theme(k), r.value))) }
         for (c, p) in state.canvasPlaces { out.append(Op(p.stamp, .place(.canvas(c), p.position))) }
         for (c, cs) in state.canvases {

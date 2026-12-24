@@ -3,6 +3,15 @@ import Foundation
 import NexusCore
 import NexusFormat
 
+/// The version of what a client and the relay say to each other (`ClientFrame`,
+/// `RelayFrame`). `hello` and `welcome` each say the one their side speaks.
+public enum RoomProtocol {
+    /// 1: builds up to 0.5, which don't know the document's AI lock. 2: the session carries it
+    /// (D741). A relay turns away a client that says less (`RoomHub.join`), and a client
+    /// leaves a relay that says less, since that one would let an older build in.
+    public static let version = 2
+}
+
 /// What a client and the relay say over a room's WebSocket (M46): JSON text frames. Every
 /// `data` is a sealed envelope (D331) in base64, so the relay sees only the frame's own
 /// fields: sequence numbers, member ids and sizes.
@@ -13,7 +22,7 @@ import NexusFormat
 /// relay), `ack`, `presence`, `joined`, `left`, `snapshot` (send one, please), `ended` and
 /// `error`.
 public enum ClientFrame: Equatable, Sendable {
-    case hello(cap: String, since: Int)
+    case hello(cap: String, since: Int, version: Int = RoomProtocol.version)
     case ops(id: Int, data: Data)
     case presence(Data)
     case snapshot(seq: Int, data: Data)
@@ -21,8 +30,10 @@ public enum ClientFrame: Equatable, Sendable {
 
     public var json: JSONValue {
         switch self {
-        case .hello(let cap, let since):
-            .object(["t": "hello", "v": 1, "cap": .string(cap), "since": .number(Double(since))])
+        case .hello(let cap, let since, let version):
+            .object([
+                "t": "hello", "v": .number(Double(version)), "cap": .string(cap), "since": .number(Double(since)),
+            ])
         case .ops(let id, let data):
             .object(["t": "ops", "id": .number(Double(id)), "data": .string(data.base64EncodedString())])
         case .presence(let data): .object(["t": "presence", "data": .string(data.base64EncodedString())])
@@ -42,7 +53,7 @@ public enum ClientFrame: Equatable, Sendable {
         switch t {
         case "hello":
             guard let cap = o["cap"]?.stringValue, let since = Frame.int(o["since"]) else { return nil }
-            self = .hello(cap: cap, since: since)
+            self = .hello(cap: cap, since: since, version: Frame.int(o["v"]) ?? 1)
         case "ops":
             guard let id = Frame.int(o["id"]), let data else { return nil }
             self = .ops(id: id, data: data)
@@ -84,10 +95,12 @@ public enum RelayFrame: Equatable, Sendable {
         public var ops: [Sequenced]
         /// The room's latest sequence.
         public var seq: Int
+        /// The version the relay speaks; one that doesn't say speaks 1.
+        public var version: Int
 
         public init(
             role: RoomClient.Role, member: String, members: [String], snapshot: (seq: Int, data: Data)?,
-            ops: [Sequenced], seq: Int
+            ops: [Sequenced], seq: Int, version: Int = RoomProtocol.version
         ) {
             self.role = role
             self.member = member
@@ -95,11 +108,13 @@ public enum RelayFrame: Equatable, Sendable {
             self.snapshot = snapshot
             self.ops = ops
             self.seq = seq
+            self.version = version
         }
 
         public static func == (a: Welcome, b: Welcome) -> Bool {
             a.role == b.role && a.member == b.member && a.members == b.members && a.snapshot?.seq == b.snapshot?.seq
                 && a.snapshot?.data == b.snapshot?.data && a.ops == b.ops && a.seq == b.seq
+                && a.version == b.version
         }
     }
 
@@ -138,7 +153,9 @@ public enum RelayFrame: Equatable, Sendable {
             }
             let ops = o["ops"]?.arrayValue?.compactMap(sequenced) ?? []
             self = .welcome(
-                Welcome(role: role, member: member, members: members, snapshot: snapshot, ops: ops, seq: seq))
+                Welcome(
+                    role: role, member: member, members: members, snapshot: snapshot, ops: ops, seq: seq,
+                    version: Frame.int(o["v"]) ?? 1))
         case "ops":
             guard let s = sequenced(.object(o)) else { return nil }
             self = .ops(s)
@@ -175,7 +192,7 @@ public enum RelayFrame: Equatable, Sendable {
             var o: [String: JSONValue] = [
                 "t": "welcome", "role": .string(w.role.rawValue), "member": .string(w.member),
                 "members": .array(w.members.map { .string($0) }), "ops": .array(w.ops.map(seq)),
-                "seq": .number(Double(w.seq)),
+                "seq": .number(Double(w.seq)), "v": .number(Double(w.version)),
             ]
             if let s = w.snapshot {
                 o["snapshot"] = .object(["seq": .number(Double(s.seq)), "data": .string(s.data.base64EncodedString())])
@@ -280,10 +297,16 @@ public struct Presence: Equatable, Sendable {
 
 /// Sealing and opening the room's messages with the room key. Each kind has its own
 /// content type in the envelope's header, so one can't be passed off as another.
+///
+/// Batches and snapshots have had types of their own since version 2 (`RoomProtocol`): a build
+/// from before opens neither, so even a relay that let it in would give it nothing written
+/// since (D741). What a room kept from version 1 is still read.
 public enum RoomSeal {
-    public static let opsType = "application/vnd.opennexus.ops+json"
+    public static let opsType = "application/vnd.opennexus.ops.v2+json"
     public static let presenceType = "application/vnd.opennexus.presence+json"
-    public static let snapshotType = "application/vnd.opennexus.snapshot+json"
+    public static let snapshotType = "application/vnd.opennexus.snapshot.v2+json"
+    static let opsTypes: Set = [opsType, "application/vnd.opennexus.ops+json"]
+    static let snapshotTypes: Set = [snapshotType, "application/vnd.opennexus.snapshot+json"]
 
     public static func seal(_ json: JSONValue, type: String, key: SymmetricKey, deflate: Bool = true) throws -> Data {
         let raw = Data(CanonicalJSON.compact(json).utf8)
@@ -293,8 +316,12 @@ public enum RoomSeal {
     }
 
     public static func open(_ data: Data, type: String, key: SymmetricKey) throws -> JSONValue {
+        try open(data, types: [type], key: key)
+    }
+
+    static func open(_ data: Data, types: Set<String>, key: SymmetricKey) throws -> JSONValue {
         let (header, content) = try Sealed.open(data, key: key)
-        guard header.type == type else { throw Sealed.SealError.damaged }
+        guard types.contains(header.type) else { throw Sealed.SealError.damaged }
         let raw = header.encoding == Sealed.deflate ? try Sealed.inflate(content) : content
         guard let json = try? CanonicalJSON.parse(raw) else { throw Sealed.SealError.damaged }
         return json
@@ -308,7 +335,7 @@ public enum RoomSeal {
     }
 
     public static func openOps(_ data: Data, key: SymmetricKey) throws -> [Op] {
-        guard let ops = try open(data, type: opsType, key: key)["ops"].flatMap(Op.decode) else {
+        guard let ops = try open(data, types: opsTypes, key: key)["ops"].flatMap(Op.decode) else {
             throw Sealed.SealError.damaged
         }
         return ops
@@ -319,7 +346,7 @@ public enum RoomSeal {
     }
 
     public static func openSnapshot(_ data: Data, key: SymmetricKey) throws -> [Op] {
-        guard let ops = try open(data, type: snapshotType, key: key)["ops"].flatMap(Op.decode) else {
+        guard let ops = try open(data, types: snapshotTypes, key: key)["ops"].flatMap(Op.decode) else {
             throw Sealed.SealError.damaged
         }
         return ops

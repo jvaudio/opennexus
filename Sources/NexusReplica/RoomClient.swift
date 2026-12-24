@@ -39,9 +39,15 @@ public final class RoomClient {
         case ended
         /// The relay refused the invite (wrong capability, or the room is gone): no retries.
         case failed(String)
+        /// This build or the relay is too old for the other (`RoomProtocol`, D741): no retries,
+        /// and nothing kept for the session goes, so it can go on after an update.
+        case outdated(Outdated)
         /// This client left.
         case left
     }
+
+    /// Which side needs an update.
+    public enum Outdated: Equatable, Sendable { case app, relay }
 
     public enum Event: Sendable {
         case status(Status)
@@ -51,6 +57,8 @@ public final class RoomClient {
         case joined(member: String)
         case left(member: String, Presence?)
         case presence(member: String, Presence)
+        /// A batch couldn't be read: the replica may lack something (`Saved.missed`).
+        case missed
         /// The relay turned something down (a view-only participant's edit, a message too
         /// large): its words.
         case refused(String)
@@ -62,6 +70,9 @@ public final class RoomClient {
         public var lastSeq = 0
         public var nextBatch = 1
         public var outbox: [Outgoing] = []
+        /// True once a batch or snapshot from the room couldn't be read: what the replica has
+        /// may lack something, the AI lock too (D741). Nil otherwise, as in records from before.
+        public var missed: Bool?
         public init() {}
     }
 
@@ -80,6 +91,10 @@ public final class RoomClient {
     /// Members who haven't sent a presence yet.
     public private(set) var unnamed: Set<String> = []
     public private(set) var saved: Saved
+    /// Whether the replica has everything the room had when it was last heard from: since the
+    /// welcome, and until the connection drops. It stays true when the session ends for
+    /// everyone or this client leaves while connected.
+    public private(set) var isCurrent = false
     public var onEvent: ((Event) -> Void)?
     /// The replica or `saved` changed: time to persist (the app debounces).
     public var onSave: (() -> Void)?
@@ -132,6 +147,7 @@ public final class RoomClient {
     }
 
     func connect() {
+        isCurrent = false
         generation += 1
         let g = generation
         guard let url = invite.socketURL else { return setStatus(.failed("The invite’s server address isn’t valid.")) }
@@ -164,6 +180,7 @@ public final class RoomClient {
         case .closed:
             socket = nil
             guard !stopped, status != .ended, !isFailed else { return }
+            isCurrent = false
             setStatus(.reconnecting)
             let delay = Self.backoff(attempt)
             attempt += 1
@@ -183,22 +200,28 @@ public final class RoomClient {
     func handle(_ f: RelayFrame) {
         switch f {
         case .welcome(let w):
+            guard w.version >= RoomProtocol.version else { return refuse(.relay) }
             role = w.role
             member = w.member
             people = [:]
             unnamed = Set(w.members.filter { $0 != w.member })
             var ops: [Op] = []
-            if let s = w.snapshot, let o = try? RoomSeal.openSnapshot(s.data, key: key) { ops += o }
-            for b in w.ops { ops += (try? RoomSeal.openOps(b.data, key: key)) ?? [] }
+            if let s = w.snapshot { ops += read { try RoomSeal.openSnapshot(s.data, key: key) } }
+            for b in w.ops { ops += read { try RoomSeal.openOps(b.data, key: key) } }
             if !ops.isEmpty { receive(ops) }
             saved.lastSeq = max(saved.lastSeq, w.seq)
+            isCurrent = true
             attempt = 0
             setStatus(.live)
             for b in saved.outbox { send(.ops(id: b.id, data: b.data)) }
             if presence != nil { sendPresenceSoon(now: true) }
             onSave?()
         case .ops(let s):
-            if let ops = try? RoomSeal.openOps(s.data, key: key) { receive(ops) }
+            let missed = saved.missed
+            let ops = read { try RoomSeal.openOps(s.data, key: key) }
+            if !ops.isEmpty { receive(ops) }
+            // Not known any more whether it's locked: the app hears so now.
+            if saved.missed != missed { onEvent?(.missed) }
             saved.lastSeq = max(saved.lastSeq, s.seq)
             onSave?()
         case .ack(let id, let seq):
@@ -232,9 +255,30 @@ public final class RoomClient {
                 stopped = true
                 setStatus(.failed(message))
                 socket?.close()
+            case "version":
+                refuse(.app)
             default:
                 onEvent?(.refused(message))
             }
+        }
+    }
+
+    /// This build and the relay don't speak the same version: nothing is taken from the room
+    /// or sent to it.
+    func refuse(_ who: Outdated) {
+        stopped = true
+        setStatus(.outdated(who))
+        socket?.close()
+        socket = nil
+    }
+
+    /// The ops `open` reads, or none, noted (`Saved.missed`), when it can't.
+    func read(_ open: () throws -> [Op]) -> [Op] {
+        do {
+            return try open()
+        } catch {
+            saved.missed = true
+            return []
         }
     }
 
@@ -274,6 +318,9 @@ public final class RoomClient {
         return ops
     }
 
+    /// Says in the session whether AI for the document uses only on-device models (D741).
+    public func setAILocalOnly(_ on: Bool) { enqueue(replica.setAILocalOnly(on)) }
+
     public var canUndo: Bool { replica.canUndo }
     public var canRedo: Bool { replica.canRedo }
 
@@ -306,7 +353,8 @@ public final class RoomClient {
     }
 
     func sendSnapshot() {
-        guard status == .live, role == .edit,
+        // Not one that may lack something: it would replace the batches that have it.
+        guard status == .live, role == .edit, saved.missed != true,
             let data = try? RoomSeal.sealSnapshot(replica.snapshot(), key: key)
         else { return }
         send(.snapshot(seq: saved.lastSeq, data: data))

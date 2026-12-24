@@ -845,8 +845,40 @@
       "comment" : "UI text (AISettingsView.swift)",
       "extractionState" : "migrated"
     },
-    "During a live session, AI requests for this document use only on-device models" : {
+    "Until this copy has caught up with the live session, AI requests for this document use only on-device models" : {
       "comment" : "UI text (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "AI requests for this document use only on-device models, for everyone in the live session. This can’t be turned off during the session." : {
+      "comment" : "UI text (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "Turning this on turns it on for everyone in the live session. It can’t be turned off during the session." : {
+      "comment" : "UI text (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "This session is view only: only someone who can edit can turn this on" : {
+      "comment" : "UI text (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "Update needed" : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "This live session needs a newer version of OpenNexus. Update OpenNexus, then try again." : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "This live session’s server is too old for this version of OpenNexus. Update the server, then try again." : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "It wasn’t up to date with the session, so its AI requests now use only on-device models. You can turn this off." : {
+      "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document now uses only on-device AI, for everyone in the live session" : {
+      "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
     "Enter the document’s password to change this" : {

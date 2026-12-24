@@ -23,6 +23,14 @@ extension CollabFileTests {
     /// The copy is locked by its own flag, not only for being in a session.
     func isLocked(_ m: CollabMac) -> Bool { m.store.model.aiLocalOnly && m.store.ai.lock.read() == true }
 
+    /// The lock's control, through functions that give plain values: an expectation that fails with
+    /// a controller in it prints the whole canvas.
+    func canChange(_ m: CollabMac) -> Bool { m.controller.aiLocalOnlyCanChange }
+    func useControl(_ m: CollabMac) -> Bool { m.controller.perform(.aiLocalOnly) }
+    func showsLocked(_ m: CollabMac) -> Bool { m.controller.aiLocalOnly }
+    func note(_ m: CollabMac) -> String { m.controller.aiLocalOnlyNote }
+    func toast(_ m: CollabMac) -> String { m.controller.toast?.text ?? "" }
+
     /// Another participant, joining now with a file of their own.
     func joining(_ name: String, _ host: CollabMac, canEdit: Bool = true) async throws -> CollabMac {
         let m = CollabMac(name, relay: relay)
@@ -55,13 +63,13 @@ extension CollabFileTests {
             before?()
             edited += 1
         }
-        #expect(locker.controller.aiLocalOnlyCanChange)
-        try #require(locker.controller.perform(.aiLocalOnly))
+        #expect(canChange(locker))
+        try #require(useControl(locker))
         #expect(isLocked(locker))
         await whenLocked(other.store) { isLocked(other) }
         #expect(edited == 1, "marked edited, so the next save writes it")
         for m in [a, b] {
-            #expect(m.controller.aiLocalOnly && !m.controller.aiLocalOnlyCanChange)
+            #expect(showsLocked(m) && !canChange(m))
             #expect(!m.store.setAILocalOnly(false) && isLocked(m))
         }
         let bens = try #require(b.session)
@@ -153,7 +161,7 @@ extension CollabFileTests {
     /// from them, and their copy says so rather than lock alone.
     @Test func aViewOnlyCopyTakesALockAndCantSetOne() async throws {
         let (a, v) = try await session(canEdit: false)
-        #expect(v.store.ai.lock.read() == false && !v.controller.aiLocalOnlyCanChange)
+        #expect(v.store.ai.lock.read() == false && !canChange(v))
         #expect(!v.store.setAILocalOnly(true) && !v.store.model.aiLocalOnly)
         try #require(a.store.setAILocalOnly(true))
         await whenLocked(v.store) { isLocked(v) }
