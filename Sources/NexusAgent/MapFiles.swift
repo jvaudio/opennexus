@@ -69,6 +69,23 @@ public enum MapFiles {
     }
 }
 
+/// Moves a finished temporary file, or a `.nexus` package (a folder), to a target beside it,
+/// never replacing what's there (OPN-66, OPN-285, OPN-295). The two steps are the ones
+/// `FileManager.moveItem` takes: a check, then a rename.
+struct NewFileMover {
+    /// Something is already at the target; it's untouched.
+    struct Exists: Error {}
+
+    /// Called with the target in the instant before the rename, so a test can put a file there.
+    var beforeRename: (URL) -> Void = { _ in }
+
+    func move(_ temp: URL, to target: URL) throws {
+        guard !FileManager.default.fileExists(atPath: target.path) else { throw Exists() }
+        beforeRename(target)
+        guard rename(temp.path, target.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+}
+
 /// The folders an agent may use (Settings › Integrations › Allowed folders). Paths are
 /// resolved (symlinks, `..`, `~`) before they're compared, component by component, so
 /// `/Maps-private` is not inside `/Maps` and a link out of a folder doesn't escape it.

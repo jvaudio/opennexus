@@ -32,6 +32,8 @@ public struct MapTools {
     public var client: String?
     /// The user's own starters, listed after the built-ins (M50).
     public var mine = MyStarters(folder: nil)
+    /// Puts a new file in place; a test sets what happens in the instant before.
+    var mover = NewFileMover()
 
     public init(policy: AgentPolicy, ask: @escaping (String) -> Bool? = { _ in nil }) {
         self.policy = policy
@@ -817,10 +819,9 @@ public struct MapTools {
         let temp = url.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).\(url.pathExtension)")
         defer { try? fm.removeItem(at: temp) }
         try save(doc, temp)
-        do { try fm.moveItem(at: temp, to: url) } catch {
-            if fm.fileExists(atPath: url.path) { throw ToolError("\(p) already exists.") }
-            throw ToolError("Couldn't write \(p): \(error)")
-        }
+        do { try mover.move(temp, to: url) } catch is NewFileMover.Exists {
+            throw ToolError("\(p) already exists.")
+        } catch { throw ToolError("Couldn't write \(p): \(error)") }
         let c = doc.orderedCanvases.first
         return Output(
             text:
@@ -956,12 +957,12 @@ public struct MapTools {
         } catch { throw ToolError("Couldn't write \(out): \(error)") }
         for (file, temp) in zip(files, temps) {
             do {
-                try fm.moveItem(at: temp, to: file.url)
+                try mover.move(temp, to: file.url)
                 placed.append(file.url)
             } catch {
                 for p in placed { try? fm.removeItem(at: p) }
                 let name = file.url.lastPathComponent
-                if fm.fileExists(atPath: file.url.path) {
+                if error is NewFileMover.Exists {
                     throw ToolError(zones ? Self.exists([name], in: out) : Self.exists([out]))
                 }
                 throw ToolError("Couldn't write \(zones ? name : out): \(error)")
