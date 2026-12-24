@@ -233,7 +233,7 @@ public final class TouchDocumentModel {
     /// session kept for the next open. What was being typed is kept too. `saved` is called once
     /// the document has closed.
     public func close(saved: (@MainActor () -> Void)? = nil) {
-        if controller.mode == .edit { controller.commitEdit() }
+        keepTyping()
         snapshotTimer?.invalidate()
         snapshotTimer = nil
         document.writeSnapshot()
@@ -252,6 +252,18 @@ public final class TouchDocumentModel {
             }
         }
         onClose()
+    }
+
+    /// The window went to the background, where iPadOS may discard it without a word: what was
+    /// being typed is kept and the document saved. `saved` is called once it is.
+    func saveInBackground(saved: @escaping @MainActor () -> Void) {
+        keepTyping()
+        document.autosave { _ in Task { @MainActor in saved() } }
+    }
+
+    /// Every way a document closes or is put away comes through here first.
+    private func keepTyping() {
+        TypedText.keep(controller, undoManager: document.undoManager) { document.updateChangeCount(.done) }
     }
 
     // MARK: View modes and immersion
