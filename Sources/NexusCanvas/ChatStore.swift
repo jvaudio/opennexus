@@ -5,8 +5,12 @@ import NexusFormat
 /// AI chats kept on this device rather than in the document (Settings › Privacy & Data).
 /// Moved here from the Mac app in M47b so the iPad keeps them the same way.
 public enum ChatStore {
+    /// Where a test keeps them instead.
+    @TaskLocal static var testDirectory: URL?
+
     public static var directory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(
+        if let testDirectory { return testDirectory }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(
             path: "OpenNexus/Chats")
     }
 

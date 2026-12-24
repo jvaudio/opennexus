@@ -166,9 +166,12 @@ public struct RecoverySnapshot: Sendable, Equatable, Identifiable {
 public enum SnapshotStore {
     public static let keep = 20
 
+    /// Where a test keeps them instead of Application Support.
+    @TaskLocal public static var testBase: URL?
+
     public static func directory(documentID: String, base: URL? = nil) -> URL {
         let root =
-            base
+            base ?? testBase
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(
                 path: "OpenNexus")
         return root.appending(path: "Snapshots").appending(path: documentID)

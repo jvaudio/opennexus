@@ -77,18 +77,7 @@ final class NexusDocument: FileBaseDocument {
     /// The model as written: AI chats go in the file, on this Mac, or nowhere
     /// (Settings › Privacy & Data › Keep AI chats).
     func modelForSaving() -> DocumentModel {
-        _ = documentID
-        var doc = store.model
-        doc.encrypted = cryptoKey != nil
-        switch prefs.string("privacy.keepChats") {
-        case "mac":
-            ChatStore.save(doc.chats, documentID: documentID)
-            doc.chats = []
-        case "none":
-            doc.chats = []
-        default: break
-        }
-        return doc
+        SessionFile.modelForSaving(store, documentID: documentID, fileURL: fileURL, prefs: prefs)
     }
 
     func packageFiles() -> [String: Data] { NexusPackage.files(for: modelForSaving()) }

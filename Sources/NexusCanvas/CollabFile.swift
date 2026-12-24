@@ -33,6 +33,24 @@ public enum SessionFile {
         s.documentIsAt(fileURL)
     }
 
+    /// The model as written: AI chats go in the file, on this device, or nowhere
+    /// (Settings › Privacy & Data › Keep AI chats).
+    public static func modelForSaving(_ store: DocumentStore, documentID: String, fileURL: URL?, prefs: Preferences)
+        -> DocumentModel
+    {
+        var doc = store.model
+        doc.encrypted = store.fileSeal.key != nil
+        switch prefs.string("privacy.keepChats") {
+        case "mac":
+            ChatStore.save(doc.chats, documentID: documentID)
+            doc.chats = []
+        case "none":
+            doc.chats = []
+        default: break
+        }
+        return doc
+    }
+
     /// A save is starting. `inPlace`: it writes the document's own file (not a copy kept
     /// elsewhere, such as an autosave beside it while changes wait to be kept or discarded).
     /// Returns the save's ticket, to hand to `wrote` when it ends.

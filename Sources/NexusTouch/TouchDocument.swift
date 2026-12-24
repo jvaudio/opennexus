@@ -110,18 +110,7 @@ public final class TouchDocument: UIDocument {
     /// The model as written: AI chats go in the file, on this device, or nowhere
     /// (Settings › Privacy & Data › Keep AI chats), as on the Mac.
     func modelForSaving() -> DocumentModel {
-        _ = documentID
-        var doc = store.model
-        doc.encrypted = cryptoKey != nil
-        switch prefs.string("privacy.keepChats") {
-        case "mac":
-            ChatStore.save(doc.chats, documentID: documentID)
-            doc.chats = []
-        case "none":
-            doc.chats = []
-        default: break
-        }
-        return doc
+        SessionFile.modelForSaving(store, documentID: documentID, fileURL: fileURL, prefs: prefs)
     }
 
     /// Called on the main queue after a background read.
