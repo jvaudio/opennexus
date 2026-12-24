@@ -3,6 +3,7 @@ import NexusCanvas
 import NexusCore
 import NexusFormat
 import Testing
+import UIKit
 
 @testable import NexusTouch
 
