@@ -16,7 +16,7 @@ public enum SlashAction: Equatable, Sendable {
     case todo, note, link, image, audio, sticker, label
     case boundary, summary, callout, zone
     /// A boundary with a meaning (`Boundary.meaning`), its title opened: a network's subnet or
-    /// security zone (OPN-142).
+    /// security zone (OPN-142), a C4 diagram's system boundary (OPN-141).
     case boundaryOf(meaning: String)
 }
 
@@ -37,6 +37,30 @@ public struct SlashState: Equatable, Sendable {
     public var highlighted: Int = 0
     /// Opened by typing `/` at the start of an empty topic (vs. `/` in Select mode).
     public var inEditor: Bool
+}
+
+extension DiagramChrome.BoundaryKind {
+    /// Its name in the slash menu.
+    var title: String {
+        switch self {
+        case .subnet: Loc.t("Subnet")
+        case .zone: Loc.t("Zone")
+        case .enterprise: Loc.t("Enterprise boundary")
+        case .system: Loc.t("System boundary")
+        case .container: Loc.t("Container boundary")
+        }
+    }
+
+    /// Its name beside the others in the format panel, under "Meaning".
+    var name: String {
+        switch self {
+        case .subnet: Loc.t("Subnet")
+        case .zone: Loc.t("Zone")
+        case .enterprise: Loc.t("Enterprise")
+        case .system: Loc.t("System")
+        case .container: Loc.t("Container")
+        }
+    }
 }
 
 // MARK: Convert
@@ -65,15 +89,14 @@ extension CanvasController {
                     title: Loc.t(info.name), slug: info.slug, section: Loc.t(type.displayName), icon: info.icon,
                     glyph: String(info.name.prefix(1)), action: .nodeType(info.id)))
         }
-        // A network's boundaries. `/zone` is the security zone here, so the free-standing Zone
-        // below isn't offered under the same slug; its command (⌥⌘Z) still adds one.
-        if diagramChrome.networkBoundaries {
-            for (title, meaning) in [(Loc.t("Subnet"), "subnet"), (Loc.t("Zone"), "zone")] {
-                out.append(
-                    SlashItem(
-                        title: title, slug: meaning, section: Loc.t(type.displayName), icon: nil, glyph: "▢",
-                        action: .boundaryOf(meaning: meaning)))
-            }
+        // The type's own boundaries. `/zone` is a network's security zone, so the free-standing
+        // Zone below isn't offered under the same slug; its command (⌥⌘Z) still adds one.
+        let boundaries = diagramChrome.boundaryKinds
+        for kind in boundaries {
+            out.append(
+                SlashItem(
+                    title: kind.title, slug: kind.slug, section: Loc.t(type.displayName), icon: nil, glyph: "▢",
+                    action: .boundaryOf(meaning: kind.rawValue)))
         }
         // The icon slugs work everywhere (artboard 13: /client, /db …); a type whose own kinds
         // are the icons (architecture) has listed them all above.
@@ -96,7 +119,7 @@ extension CanvasController {
             (Loc.t("Callout"), "callout", "💬", .callout), (Loc.t("Zone"), "zone", "▭", .zone),
         ]
         for (title, slug, glyph, action) in content
-        where !(slug == "zone" && diagramChrome.networkBoundaries) {
+        where !boundaries.contains(where: { $0.slug == slug }) {
             out.append(
                 SlashItem(title: title, slug: slug, section: Loc.t("Insert"), icon: nil, glyph: glyph, action: action))
         }
@@ -445,8 +468,9 @@ extension CanvasController {
 
     /// Tab on a state (`DiagramChrome.transitions`, OPN-140): a new state and the transition to
     /// it, one undo step, with the transition's label open (`event [guard] / action`) and the
-    /// state's name after it. On a network, the same with a device and its link (OPN-142). False
-    /// on the title, whose Tab adds a state on its own.
+    /// state's name after it. On a network, the same with a device and its link (OPN-142), and on
+    /// a C4 diagram with an element and its relationship (OPN-141). False on the title, whose Tab
+    /// adds a state on its own.
     func addTransition() -> Bool {
         let id = selection.primary
         let c = canvas

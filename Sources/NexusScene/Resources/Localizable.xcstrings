@@ -5,12 +5,120 @@
       "comment" : "UI text (MermaidNetwork.swift)",
       "extractionState" : "migrated"
     },
+    "C4 Diagram" : {
+      "comment" : "Diagram type name",
+      "extractionState" : "migrated"
+    },
+    "C4 boundary types (the boundaries are kept)" : {
+      "comment" : "UI text (MermaidC4.swift)",
+      "extractionState" : "migrated"
+    },
+    "C4 database and queue shapes (the elements are kept)" : {
+      "comment" : "UI text (MermaidC4.swift)",
+      "extractionState" : "migrated"
+    },
+    "C4 diagram statement" : {
+      "comment" : "UI text (MermaidC4.swift)",
+      "extractionState" : "migrated"
+    },
+    "C4 sprites, tags and links" : {
+      "comment" : "UI text (MermaidC4.swift)",
+      "extractionState" : "migrated"
+    },
+    "COMPONENT" : {
+      "comment" : "Caption over a node of this type (C4 Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Component" : {
+      "comment" : "Node type (C4 Diagram)",
+      "extractionState" : "migrated"
+    },
+    "Container boundary" : {
+      "comment" : "UI text (CanvasController+Diagrams.swift)",
+      "extractionState" : "migrated"
+    },
+    "Descriptions on C4 relationships" : {
+      "comment" : "UI text (MermaidC4.swift)",
+      "extractionState" : "migrated"
+    },
+    "EXTERNAL COMPONENT" : {
+      "comment" : "Caption over a node of this type (C4 Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "EXTERNAL CONTAINER" : {
+      "comment" : "Caption over a node of this type (C4 Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "EXTERNAL PERSON" : {
+      "comment" : "Caption over a node of this type (C4 Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "EXTERNAL SYSTEM" : {
+      "comment" : "Caption over a node of this type (C4 Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Enterprise" : {
+      "comment" : "UI text (CanvasController+Diagrams.swift)",
+      "extractionState" : "migrated"
+    },
+    "Enterprise boundary" : {
+      "comment" : "UI text (CanvasController+Diagrams.swift)",
+      "extractionState" : "migrated"
+    },
+    "External component" : {
+      "comment" : "Node type (C4 Diagram)",
+      "extractionState" : "migrated"
+    },
+    "External container" : {
+      "comment" : "Node type (C4 Diagram)",
+      "extractionState" : "migrated"
+    },
+    "External person" : {
+      "comment" : "Node type (C4 Diagram)",
+      "extractionState" : "migrated"
+    },
+    "External system" : {
+      "comment" : "Node type (C4 Diagram)",
+      "extractionState" : "migrated"
+    },
     "Network diagram statement" : {
       "comment" : "UI text (MermaidNetwork.swift)",
       "extractionState" : "migrated"
     },
+    "PERSON" : {
+      "comment" : "Caption over a node of this type (C4 Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "People, software systems, containers and components, and how they relate" : {
+      "comment" : "Diagram type summary",
+      "extractionState" : "migrated"
+    },
+    "Person" : {
+      "comment" : "Node type (C4 Diagram)",
+      "extractionState" : "migrated"
+    },
+    "SYSTEM" : {
+      "comment" : "Caption over a node of this type (C4 Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
     "Subnets and zones with nothing in them" : {
       "comment" : "UI text (MermaidNetwork.swift)",
+      "extractionState" : "migrated"
+    },
+    "System boundary" : {
+      "comment" : "UI text (CanvasController+Diagrams.swift)",
+      "extractionState" : "migrated"
+    },
+    "Two-way relationship" : {
+      "comment" : "A kind of relationship (C4 Diagram), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "another element" : {
+      "comment" : "Key hint (C4 Diagram), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "c4" : {
+      "comment" : "Settings option",
       "extractionState" : "migrated"
     },
     "network" : {
@@ -407,6 +515,18 @@
     },
     "next state" : {
       "comment" : "Key hint (State Machine), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "person, system or boundary" : {
+      "comment" : "Key hint (C4 Diagram), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "related element" : {
+      "comment" : "Key hint (C4 Diagram), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "relationship [technology]" : {
+      "comment" : "Key hint (C4 Diagram), after the key it explains",
       "extractionState" : "migrated"
     },
     "start, end or choice" : {

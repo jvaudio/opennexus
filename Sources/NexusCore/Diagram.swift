@@ -272,6 +272,30 @@ public struct DiagramInferenceProvider: Sendable {
         guard let parent = p[id], parent != canvas.root else { return .entity }
         return ERColumn(node.text)?.isPrimaryKey == true ? .primaryKey : .column
     }
+
+    /// C4 diagrams (OPN-141): by the last word of the name, the first line. The lines under it are
+    /// the description, whose words say what it does and not what it is ("Lets customers pay"). A
+    /// technology in brackets on the second line makes it a container; anything else is a system.
+    public static let systems = DiagramInferenceProvider(
+        id: "systems", kinds: ["person", "db", "queue", "container", "system"]
+    ) { id, node, canvas, _ in
+        guard id != canvas.root else { return nil }
+        let lines = node.text.split(separator: "\n", omittingEmptySubsequences: false)
+        let words = (lines.first ?? "").lowercased().split { !$0.isLetter && !$0.isNumber }
+        let word = words.last.map(String.init) ?? ""
+        if systemWords.db.contains(word) { return "db" }
+        if systemWords.queue.contains(word) { return "queue" }
+        if lines.count > 1, lines[1].hasPrefix("["), lines[1].hasSuffix("]") { return "container" }
+        return systemWords.person.contains(word) ? "person" : "system"
+    }
+
+    private static let systemWords: (person: Set<String>, db: Set<String>, queue: Set<String>) = (
+        [
+            "person", "people", "user", "users", "customer", "customers", "admin", "admins", "administrator",
+            "administrators", "staff", "employee", "employees", "operator", "operators", "visitor", "visitors",
+        ],
+        ["database", "db", "datastore", "postgres", "postgresql", "mysql", "mongodb"], ["queue", "queues", "broker"]
+    )
 }
 
 /// Heuristic node-type suggestions (✦). Deterministic and local; M6 swaps in the

@@ -6,7 +6,8 @@ import CoreGraphics
 /// just before the channel's tracks or just after them, in a column as wide as the widest label
 /// there; labels too near each other across the flow take a column each. Nothing runs across those
 /// columns but the lines that go straight through them. Where the flow runs down a label is long
-/// across it, so it sits on its line's run and the tracks beside it stand farther off.
+/// across it, so it sits on its line's run and the tracks beside it stand farther off. It may stand
+/// to one side there, its line still well inside it, when that clears another line.
 ///
 /// Either way a label is inside its channel, past the straight stretch the caps need at each end,
 /// so it can't reach a node or a cap; and the channel is widened for it before ranks are placed.
@@ -41,6 +42,8 @@ extension RankRouter {
     /// label in its column. A label is 22 points tall.
     static let labelToLine = 24
     static let labelToLabel = 46
+    /// How far inside a label its own line stays when the label stands past the end of its run.
+    static let labelHold = 20
     /// Lines nearer than this, though clear of it, make a place crowded.
     static let labelCrowd = 60
 
@@ -179,12 +182,15 @@ extension RankPlanner {
         let half = labelAcross[l] / 2
         let a = place[first[l] + w.step[run]]
         let b = place[first[l] + w.step[run] + 1]
-        let low = min(a, b) + half
-        let high = max(a, b) - half
-        guard low <= high else { return (a + b) / 2 }
+        // Whole on its run where that is long enough; it may stand past the run's ends, its line
+        // still well inside it, when that clears another.
+        let reach = max(half - RankRouter.labelHold, 0)
+        let low = min(a, b) - reach
+        let high = max(a, b) + reach
         // Where on this run the path's own fraction falls.
         let part = min(max(labelWant[l] * steps[l] - 1000 * w.step[run], 0), 1000)
-        let want = min(max(a + (b - a) * part / 1000, low), high)
+        let fits = max(a, b) - min(a, b) >= 2 * half
+        let want = fits ? min(max(a + (b - a) * part / 1000, min(a, b) + half), max(a, b) - half) : (a + b) / 2
         // The lines that cross this track: those that turn after it on their way in, those that
         // turned before it on their way out, and those that don't turn.
         let crossing = w.used

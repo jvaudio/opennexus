@@ -53,7 +53,11 @@ import Testing
             }
             let own = RelationshipGeometry.distance(
                 from: CGPoint(x: rect.midX, y: rect.midY), to: Base.drawn(s, r).path)
-            if own > (r.route == nil ? rect.height / 2 : 0.01) { hard.append("\(id) is \(own) off its line") }
+            // Through its middle, or, where the flow runs down, at least 9 points inside its sides.
+            let down = r.route?.startSide == .top || r.route?.startSide == .bottom
+            if own > (r.route == nil ? rect.height / 2 : down ? rect.width / 2 - 9 : 0.01) {
+                hard.append("\(id) is \(own) off its line")
+            }
             for o in s.relationships where o.relationship.id != r.relationship.id {
                 guard let p = o.route?.points else { continue }
                 for (a, b) in zip(p, p.dropFirst())
@@ -104,12 +108,12 @@ import Testing
         }
     }
 
-    /// 240 seeded diagrams of the three types. No label covers a topic, a label or a cap. Over
+    /// 320 seeded diagrams of the four routed types. No label covers a topic, a label or a cap. Over
     /// another line one can still lie where lines meet a box, or a loop its state, closer than a
     /// label is tall: how many do is printed.
     @Test func labelsCoverNothingOnRandomDiagrams() {
         var state: UInt64 = 146
-        for type in [RouteSamples.classType, RouteSamples.erType, RouteSamples.stateType] {
+        for type in [RouteSamples.classType, RouteSamples.erType, RouteSamples.stateType, "c4Diagram"] {
             var (labels, onLines) = (0, 0)
             for i in 0..<80 {
                 let c = Self.random(type, &state)
@@ -119,7 +123,8 @@ import Testing
                 onLines += found.onLines
             }
             print("\(type.rawValue): \(labels) labels, \(onLines) times on another line")
-            #expect(labels > 300 && onLines * 20 <= labels, "\(type.rawValue)")
+            // A C4 diagram flows down, where a label is long across the lines beside it.
+            #expect(labels > 300 && onLines * (type == "c4Diagram" ? 7 : 20) <= labels, "\(type.rawValue)")
         }
     }
 

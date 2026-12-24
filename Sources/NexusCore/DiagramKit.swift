@@ -47,7 +47,9 @@ public enum DiagramKit {
     public static var ruleProviders: [any DiagramRuleProvider.Type] { [DFDRules.self] }
 
     /// The inference code a package's `inference.provider` can name (OPN-136).
-    public static let inferenceProviders: [DiagramInferenceProvider] = [.flow, .participants, .classes, .entities]
+    public static let inferenceProviders: [DiagramInferenceProvider] = [
+        .flow, .participants, .classes, .entities, .systems,
+    ]
 
     public static func inferenceProvider(_ id: String) -> DiagramInferenceProvider? {
         inferenceProviders.first { $0.id == id }
@@ -90,7 +92,8 @@ public enum DiagramKit {
     /// kind of diagram's feature (OPN-136). The code is NexusCanvas's (`DiagramChrome.providers`,
     /// held to this list by a test), as the drawings are NexusScene's.
     public static let chromeIDs = [
-        "architecture", "classDiagram", "dataFlow", "flow", "links", "sequence", "threatModel", "transitions",
+        "architecture", "classDiagram", "dataFlow", "flow", "links", "sequence", "systems", "threatModel",
+        "transitions",
     ]
 
     /// The featured Convert tiles, numbered and chosen by the digit keys 1–8.
@@ -199,6 +202,7 @@ public enum DiagramKit {
         DiagramType(rawValue: "erDiagram"),  // OPN-139
         DiagramType(rawValue: "stateDiagram"),  // OPN-140
         DiagramType(rawValue: "networkDiagram"),  // OPN-142
+        DiagramType(rawValue: "c4Diagram"),  // OPN-141
     ]
 
     /// An error for each of `expecting` that neither loaded nor failed with an error of its
@@ -733,5 +737,5 @@ public enum DiagramKit {
 
     /// The Mermaid flavours a package's `export.mermaid` can name: those registered in
     /// NexusInterchange (`MermaidFormat.Flavour`), held to this list by a test.
-    public static let mermaidFlavours = ["mindmap", "flowchart", "sequence", "class", "er", "state", "network"]
+    public static let mermaidFlavours = ["mindmap", "flowchart", "sequence", "class", "er", "state", "network", "c4"]
 }

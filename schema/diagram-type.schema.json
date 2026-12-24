@@ -388,7 +388,7 @@
       ]
     },
     "chrome": {
-      "description": "The interface code the type turns on, by id: panels, cards and keys that are one kind of diagram's feature (the data flow diagram's Levels panel and rule-check card, the threat model's STRIDE tab and threat table, a decision's branches on Tab, a sequence's message keys, architecture's protocol labels, a state machine's Tab to the next state, a network's links with kinds and its subnets and zones).",
+      "description": "The interface code the type turns on, by id: panels, cards and keys that are one kind of diagram's feature (the data flow diagram's Levels panel and rule-check card, the threat model's STRIDE tab and threat table, a decision's branches on Tab, a sequence's message keys, architecture's protocol labels, a state machine's Tab to the next state, a network's links with kinds and its subnets and zones, a C4 diagram's relationships and boundaries).",
       "enum": [
         "architecture",
         "classDiagram",
@@ -396,6 +396,7 @@
         "flow",
         "links",
         "sequence",
+        "systems",
         "threatModel",
         "transitions"
       ]
@@ -587,7 +588,8 @@
             "class",
             "er",
             "state",
-            "network"
+            "network",
+            "c4"
           ]
         },
         "plantuml": {
@@ -697,7 +699,8 @@
             "flow",
             "participants",
             "classes",
-            "entities"
+            "entities",
+            "systems"
           ]
         },
         "root": {

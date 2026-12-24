@@ -195,9 +195,17 @@ public enum MermaidFormat {
         report.sheets = 1
         // A flavour whose type isn't loaded reads nothing, and is reported as unsupported.
         let rest = Array(body.dropFirst())
+        /// The lines after the header, with the comments we wrote for a flavour that reads them.
+        func statements(for flavour: Flavour) -> [String] {
+            guard let note = flavour.note, let start = lines.firstIndex(where: { $0.trimmed.lowercased() == head })
+            else { return rest }
+            return lines[(start + 1)...].filter {
+                !$0.trimmed.isEmpty && (!$0.trimmed.hasPrefix("%%") || $0.trimmed.hasPrefix(note))
+            }
+        }
         let opened = Flavour.allCases.filter { $0.opens(head) }
         for flavour in opened.filter({ $0.claims?(rest) == true }) + opened.filter({ $0.claims == nil }) {
-            if let canvas = flavour.read(rest, title, &report) { return canvas }
+            if let canvas = flavour.read(statements(for: flavour), title, &report) { return canvas }
         }
         throw ImportError.invalid(title, "Mermaid \(head.split(separator: " ").first ?? "") diagrams aren’t supported")
     }

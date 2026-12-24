@@ -50,6 +50,15 @@ import Testing
         }
     }
 
+    /// Whether the route runs through `box`, 9 points inside its sides and near its middle height.
+    static func holds(_ box: CGRect, _ r: Route) -> Bool {
+        let inner = box.insetBy(dx: min(9, box.width / 2 - 0.5), dy: box.height / 2 - 0.5)
+        return zip(r.points, r.points.dropFirst()).contains { a, b in
+            min(a.x, b.x) <= inner.maxX && max(a.x, b.x) >= inner.minX && min(a.y, b.y) <= inner.maxY
+                && max(a.y, b.y) >= inner.minY
+        }
+    }
+
     static func tally(
         _ routes: [String: Route], _ links: [RankRouter.Link], _ rects: [(NodeID, CGRect)], cap: CGFloat = 12
     ) -> Tally {
@@ -68,7 +77,8 @@ import Testing
         for l in links {
             guard let size = l.label, let r = routes[l.id] else { continue }
             t.labels += 1
-            guard let label = r.label, let box = chip(r, size), isOn(label, r) else {
+            // On its line, which runs well inside it: through its middle where the flow runs right.
+            guard let box = chip(r, size), holds(box, r) else {
                 t.offLine.append(l.id)
                 continue
             }
@@ -273,8 +283,8 @@ import Testing
             }
             print("\(d): \(all)")
             #expect(all.labels > 1_500, "\(d)")
-            // One in fifty where the flow runs right, one in three where it runs down.
-            #expect(all.onLines.count * (d == .right ? 50 : 3) <= all.labels, "\(d): \(all)")
+            // One in fifty where the flow runs right, one in ten where it runs down.
+            #expect(all.onLines.count * (d == .right ? 50 : 10) <= all.labels, "\(d): \(all)")
         }
     }
 }

@@ -1,0 +1,346 @@
+{
+  "aliases": [
+    "c4 diagram",
+    "c4 model",
+    "c4",
+    "system context",
+    "container diagram",
+    "component diagram"
+  ],
+  "category": "software",
+  "chrome": "systems",
+  "convert": {
+    "order": 12,
+    "tile": "more",
+    "wordOrder": 16,
+    "words": [
+      "c4 diagram",
+      "c4 model"
+    ]
+  },
+  "drawing": "architecture",
+  "edgeKinds": [
+    {
+      "dash": "solid",
+      "ends": [
+        "none",
+        "filled-arrow"
+      ],
+      "id": "relationship",
+      "labelStyle": "plain",
+      "line": "elbow",
+      "name": "Relationship",
+      "width": 1.5
+    },
+    {
+      "dash": "solid",
+      "ends": [
+        "filled-arrow",
+        "filled-arrow"
+      ],
+      "id": "twoWay",
+      "labelStyle": "plain",
+      "line": "elbow",
+      "name": "Two-way relationship",
+      "width": 1.5
+    }
+  ],
+  "export": {
+    "mermaid": "c4"
+  },
+  "format": 1,
+  "hints": [
+    {
+      "command": "topic.addChild",
+      "label": "related element"
+    },
+    {
+      "command": "topic.addSiblingAfter",
+      "label": "another element"
+    },
+    {
+      "command": "insert.slash",
+      "label": "person, system or boundary"
+    },
+    {
+      "command": "element.connect",
+      "label": "relationship [technology]"
+    }
+  ],
+  "id": "c4Diagram",
+  "inference": {
+    "provider": "systems"
+  },
+  "layout": {
+    "direction": "down",
+    "nodeGap": 96,
+    "rankGap": 96,
+    "structure": "flow.down"
+  },
+  "name": "C4 Diagram",
+  "nodeKinds": [
+    {
+      "caption": "PERSON",
+      "category": "People",
+      "icon": "actor",
+      "id": "person",
+      "look": "icon",
+      "name": "Person",
+      "shape": "rounded",
+      "slug": "person",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "processLine",
+        "borderWidth": 1.5,
+        "cornerRadius": 18,
+        "fill": "solid",
+        "fillColor": "process",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink",
+        "width": 240
+      }
+    },
+    {
+      "caption": "EXTERNAL PERSON",
+      "category": "People",
+      "icon": "actor",
+      "id": "externalPerson",
+      "look": "icon",
+      "name": "External person",
+      "shape": "rounded",
+      "slug": "external-person",
+      "style": {
+        "align": "left",
+        "border": "dashed",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 18,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink",
+        "width": 240
+      }
+    },
+    {
+      "caption": "SYSTEM",
+      "category": "Systems",
+      "icon": "service",
+      "id": "system",
+      "look": "icon",
+      "name": "System",
+      "shape": "rounded",
+      "slug": "system",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "entityLine",
+        "borderWidth": 1.5,
+        "cornerRadius": 6,
+        "fill": "solid",
+        "fillColor": "entity",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink",
+        "width": 240
+      }
+    },
+    {
+      "caption": "EXTERNAL SYSTEM",
+      "category": "Systems",
+      "icon": "saas",
+      "id": "externalSystem",
+      "look": "icon",
+      "name": "External system",
+      "shape": "rounded",
+      "slug": "external-system",
+      "style": {
+        "align": "left",
+        "border": "dashed",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 6,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink",
+        "width": 240
+      }
+    },
+    {
+      "caption": "CONTAINER",
+      "category": "Containers",
+      "icon": "container",
+      "id": "container",
+      "look": "icon",
+      "name": "Container",
+      "shape": "rounded",
+      "slug": "container",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "entityLine",
+        "borderWidth": 1.5,
+        "cornerRadius": 6,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink",
+        "width": 240
+      }
+    },
+    {
+      "caption": "DATABASE",
+      "category": "Containers",
+      "icon": "db",
+      "id": "db",
+      "look": "icon",
+      "name": "Database",
+      "shape": "rounded",
+      "slug": "db",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "storeLine",
+        "borderWidth": 1.5,
+        "cornerRadius": 6,
+        "fill": "solid",
+        "fillColor": "store",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink",
+        "width": 240
+      }
+    },
+    {
+      "caption": "QUEUE",
+      "category": "Containers",
+      "icon": "queue",
+      "id": "queue",
+      "look": "icon",
+      "name": "Queue",
+      "shape": "rounded",
+      "slug": "queue",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "storeLine",
+        "borderWidth": 1.5,
+        "cornerRadius": 6,
+        "fill": "solid",
+        "fillColor": "store",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink",
+        "width": 240
+      }
+    },
+    {
+      "caption": "EXTERNAL CONTAINER",
+      "category": "Containers",
+      "icon": "container",
+      "id": "externalContainer",
+      "look": "icon",
+      "name": "External container",
+      "shape": "rounded",
+      "slug": "external-container",
+      "style": {
+        "align": "left",
+        "border": "dashed",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 6,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink",
+        "width": 240
+      }
+    },
+    {
+      "caption": "COMPONENT",
+      "category": "Components",
+      "id": "component",
+      "look": "icon",
+      "name": "Component",
+      "shape": "rounded",
+      "slug": "component",
+      "style": {
+        "align": "left",
+        "border": "solid",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 6,
+        "fill": "solid",
+        "fillColor": "mainBg",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink",
+        "width": 240
+      }
+    },
+    {
+      "caption": "EXTERNAL COMPONENT",
+      "category": "Components",
+      "id": "externalComponent",
+      "look": "icon",
+      "name": "External component",
+      "shape": "rounded",
+      "slug": "external-component",
+      "style": {
+        "align": "left",
+        "border": "dashed",
+        "borderColor": "ink2",
+        "borderWidth": 1.5,
+        "cornerRadius": 6,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink",
+        "width": 240
+      }
+    }
+  ],
+  "order": 21,
+  "relationships": {
+    "router": "ranks"
+  },
+  "root": {
+    "isTitle": true,
+    "text": "Software system"
+  },
+  "summary": "People, software systems, containers and components, and how they relate",
+  "technical": true,
+  "thumbnailLines": [
+    "circle 0.5 0 0.16",
+    "box 0.38 0.18 0.24 0.16 0.3",
+    "line 0.5 0.34 0.5 0.56",
+    "box 0.04 0.46 0.92 0.52 0.04",
+    "box 0.12 0.56 0.3 0.32 0.1",
+    "box 0.58 0.56 0.3 0.32 0.1",
+    "line 0.42 0.72 0.58 0.72"
+  ],
+  "tint": "#3A6EA5",
+  "topicText": {
+    "main": "System",
+    "sub": "System"
+  },
+  "version": "1.0.0"
+}

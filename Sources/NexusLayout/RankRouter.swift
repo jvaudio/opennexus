@@ -1059,12 +1059,11 @@ final class RankPlanner {
             let b = to[run]
             var low = a < b ? a : b
             var high = a < b ? b : a
-            // A label longer than its run reaches past both its ends.
+            // A label may stand past either end of its run.
             if labels > 0 && labelStep[runPath[run]] == runStep[run] {
-                let half = labelAcross[runPath[run]] / 2 + RankRouter.labelGap / 2
-                let middle = (low + high) / 2
-                if middle - half < low { low = middle - half }
-                if middle + half > high { high = middle + half }
+                let past = max(labelAcross[runPath[run]] - RankRouter.labelHold, labelAcross[runPath[run]] / 2)
+                low -= past + RankRouter.labelGap / 2
+                high += past + RankRouter.labelGap / 2
             }
             var t = 0
             j = 0

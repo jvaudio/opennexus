@@ -268,6 +268,18 @@ struct BoundarySection: View {
 
     func set(_ body: @escaping (inout Boundary) -> Void) { controller.updateBoundary(boundary.id, body) }
 
+    /// The meanings to choose from: a type whose boundaries have others of their own (a C4
+    /// diagram's, OPN-141) offers those instead of the network and trust ones.
+    static func meanings(_ chrome: DiagramChrome) -> [(String, String)] {
+        let all = [
+            ("group", Loc.t("Group")), ("zone", Loc.t("Zone")), ("region", Loc.t("Region")), ("vpc", "VPC"),
+            ("subnet", Loc.t("Subnet")), ("trust", Loc.t("Trust")),
+        ]
+        let own = chrome.boundaryKinds.map { ($0.rawValue, $0.name) }
+        let isListed = own.allSatisfy { kind in all.contains { $0.0 == kind.0 } }
+        return isListed ? all : [all[0]] + own
+    }
+
     static let shapes: [(String, String, String?)] = [
         ("rounded", "M6 2h34a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4z", nil),
         ("rectangle", "M2 2h42v20H2z", nil), ("stadium", "M12 2h22a10 10 0 0 1 0 20H12a10 10 0 0 1 0-20z", nil),
@@ -312,10 +324,7 @@ struct BoundarySection: View {
         Divider()
         PanelSection(Loc.t("Meaning · technical canvases"), key: "boundary.meaning") {
             Segments(
-                options: [
-                    ("group", Loc.t("Group")), ("zone", Loc.t("Zone")), ("region", Loc.t("Region")), ("vpc", "VPC"),
-                    ("subnet", Loc.t("Subnet")), ("trust", Loc.t("Trust")),
-                ],
+                options: Self.meanings(controller.diagramChrome),
                 selection: boundary.meaning
             ) { v in set { $0.meaning = v } }
             PanelRow(label: Loc.t("Trust level")) {

@@ -46,7 +46,7 @@
           "$ref": "#/$defs/id"
         },
         "meaning": {
-          "description": "group, zone, vpc, subnet or trust. Unknown values are preserved.",
+          "description": "group, zone, vpc, subnet or trust; on a C4 diagram enterprise, system or container. Unknown values are preserved.",
           "type": "string"
         },
         "nodes": {

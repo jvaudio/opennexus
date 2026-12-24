@@ -30,7 +30,7 @@ document.
 | --- | --- | --- |
 | Names, tint, aliases, root text, order | `type.json` | |
 | Node kinds, their shapes and styles | `nodeKinds` | |
-| How untyped topics get a kind | `inference.byText`, `otherwise`, `root` | `inference.provider` (`flow`, `participants`, `classes`, `entities`) |
+| How untyped topics get a kind | `inference.byText`, `otherwise`, `root` | `inference.provider` (`flow`, `participants`, `classes`, `entities`, `systems`) |
 | How flows draw | `edgeKinds` | `drawing` with `drawingDrawsFlows: true` |
 | Decorations on typed nodes (captions, kickers, boxes) | | `drawing` |
 | Panels, cards and keys that are this type's feature | | `chrome` |
@@ -47,6 +47,7 @@ It also needed one new format key, `compartments`. The ER diagram needed two: th
 `entities` provider and the `er` Mermaid flavour. It names the class diagram's chrome, and no
 drawing. The state machine needed two: the `transitions` chrome and the `state` flavour.
 The network diagram needed two: the `links` chrome and the `network` flavour. It names the architecture's drawing for its icons.
+The C4 diagram needed three: the `systems` provider, the `systems` chrome and the `c4` flavour.
 
 ## 1. The package and its manifest
 
@@ -106,21 +107,21 @@ diagram's identity and naming keys:
   package for a newer format is refused before anything else in it is read.
 - **`version`** is the package's own `major.minor.patch`.
 - **`order`** is the type's place in every list of types. It must not repeat another type's
-  order. Take the next number after the last type's: the network diagram is 20, so the next
-  type is 21.
+  order. Take the next number after the last type's: the C4 diagram is 21, so the next
+  type is 22.
 - **`technical: true`** gives the type node kinds, and draws its tree edges as flows.
   Hierarchy types (mind map, org chart, tree, …) leave it out. Connect mode doesn't depend
   on it: every type has it.
 - **`layout.structure`** picks a layout engine as `family.variant`. A graph layout gives
   `direction`, `rankGap` and `nodeGap` together. The loader checks only the pattern, so use a
   structure a built-in already uses: `graph.right` (architecture, DFD, threat model, class,
-  ER and state diagrams), `flow.down`, `swimlane.rows`, `sequence.lifelines`, or one of the hierarchy
+  ER and state diagrams), `flow.down` (flowchart, network and C4 diagrams), `swimlane.rows`, `sequence.lifelines`, or one of the hierarchy
   structures.
 - **`convert`** puts the type in Convert (⌥⌘T). The `featured` tiles 1–8 are all taken, so
   a new type takes the next `more` tile. The class diagram took `more` 8, the ER diagram 9
-  the state machine 10 and the network diagram 11, so the next is 12. `words` are what the assistant converts by ("turn this into a class
+  the state machine 10, the network diagram 11 and the C4 diagram 12, so the next is 13. `words` are what the assistant converts by ("turn this into a class
   diagram"), in lower case. `wordOrder` is the type's turn among those words; take one no
-  type uses (1–15 are taken, so the next is 16).
+  type uses (1–16 are taken, so the next is 17).
 - **`home`** gives the type a card among Home's New cards. The class diagram has none:
   new types are reached through the starter picker, which lists every type (a proposed
   decision in `plans/0.6-uml-class.md`).
@@ -313,8 +314,12 @@ and the ER diagram's cardinalities (`||--o{`), by the kinds' `ends`.
 
 The `links` chrome (the network diagram's) has both: Tab adds the next device and its link, and a
 kind's name typed as the link's label sets its kind. `/subnet` and `/zone` wrap the selection in a
-boundary with that meaning. Its kinds have `none` at both ends, which is also what tells the
+boundary with that meaning (`DiagramChrome.boundaryKinds`). Its kinds have `none` at both ends, which is also what tells the
 draw.io export to write the lines as links and every boundary (`DiagramDescriptor.drawsLinks`).
+
+The `systems` chrome (the C4 diagram's) is the same with boundaries of its own: `/enterprise-boundary`,
+`/system-boundary` and `/container-boundary`, which the format panel offers in place of the network
+and trust meanings.
 
 With the `transitions` chrome (the state machine's), Connect mode draws the first kind too, and
 also offers the state it starts from, last, for a transition to itself. Its label is always a label: nothing typed there names a kind. Tab on a state adds the
@@ -330,7 +335,7 @@ Changing the kind by name keeps the dash, and so does Reset Style.
 
 `"relationships": {"router": "ranks"}` (OPN-204, D778) draws the type's lines round its topics:
 right-angled, each on its own track, through the strips between the graph's ranks, which widen
-when they need to (up to six times `rankGap`). The class, ER and state diagrams have it. It is
+when they need to (up to six times `rankGap`). The class, ER, state and C4 diagrams have it. It is
 the only key a type needs, on a technical type laid out as a graph.
 
 - It routes tree edges and relationships whose line is `elbow` or `flow-*`. A relationship that
@@ -350,11 +355,12 @@ the only key a type needs, on a technical type laid out as a graph.
 - Lines meet a topic at its shape's outline, whatever the shape: a diamond's slope, a pill's end.
 - Labels need nothing from you. The gap between ranks widens for them, and each is placed on its
   own line clear of topics, other labels and caps (OPN-146). Where the flow runs right that also
-  keeps nearly all of them off other lines; where it runs down, about one in three still lies over
-  one.
+  keeps nearly all of them off other lines; where it runs down, about one in ten can still lie
+  over one.
 
-Write the names in `DiagramKit.routerIDs`, `feedbackIDs` and `portIDs`; `Tests/kit-inventory.json` lists the
-types that have a router.
+Write the names in `DiagramKit.routerIDs`, `feedbackIDs` and `portIDs`; `Tests/kit-inventory.json`
+lists the types that have a router, and so does `RouteSceneTests.onlyATypeWithARouterIsRouted`, by
+hand.
 
 ### A technical type with no edge kinds (OPN-327)
 
@@ -559,7 +565,7 @@ One more part is code named by id, and one is data:
 ## 8. Mermaid: Copy as Mermaid and Export (OPN-299)
 
 `export.mermaid` names the Mermaid flavour that suits the type: `mindmap`, `flowchart`,
-`sequence`, `class`, `er`, `state` or `network` (`MermaidFormat.Flavour`, `DiagramKit.mermaidFlavours`). Every type
+`sequence`, `class`, `er`, `state`, `network` or `c4` (`MermaidFormat.Flavour`, `DiagramKit.mermaidFlavours`). Every type
 must name one. The class diagram says `"export": { "mermaid": "class" }`, the ER diagram
 `"er"`. Settings › Export and the export sheet list every registered flavour by themselves.
 
@@ -590,6 +596,12 @@ flavours open the same header. Such a flavour also gives `claims`, which looks a
 the header for a mark its exporter writes (`classDef openNexusNetwork`). A flavour that claims the
 text is asked first; without the mark it is `flowchart`'s.
 
+`MermaidC4` does it for the C4 diagram and `c4` (`C4Context`, `C4Container`, `C4Component`; which one
+follows from the kinds on the canvas). Where Mermaid has an argument each for what the model keeps as
+one text, the flavour splits it: an element's name, `[technology]` and description are its lines. What
+Mermaid reads but can't draw it writes as a comment of ours (`Flavour.note`), which only that flavour
+gets to read. `MermaidOutline` is the nesting it shares with `MermaidNetwork`.
+
 A type that needs a flavour Mermaid has but the exporter doesn't (`requirementDiagram`, say) is
 code. The ER diagram's `er` is the example to copy:
 
@@ -615,7 +627,7 @@ Nothing else lists flavours: the exporter, the importer, the export sheet and Se
 `allCases`. The catalog writer adds the name as a Settings option.
 
 PlantUML (`PlantUMLFormat.export`) follows the type's flavour: a flavour may register a
-`plantUML` writer. Only `sequence`, `flowchart` and `network` do. Class, ER and state diagrams export to
+`plantUML` writer. Only `sequence`, `flowchart`, `network` and `c4` do. Class, ER and state diagrams export to
 PlantUML as mind maps.
 
 ## 9. Starters
@@ -683,7 +695,7 @@ diagrams have until OPN-143.
 - **Three or more per type.** `StarterContentTests.everyTypeAndCollectionIsStocked` wants
   at least three templates for every type. A type with fewer needs an exemption by name in
   `StarterContentTests.stocked` (`stockedLater`, which holds `classDiagram`, `erDiagram`,
-  `stateDiagram` and `networkDiagram` today).
+  `stateDiagram`, `networkDiagram` and `c4Diagram` today).
 - **A guide** is `guide.json` (`schema/guide.schema.json`), named by `guide`. Its steps may
   name only the type's kinds, and a `rules` step only the type's rule provider. A tip's
   `{command.id}` must be a real command, and the Blank starter must not already meet the
@@ -812,6 +824,7 @@ These files, and no others, whatever the type is:
 | Edit | When | What fails without it |
 | --- | --- | --- |
 | `StarterContentTests.stocked` (`stockedLater`) | the type has fewer than three starters | `StarterContentTests.everyTypeAndCollectionIsStocked` |
+| The type's id in `RouteSceneTests.onlyATypeWithARouterIsRouted` | the type names a router | that test |
 | A new inference provider: `DiagramInferenceProvider` (`Diagram.swift`), `DiagramKit.inferenceProviders`, the schema's `inference.provider` enum, the set in `ArchitectureSequencePackageTests`, and `KitKindCheckTests.texts` if no sample gets one of its kinds | no provider or `byText` fits | the loader, `KitLookupTests.namedCodeMatchesItsLists`, `ArchitectureSequencePackageTests.inferenceProvidersReturnOnlyTheirKinds`, `KitKindCheckTests.everyInferenceProviderReturnsExactlyItsKinds` |
 | A new drawing: `SceneBuilder.drawings` (`TechDrawing.swift`), `DiagramKit.drawingIDs` (and `flowDrawingIDs`), the schema's `drawing` enum (and its `drawingDrawsFlows` rule) | no drawing fits | the loader, `KitLookupTests.namedCodeMatchesItsLists`, `FlowPackageTests.onlyAFlowDrawingStandsInForAnEdgeKind` |
 | New chrome: `DiagramChrome.providers` and a flag where the behaviour lives, `DiagramKit.chromeIDs`, the schema's `chrome` enum | no chrome fits | the loader, `KitChromeTests.namedInterfaceMatchesItsLists` |
@@ -836,7 +849,7 @@ The kit's limits, which aren't edits but which a new type runs into:
   takes the first type with compartments and the `class` flavour, so a second such type
   wouldn't import as itself. `MermaidER.type` and `MermaidState.type` do the same with `er` and
   `state`. PlantUML has no class, ER or state export. Pasted text is recognised as Mermaid only
-  for mind maps, flowcharts, sequences and class diagrams (`Interchange.sniff`); any flavour
+  for mind maps, flowcharts, sequences, class and C4 diagrams (`Interchange.sniff`); any flavour
   imports from a `.mmd` file.
 - **`layout.structure`** is checked only as `family.variant`, not against the layout
   engines.

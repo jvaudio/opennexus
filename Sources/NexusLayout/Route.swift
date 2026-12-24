@@ -78,14 +78,15 @@ public struct Route: Sendable, Equatable {
             if endsAcross { p[last - 1].y = p[last].y } else { p[last - 1].x = p[last].x }
         }
         out.points = p
-        // The label stays on its line, as far along its segment as it was.
+        // The label stays on its line, as far along its segment and as far off it as it was.
         if let label {
             let (i, f) = place(of: label)
-            if p.count == points.count {
-                out.label = CGPoint(x: p[i].x + (p[i + 1].x - p[i].x) * f, y: p[i].y + (p[i + 1].y - p[i].y) * f)
-            } else {
-                out.label = out.point(at: f).point
+            func at(_ p: [CGPoint]) -> CGPoint {
+                CGPoint(x: p[i].x + (p[i + 1].x - p[i].x) * f, y: p[i].y + (p[i + 1].y - p[i].y) * f)
             }
+            let was = at(points)
+            let now = p.count == points.count ? at(p) : out.point(at: f).point
+            out.label = CGPoint(x: now.x + label.x - was.x, y: now.y + label.y - was.y)
         }
         return out
     }
