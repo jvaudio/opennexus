@@ -25,6 +25,12 @@ public final class TouchDocument: UIDocument {
                 self?.onMarkedEdited?()
             }
         }
+        // A live session that's over has the document saved before its own files go (D878).
+        s.onSaveNow = { [weak self] done in
+            guard let self else { return done(false) }
+            updateChangeCount(.done)
+            autosave { ok in done(ok) }
+        }
         return s
     }()
     private lazy var undoBridge = UndoManagerRegistrar { [weak self] in self?.undoManager }

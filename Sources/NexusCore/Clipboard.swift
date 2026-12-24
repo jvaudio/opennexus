@@ -115,27 +115,43 @@ extension CanvasEditor {
     public mutating func graft(
         _ src: Canvas, top: NodeID, under parent: NodeID, at index: Int? = nil, sameCanvas: Bool = false
     ) throws -> NodeID {
-        guard self[parent] != nil, src.nodes[top] != nil else { throw TreeOperationRefusal.missingNode }
+        let copies = try graft(src, tops: [top], under: parent, at: index, sameCanvas: sameCanvas)
+        guard let copy = copies.first else { throw TreeOperationRefusal.missingNode }
+        return copy
+    }
+
+    /// Copies several of `src`'s branches as one, so what joins two of them comes along too: a
+    /// relationship from one to another and a boundary around both (OPN-393). Returns the new tops.
+    private mutating func graft(
+        _ src: Canvas, tops: [NodeID], under parent: NodeID, at index: Int? = nil, sameCanvas: Bool
+    ) throws -> [NodeID] {
+        guard self[parent] != nil, tops.allSatisfy({ src.nodes[$0] != nil }) else {
+            throw TreeOperationRefusal.missingNode
+        }
+        // One copy of a topic listed twice, or listed beside the topic it is under.
+        var listed = Set(tops.flatMap { src.subtree($0).dropFirst() })
+        let tops = tops.filter { listed.insert($0).inserted }
         var map: [NodeID: NodeID] = [:]
-        for id in src.travelling(src.subtree(top)) { map[id] = makeNodeID() }
+        for id in src.travelling(tops.flatMap { src.subtree($0) }) { map[id] = makeNodeID() }
+        let topSet = Set(tops)
         insertCopies(of: src, map, sameCanvas: sameCanvas) { old, n in
-            guard old == top else { return }
+            guard topSet.contains(old) else { return }
             n.kind = .topic
             n.position = nil
         }
-        guard let newTop = map[top] else { throw TreeOperationRefusal.missingNode }
+        let copies = tops.compactMap { map[$0] }
         update(parent) {
             $0.folded = false
             if let index, index <= $0.children.count {
-                $0.children.insert(newTop, at: index)
+                $0.children.insert(contentsOf: copies, at: index)
             } else {
-                $0.children.append(newTop)
+                $0.children.append(contentsOf: copies)
             }
         }
         // A relationship comes along when every end does: a topic, boundary or summary of the
-        // branch (D181). Zones stay behind, and so do relationships to them.
+        // branches (D181). Zones stay behind, and so do relationships to them.
         copyElements(of: src, nodes: map, relationships: src.relationships, sameCanvas: false)
-        return newTop
+        return copies
     }
 
     /// Pastes a zone fragment (`Canvas.zoneFragment`) moved by `dx`, `dy`: each zone gets a
@@ -285,12 +301,13 @@ extension CanvasEditor {
         return "\(prefix)\(i)\(suffix)"
     }
 
-    /// Pastes a fragment: each of its top-level topics becomes a child of `parent`.
+    /// Pastes a fragment: each of its top-level topics becomes a child of `parent`, with the
+    /// relationships and boundaries among them.
     /// `sameCanvas`: it was copied from this canvas in this document (D230).
     @discardableResult
     public mutating func paste(_ fragment: Canvas, under parent: NodeID, sameCanvas: Bool = false) throws -> [NodeID] {
         let tops = fragment.nodes[fragment.root]?.children ?? []
-        return try tops.map { try graft(fragment, top: $0, under: parent, sameCanvas: sameCanvas) }
+        return tops.isEmpty ? [] : try graft(fragment, tops: tops, under: parent, sameCanvas: sameCanvas)
     }
 }
 

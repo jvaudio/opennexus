@@ -207,6 +207,9 @@ public enum DiagramCatalog {
     /// In these the central topic is the diagram's title, not a node in the graph.
     public static func rootIsTitle(_ t: DiagramType) -> Bool { DiagramDescriptor[t].rootIsTitle }
 
+    /// Whether an export writes the central topic as the title, joined to nothing (OPN-388).
+    public static func hasTitle(_ t: DiagramType) -> Bool { isTechnical(t) && rootIsTitle(t) }
+
     /// The structure a type lays out with.
     public static func structure(for t: DiagramType) -> LayoutStructure { t.defaultStructure }
 

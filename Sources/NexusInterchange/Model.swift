@@ -169,6 +169,11 @@ public struct ICanvas: Sendable, Equatable {
         self.root = root
     }
 
+    /// Whether it has no topic of the source's: only a root made up for a title.
+    var isEmpty: Bool {
+        root.children.isEmpty && floating.isEmpty && (synthesizedRoot || DiagramCatalog.hasTitle(type))
+    }
+
     public var topicCount: Int {
         root.count + floating.reduce(0) { $0 + $1.count } + summaries.reduce(0) { $0 + $1.topic.count }
             + callouts.reduce(0) { $0 + $1.topic.count }

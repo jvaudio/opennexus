@@ -13,6 +13,12 @@ import NIOCore
 /// hashes only). A room is deleted when its host ends it, or after `OPENNEXUS_ROOM_IDLE_DAYS`
 /// without anyone connected.
 public actor RoomHub {
+    /// The version of what clients and the relay say to each other (the app's `RoomProtocol`).
+    /// 1: apps up to 0.5. 2: a session carries its document's AI lock (D741); an app that
+    /// doesn't know it would keep an unlocked copy of a locked document, so it can't join.
+    /// The lock itself is an op like any other, sealed: the relay can't tell it from an edit.
+    public static let protocolVersion = 2
+
     public enum Role: String, Sendable { case edit, view }
 
     /// What the relay keeps about a room besides its sealed bytes.
@@ -63,6 +69,8 @@ public actor RoomHub {
 
     public enum Refusal: Error, Equatable, Sendable {
         case unauthorized, notFound, full, tooManyRooms, readOnly, tooLarge, badMessage
+        /// The app is older than `protocolVersion`. `joining`: it has nothing of the session yet.
+        case outdated(joining: Bool)
         var code: String {
             switch self {
             case .unauthorized: "unauthorized"
@@ -72,6 +80,11 @@ public actor RoomHub {
             case .readOnly: "read-only"
             case .tooLarge: "too-large"
             case .badMessage: "bad-message"
+            // Apps of version 1 know no code for this. They say why and stop at `unauthorized`,
+            // but also delete what they keep of the session, edits not sent yet included. So
+            // that's for someone joining, who has nothing to lose. Others get a code they show
+            // and otherwise ignore: they stay offline, and go on once updated.
+            case .outdated(let joining): joining ? "unauthorized" : "version"
             }
         }
         var message: String {
@@ -83,6 +96,7 @@ public actor RoomHub {
             case .readOnly: "You can view this session but not edit it."
             case .tooLarge: "That change is larger than this server allows."
             case .badMessage: "The server didn’t understand a message."
+            case .outdated: "This live session needs a newer version of OpenNexus. Update OpenNexus, then try again."
             }
         }
     }
@@ -159,10 +173,15 @@ public actor RoomHub {
 
     // MARK: Sockets
 
-    /// Joins with a capability; the welcome is the first thing on `out`.
-    public func join(_ id: String, cap: String, since: Int, out: AsyncStream<String>.Continuation) throws -> String {
+    /// Joins with a capability; the welcome is the first thing on `out`. `version`: the one the
+    /// app speaks.
+    public func join(
+        _ id: String, cap: String, since: Int, version: Int = RoomHub.protocolVersion,
+        out: AsyncStream<String>.Continuation
+    ) throws -> String {
         guard let room = rooms[id] else { throw Refusal.notFound }
         guard let role = role(room, cap) else { throw Refusal.unauthorized }
+        guard version >= Self.protocolVersion else { throw Refusal.outdated(joining: since == 0) }
         guard room.members.count < config.roomMaxMembers else { throw Refusal.full }
         let m = "m\(room.nextMember)"
         room.nextMember += 1
@@ -397,6 +416,8 @@ enum Frames {
         var seq: Int?
         var cap: String?
         var since: Int?
+        /// The version the app speaks (`hello`).
+        var version: Int?
         /// `data`, decoded, when it's a sealed envelope.
         var sealed: Data?
     }
@@ -409,7 +430,7 @@ enum Frames {
 
     struct Raw: Decodable {
         var t: String
-        var id, seq, since: Loose<Int>?
+        var id, seq, since, v: Loose<Int>?
         var cap, data: Loose<String>?
     }
 
@@ -425,7 +446,8 @@ enum Frames {
             sealed = d
         }
         return Parsed(
-            type: o.t, id: count(o.id), seq: count(o.seq), cap: o.cap?.value, since: count(o.since), sealed: sealed)
+            type: o.t, id: count(o.id), seq: count(o.seq), cap: o.cap?.value, since: count(o.since),
+            version: count(o.v), sealed: sealed)
     }
 
     static func text(_ o: [String: Any]) -> String {
@@ -443,7 +465,7 @@ enum Frames {
     ) -> String {
         var o: [String: Any] = [
             "t": "welcome", "role": role.rawValue, "member": member, "members": members, "ops": ops.map(entry),
-            "seq": seq,
+            "seq": seq, "v": RoomHub.protocolVersion,
         ]
         if let (n, d) = snapshot { o["snapshot"] = ["seq": n, "data": d.base64EncodedString()] }
         return text(o)
@@ -578,7 +600,9 @@ extension ShareAPI {
         let (stream, out) = AsyncStream<String>.makeStream()
         let member: String
         do {
-            member = try await rooms.join(id, cap: cap, since: hello.since ?? 0, out: out)
+            // One that doesn't say which version it speaks is taken as the first.
+            member = try await rooms.join(
+                id, cap: cap, since: hello.since ?? 0, version: hello.version ?? 1, out: out)
         } catch let r as RoomHub.Refusal {
             try await outbound.write(.text(Frames.error(r)))
             return

@@ -33,6 +33,63 @@ import Testing
         #expect(c.nodes.count == before)
     }
 
+    /// Several topics paste with what joins them: relationships from one to another and to a boundary
+    /// around both, and a task's dependency on another. One step to undo (OPN-393).
+    @Test func severalTopicsPasteWithWhatJoinsThem() throws {
+        var c = sampleCanvas()
+        var undo = UndoStack()
+        let (pricing, channels, risks) = (id(c, "Pricing"), id(c, "Channels"), id(c, "Risks"))
+        let free = id(c, "Free tier")
+        try c.edit("Link", undo: &undo) { e in
+            let around = try e.addBoundary(around: [pricing, channels], title: "Market")
+            e.updateBoundary(around) { $0.meaning = "zone" }
+            _ = try e.addBoundary(around: [channels, risks], title: "Half copied")
+            e.connect(free, to: channels, label: "feeds")
+            e.connect(.topic(channels), to: .boundary(around), label: "in")
+            e.connect(risks, to: pricing, label: "outside")
+            e.update(pricing) { $0.todo = Todo(done: false) }
+            e.update(channels) {
+                var t = Todo(done: false)
+                t.after = [TaskDependency(task: pricing)]
+                $0.todo = t
+            }
+        }
+        let f = c.fragment([pricing, channels])
+        let before = c
+        for sameCanvas in [true, false] {
+            let tops = try c.edit("Paste", undo: &undo) { try $0.paste(f, under: risks, sameCanvas: sameCanvas) }
+            #expect(tops.map { c.nodes[$0]?.text } == ["Pricing", "Channels"])
+            #expect(c.nodes[risks]?.children.suffix(2) == tops[...])
+            #expect(c.boundaries.count == before.boundaries.count + 1 && c.boundaries.last?.nodes == tops)
+            #expect(c.boundaries.last?.title == "Market" && c.boundaries.last?.meaning == "zone")
+            let new = c.relationships.dropFirst(before.relationships.count)
+            #expect(new.map(\.label) == ["feeds", "in"])
+            let copy = try #require(c.nodes[tops[0]]?.children.first { c.nodes[$0]?.text == "Free tier" })
+            #expect(new.first?.from == .topic(copy) && new.first?.to == .topic(tops[1]))
+            #expect(new.last?.to == c.boundaries.last.map { .boundary($0.id) })
+            #expect(c.nodes[tops[1]]?.todo?.after.map(\.task) == [tops[0]], "it waits for the copy")
+            #expect(c.validate().isEmpty)
+            undo.undo()!.apply(to: &c)
+            #expect(c == before && c.relationships == before.relationships && c.boundaries == before.boundaries)
+        }
+    }
+
+    /// A fragment from elsewhere that lists a topic twice, or a topic and one under it, gives one copy
+    /// with one parent (D883).
+    @Test func aTopicListedTwicePastesOnce() throws {
+        var c = sampleCanvas()
+        var undo = UndoStack()
+        let (pricing, channels, free) = (id(c, "Pricing"), id(c, "Channels"), id(c, "Free tier"))
+        let risks = id(c, "Risks")
+        var f = c.fragment([pricing, channels])
+        f.nodes[f.root]?.children = [pricing, channels, pricing, free]
+        let count = c.nodes.count
+        let tops = try c.edit("Paste", undo: &undo) { try $0.paste(f, under: risks) }
+        #expect(tops.map { c.nodes[$0]?.text } == ["Pricing", "Channels"])
+        #expect(c.nodes.count == count + f.subtree(pricing).count + f.subtree(channels).count)
+        #expect(c.validate().isEmpty, "\(c.validate())")
+    }
+
     @Test func copiedRootPastesAsTopic() throws {
         var c = sampleCanvas()
         var undo = UndoStack()

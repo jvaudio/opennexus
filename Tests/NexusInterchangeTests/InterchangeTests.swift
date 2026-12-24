@@ -359,6 +359,63 @@ import Testing
         let (mm, _) = Interchange.parsePasted("flowchart TD\n  A[One] --> B[Two]")!
         #expect(mm.type == .flowchart && mm.root.children.first?.text == "Two")
     }
+
+    /// Every registered flavour's own text is Mermaid when pasted, titled or not, so the next one is too
+    /// (OPN-383); ordinary text that begins with one of its words isn't.
+    @Test func everyMermaidFlavourIsRecognised() throws {
+        for f in MermaidFormat.Flavour.allCases {
+            let type = try #require(DiagramDescriptor.all.first { $0.export.mermaid == f.rawValue }?.type)
+            var e = CanvasEditor(Canvas(id: "c1", title: "", type: type, rootText: ""))
+            let a = try e.addChild(of: e.canvas.root, text: "Alpha")
+            let b = try e.addChild(of: e.canvas.root, text: "Beta")
+            e.connect(a, to: b, label: "x")
+            var text = f.write(e.canvas)
+            #expect(Interchange.sniff(text: text) == .mermaid, "\(text)")
+            if !text.hasPrefix("---") { text = "---\ntitle: T\n---\n" + text }
+            #expect(Interchange.sniff(text: text) == .mermaid, "\(text)")
+            #expect(Interchange.parsePasted(text) != nil, "\(text)")
+        }
+        for text in [
+            "stateDiagram\n    A --> B\n", "classDiagram-v2\n    class A\n", "graph LR;\n    A --> B\n",
+            "flowchart-elk TD\n    A --> B\n", "graph TD; A-->B\n",
+        ] { #expect(Interchange.sniff(text: text) == .mermaid, "\(text)") }
+        for text in [
+            "Graph\n\tNodes\n\tEdges", "Graphs\n\tNodes", "Flowchart\n\tStart", "graph theory is old\n\tEuler",
+            "Flowchart symbols\n\tBox", "erDiagram notes\n\tKeys", "stateDiagram and others\n\tOne",
+        ] { #expect(Interchange.sniff(text: text) == .text, "\(text)") }
+    }
+
+    /// Text that only begins like a header is no diagram, and neither is a header with nothing under
+    /// it: both paste as the text they are (D883).
+    @Test func textThatLooksLikeAHeaderStaysText() throws {
+        for text in [
+            "StateDiagramReport.swift", "ClassDiagramView", "sequenceDiagram.png", "erDiagram:\n  tables: 3",
+            "erDiagrams", "mindmaps\n\tIdea", "C4ContextMenu", "Mindmap\n\tIdea", "erdiagram", "graph:",
+        ] { #expect(Interchange.sniff(text: text) == .text, "\(text)") }
+        let (tables, _) = try #require(Interchange.parsePasted("erDiagram:\n  tables: 3"))
+        #expect(tables.root.text == "erDiagram:" && tables.root.children.map(\.text) == ["tables: 3"])
+        for text in [
+            "StateDiagramReport.swift", "erDiagram", "stateDiagram", "stateDiagram-v2", "classDiagram", "C4Context",
+            "sequenceDiagram", "mindmap", "flowchart TD", "graph LR", "erDiagram\n", "stateDiagram\n%% nothing yet",
+        ] { #expect(Interchange.parsePasted(text)?.0.type.rawValue ?? "mindmap" == "mindmap", "\(text)") }
+        for text in ["erDiagram", "stateDiagram", "sequenceDiagram", "mindmap", "flowchart TD"] {
+            #expect(Interchange.parsePasted(text) == nil, "one line is one topic: \(text)")
+        }
+        // A diagram of one thing isn't empty.
+        for text in ["mindmap\n  Idea", "flowchart TD\n  A[One]", "erDiagram\n  A", "C4Context\n  Person(a, \"A\")"] {
+            let (ic, _) = try #require(Interchange.parsePasted(text))
+            #expect(["Idea", "One", "A"].contains((ic.root.children.first ?? ic.root).text), "\(text)")
+        }
+    }
+
+    /// The two that weren't known, pasted.
+    @Test func pastedEntitiesAndStates() throws {
+        let (er, _) = try #require(Interchange.parsePasted("erDiagram\n    A ||--o{ B : has\n"))
+        #expect(er.type.rawValue == "erDiagram" && er.root.children.map(\.text) == ["A", "B"] && er.links.count == 1)
+        let (state, _) = try #require(Interchange.parsePasted("stateDiagram-v2\n    Idle --> Busy : go\n"))
+        #expect(state.type.rawValue == "stateDiagram" && state.root.children.map(\.text) == ["Idle", "Busy"])
+        #expect(state.links.map(\.label) == ["go"])
+    }
 }
 
 /// D170, D172: relationships that end on a zone, in and out of other formats.
@@ -494,6 +551,86 @@ import Testing
         var plain = c
         plain.relationships = []
         #expect(!Mermaid.flowchart(plain).contains("boundary_") && !PlantUMLFormat.graph(plain).contains("boundary_"))
+    }
+}
+
+/// OPN-388: a diagram whose central topic is its title, in Mermaid and draw.io.
+@Suite struct TitledDiagramExportTests {
+    /// An architecture diagram: a VPC around a subnet around a database, neither ended on, a boundary
+    /// with no title, and one relationship.
+    func architecture() throws -> Canvas {
+        var e = CanvasEditor(Canvas(id: "c1", title: "Shop", type: .architecture, rootText: "Shop: v2"))
+        let web = try e.addChild(of: e.canvas.root, text: "Web")
+        let api = try e.addChild(of: e.canvas.root, text: "API")
+        let db = try e.addChild(of: api, text: "Orders")
+        let vpc = try e.addBoundary(around: [api], title: "VPC")
+        e.updateBoundary(vpc) { $0.meaning = "vpc" }
+        let subnet = try e.addBoundary(around: [db], title: "Private subnet")
+        e.updateBoundary(subnet) { $0.meaning = "subnet" }
+        _ = try e.addBoundary(around: [web])
+        e.connect(web, to: api, label: "calls")
+        e.connect(web, to: e.canvas.root, label: "to the title")
+        #expect(e.canvas.validate().isEmpty)
+        return e.canvas
+    }
+
+    /// Checked against Mermaid's parser and as drawn, in 11 and 13.
+    @Test func mermaidKeepsBoundariesAndTheTitleApart() throws {
+        let text = MermaidFormat.export(try architecture())
+        #expect(
+            text == """
+                ---
+                title: "Shop: v2"
+                ---
+                flowchart TD
+                    n2["Web"]
+                    n3["API"]
+                    n4["Orders"]
+                    subgraph boundary_b1 ["VPC"]
+                        n3
+                        subgraph boundary_b2 ["Private subnet"]
+                            n4
+                        end
+                    end
+                    subgraph boundary_b3 [" "]
+                        n2
+                    end
+                    n3 --> n4
+                    n2 -.->|calls| n3
+
+                """)
+        // A type whose central topic is a step is as it was (D182).
+        var flow = CanvasEditor(Canvas(id: "c1", title: "", type: .flowchart, rootText: "Start"))
+        let next = try flow.addChild(of: flow.canvas.root, text: "Next")
+        _ = try flow.addBoundary(around: [next], title: "Phase")
+        #expect(
+            MermaidFormat.export(flow.canvas) == """
+                flowchart TD
+                    n1(["Start"])
+                    n2["Next"]
+                    n1 --> n2
+
+                """)
+    }
+
+    @Test func drawIOKeepsBoundariesAndTheTitleApart() throws {
+        let c = try architecture()
+        let text = DrawIOFormat.export(c)
+        /// The `name` attribute of each cell with `mark` in it.
+        func cells(_ mark: String, _ name: String) -> [String] {
+            text.components(separatedBy: "\n").filter { $0.contains("<mxCell") && $0.contains(mark) }.map {
+                String(($0.components(separatedBy: " \(name)=\"").last ?? "").prefix { $0 != "\"" })
+            }
+        }
+        #expect(cells("id=\"boundary_", "value").sorted() == ["", "Private subnet", "VPC"])
+        #expect(cells("style=\"text;", "value") == ["Shop: v2"])
+        #expect(cells("edge=\"1\"", "value") == ["", "calls", "to the title"])
+        #expect(cells("edge=\"1\"", "source") == ["n3", "n2", "n2"])
+        #expect(cells("edge=\"1\"", "target") == ["n4", "n3", "n1"])
+        // The outer one first, so it sits behind.
+        let ids = cells("id=\"boundary_", "id")
+        let (outer, inner) = (ids.firstIndex(of: "boundary_b1"), ids.firstIndex(of: "boundary_b2"))
+        #expect(try #require(outer) < #require(inner))
     }
 }
 

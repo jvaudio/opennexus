@@ -266,6 +266,39 @@ func sharedCanonical(_ doc: DocumentModel) -> String {
         #expect(a.controller.canvasID == "c1")
     }
 
+    /// Topics pasted with the relationship and boundary that join them (OPN-393) reach the other side
+    /// whole, go with one ⌘Z, and are in the file of a document with a password.
+    @Test func joinedTopicsPasteInASession() async throws {
+        let (a, b) = try await pair()
+        a.controller.pasteboard = MemoryPasteboard()
+        let (pricing, channels) = (try topic(a, "Pricing"), try topic(a, "Channels"))
+        a.controller.perform("Join") { e in
+            e.connect(pricing, to: channels, label: "feeds")
+            _ = try e.addBoundary(around: [pricing, channels], title: "Market")
+        }
+        let before = try #require(a.store.model.canvases["c1"])
+        a.controller.setSelection(Selection(primary: pricing, nodes: [pricing, channels]))
+        a.controller.copySelection()
+        a.controller.select(try topic(a, "Risks"))
+        a.controller.paste()
+        let after = try #require(a.store.model.canvases["c1"])
+        #expect(after.relationships.count == before.relationships.count + 1)
+        #expect(after.boundaries.count == before.boundaries.count + 1 && after.validate().isEmpty)
+        try await waitUntil("Ben has the copies") { sharedCanonical(a.store.model) == sharedCanonical(b.store.model) }
+        #expect(b.store.model.canvases["c1"]?.boundaries.last?.nodes == after.boundaries.last?.nodes)
+
+        let key = CollabMac.key()
+        let sealed = try PackageCrypto.encrypt(NexusPackage.files(for: a.store.model), with: key)
+        let back = try NexusPackage.read(files: try PackageCrypto.decrypt(sealed, with: key)).canvases["c1"]
+        #expect(back?.relationships == after.relationships && back?.boundaries == after.boundaries)
+
+        let session = try #require(a.session)
+        #expect(session.undo())
+        #expect(a.store.model.canvases["c1"]?.boundaries.count == before.boundaries.count)
+        try await waitUntil("Ben's go too") { sharedCanonical(a.store.model) == sharedCanonical(b.store.model) }
+        #expect(b.store.model.canvases["c1"]?.relationships.count == before.relationships.count)
+    }
+
     /// ⌘Z in a session is selective: Ana's undo puts back her own change, but not where Ben
     /// changed the same thing since.
     @Test func undoNeverRevertsSomeoneElsesLaterChange() async throws {

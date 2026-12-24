@@ -19,14 +19,21 @@ public enum MermaidFormat {
     /// joins only those writes such an end on the box around it.
     static func endsOnRows(_ c: Canvas) -> [NodeID] {
         let tops = Set((c.nodes[c.root]?.children ?? []) + c.floating)
-        return c.relationships.compactMap(\.topics).flatMap { [$0.0, $0.1] }
-            .filter { $0 != c.root && !tops.contains($0) }
+        // One to the central topic isn't written at all.
+        return c.relationships.compactMap(\.topics).filter { $0.0 != c.root && $0.1 != c.root }
+            .flatMap { [$0.0, $0.1] }.filter { !tops.contains($0) }
     }
 
-    /// What `export` leaves out of the canvas.
+    /// What `export` leaves out of the canvas: what the flavour says, and a relationship to the title,
+    /// which is no part of the diagram in any of them (OPN-388).
     public static func report(_ c: Canvas, flavour: Flavour? = nil) -> ExportReport {
         var out = ExportReport(format: "Mermaid")
-        (flavour ?? self.flavour(for: c)).losses?(c, &out)
+        let flavour = flavour ?? self.flavour(for: c)
+        flavour.losses?(c, &out)
+        // A mind map has no relationships at all.
+        guard DiagramCatalog.hasTitle(c.type), flavour != .mindmap else { return out }
+        let n = c.relationships.count { $0.from == .topic(c.root) || $0.to == .topic(c.root) }
+        if n > 0 { out.skip(CoreText.t("Relationships to the diagram’s title"), n) }
         return out
     }
 

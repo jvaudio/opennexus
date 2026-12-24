@@ -20,8 +20,12 @@ struct MermaidOutline {
     let loose: [NodeID]
     /// The outermost groups.
     let groups: [EndGroup]
+    /// Whether a group around nothing is written, for a kind that has a place for one (a subgraph).
+    /// Mermaid refuses a C4 boundary with nothing in it.
+    let writesEmpty: Bool
 
-    init(_ c: Canvas) {
+    init(_ c: Canvas, writesEmpty: Bool = false) {
+        self.writesEmpty = writesEmpty
         let titled = !DiagramCatalog.isTechnical(c.type) || DiagramCatalog.rootIsTitle(c.type)
         title = titled ? c.nodes[c.root]?.text ?? "" : nil
         let tops = (titled ? c.nodes[c.root]?.children ?? [] : [c.root]) + c.floating
@@ -33,17 +37,19 @@ struct MermaidOutline {
         loose = topics.filter { !grouped.contains($0) }
     }
 
-    /// The place of a group's first topic; nil for a group around none, which isn't written.
+    /// The place of a group's first topic; nil for a group around none.
     private func first(_ g: EndGroup) -> Int? {
         (g.nodes.compactMap { place[$0] } + g.groups.compactMap(first)).min()
     }
 
     /// What a group holds, or the diagram, in the canvas's order: a group is where its first
-    /// topic is.
+    /// topic is, and one around none is last.
     func inside(_ nodes: [NodeID], _ groups: [EndGroup]) -> [(id: NodeID?, group: EndGroup?)] {
         var held: [(at: Int, id: NodeID?, group: EndGroup?)] = []
         for id in nodes { if let at = place[id] { held.append((at, id, nil)) } }
-        for g in groups { if let at = first(g) { held.append((at, nil, g)) } }
+        for (i, g) in groups.enumerated() {
+            if let at = first(g) ?? (writesEmpty ? topics.count + i : nil) { held.append((at, nil, g)) }
+        }
         return held.sorted { $0.at < $1.at }.map { ($0.id, $0.group) }
     }
 

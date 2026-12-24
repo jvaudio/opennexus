@@ -43,6 +43,29 @@ import Testing
         }
     }
 
+    /// Names every JavaScript object has: Mermaid 11 parses them and then can't draw the diagram, so
+    /// they are labels, for every flavour (OPN-397). Checked as drawn, in a browser.
+    @Test(arguments: ["classDiagram", "erDiagram", "stateDiagram", "networkDiagram", "c4Diagram"])
+    func namesOfJavaScriptObjects(_ type: String) throws {
+        let words = [
+            "constructor", "__proto__", "toString", "hasOwnProperty", "valueOf", "isPrototypeOf",
+            "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__",
+            "__lookupSetter__",
+        ]
+        var e = blank(type)
+        var ids: [NodeID] = []
+        for w in words { ids.append(try e.addChild(of: e.canvas.root, text: w)) }
+        for (a, b) in zip(ids, ids.dropFirst()) { e.connect(a, to: b, label: "x") }
+        if type != "classDiagram", type != "erDiagram" { _ = try e.addBoundary(around: [ids[0]], title: "valueOf") }
+        let text = MermaidFormat.export(e.canvas)
+        let quoted = text.replacing(/"[^"]*"/, with: "\"\"")
+        for w in words { #expect(!quoted.contains(try Regex("\\b\(w)\\b")), "\(w): \(text)") }
+        let (back, report) = try load(text)
+        #expect(Set(back.nodes.values.map(\.text)).isSuperset(of: words) && back.relationships.count == 11, "\(text)")
+        #expect(report.notConverted == 0, "\(report.lines)")
+        if type != "classDiagram", type != "erDiagram" { #expect(back.boundaries.map(\.title) == ["valueOf"]) }
+    }
+
     // MARK: Entity relationship
 
     /// Mermaid's own words, alone or before a hyphen, are aliased as an entity's name and
@@ -395,7 +418,7 @@ import Testing
     /// the new texts through them as the plan says ("How it was checked"), then change the hash.
     func check(_ type: String, _ texts: [String]) {
         let accepted = [
-            "classDiagram": "355352fab03895be", "erDiagram": "8714e713d79cc0a", "stateDiagram": "c3fb16e73ad89773",
+            "classDiagram": "9287a7f0ee8ebdcf", "erDiagram": "aef7ddd0da031be2", "stateDiagram": "f231f547f410eb49",
         ]
         #expect(Self.hash(texts.joined()) == accepted[type])
     }

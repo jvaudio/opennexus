@@ -70,6 +70,7 @@ public enum SessionFile {
         store.savesStarted += 1
         let ticket = SaveTicket(number: store.savesStarted)
         store.onWillSaveFile?(ticket)
+        store.willSaveLock(ticket)
         session(store)?.fileWillSave(store.model)
         return ticket
     }
@@ -87,6 +88,7 @@ public enum SessionFile {
         guard let ticket else { return }
         store.onWroteFile?(ticket, ok)
         guard ok else { return }
+        store.wroteLock(ticket)
         switch store.fileSeal {
         case .removing(let old, let after) where ticket.number > after:
             store.fileSeal = .plain
@@ -375,7 +377,10 @@ public enum SessionFile {
         center: CollabCenter = .shared, keptChats: ((String) -> [AIChat])? = nil
     ) -> CollabSession? {
         store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
+        // A window that locked again reads back what it held, which its file may not have yet.
+        let (open, inFile) = (store.ai.hasRead, store.fileHasLock)
         store.replace(with: doc)
+        if open { store.fileHasLock = inFile }
         // Chats kept on this device were left out of the sealed files: back, as on opening (OPN-349).
         putBackChats(store, keptChats)
         if let s = session(store) {

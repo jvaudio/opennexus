@@ -227,6 +227,14 @@ seconds behind. End Session deletes what the server kept; everyone keeps their c
 made to a session's document while it's closed are merged in when it reopens. Turn on "Live
 co-editing" in Settings › Privacy & Data › Network first.
 
+"Use Only On-Device AI for This Document" goes with the session: anyone who can edit can turn it
+on, for everyone, and every copy keeps it after the session, also for people who join later or
+were offline. During the session nobody can turn it off; afterwards each person can, for their
+own copy. While a copy isn't up to date with the session (connecting, or offline), its AI requests
+use only on-device models, and a copy that misses the end of a session keeps that until you turn
+it off. A build from before this can't join a session, and is told to update; the server has
+to be updated too.
+
 What a session keeps on your disk (its state, what it last saw in the file, and any "(edited
 while closed)" copy) is sealed with the document's password when it has one, and nothing is
 written for the session while the document is locked. Two things aren't sealed: what's kept for a
