@@ -18,13 +18,16 @@ import Testing
         /// On the stub of any line, its own too.
         var onCaps: [String] = []
         var onLines: [String] = []
-        /// Labels the router says are in a gap too narrow for them.
+        /// Labels the router says are in a gap that may not widen as far as they need (D781), and
+        /// how many of `onLines` are theirs.
         var crowded = 0
+        var crowdedOnLines = 0
 
         var isClean: Bool { offLine.isEmpty && onNodes.isEmpty && onLabels.isEmpty && onCaps.isEmpty }
         var description: String {
             "\(labels) labels: \(offLine.count) off their line, \(onNodes.count) on nodes, \(onLabels.count) on labels, "
-                + "\(onCaps.count) on caps, \(onLines.count) on other lines; \(crowded) in gaps at their limit"
+                + "\(onCaps.count) on caps, \(onLines.count) on other lines (\(crowdedOnLines) of them in gaps at their limit); "
+                + "\(crowded) in gaps at their limit"
         }
         mutating func add(_ o: Tally) {
             labels += o.labels
@@ -34,6 +37,7 @@ import Testing
             onCaps += o.onCaps
             onLines += o.onLines
             crowded += o.crowded
+            crowdedOnLines += o.crowdedOnLines
         }
     }
 
@@ -77,6 +81,7 @@ import Testing
         for l in links {
             guard let size = l.label, let r = routes[l.id] else { continue }
             t.labels += 1
+            if r.labelIsCrowded { t.crowded += 1 }
             // On its line, which runs well inside it: through its middle where the flow runs right.
             guard let box = chip(r, size), holds(box, r) else {
                 t.offLine.append(l.id)
@@ -92,6 +97,9 @@ import Testing
         t.onNodes = report.labelsOnNodes
         t.onLabels = report.labelsOnLabels
         t.onLines = report.labelsOnLines
+        for l in links where routes[l.id]?.labelIsCrowded == true {
+            t.crowdedOnLines += report.labelsOnLines.count { $0.hasPrefix("\(l.id) + ") }
+        }
         #expect(report.throughNodes.isEmpty && report.shared.isEmpty, "\(report)")
         return t
     }
@@ -194,11 +202,12 @@ import Testing
         #expect(tight.plan.crowdedLabels == 5)
         #expect(tight.plan.channelWidths[1] == 144)
         let t = Self.tally(tight.routes, g.links, tight.rects)
-        #expect(t.offLine.isEmpty && t.onNodes.isEmpty && !t.onLabels.isEmpty, "\(t)")
+        #expect(t.offLine.isEmpty && t.onNodes.isEmpty && !t.onLabels.isEmpty && t.crowded == 5, "\(t)")
         // With room there is nothing to count.
         let free = g.routed(.right, gap: 120)
         #expect(free.plan.crowdedLabels == 0)
-        #expect(Self.tally(free.routes, g.links, free.rects).isClean)
+        let roomy = Self.tally(free.routes, g.links, free.rects)
+        #expect(roomy.isClean && roomy.crowded == 0, "\(roomy)")
     }
 
     /// The label of a line whose ends move stays on it (a drag, until it is laid out again).
@@ -283,8 +292,10 @@ import Testing
             }
             print("\(d): \(all)")
             #expect(all.labels > 1_500, "\(d)")
-            // One in fifty where the flow runs right, one in ten where it runs down.
-            #expect(all.onLines.count * (d == .right ? 50 : 10) <= all.labels, "\(d): \(all)")
+            // Exactly what it is today: sizes are given, not measured, so it is the same everywhere.
+            // None of it comes from a gap at its limit.
+            #expect(all.onLines.count <= (d == .right ? 13 : 61), "\(d): \(all)")
+            #expect(all.crowded == 0 && all.crowdedOnLines == 0, "\(d): \(all)")
         }
     }
 }

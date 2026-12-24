@@ -34,15 +34,76 @@ import Testing
         ].compactMap { $0?.boundingBoxOfPath }
     }
 
-    /// Everything a label covers that it may not, and how many lie over another line.
-    static func covered(_ s: Scene, _ c: Canvas) -> (hard: [String], onLines: Int, labels: Int) {
+    /// What labels cover: what they may not, and each time one lies over another line, by why.
+    struct Covered: CustomStringConvertible {
+        var hard: [String] = []
+        var labels = 0
+        /// Over a line on its way into or out of a topic, near another's end there.
+        var atEnds = 0
+        /// Over a line between its ends: past a rank, or where it turns.
+        var between = 0
+        /// Over the curve of a loop.
+        var onLoops = 0
+        /// A loop's own label over a line that goes to or from its topic, or past it.
+        var loopsLabels = 0
+        /// Any of those by a label in a gap at its widest (D781), and how many such labels.
+        var crowded = 0
+        var crowdedLabels = 0
+
+        var onLines: Int { atEnds + between + onLoops + loopsLabels }
+        var description: String {
+            "\(labels) labels, \(onLines) times on another line: \(atEnds) at its ends, \(between) between them, "
+                + "\(onLoops) on a loop, \(loopsLabels) by a loop's label; \(crowded) of them, and \(crowdedLabels) "
+                + "labels, in gaps at their limit\(hard.isEmpty ? "" : "; \(hard)")"
+        }
+        static func += (a: inout Covered, b: Covered) {
+            a.hard += b.hard
+            a.labels += b.labels
+            a.atEnds += b.atEnds
+            a.between += b.between
+            a.onLoops += b.onLoops
+            a.loopsLabels += b.loopsLabels
+            a.crowded += b.crowded
+            a.crowdedLabels += b.crowdedLabels
+        }
+    }
+
+    /// Whether a curved line passes through `rect`.
+    static func crosses(_ path: CGPath, _ rect: CGRect) -> Bool {
+        var at = CGPoint.zero
+        var hit = false
+        path.applyWithBlock { e in
+            let q = e.pointee.points
+            switch e.pointee.type {
+            case .moveToPoint, .addLineToPoint: at = q[0]
+            case .addCurveToPoint:
+                let (a, b, c, d) = (at, q[0], q[1], q[2])
+                for i in 0...200 {
+                    let t = CGFloat(i) / 200
+                    let u = 1 - t
+                    let (w0, w1, w2, w3) = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
+                    let x = w0 * a.x + w1 * b.x + w2 * c.x + w3 * d.x
+                    let y = w0 * a.y + w1 * b.y + w2 * c.y + w3 * d.y
+                    if rect.contains(CGPoint(x: x, y: y)) { hit = true }
+                }
+                at = d
+            default: break
+            }
+        }
+        return hit
+    }
+
+    static func covered(_ s: Scene, _ c: Canvas) -> Covered {
+        var out = Covered()
         let owners = c.compartmentOwners()
         let boxes = s.order.filter { $0 != c.root && owners[$0] == nil }.map { ($0, s.nodes[$0]!.frame.rect) }
         let caps = s.relationships.map { ($0.relationship.id, Self.caps(s, $0)) }
         let chips = s.relationships.compactMap { r in chip(s, r).map { (r, $0) } }
         var hard: [String] = []
-        var onLines = 0
         for (i, (r, rect)) in chips.enumerated() {
+            let isCrowded = r.route?.labelIsCrowded == true
+            let before = out.onLines
+            if isCrowded { out.crowdedLabels += 1 }
             let id = "\(r.relationship.id) “\(r.relationship.label)”"
             for (n, b) in boxes where b.intersects(rect) { hard.append("\(id) on \(c.nodes[n]!.text)") }
             for (o, other) in chips[(i + 1)...] where other.intersects(rect) {
@@ -55,18 +116,35 @@ import Testing
                 from: CGPoint(x: rect.midX, y: rect.midY), to: Base.drawn(s, r).path)
             // Through its middle, or, where the flow runs down, at least 9 points inside its sides.
             let down = r.route?.startSide == .top || r.route?.startSide == .bottom
-            if own > (r.route == nil ? rect.height / 2 : down ? rect.width / 2 - 9 : 0.01) {
+            if r.route == nil {
+                // A loop's curve runs through its label.
+                if !crosses(Base.drawn(s, r).path, rect) { hard.append("\(id) is off its loop") }
+            } else if own > (down ? rect.width / 2 - 9 : 0.01) {
                 hard.append("\(id) is \(own) off its line")
             }
             for o in s.relationships where o.relationship.id != r.relationship.id {
-                guard let p = o.route?.points else { continue }
-                for (a, b) in zip(p, p.dropFirst())
+                guard let p = o.route?.points else {
+                    if crosses(Base.drawn(s, o).path, rect) { out.onLoops += 1 }
+                    continue
+                }
+                for (k, (a, b)) in zip(p, p.dropFirst()).enumerated()
                 where max(a.x, b.x) > rect.minX && min(a.x, b.x) < rect.maxX && max(a.y, b.y) > rect.minY
                     && min(a.y, b.y) < rect.maxY
-                { onLines += 1 }
+                {
+                    if r.route == nil {
+                        out.loopsLabels += 1
+                    } else if k == 0 || k == p.count - 2 {
+                        out.atEnds += 1
+                    } else {
+                        out.between += 1
+                    }
+                }
             }
+            if isCrowded { out.crowded += out.onLines - before }
         }
-        return (hard, onLines, chips.count)
+        out.hard = hard
+        out.labels = chips.count
+        return out
     }
 
     // MARK: Labels
@@ -109,22 +187,73 @@ import Testing
     }
 
     /// 320 seeded diagrams of the four routed types. No label covers a topic, a label or a cap. Over
-    /// another line one can still lie where lines meet a box, or a loop its state, closer than a
-    /// label is tall: how many do is printed.
+    /// another line one can still lie, never because a gap is at its widest; how often, and where,
+    /// is printed. The ceilings are what it was when they were written, with room for the few that
+    /// come and go with how wide a font sets the labels.
     @Test func labelsCoverNothingOnRandomDiagrams() {
         var state: UInt64 = 146
-        for type in [RouteSamples.classType, RouteSamples.erType, RouteSamples.stateType, "c4Diagram"] {
-            var (labels, onLines) = (0, 0)
+        let ceilings: [(DiagramType, Int)] = [
+            (RouteSamples.classType, 11), (RouteSamples.erType, 5), (RouteSamples.stateType, 19), ("c4Diagram", 49),
+        ]
+        for (type, most) in ceilings {
+            var all = Covered()
             for i in 0..<80 {
                 let c = Self.random(type, &state)
                 let found = Self.covered(Base.scene(c), c)
                 #expect(found.hard.isEmpty, "\(type.rawValue) \(i): \(found.hard)")
-                labels += found.labels
-                onLines += found.onLines
+                all += found
             }
-            print("\(type.rawValue): \(labels) labels, \(onLines) times on another line")
-            // A C4 diagram flows down, where a label is long across the lines beside it.
-            #expect(labels > 300 && onLines * (type == "c4Diagram" ? 7 : 20) <= labels, "\(type.rawValue)")
+            print("\(type.rawValue): \(all)")
+            #expect(all.labels > 300 && all.onLines <= most, "\(type.rawValue): \(all)")
+            #expect(all.crowdedLabels == 0, "\(type.rawValue): \(all)")
+        }
+    }
+
+    // MARK: Loops
+
+    /// On a type that isn't routed a loop's label is where it was before labels were routed (D778,
+    /// D881): along the quadratic through the loop, the caps not looked at.
+    @Test func anUnroutedLoopsLabelStays() throws {
+        let box = CGRect(x: -60, y: 0, width: 120, height: 40)
+        for (position, x, y) in [("start", -12.0, -25.5), ("middle", 0, -35.75), ("end", 12, -26.7)] {
+            var c = Canvas(id: "c1", title: "Retry", type: .flowchart, rootText: "A")
+            c = Base.edit(c) { e in
+                let r = e.connect(e.canvas.root, to: e.canvas.root, label: "retry")
+                e.updateRelationship(r) {
+                    $0.labelPosition = position
+                    $0.ends = ["none", "filled-arrow"]
+                }
+            }
+            let s = Base.scene(c)
+            let r = try #require(s.relationships.first)
+            #expect(!s.hasRouter && r.route == nil)
+            let topic = s.rect(of: r.relationship.from)!
+            let chip = try #require(Self.chip(s, r))
+            let g = RelationshipGeometry.loop(r.relationship, on: topic)
+            let at = g.point(at: Scene.labelAt(r.relationship))
+            #expect(abs(chip.midX - at.x) < 0.01 && abs(chip.midY - at.y) < 0.01, "\(position)")
+            #expect(g.label == nil)
+            // The numbers themselves, on a box of a known size.
+            let p = RelationshipGeometry.loop(r.relationship, on: box).point(at: Scene.labelAt(r.relationship))
+            #expect(abs(p.x - x) < 0.5 && abs(p.y - y) < 0.1, "\(position): \(p)")
+        }
+    }
+
+    /// Start, middle and end are three places on a routed type's loop too, whatever its caps.
+    @Test func aLoopsLabelHasThreePlaces() throws {
+        for (type, kind) in [(RouteSamples.stateType, "transition"), (RouteSamples.erType, "zeroOrMoreToZeroOrMore")] {
+            var places: [CGFloat] = []
+            for position in ["start", "middle", "end"] {
+                var c = RouteSamples.build(
+                    "Loop", type, [("A", []), ("B", [])], [("A", "B", kind, ""), ("A", "A", kind, "again")])
+                c = Base.edit(c) { e in
+                    e.updateRelationship(e.canvas.relationships[1].id) { $0.labelPosition = position }
+                }
+                let s = Base.scene(c)
+                #expect(Self.covered(s, c).hard.isEmpty, "\(type.rawValue) \(position)")
+                places.append(try #require(Self.chip(s, s.relationships[1])).midX)
+            }
+            #expect(places[0] < places[1] - 5 && places[1] < places[2] - 5, "\(type.rawValue): \(places)")
         }
     }
 
@@ -285,6 +414,40 @@ import Testing
         let (a, b) = (s.rect(of: r.relationship.from)!, s.rect(of: r.relationship.to)!)
         let g = s.geometry(of: r, from: a.offsetBy(dx: 30, dy: 9), to: b.offsetBy(dx: 30, dy: 9))
         #expect(g.start.x == Base.drawn(s, r).start.x + 30 && g.start.y == Base.drawn(s, r).start.y + 9)
+    }
+
+    /// Folding an entity hides its columns, not their relationships: they are drawn to the entity,
+    /// from the same end as before, and to their rows again when it is unfolded (D881).
+    @Test func aFoldedEntityKeepsItsColumnsLines() throws {
+        let c = RouteSamples.erColumns()
+        let open = Base.scene(c)
+        let employee = Base.node(c, "EMPLOYEE")
+        let folded = Base.edit(c) { e in try! e.toggleFold(employee) }
+        let s = Base.scene(folded)
+        #expect(s.nodes[Base.node(c, "int manager_id FK")] == nil, "its columns are hidden")
+        #expect(s.relationships.map(\.relationship.id) == open.relationships.map(\.relationship.id))
+        #expect(s.relationships.map(\.relationship.to) == open.relationships.map(\.relationship.to))
+        let box = s.nodes[employee]!.frame.rect
+        for r in s.relationships {
+            let ends = [r.relationship.from.topic!, r.relationship.to.topic!]
+            let inside = ends.map { folded.compartmentOwners()[$0] == employee || $0 == employee }
+            if inside == [true, true] {
+                #expect(r.loopBox == employee)
+                #expect(Base.drawn(s, r).path == RelationshipGeometry.loop(r.relationship, on: box).path)
+            } else {
+                let p = try #require(r.route?.points)
+                for (isIn, at) in zip(inside, [p.first!, p.last!]) where isIn {
+                    #expect((at.x == box.minX || at.x == box.maxX) && box.minY...box.maxY ~= at.y)
+                }
+            }
+        }
+        #expect(Self.covered(s, folded).hard.isEmpty)
+        #expect(Base.scene(Base.edit(folded) { e in try! e.toggleFold(employee) }).relationships == open.relationships)
+        // Elsewhere a folded topic still hides the lines to what is under it.
+        var map = c
+        map.type = .mindmap
+        #expect(
+            Base.scene(Base.edit(map) { e in try! e.toggleFold(employee) }).relationships.count < c.relationships.count)
     }
 
     /// Only a package that says so ends lines on rows.

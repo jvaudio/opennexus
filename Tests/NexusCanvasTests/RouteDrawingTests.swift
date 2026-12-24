@@ -237,22 +237,48 @@ import Testing
         #expect(hit(lines[0].y + 13, 22) == .relationship(lines[1].id))
         #expect(hit(lines[1].y + 21, 22) == .relationship(lines[1].id))
 
-        // Through the pointer, 22 points of the view: a tap, and a long press's menu.
+        // Through the pointer, for a tap and a long press's menu: 22 points of the view, and never
+        // more than 22 of the canvas (D881).
         let pointer = try #require(view.pointer)
-        for y in [lines[1].y + 20 / view.camera.zoom, lines[1].y + 24 / view.camera.zoom] {
-            let p = view.camera.toView(CGPoint(x: x, y: y))
-            let near = y < lines[1].y + 22 / view.camera.zoom
-            h.controller.selectedElement = nil
-            pointer.down(at: p, clickCount: 1, modifiers: [], emptyDrag: CanvasPointer.EmptyDrag.none, lineSlop: slop)
-            pointer.up(at: p, modifiers: [])
-            #expect(h.controller.selectedElement == (near ? .relationship(lines[1].id) : nil))
-            if near { #expect(pointer.menuTarget(at: p, lineSlop: slop) == .element(.relationship(lines[1].id))) }
-            #expect(pointer.menuTarget(at: p) == .canvas(view.camera.toWorld(p)))
+        for zoom in [0.3, 1, 2] as [CGFloat] {
+            view.setZoom(zoom)
+            #expect(abs(view.camera.zoom - zoom) < 0.001)
+            let reach = 22 / max(zoom, 1)
+            for (away, near) in [(reach - 1, true), (reach + 1, false)] {
+                let w = CGPoint(x: x, y: lines[1].y + away)
+                let p = view.camera.toView(w)
+                h.controller.selectedElement = nil
+                pointer.down(
+                    at: p, clickCount: 1, modifiers: [], emptyDrag: CanvasPointer.EmptyDrag.none, lineSlop: slop)
+                pointer.up(at: p, modifiers: [])
+                let line = ElementRef.relationship(lines[1].id)
+                #expect(h.controller.selectedElement == (near ? line : nil), "\(zoom) \(away)")
+                let menu = pointer.menuTarget(at: p, lineSlop: slop)
+                if near { #expect(menu == .element(line)) } else { #expect(menu != .element(line)) }
+            }
         }
+        view.setZoom(1)
+
+        // A double tap beside a line adds a topic, as anywhere on the canvas; on the line it opens
+        // the line's label.
+        func doubleTap(_ y: CGFloat) {
+            let p = view.camera.toView(CGPoint(x: x, y: y))
+            for count in [1, 2] {
+                pointer.down(
+                    at: p, clickCount: count, modifiers: [], emptyDrag: CanvasPointer.EmptyDrag.none, lineSlop: slop)
+                pointer.up(at: p, modifiers: [])
+            }
+        }
+        let floating = h.canvas.floating.count
+        doubleTap(lines[1].y)
+        #expect(h.controller.edit?.element == .relationship(lines[1].id) && h.canvas.floating.count == floating)
+        h.controller.commitEdit()
         // On a topic's edge the line is nearer than 22 points, and the topic is taken.
         let a = scene.nodes[RouteSceneTests.node(c, "A")]!.frame.rect
         let on = view.camera.toView(CGPoint(x: a.maxX - 3, y: a.minY + 4))
         #expect(pointer.menuTarget(at: on, lineSlop: slop) == .topic(RouteSceneTests.node(c, "A")))
+        doubleTap(lines[1].y + 15)
+        #expect(h.canvas.floating.count == floating + 1, "15 points from the line")
     }
 
     // MARK: The format panel

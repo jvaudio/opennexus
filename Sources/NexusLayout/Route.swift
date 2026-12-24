@@ -15,6 +15,9 @@ public struct Route: Sendable, Equatable {
     public var endSide: Side
     /// The label's centre, when the router placed one.
     public var label: CGPoint?
+    /// The label is in a gap that would have to be wider than it may be to keep its labels apart
+    /// (D781), so it may cover another.
+    public var labelIsCrowded = false
     /// How much farther than its ends the line runs to meet a shape narrower than its box there
     /// (a diamond away from its corner). The scene sets them; the route itself ends on the box.
     public var startInset: CGFloat = 0

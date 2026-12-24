@@ -441,6 +441,10 @@
       "comment" : "UI text (ERDiagramReport.swift)",
       "extractionState" : "migrated"
     },
+    "Member a relationship ends on (it ends on the class)" : {
+      "comment" : "UI text (ClassDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
     "Saved as Mermaid" : {
       "comment" : "UI text (CanvasController+Files.swift)",
       "extractionState" : "migrated"

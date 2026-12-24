@@ -331,6 +331,11 @@ public struct Scene {
     public var decor: [SceneDecor] = []
     /// Each topic's effective node type on a technical canvas (Guide mode reuses them).
     public var nodeTypes: [NodeID: NodeType] = [:]
+    /// Its type's package names a router (D778).
+    package var hasRouter = false
+    /// Each relationship's end that is a row folded away, by the topic still showing that it is
+    /// folded into: the relationship is drawn to that one (D881).
+    package var foldedRows: [NodeID: NodeID] = [:]
     /// DFD rule checks for this canvas.
     public var violations: [DFDRules.Violation] = []
     /// The flows its type's package refuses, with the package's reasons, on a type whose rule
@@ -345,7 +350,7 @@ public struct Scene {
     /// rectangle, or a summary's bracket.
     public func rect(of end: RelationshipEnd) -> CGRect? {
         switch end {
-        case .topic(let id): nodes[id]?.frame.rect
+        case .topic(let id): (nodes[id] ?? foldedRows[id].flatMap { nodes[$0] })?.frame.rect
         case .zone(let id): zones.first { $0.zone.id == id }?.rect
         case .boundary(let id): boundaries.first { $0.boundary.id == id }?.rect
         case .summary(let id): summaries.first { $0.summary.id == id }?.bracket
@@ -355,7 +360,7 @@ public struct Scene {
     /// The colour a relationship takes from its source end ("source" colour).
     package func sourceColor(_ end: RelationshipEnd) -> RGBA? {
         switch end {
-        case .topic(let id): nodes[id]?.branchColor
+        case .topic(let id): (nodes[id] ?? foldedRows[id].flatMap { nodes[$0] })?.branchColor
         case .zone(let id): zones.first { $0.zone.id == id }?.color
         case .boundary(let id): boundaries.first { $0.boundary.id == id }?.color
         case .summary(let id): summaries.first { $0.summary.id == id }?.color
@@ -1196,6 +1201,16 @@ public struct SceneBuilder {
         // Relationships between visible topics, zones, boundaries and summaries.
         let relationshipColor =
             canvas.style.elements.relationship.color.flatMap(RGBA.init(hexString:)) ?? env.theme.relationship
+        // A row folded away with its entity has its relationships drawn to the entity (D881).
+        scene.hasRouter = typeTraits.relationships.router != nil
+        if scene.hasRouter, let owners = techResult?.owners, !owners.isEmpty {
+            for end in canvas.relationships.compactMap(\.topics).flatMap({ [$0.0, $0.1] })
+            where scene.nodes[end] == nil && owners[end] != nil {
+                var up = end
+                while scene.nodes[up] == nil, let parent = parents[up] { up = parent }
+                if up != canvas.root, scene.nodes[up] != nil { _ = up }
+            }
+        }
         for r in canvas.relationships where scene.rect(of: r.from) != nil && scene.rect(of: r.to) != nil {
             let color: RGBA =
                 switch r.color {

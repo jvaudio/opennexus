@@ -59,7 +59,7 @@ extension HostedTests {
             let on = h.view.camera.toView(CGPoint(x: box.midX, y: box.midY))
             h.view.tap(at: CGPoint(x: on.x, y: on.y + 30), count: 1, modifiers: [])
             #expect(h.controller.selectedElement == nil)
-            h.view.tap(at: CGPoint(x: on.x, y: on.y + 18), count: 1, modifiers: [])
+            h.view.tap(at: CGPoint(x: on.x, y: on.y + 18 * min(1, h.view.camera.zoom)), count: 1, modifiers: [])
             #expect(h.controller.selectedElement == .relationship(r.relationship.id))
         }
 

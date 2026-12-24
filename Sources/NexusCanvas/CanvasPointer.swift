@@ -69,6 +69,10 @@ package final class CanvasPointer {
     /// A finger's `lineSlop`: a line is then as wide to a tap as a button, 44 points.
     package static let touchLineSlop: CGFloat = 22
 
+    /// A `lineSlop` in canvas points: as far as it says on screen, and no more than that on the
+    /// canvas, where zoomed out it would reach over half a diagram (D881).
+    private func reach(_ lineSlop: CGFloat) -> CGFloat { lineSlop / camera.zoom }
+
     var camera: Camera { surface.camera }
     var elements: ElementRenderer { renderer.elements }
 
@@ -112,7 +116,7 @@ package final class CanvasPointer {
             }
             return .topic(id)
         }
-        if let el = elements.hitTest(w, slop: lineSlop / camera.zoom) { return .element(el) }
+        if let el = elements.hitTest(w, slop: reach(lineSlop)) { return .element(el) }
         return .canvas(w)
     }
 
@@ -278,7 +282,8 @@ package final class CanvasPointer {
                 id: id, start: w, subtree: sub, origins: origins, floating: floating, active: false, target: nil)
             return
         }
-        if let el = elements.hitTest(w, slop: lineSlop / camera.zoom) {
+        // A double tap beside a line adds a topic; only one on the line itself is the line's.
+        if let el = elements.hitTest(w, slop: reach(lineSlop)) {
             if clickCount == 2 {
                 controller.selectElement(el)
                 controller.beginEditingElement(el)

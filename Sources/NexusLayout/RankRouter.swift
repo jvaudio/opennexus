@@ -91,7 +91,7 @@ public enum RankRouter {
         /// Links left sharing a line because no order or port separates them.
         public internal(set) var unresolved = 0
         /// Labels in a channel that would have to be wider than it may be to keep them apart.
-        public internal(set) var crowdedLabels = 0
+        public var crowdedLabels: Int { labels.count { $0.isCrowded } }
 
         var direction = GraphLayout.Direction.right
         var rankCount = 0
@@ -867,6 +867,9 @@ final class RankPlanner {
         // A gap no canvas has is bad input, like such a coordinate.
         let gap = options.rankGap > 0 && options.rankGap < RankRouter.limit ? options.rankGap : 0
         let widest = options.maxChannel > 0 && options.maxChannel < RankRouter.limit ? options.maxChannel : gap
+        if labelled > 0 && options.direction == .down {
+            chooseGaps(stepPath, stepIndex, start, stubs, widest: RankRouter.half(widest))
+        }
         let work = Channel(most, scratch)
         // How long each channel's longest cluster is, from its first track to its last.
         let spans = scratch.take(channels)
@@ -903,6 +906,13 @@ final class RankPlanner {
         /// Where runs meet the channel's near and far sides, and which run does.
         let near, nearRun, far, farRun: Ints
         let used, slots, state, stack, order, low, high, height, key, spare, spareKey: Ints
+        /// Where lines cross this channel's tracks, sorted, with which do (`listCrossings`).
+        let crossAt, crossBy: Ints
+        @exclusivity(unchecked) var crossings = 0
+        /// How many steps the channel has.
+        @exclusivity(unchecked) var steps = 0
+        /// The few of those near the label in hand.
+        let close: Ints
         /// By track of the cluster in hand: 1 when a label sits on it, then how far along it is.
         let flags: Ints
 
@@ -929,6 +939,9 @@ final class RankPlanner {
             spare = scratch.take(n * 2)
             spareKey = scratch.take(n * 2)
             flags = scratch.take(n)
+            crossAt = scratch.take(n * 2)
+            crossBy = scratch.take(n * 2)
+            close = scratch.take(RankPlanner.closest * 2)
         }
     }
 
@@ -1078,6 +1091,8 @@ final class RankPlanner {
             i += 1
         }
 
+        if labels > 0 { listCrossings(paths, stepIndex, n, runs, w) }
+
         // Clusters: runs that touch, directly or through others.
         i = 0
         while i < runs {
@@ -1098,7 +1113,7 @@ final class RankPlanner {
             }
             var length = (highest - 1) * RankRouter.trackPitch
             if labels > 0 {
-                length += placeRunLabels(paths, stepIndex, n, cluster: i, j, highest, w)
+                length += placeRunLabels(cluster: i, j, highest, w)
             }
             if length > span { span = length }
             while i < j {

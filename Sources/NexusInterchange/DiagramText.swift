@@ -15,6 +15,14 @@ public enum MermaidFormat {
         (flavour ?? self.flavour(for: c)).write(c)
     }
 
+    /// The ends of relationships on a topic inside a top-level one, once for each: a flavour that
+    /// joins only those writes such an end on the box around it.
+    static func endsOnRows(_ c: Canvas) -> [NodeID] {
+        let tops = Set((c.nodes[c.root]?.children ?? []) + c.floating)
+        return c.relationships.compactMap(\.topics).flatMap { [$0.0, $0.1] }
+            .filter { $0 != c.root && !tops.contains($0) }
+    }
+
     /// What `export` leaves out of the canvas.
     public static func report(_ c: Canvas, flavour: Flavour? = nil) -> ExportReport {
         var out = ExportReport(format: "Mermaid")

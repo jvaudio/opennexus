@@ -273,9 +273,12 @@ extension SceneBuilder {
         let traits = DiagramDescriptor[canvas.type]
         let endsOnRows = traits.relationships.ports == "rows"
         var middles: [NodeID: [NodeID: CGFloat]] = [:]
-        /// Where a line ends on `row`, from its box's top; nil to spread it along the box.
+        /// Where a line ends on `row`, from its box's top; nil to spread it along the box. A row
+        /// folded away ends where the topic it is folded into does.
         func port(_ row: NodeID) -> CGFloat? {
             guard endsOnRows, let box = boxes.owners[row] else { return nil }
+            var row = row
+            while sizes[row] == nil, let up = parents[row] { row = up }
             let rows = middles[box] ?? Self.rowMiddles(box, in: boxes, sizes: sizes)
             middles[box] = rows
             return rows[row]
@@ -330,7 +333,8 @@ extension SceneBuilder {
             let a = owners[from] ?? from
             guard a == owners[to] ?? to, let size = g.sizes[a] else { continue }
             let r = drawn(stored, by: DiagramDescriptor[canvas.type].relationships)
-            let line = RelationshipGeometry.loop(r, on: CGRect(origin: .zero, size: size), place: loops[a, default: 0])
+            let line = RelationshipGeometry.loop(
+                r, on: CGRect(origin: .zero, size: size), place: loops[a, default: 0], clearsCaps: true)
             loops[a, default: 0] += 1
             var box = line.path.boundingBoxOfPath.insetBy(dx: -CGFloat(r.width) / 2, dy: -CGFloat(r.width) / 2)
             if !r.label.isEmpty, let p = line.label {

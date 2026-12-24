@@ -773,7 +773,7 @@ package final class ElementRenderer {
     /// moved by any drag in progress, or a boundary's or summary bracket's rectangle.
     package func rect(_ end: RelationshipEnd, _ frame: (NodeID) -> CGRect?) -> CGRect? {
         switch end {
-        case .topic(let id): return frame(id)
+        case .topic(let id): return frame(id) ?? scene.foldedRows[id].flatMap(frame)
         case .zone(let id):
             guard let r = scene.rect(of: end) else { return nil }
             let d = zoneOffsets[id] ?? .zero

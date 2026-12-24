@@ -25,6 +25,8 @@ extension RankRouter {
         var side: Int
         /// Its middle, from the start of the room or, for the far one, back from its end.
         var at: Int
+        /// Its channel would have to be wider than it may be.
+        var isCrowded = false
     }
 
     /// The room a channel keeps for labels before its tracks and after them, and how long its
@@ -99,7 +101,6 @@ extension RankPlanner {
         let want = t > 0 ? (t < 1 ? Int((t * 1000).rounded()) : 1000) : 0
         labelWant[l] = reversed ? 1000 - want : want
         labelled += 1
-        if down { labelStep[l] = min(labelWant[l] * steps[l] / 1000, steps[l] - 1) }
     }
 
     // MARK: Labels on runs (the flow runs down)
@@ -119,10 +120,7 @@ extension RankPlanner {
 
     /// Makes room for the labels on the runs of one cluster (`stack[i..<j]`, of `tracks` tracks)
     /// and finds each its place along its run; how much longer the cluster gets.
-    func placeRunLabels(
-        _ paths: Ints, _ stepIndex: Ints, _ n: Int, cluster i: Int, _ j: Int, _ tracks: Int,
-        _ w: RankPlanner.Channel
-    ) -> Int {
+    func placeRunLabels(cluster i: Int, _ j: Int, _ tracks: Int, _ w: RankPlanner.Channel) -> Int {
         let flags = w.flags
         var t = 0
         while t < tracks {
@@ -167,91 +165,235 @@ extension RankPlanner {
                 plan.labels.append(
                     RankRouter.Label(
                         path: l, channel: channel[l] + way[l] * w.step[run],
-                        across: placeOnRun(at, paths, stepIndex, n, i, j, w), size: labelAlong[l], side: -1, at: p))
+                        across: placeOnRun(at, w), size: labelAlong[l], side: -1, at: p))
             }
             x += 1
         }
         return total
     }
 
+    /// How many lines on each side a label looks at for a place between them. More than that many
+    /// under one label can't be cleared by moving it.
+    static let closest = 2_000
+
+    /// Where a label on a run from `a` to `b` may have its middle, and where path `l` wants it, on
+    /// its step `k`. Whole on its run where that is long enough; it may stand past the run's ends,
+    /// its line still well inside it, when that clears another.
+    func span(_ l: Int, _ k: Int) -> (low: Int, high: Int, want: Int) {
+        let half = labelAcross[l] / 2
+        let a = place[first[l] + k]
+        let b = place[first[l] + k + 1]
+        let (left, right) = a < b ? (a, b) : (b, a)
+        let reach = half > RankRouter.labelHold ? half - RankRouter.labelHold : 0
+        // Where on this run the path's own fraction falls.
+        var part = labelWant[l] * steps[l] - 1000 * k
+        if part < 0 { part = 0 }
+        if part > 1000 { part = 1000 }
+        var want = (a + b) / 2
+        if right - left >= 2 * half {
+            want = a + (b - a) * part / 1000
+            if want < left + half { want = left + half }
+            if want > right - half { want = right - half }
+        }
+        return (left - reach, right + reach, want)
+    }
+
+    /// The first of `n` sorted numbers that is over `v`.
+    func firstOver(_ v: Int, _ list: Ints, _ n: Int) -> Int {
+        var a = 0
+        var b = n
+        while a < b {
+            let m = (a + b) / 2
+            if list[m] > v { b = m } else { a = m + 1 }
+        }
+        return a
+    }
+
+    /// The place in `low...high` nearest `want` where a label `half` wide each way covers the
+    /// fewest of `n` sorted lines, and how many. Beyond `from...to` lines aren't known.
+    func clearest(_ list: Ints, _ n: Int, half: Int, low: Int, high: Int, want: Int, from: Int, to: Int)
+        -> (at: Int, covers: Int)
+    {
+        let wide = half + 2
+        var best = want
+        var fewest = firstOver(want + wide - 1, list, n) - firstOver(want - wide, list, n)
+        if fewest == 0 { return (want, 0) }
+        var away = 0
+        let lowest = low > from + wide ? low : from + wide
+        let highest = high < to - wide ? high : to - wide
+        // Just past each line, on either side. The lines a label there covers are the next ones
+        // on or before it, so both ends of what it covers only ever move on.
+        var ahead = 0
+        var behind = 0
+        var same = 0
+        var i = 0
+        while i < n {
+            let line = list[i]
+            while same < n && list[same] <= line { same += 1 }
+            while ahead < n && list[ahead] < line + 2 * wide { ahead += 1 }
+            while list[behind] <= line - 2 * wide { behind += 1 }
+            let after = line + wide
+            if after >= lowest && after <= highest {
+                let hits = ahead - same
+                let d = after > want ? after - want : want - after
+                if hits < fewest || hits == fewest && d < away {
+                    best = after
+                    fewest = hits
+                    away = d
+                }
+            }
+            let before = line - wide
+            // The first line at this place stands for all of them.
+            if before >= lowest && before <= highest && (i == 0 || list[i - 1] < line) {
+                let hits = i - behind
+                let d = before > want ? before - want : want - before
+                if hits < fewest || hits == fewest && d < away {
+                    best = before
+                    fewest = hits
+                    away = d
+                }
+            }
+            i += 1
+        }
+        return (best, fewest)
+    }
+
+    /// Picks the gap each label goes in, of those its line crosses, in link order: where it is
+    /// likely to cover the fewest lines, then where there is room, then nearest to where it wants
+    /// to be. Tracks aren't known yet, so a line that turns in a gap counts half where it comes in
+    /// and half where it goes out.
+    func chooseGaps(_ stepPath: Ints, _ stepIndex: Ints, _ start: Ints, _ stubs: Ints, widest: Int) {
+        let channels = plan.rankCount + 1
+        let total = start[channels]
+        let ends = scratch.take(total * 2)
+        let owners = scratch.take(total * 2)
+        let spare = scratch.take(total * 2)
+        let spareOwner = scratch.take(total * 2)
+        var i = 0
+        while i < total {
+            let p = first[stepPath[i]] + stepIndex[i]
+            ends[i * 2] = place[p]
+            ends[i * 2 + 1] = place[p + 1]
+            owners[i * 2] = stepPath[i]
+            owners[i * 2 + 1] = stepPath[i]
+            i += 1
+        }
+        var c = 0
+        while c < channels {
+            let n = (start[c + 1] - start[c]) * 2
+            if n > 1 { sort(ends + start[c] * 2, owners + start[c] * 2, n, spare, spareOwner) }
+            c += 1
+        }
+        let load = scratch.take(channels)
+        let close = scratch.take(Self.closest * 2)
+        var l = 0
+        while l < count {
+            if labelAlong[l] > 0 {
+                var step = 0
+                var least = Int.max
+                // The gap it wants first: when that is clear, no other is looked at.
+                let wanted = min(labelWant[l] * steps[l] / 1000, steps[l] - 1)
+                step = wanted
+                var turn = 0
+                while turn < 1 && steps[l] > 1 {
+                    let k = turn == 0 ? wanted : turn <= wanted ? turn - 1 : turn
+                    turn += 1
+                    let off = distance((1000 * k + 500) / steps[l], labelWant[l])
+                    if off >= least { continue }
+                    let c = channel[l] + way[l] * k
+                    let s = span(l, k)
+                    let base = start[c] * 2
+                    let known = gather(
+                        ends + base, (start[c + 1] - start[c]) * 2, round: s.want, into: close
+                    ) { owners[base + $0] != l }
+                    let (_, covers) = clearest(
+                        close, known.count, half: labelAcross[l] / 2, low: s.low, high: s.high, want: s.want,
+                        from: known.from, to: known.to)
+                    let isFull = 2 * stubs[c] + load[c] + labelAlong[l] > widest
+                    let cost = covers * 10_000 + (isFull ? 5_000 : 0) + off
+                    if cost < least {
+                        least = cost
+                        step = k
+                    }
+                }
+                labelStep[l] = step
+                load[channel[l] + way[l] * step] += labelAlong[l] + 4
+            }
+            l += 1
+        }
+    }
+
+    /// The lines nearest `v` in a sorted list, `closest` at most each way, that `crosses` says
+    /// count; and between which places those are all there are.
+    func gather(_ list: Ints, _ n: Int, round v: Int, into close: Ints, _ crosses: (Int) -> Bool)
+        -> (count: Int, from: Int, to: Int)
+    {
+        let middle = firstOver(v, list, n)
+        var i = middle
+        while i > 0 && middle - i < Self.closest { i -= 1 }
+        var end = middle
+        while end < n && end - middle < Self.closest { end += 1 }
+        let from = i > 0 ? list[i] : -RankRouter.anywhere
+        let to = end < n ? list[end - 1] : RankRouter.anywhere
+        var count = 0
+        while i < end {
+            if crosses(i) {
+                close[count] = list[i]
+                count += 1
+            }
+            i += 1
+        }
+        return (count, from, to)
+    }
+
+    /// Lists where this channel's lines cross its tracks, once its runs have theirs. A line that
+    /// doesn't turn crosses them all; one that does crosses those before its own where it meets the
+    /// near side, and those after it where it meets the far one.
+    func listCrossings(_ paths: Ints, _ stepIndex: Ints, _ n: Int, _ runs: Int, _ w: Channel) {
+        let (at, by) = (w.crossAt, w.crossBy)
+        // Each entry is its path, its track, and 0 for the near side, 1 for the far, 2 for both.
+        var count = 0
+        var i = 0
+        while i < n {
+            let l = paths[i]
+            let k = stepIndex[i]
+            let p = first[l] + k
+            let code = (l * (n + 1) + track[p]) * 3
+            if place[p] == place[p + 1] {
+                at[count] = place[p]
+                by[count] = code + 2
+                count += 1
+            } else {
+                at[count] = place[p]
+                by[count] = code + (way[l] == 1 || k == 0 ? 0 : 1)
+                at[count + 1] = place[p + 1]
+                by[count + 1] = code + (way[l] == 1 || k == steps[l] - 1 ? 1 : 0)
+                count += 2
+            }
+            i += 1
+        }
+        if count > 1 { sort(at, by, count, w.spareKey, w.spare) }
+        w.crossings = count
+        w.steps = n
+    }
+
     /// The middle of the label on the run `order[at]`: as near as it can be to where it wants to
     /// be while it crosses the fewest other lines.
-    func placeOnRun(_ at: Int, _ paths: Ints, _ stepIndex: Ints, _ n: Int, _ i: Int, _ j: Int, _ w: Channel) -> Int {
+    func placeOnRun(_ at: Int, _ w: Channel) -> Int {
         let run = w.order[at]
         let l = w.path[run]
-        let half = labelAcross[l] / 2
-        let a = place[first[l] + w.step[run]]
-        let b = place[first[l] + w.step[run] + 1]
-        // Whole on its run where that is long enough; it may stand past the run's ends, its line
-        // still well inside it, when that clears another.
-        let reach = max(half - RankRouter.labelHold, 0)
-        let low = min(a, b) - reach
-        let high = max(a, b) + reach
-        // Where on this run the path's own fraction falls.
-        let part = min(max(labelWant[l] * steps[l] - 1000 * w.step[run], 0), 1000)
-        let fits = max(a, b) - min(a, b) >= 2 * half
-        let want = fits ? min(max(a + (b - a) * part / 1000, min(a, b) + half), max(a, b) - half) : (a + b) / 2
-        // The lines that cross this track: those that turn after it on their way in, those that
-        // turned before it on their way out, and those that don't turn.
-        let crossing = w.used
-        var lines = 0
-        var x = 0
-        while x < n {
-            let p = first[paths[x]] + stepIndex[x]
-            if place[p] == place[p + 1] && paths[x] != l && lines < 2 * n {
-                crossing[lines] = place[p]
-                lines += 1
-            }
-            x += 1
+        let mine = w.height[at] - 1
+        let s = span(l, w.step[run])
+        let (by, base) = (w.crossBy, w.steps + 1)
+        let known = gather(w.crossAt, w.crossings, round: s.want, into: w.close) { i in
+            let (side, code) = (by[i] % 3, by[i] / 3)
+            let theirs = code % base
+            return code / base != l && (side == 2 || (side == 0 ? theirs > mine : theirs < mine))
         }
-        x = i
-        while x < j {
-            let other = w.order[w.stack[x]]
-            let o = w.path[other]
-            let (from, to) = (w.from[other], w.to[other])
-            let mine = w.height[at]
-            let theirs = w.height[w.stack[x]]
-            if o != l && from != to && theirs != mine {
-                let k = w.step[other]
-                let entersNear = way[o] == 1 || k == 0
-                let leavesFar = way[o] == 1 || k == steps[o] - 1
-                if entersNear == (theirs > mine) {
-                    crossing[lines] = from
-                    lines += 1
-                }
-                if leavesFar == (theirs < mine) {
-                    crossing[lines] = to
-                    lines += 1
-                }
-            }
-            x += 1
-        }
-        func crossings(_ v: Int) -> Int {
-            var hits = 0
-            var x = 0
-            while x < lines {
-                if distance(crossing[x], v) < half + 2 { hits += 1 }
-                x += 1
-            }
-            return hits
-        }
-        var best = want
-        var fewest = crossings(want)
-        guard fewest > 0 else { return want }
-        x = 0
-        while x < lines * 2 {
-            // Just past each of them, on either side.
-            let v = crossing[x / 2] + (x % 2 == 0 ? half + 2 : -half - 2)
-            if v >= low && v <= high {
-                let hits = crossings(v)
-                if hits < fewest || hits == fewest && distance(v, want) < distance(best, want) {
-                    best = v
-                    fewest = hits
-                }
-            }
-            x += 1
-        }
-        return best
+        return clearest(
+            w.close, known.count, half: labelAcross[l] / 2, low: s.low, high: s.high, want: s.want, from: known.from,
+            to: known.to
+        ).at
     }
 
     /// Where labels sit on runs a channel's need is its longest cluster's.
@@ -259,7 +401,7 @@ extension RankPlanner {
         var i = 0
         while i < plan.labels.count {
             let c = plan.labels[i].channel
-            if 2 * stubs[c] + spans[c] > widest { plan.crowdedLabels += 1 }
+            if 2 * stubs[c] + spans[c] > widest { plan.labels[i].isCrowded = true }
             i += 1
         }
     }
@@ -451,7 +593,9 @@ extension RankPlanner {
         while i < plan.labels.count {
             plan.labels[i].at = middle[columnOf[i]]
             let c = sideOf[i] / 2
-            if 2 * stubs[c] + spans[c] + plan.rooms[c].near + plan.rooms[c].far > widest { plan.crowdedLabels += 1 }
+            if 2 * stubs[c] + spans[c] + plan.rooms[c].near + plan.rooms[c].far > widest {
+                plan.labels[i].isCrowded = true
+            }
             i += 1
         }
     }

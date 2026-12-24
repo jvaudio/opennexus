@@ -60,6 +60,60 @@ import TimingBudget
         #expect(m < 10, "\(note)")
     }
 
+    /// A diagram that flows down with a few topics everything else hangs from, and a label on every
+    /// line: 1,000 nodes, 10 of them with some 100 lines each, all in one gap, and 200 more lines
+    /// between any two. Placing a label among its gap's lines is what costs here (D881).
+    @Test func routesLabelledHubsFlowingDown() {
+        var rng = RouteRandom(state: 881)
+        let hubs = 10
+        let count = 1_000
+        var nodes: [RankRouter.Node] = []
+        for i in 0..<count {
+            let middle = i < hubs ? CGFloat(i) * 9_900 + 5_000 : CGFloat(i - hubs) * 100
+            let half: CGFloat = i < hubs ? 100 : 36
+            nodes.append(
+                RankRouter.Node(
+                    id: NodeID("n\(i)"), rank: i < hubs ? 0 : 1 + i % 2, across: (middle - half)...(middle + half)))
+        }
+        var links: [RankRouter.Link] = []
+        func link(_ a: Int, _ b: Int) {
+            links.append(
+                RankRouter.Link(
+                    id: "l\(links.count)", from: nodes[a].id, to: nodes[b].id,
+                    label: CGSize(width: 40 + links.count % 90, height: 22)))
+        }
+        for i in hubs..<count { link((i - hubs) / 99 % hubs, i) }
+        while links.count < 1_200 {
+            let (a, b) = (Int.random(in: 0..<count, using: &rng), Int.random(in: 0..<count, using: &rng))
+            if a != b { link(a, b) }
+        }
+        let options = RankRouter.Options(direction: .down, rankGap: 96)
+        var times: [Double] = []
+        for _ in 0..<9 {
+            let clock = SuspendingClock()
+            var plan: RankRouter.Plan?
+            var routes: [String: Route] = [:]
+            let took = clock.measure {
+                let made = RankRouter.plan(nodes: nodes, links: links, options: options)
+                // Each rank 60 thick, the gaps between them as wide as they were asked to be.
+                var ranks: [ClosedRange<CGFloat>] = []
+                for r in 0..<3 {
+                    let start = (ranks.last?.upperBound ?? 0) + (r > 0 ? made.channelWidths[r] : 0)
+                    ranks.append(start...(start + 60))
+                }
+                routes = RankRouter.place(made, ranks: ranks, along: nodes.map { ranks[$0.rank] })
+                plan = made
+            }
+            times.append(Self.ms(took))
+            #expect(routes.count == links.count)
+            #expect(plan?.labels.count == links.count)
+        }
+        let m = Self.median(times)
+        print("routing 1,000 nodes, 1,200 labelled links from 10 hubs, flowing down: \(m) ms")
+        let note = timed("1k nodes, 1.2k labelled links, 10 hubs, down, median", m, under: 10)
+        #expect(m < 10, "\(note)")
+    }
+
     /// The layout on the same graph, without links and with them. It has no budget of its own
     /// yet (OPN-147 times the whole reflow): the figures are printed.
     @Test func layout1000NodesIsReported() {

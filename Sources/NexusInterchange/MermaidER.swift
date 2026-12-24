@@ -80,11 +80,7 @@ public enum MermaidER {
     /// What `export` leaves out: which column a relationship ends on, once for each such end
     /// (D780). Mermaid's relationships join entities.
     static func losses(_ c: Canvas, into report: inout ExportReport) {
-        let tops = Set((c.nodes[c.root]?.children ?? []) + c.floating)
-        for r in c.relationships {
-            guard let (a, b) = r.topics else { continue }
-            for end in [a, b] where end != c.root && !tops.contains(end) { report.skip(ERDiagramReport.columnEnd) }
-        }
+        for _ in MermaidFormat.endsOnRows(c) { report.skip(ERDiagramReport.columnEnd) }
     }
 
     /// Whether a column's type or name is a word to Mermaid as it is. One of its keys isn't,

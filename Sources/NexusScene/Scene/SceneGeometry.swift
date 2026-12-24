@@ -179,7 +179,12 @@ package enum RelationshipGeometry {
     /// loop over its top edge, bowed by any hand-dragged bend, its label at the top of the loop.
     /// The topic's second loop (`place` 1) is the same under its bottom edge, and each pair after
     /// that is taller, so no two lie on each other.
-    package static func loop(_ r: Relationship, on a: CGRect, place: Int = 0) -> Result {
+    ///
+    /// `clearsCaps`: its label stands far enough out to clear its caps, as on a type with a router
+    /// (D881). On the others it is where it was, at its place along the quadratic.
+    package static func loop(
+        _ r: Relationship, on a: CGRect, place: Int = 0, clearsCaps: Bool = false
+    ) -> Result {
         let half = min(22, a.width / 4)
         let under = !place.isMultiple(of: 2)
         let edge = under ? a.maxY : a.minY
@@ -201,8 +206,8 @@ package enum RelationshipGeometry {
             control: CGPoint(x: 2 * mid.x - (s.x + e.x) / 2, y: 2 * mid.y - (s.y + e.y) / 2))
         var at = g.point(at: Scene.labelAt(r))
         if r.bend == nil {
-            // Far enough out that the label clears the caps, which a crow's foot makes long: at the
-            // loop's top when it wouldn't be lower down, and past that if it must.
+            // Start, middle and end are each at their own place across the loop, as far out as
+            // the caps make them: a crow's foot is long.
             let caps = [
                 cap(r.ends.first ?? "none", at: s, angle: g.startAngle, width: CGFloat(r.width)).0,
                 cap(r.ends.last ?? "none", at: e, angle: g.endAngle, width: CGFloat(r.width)).0,
@@ -488,7 +493,11 @@ extension Scene {
         if let pts = r.points { return RelationshipGeometry.polyline(pts) }
         if let box = r.loopBox, let from = rect(of: r.relationship.from), let on = rect(of: .topic(box)) {
             return RelationshipGeometry.loop(
-                r.relationship, on: on.offsetBy(dx: a.midX - from.midX, dy: a.midY - from.midY), place: r.loop)
+                r.relationship, on: on.offsetBy(dx: a.midX - from.midX, dy: a.midY - from.midY), place: r.loop,
+                clearsCaps: true)
+        }
+        if hasRouter, a == b {
+            return RelationshipGeometry.loop(r.relationship, on: a, place: r.loop, clearsCaps: true)
         }
         let obstacles = (frames ?? topicFrames).filter { !$0.intersects(a) && !$0.intersects(b) }
         return RelationshipGeometry.make(r.relationship, from: a, to: b, obstacles: obstacles, loop: r.loop)
