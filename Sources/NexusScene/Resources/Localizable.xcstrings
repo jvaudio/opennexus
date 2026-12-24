@@ -105,6 +105,10 @@
       "comment" : "Node type (C4 Diagram)",
       "extractionState" : "migrated"
     },
+    "Relationships to the diagram’s title" : {
+      "comment" : "UI text (MermaidFlavour.swift)",
+      "extractionState" : "migrated"
+    },
     "SYSTEM" : {
       "comment" : "Caption over a node of this type (C4 Diagram), in capitals",
       "extractionState" : "migrated"

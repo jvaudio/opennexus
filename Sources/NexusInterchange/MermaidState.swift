@@ -538,6 +538,7 @@ extension MermaidFormat.Flavour {
     /// `stateDiagram-v2` and the older `stateDiagram` alike, read as the state machine type, when
     /// it's loaded (OPN-140).
     public static let state = MermaidFormat.Flavour(
-        "state", opens: { $0.hasPrefix("statediagram") }, write: { MermaidState.export($0) },
+        "state", headers: ["stateDiagram", "stateDiagram-v2"], opens: { $0.hasPrefix("statediagram") },
+        write: { MermaidState.export($0) },
         read: { MermaidState.parse($0, title: $1, report: &$2) })
 }

@@ -483,8 +483,9 @@ extension MermaidFormat.Flavour {
     /// A Mermaid flowchart that carries our mark, read as the network type when it's loaded
     /// (OPN-142, D864). Any other flowchart is `flowchart`'s.
     public static let network = MermaidFormat.Flavour(
-        "network", opens: { $0.hasPrefix("flowchart") || $0.hasPrefix("graph") },
-        begins: { MermaidFormat.flowHeader($0) }, claims: { MermaidNetwork.claims($0) },
+        "network", headers: MermaidFormat.flowHeaders, needsDirection: true,
+        opens: { $0.hasPrefix("flowchart") || $0.hasPrefix("graph") },
+        claims: { MermaidNetwork.claims($0) },
         write: { MermaidNetwork.export($0) },
         read: { MermaidNetwork.parse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.graph($0) })
 }

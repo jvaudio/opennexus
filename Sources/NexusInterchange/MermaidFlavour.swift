@@ -12,11 +12,14 @@ extension MermaidFormat {
         public let rawValue: String
         public var title: String { rawValue }
 
-        /// Whether a diagram whose first line is `header`, in lower case, is this kind.
+        /// The words that begin such a diagram, exactly as Mermaid spells them. Pasted text is Mermaid
+        /// when its first line is one of them (`isHeader`).
+        let headers: [String]
+        /// Whether pasted text needs a direction after the word (`graph LR`), for words that ordinary
+        /// text begins with.
+        let needsDirection: Bool
+        /// Whether an imported file whose first line is `header`, in lower case, is this kind.
         let opens: @Sendable (_ header: String) -> Bool
-        /// Whether pasted text whose first line is `header`, in lower case, is this kind. Nil: when it
-        /// `opens` it and is one word. For a header that ordinary text can begin with, like “graph”.
-        let begins: (@Sendable (_ header: String) -> Bool)?
         /// For a kind that shares its header with another: whether the lines after the header are
         /// this one's. It is asked before the kinds that have none (a network is a flowchart
         /// with our mark, OPN-142).
@@ -33,16 +36,18 @@ extension MermaidFormat {
         let plantUML: (@Sendable (Canvas) -> String)?
 
         init(
-            _ rawValue: String, opens: @escaping @Sendable (String) -> Bool,
-            begins: (@Sendable (String) -> Bool)? = nil, claims: (@Sendable ([String]) -> Bool)? = nil,
+            _ rawValue: String, headers: [String], needsDirection: Bool = false,
+            opens: @escaping @Sendable (String) -> Bool,
+            claims: (@Sendable ([String]) -> Bool)? = nil,
             note: String? = nil,
             write: @escaping @Sendable (Canvas) -> String,
             read: @escaping @Sendable ([String], String, inout ImportReport) -> ICanvas?,
             plantUML: (@Sendable (Canvas) -> String)? = nil
         ) {
             self.rawValue = rawValue
+            self.headers = headers
+            self.needsDirection = needsDirection
             self.opens = opens
-            self.begins = begins
             self.claims = claims
             self.note = note
             self.write = write
@@ -56,11 +61,12 @@ extension MermaidFormat {
             self = f
         }
 
-        /// Whether text that begins with the line `header`, in lower case, is Mermaid (OPN-383).
-        static func isHeader(_ header: String) -> Bool {
-            allCases.contains { f in
-                f.begins?(header) ?? (f.opens(header) && !header.contains(where: \.isWhitespace))
-            }
+        /// Whether a line is the whole of a registered flavour's header (OPN-383, D883): so a file called
+        /// `sequenceDiagram.png` isn't one.
+        static func isHeader(_ line: String) -> Bool {
+            let whole = /([\w\-]+)(?:[ \t]+((?i:TB|TD|BT|LR|RL)|[<>^v]))?[ \t]*(?:(?:;|%%).*)?/
+            guard let m = line.wholeMatch(of: whole) else { return false }
+            return allCases.contains { $0.headers.contains(String(m.1)) && $0.needsDirection == (m.2 != nil) }
         }
 
         /// The registered flavours, in the order the export sheet and Settings list them.
@@ -73,29 +79,38 @@ extension MermaidFormat {
 
 extension MermaidFormat.Flavour {
     public static let mindmap = MermaidFormat.Flavour(
-        "mindmap", opens: { $0 == "mindmap" }, write: { MermaidFormat.mindmap($0) },
+        "mindmap", headers: ["mindmap"], opens: { $0 == "mindmap" }, write: { MermaidFormat.mindmap($0) },
         read: { MermaidFormat.mindmapParse($0, title: $1, report: &$2) })
 
     public static let flowchart = MermaidFormat.Flavour(
-        "flowchart", opens: { $0.hasPrefix("flowchart") || $0.hasPrefix("graph") },
-        begins: { MermaidFormat.flowHeader($0) }, write: { MermaidFormat.flowchart($0) },
+        "flowchart", headers: MermaidFormat.flowHeaders, needsDirection: true,
+        opens: { $0.hasPrefix("flowchart") || $0.hasPrefix("graph") }, write: { MermaidFormat.flowchart($0) },
         read: { MermaidFormat.flowParse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.graph($0) })
 
     public static let sequence = MermaidFormat.Flavour(
-        "sequence", opens: { $0.hasPrefix("sequencediagram") }, write: { Mermaid.sequence($0) },
+        "sequence", headers: ["sequenceDiagram"], opens: { $0.hasPrefix("sequencediagram") },
+        write: { Mermaid.sequence($0) },
         read: { MermaidFormat.sequenceParse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.sequence($0) })
 }
 
 extension MermaidFormat {
-    /// Whether a line in lower case is a flowchart's header with its direction, which tells it from a
-    /// sentence about graphs.
-    static func flowHeader(_ line: String) -> Bool {
-        line.wholeMatch(of: /(?:flowchart(?:-elk)?|graph)[ \t]+(?:tb|td|bt|lr|rl|[<>^v])[ \t]*(?:(?:;|%%).*)?/) != nil
-    }
+    /// The words a flowchart begins with; a network is one with our mark.
+    static let flowHeaders = ["flowchart", "flowchart-elk", "graph"]
 
     /// Any canvas as a flowchart. The title of a type that has one is the text's.
     static func flowchart(_ c: Canvas) -> String {
         let title = DiagramCatalog.hasTitle(c.type) ? c.nodes[c.root]?.text ?? "" : ""
         return (title.isEmpty ? "" : "---\ntitle: \(yamlScalar(title))\n---\n") + Mermaid.flowchart(c)
+    }
+
+    /// What a canvas's text in a flavour (the type's own unless one is given) leaves out that a
+    /// person would look for: a relationship to the title, which is no part of the diagram there.
+    public static func report(_ c: Canvas, flavour: Flavour? = nil) -> ExportReport {
+        var report = ExportReport(format: InterchangeFormat.mermaid.title)
+        // A mind map has no relationships at all.
+        guard DiagramCatalog.hasTitle(c.type), (flavour ?? self.flavour(for: c)) != .mindmap else { return report }
+        let n = c.relationships.count { $0.from == .topic(c.root) || $0.to == .topic(c.root) }
+        if n > 0 { report.skip(CoreText.t("Relationships to the diagram’s title"), n) }
+        return report
     }
 }

@@ -128,6 +128,9 @@ extension CanvasEditor {
         guard self[parent] != nil, tops.allSatisfy({ src.nodes[$0] != nil }) else {
             throw TreeOperationRefusal.missingNode
         }
+        // One copy of a topic listed twice, or listed beside the topic it is under.
+        var listed = Set(tops.flatMap { src.subtree($0).dropFirst() })
+        let tops = tops.filter { listed.insert($0).inserted }
         var map: [NodeID: NodeID] = [:]
         for id in src.travelling(tops.flatMap { src.subtree($0) }) { map[id] = makeNodeID() }
         let topSet = Set(tops)

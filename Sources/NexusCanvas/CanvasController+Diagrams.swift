@@ -18,6 +18,15 @@ public enum SlashAction: Equatable, Sendable {
     /// A boundary with a meaning (`Boundary.meaning`), its title opened: a network's subnet or
     /// security zone (OPN-142), a C4 diagram's system boundary (OPN-141).
     case boundaryOf(meaning: String)
+
+    /// Whether it makes something around or beside the topic, which can't be done while the topic's
+    /// name is being edited (D883).
+    var isElement: Bool {
+        switch self {
+        case .boundary, .boundaryOf, .summary, .callout, .zone: true
+        default: false
+        }
+    }
 }
 
 public struct SlashItem: Identifiable, Equatable, Sendable {
@@ -131,7 +140,7 @@ extension CanvasController {
             let first = lead.compactMap { slug in out.first { $0.slug == slug } }
             out = first + out.filter { !lead.contains($0.slug) }
         }
-        return out
+        return slash?.inEditor == true ? out.filter { !$0.action.isElement } : out
     }
 
     /// Items matching the query: slug prefix first, then title words, then anywhere.
@@ -258,6 +267,7 @@ extension CanvasController {
         case .audio: onRequest?(.audio(id))
         case .sticker: onRequest?(.stickers(id))
         case .label: onRequest?(.labels(id))
+        // Offered in Select mode only.
         case .boundary: if mode == .select { addBoundary() }
         case .summary: if mode == .select { addSummary() }
         case .callout: if mode == .select { addCallout() }
@@ -733,10 +743,11 @@ extension CanvasController {
         // The text Export › Mermaid would write as the sheet opens (OPN-299): the type's
         // flavour unless Settings or the last export chose one, through the same
         // `exportText`, so Copy and Export can't drift apart.
-        guard let text = exportText(ExportState.remembered(.mermaid, prefs: prefs)) else { return }
+        let state = ExportState.remembered(.mermaid, prefs: prefs)
+        guard let text = exportText(state) else { return }
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
-        showToast(Loc.t("Copied as Mermaid"))
+        showToast(withLeftOut(Loc.t("Copied as Mermaid"), mermaidReport(state)))
     }
 
     // MARK: DFD

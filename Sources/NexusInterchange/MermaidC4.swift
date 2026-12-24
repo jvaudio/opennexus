@@ -40,8 +40,6 @@ public enum MermaidC4 {
     /// diagram in a boundary it calls `global`.
     static let rule = MermaidNames(
         reserved: ["global"], caseSensitive: true, separator: "", codesColonPairs: false)
-    /// An element's name, technology and description (OPN-399).
-    static let elementRule = MermaidNames(reserved: [], codesColonPairs: false, closing: "</b>")
     /// The `title` line, which ends at a `#` to Mermaid 11.
     static let titleRule = MermaidNames(reserved: [], alwaysCoded: ["#"])
 
@@ -145,15 +143,15 @@ public enum MermaidC4 {
         let names = rule.names(outline.items(topic: "Element", group: "Boundary") { texts[$0]?.name ?? "" })
 
         /// A quoted argument for each text, those after the last that isn't empty left out.
-        func arguments(_ texts: [String], _ rule: MermaidNames = rule) -> String {
+        func arguments(_ texts: [String]) -> String {
             let used = texts.prefix((texts.lastIndex { !$0.isEmpty } ?? -1) + 1)
             return used.map { $0.isEmpty ? ", \"\"" : ", \"\(rule.escaped($0))\"" }.joined()
         }
         func element(_ id: NodeID) -> String {
             guard let macro = macros[id], let t = texts[id] else { return "" }
             let rest = hasTechnology(macro) ? [t.technology, t.description] : [t.description]
-            let name = t.name.isEmpty ? "" : elementRule.escaped(t.name)
-            return "\(macro)(\(names[.topic(id)] ?? ""), \"\(name)\"\(arguments(rest, elementRule)))"
+            let name = t.name.isEmpty ? "" : rule.escaped(t.name)
+            return "\(macro)(\(names[.topic(id)] ?? ""), \"\(name)\"\(arguments(rest)))"
         }
         var used = Set(macros.values)
         /// The lines of a boundary's body, or the diagram's.
@@ -443,11 +441,11 @@ public enum MermaidC4 {
                 rest = rest.drop(while: \.isWhitespace)
                 if take(")") { return out }
                 if let m = take(/"([^"]*)"/) {
-                    out.append(Argument(value: MermaidC4.elementRule.decoded(String(m.1))))
+                    out.append(Argument(value: MermaidC4.rule.decoded(String(m.1))))
                 } else if let m = take(/\$([^=,)"\s]*)[ \t]*=[ \t]*"([^"]*)"/) {
-                    out.append(Argument(name: String(m.1), value: MermaidC4.elementRule.decoded(String(m.2))))
+                    out.append(Argument(name: String(m.1), value: MermaidC4.rule.decoded(String(m.2))))
                 } else if let m = take(/[^,)"\n]*/) {
-                    out.append(Argument(value: MermaidC4.elementRule.decoded(m.trimmed)))
+                    out.append(Argument(value: MermaidC4.rule.decoded(m.trimmed)))
                 }
                 rest = rest.drop(while: \.isWhitespace)
                 if take(",") { continue }
@@ -551,7 +549,8 @@ extension MermaidFormat.Flavour {
     /// Mermaid's C4 diagrams, read as the C4 type when it's loaded (OPN-141, D747). `C4Dynamic` and
     /// `C4Deployment` are other diagrams, and stay unsupported.
     public static let c4 = MermaidFormat.Flavour(
-        "c4", opens: { ["c4context", "c4container", "c4component"].contains($0) }, note: MermaidC4.note,
+        "c4", headers: ["C4Context", "C4Container", "C4Component"],
+        opens: { ["c4context", "c4container", "c4component"].contains($0) }, note: MermaidC4.note,
         write: { MermaidC4.export($0) }, read: { MermaidC4.parse($0, title: $1, report: &$2) },
         plantUML: { PlantUMLFormat.graph($0) })
 }

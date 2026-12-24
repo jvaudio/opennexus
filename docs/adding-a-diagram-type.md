@@ -597,12 +597,12 @@ A type that needs a flavour Mermaid has but the exporter doesn't (`requirementDi
 code. The ER diagram's `er` is the example to copy:
 
 1. A new file, `Sources/NexusInterchange/Mermaid<Name>.swift`, with the writer, the reader and
-   the registration, which says which first line opens it:
+   the registration, which says which first line opens it, in a file (`opens`) and pasted (`headers`):
 
    ```swift
    extension MermaidFormat.Flavour {
        public static let er = MermaidFormat.Flavour(
-           "er", opens: { $0.hasPrefix("erdiagram") }, write: { MermaidER.export($0) },
+           "er", headers: ["erDiagram"], opens: { $0.hasPrefix("erdiagram") }, write: { MermaidER.export($0) },
            read: { MermaidER.parse($0, title: $1, report: &$2) })
    }
    ```
@@ -615,9 +615,9 @@ code. The ER diagram's `er` is the example to copy:
    order. `TypeKitGateTests.theFlavourListsAgree` holds the three lists together.
 
 Nothing else lists flavours: the exporter, the importer, pasting, the export sheet and Settings
-read `allCases`. Pasted text is Mermaid when its first line is one word that a flavour `opens`. A
-flavour whose header is more, or a word ordinary text begins with, says so in `begins`
-(`flowchart`: “graph” needs its direction). The catalog writer adds the name as a Settings option.
+read `allCases`. Pasted text is Mermaid when its first line is one of
+a flavour's `headers`, exactly as Mermaid spells them, and nothing more. A flavour whose header is a word
+ordinary text begins with asks for its direction too (`needsDirection`, `graph LR`).
 
 PlantUML (`PlantUMLFormat.export`) follows the type's flavour: a flavour may register a
 `plantUML` writer. Only `sequence`, `flowchart`, `network` and `c4` do. Class, ER and state diagrams export to
@@ -842,7 +842,7 @@ The kit's limits, which aren't edits but which a new type runs into:
   takes the first type with compartments and the `class` flavour, so a second such type
   wouldn't import as itself. `MermaidER.type` and `MermaidState.type` do the same with `er` and
   `state`. PlantUML has no class, ER or state export. Pasted text is recognised as Mermaid by the
-  first line the registered flavours open, so a new one needs no edit there.
+  registered flavours' `headers`, so a new one needs no edit there.
 - **`layout.structure`** is checked only as `family.variant`, not against the layout
   engines.
 - **Package files** have no writer; canonical form is checked by a test.

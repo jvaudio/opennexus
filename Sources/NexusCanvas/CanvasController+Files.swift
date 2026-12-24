@@ -450,6 +450,11 @@ extension CanvasController {
         s.xmind8 ? XmindWriter.reportXMind8(exportModel(s)) : XmindWriter.report(exportModel(s))
     }
 
+    /// What the Mermaid text leaves out, in the sheet's flavour.
+    func mermaidReport(_ s: ExportState) -> ExportReport {
+        MermaidFormat.report(exportModel(s).canvases[canvasID] ?? canvas, flavour: s.mermaid)
+    }
+
     /// The whole document as an Xmind file (M15), or an XMind 8 file (M18), with the first
     /// canvas as its thumbnail.
     func xmindExport(_ m: DocumentModel, xmind8: Bool = false) -> XmindWriter.Result {
@@ -540,13 +545,16 @@ extension CanvasController {
         onSaveFile?(data, name + "." + (s.format == .json && s.yaml ? "yaml" : s.format.fileExt))
         if s.format == .keynote { showToast(Loc.t("Keynote opens this .pptx directly")) }
         if s.format == .xmind {
-            let n = xmindReport(s).notConverted
             let saved = s.xmind8 ? Loc.t("Saved for XMind 8") : Loc.t("Saved for Xmind 2020 or later")
-            showToast(
-                n == 0
-                    ? saved
-                    : Loc.f("%@ · %@", saved, Loc.n("%lld item not carried over", "%lld items not carried over", n)))
+            showToast(withLeftOut(saved, xmindReport(s)))
         }
+    }
+
+    /// “Copied as Mermaid · 1 item not carried over”: `done`, and how much `report` says was left out.
+    func withLeftOut(_ done: String, _ report: ExportReport) -> String {
+        let n = report.notConverted
+        return n == 0
+            ? done : Loc.f("%@ · %@", done, Loc.n("%lld item not carried over", "%lld items not carried over", n))
     }
 
     /// Copy (the sheet's left button): an image or text on the clipboard.
@@ -564,7 +572,8 @@ extension CanvasController {
             }
         } else if let t = exportText(s) {
             pb.setString(t, forType: .string)
-            showToast(Loc.f("Copied %@", s.format.title))
+            let done = Loc.f("Copied %@", s.format.title)
+            showToast(s.format == .mermaid ? withLeftOut(done, mermaidReport(s)) : done)
         }
     }
 

@@ -286,7 +286,8 @@ public enum MermaidClass {
 extension MermaidFormat.Flavour {
     /// Read as the class diagram type, when it's loaded (OPN-138); as a map of classes before.
     public static let `class` = MermaidFormat.Flavour(
-        "class", opens: { $0.hasPrefix("classdiagram") }, write: { MermaidFormat.classDiagram($0) },
+        "class", headers: ["classDiagram", "classDiagram-v2"], opens: { $0.hasPrefix("classdiagram") },
+        write: { MermaidFormat.classDiagram($0) },
         read: {
             MermaidClass.parse($0, title: $1, report: &$2) ?? MermaidFormat.classParse($0, title: $1, report: &$2)
         })

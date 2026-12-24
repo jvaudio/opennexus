@@ -25,10 +25,6 @@ struct MermaidNames: Sendable {
     var readsLineBreaks = false
     /// Whether `::` needs a code. A C4 diagram has no use for it.
     var codesColonPairs = true
-    /// What ends a text with a code in it, where Mermaid 11 draws the code itself unless the text
-    /// also holds markup (a C4 element's, OPN-399): a closing tag that closes nothing, which
-    /// neither version draws.
-    var closing = ""
     /// Which characters need a code, for a flavour whose lexer has rules of its own; nil for the
     /// class and ER diagrams' (`needsCode`).
     var codes: (@Sendable (_ text: [Unicode.Scalar], _ i: Int) -> Bool)?
@@ -156,7 +152,7 @@ struct MermaidNames: Sendable {
                 out.append(scalar)
             }
         }
-        return String(out) + (coded.contains(true) ? closing : "")
+        return String(out)
     }
 
     /// Whether a class or ER diagram needs `u[i]` as a code: only where Mermaid, or the reader
@@ -250,12 +246,6 @@ struct MermaidNames: Sendable {
     /// `amp` decoded, `<br/>` as a line break, and in a state diagram `\n` too. Any other code
     /// stays as written.
     func decoded(_ s: String) -> String {
-        // Ours only: a `<b>` of the text's own is written as a code.
-        if !closing.isEmpty, s.hasSuffix(closing), s.contains(/#\w+;/), !s.contains(/(?i)<b[\s>]/) {
-            var rule = self
-            rule.closing = ""
-            return rule.decoded(String(s.dropLast(closing.count)))
-        }
         if s == "#32;" { return "" }
         let entities: [String: Unicode.Scalar] = ["quot": "\"", "lt": "<", "gt": ">", "amp": "&"]
         var text = s.replacing(/(?i)<br\s*\/?>/) { _ in "\n" }
