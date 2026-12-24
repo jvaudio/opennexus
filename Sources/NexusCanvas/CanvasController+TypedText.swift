@@ -77,6 +77,7 @@ extension CanvasController {
         pasteboard.clearContents()
         pasteboard.setString(keptTexts.joined(separator: "\n\n"), forType: .string)
         closeKeptTexts()
+        showToast(Loc.t("Copied your text"))
     }
 
     // MARK: Where it goes
@@ -202,8 +203,9 @@ struct KeptTextView: View {
                 Divider()
                 HStack {
                     Spacer()
+                    // No Esc here: it's how typing ends, so it could be on its way when the card appears,
+                    // and would throw the text away. Return at worst copies it.
                     Button("Close") { controller.closeKeptTexts() }.buttonStyle(FileButtonStyle())
-                        .keyboardShortcut(.cancelAction)
                     Button("Copy") { controller.copyKeptTexts() }
                         .buttonStyle(FileButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
                 }

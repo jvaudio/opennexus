@@ -140,7 +140,8 @@ import Testing
             ("scan.pdf", scan), ("map.xmind", imported("map.xmind") { $0.skip("Audio note") }),
             ("Ours.nexus", imported("Ours.nexus") { _ in }),
         ])
-        let r = try #require(h.controller.importReport)
+        let shown = h.controller.importReport
+        let r = try #require(shown)
         #expect(r.lines == ["map.xmind: Audio note"])
         #expect(
             r.approximationLines == [

@@ -293,6 +293,10 @@
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
+    "Copied your text" : {
+      "comment" : "UI text (CanvasController+TypedText.swift)",
+      "extractionState" : "migrated"
+    },
     "edited while closed" : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
