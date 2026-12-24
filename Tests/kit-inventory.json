@@ -71,6 +71,7 @@
     "sequence",
     "whiteboard"
   ],
+  "routers": {},
   "starters": [
     "c4",
     "apiFlow",

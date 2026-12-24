@@ -83,7 +83,7 @@ import Testing
             c.relationships.map { $0.kind ?? "-" } == [
                 "exactlyOneToZeroOrMore", "exactlyOneToOneOrMore", "oneOrMoreToOneOrMore",
             ])
-        #expect(c.relationships.allSatisfy { $0.line == "straight" && $0.width == 1.5 && $0.labelStyle == "plain" })
+        #expect(c.relationships.allSatisfy { $0.line == "elbow" && $0.width == 1.5 && $0.labelStyle == "plain" })
         #expect(report.notConverted == 0 && report.approximations == 0)
     }
 

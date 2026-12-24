@@ -121,6 +121,12 @@ public final class DiagramTypePackage: Sendable {
         public var pillLabel = "plain"
         /// The line elbow and curved relationships take instead; nil keeps theirs.
         public var routedLine: String?
+        /// The code that routes the type's lines round its topics, by id
+        /// (`DiagramKit.routerIDs`, D778); nil draws each between its ends whatever lies there.
+        public var router: String?
+        /// How a routed line against the flow is drawn, by id (`DiagramKit.feedbackIDs`, D781);
+        /// nil is `direct`.
+        public var feedback: String?
     }
 
     public struct NodeKind: Sendable, Equatable {
@@ -477,6 +483,8 @@ public final class DiagramTypePackage: Sendable {
         if var rel = try r.optionalPart("relationships") {
             relationships.pillLabel = try rel.optionalString("pillLabel") ?? "plain"
             relationships.routedLine = try rel.optionalString("routedLine")
+            relationships.router = try rel.optionalString("router")
+            relationships.feedback = try rel.optionalString("feedback")
             try rel.finish()
         }
 

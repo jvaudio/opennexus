@@ -9,8 +9,9 @@ import Testing
 @testable import NexusScene
 
 /// Every starter laid out in ranks, with the sizes its scene measures, routes cleanly
-/// (OPN-203, OPN-204). Nothing draws these routes yet: each graph is taken from the scene,
-/// laid out again with links and checked.
+/// (OPN-203, OPN-204). The types with starters don't draw their routes yet (S7): each graph is
+/// taken from the scene, laid out again with links and checked. What the class, entity
+/// relationship and state diagrams draw is `RouteSceneTests`'s.
 @MainActor
 @Suite(.serialized) struct RouteStarterTests {
     /// The types that have no starters yet (OPN-143 brings them), as Mermaid.
@@ -109,7 +110,9 @@ import Testing
     static func check(_ name: String, _ model: DocumentModel) {
         var (g, frames) = graph(model)
         #expect(g.order.count > 2 && !g.edges.isEmpty, "\(name) has a graph")
-        let links = g.edges.enumerated().map { RankRouter.Link(id: "\($0)", from: $1.0, to: $1.1) }
+        // A line from a topic to itself is drawn as a loop, not routed.
+        let links = g.edges.filter { $0.0 != $0.1 }.enumerated()
+            .map { RankRouter.Link(id: "\($0)", from: $1.0, to: $1.1) }
         let plain = GraphLayout.layout(nodes: g.sizes, order: g.order, edges: g.edges, options: g.options)
         #expect(plain.frames == frames, "\(name): the graph is the one the scene laid out")
 

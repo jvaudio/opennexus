@@ -76,6 +76,8 @@ extension SceneBuilder {
         /// A type with compartments (a class diagram): each box's lines between its header and
         /// compartments, as offsets from its top. The box's frame is its header's topic's.
         package var compartments: [NodeID: [CGFloat]] = [:]
+        /// Each routed line by its flow's or relationship's id, on a type with a router.
+        package var routes: [String: Route] = [:]
     }
 
     /// A compartment's padding above and below its rows, and the height of an empty one.
@@ -138,9 +140,17 @@ extension SceneBuilder {
             let boxed = !traits.compartments.isEmpty
             let graph = boxed ? included.filter { boxes.owners[$0] == nil } : included
             let sizes = boxed ? sizes.merging(boxes.sizes) { _, box in box } : sizes
-            let g = Self.techGraph(canvas, sizes: sizes, order: graph, owners: boxes.owners, parents: parents)
-            let r = GraphLayout.layout(nodes: g.sizes, order: g.order, edges: g.edges, options: g.options)
+            var g = Self.techGraph(canvas, sizes: sizes, order: graph, owners: boxes.owners, parents: parents)
+            var links: [RankRouter.Link] = []
+            if traits.relationships.router != nil {
+                links = routeLinks(
+                    canvas, boxes: boxes, order: graph, parents: parents, types: types, env: env)
+                g.options.feedback = traits.relationships.feedback == "loop" ? .loop : .direct
+                g.options.clearance = Self.loopClearance(canvas, sizes: g.sizes, direction: g.options.direction)
+            }
+            let r = GraphLayout.layout(nodes: g.sizes, order: g.order, edges: g.edges, links: links, options: g.options)
             out.frames = r.frames
+            out.routes = r.routes
             Self.placeCompartments(boxes, sizes: sizes, into: &out)
             // Customer blue, support indigo, finance teal (artboard 19).
             let laneColors = [env.theme.entityLine, env.theme.processLine, env.theme.storeLine, env.theme.amber]
@@ -149,9 +159,9 @@ extension SceneBuilder {
                 out.decor.append(.band(rect: band, title: title.uppercased(), color: laneColors[i % laneColors.count]))
             }
         }
-        // The title sits above the diagram's top-left corner.
+        // The title sits above the diagram's top-left corner, lines round its outside included.
         if titleRoot, let s = sizes[canvas.root] {
-            let b = CGRect.enclosing(out.frames.values.map(\.rect))
+            let b = CGRect.enclosing(out.frames.values.map(\.rect) + out.routes.values.map(\.bounds))
             let origin = b.isNull ? CGPoint.zero : CGPoint(x: b.minX, y: b.minY - 56)
             out.frames[canvas.root] = NodeFrame(
                 center: CGPoint(x: origin.x + s.width / 2, y: origin.y - s.height / 2), size: s, side: .right,
@@ -217,6 +227,89 @@ extension SceneBuilder {
             g.options.laneCount = max(lanes.count, 1)
         }
         return g
+    }
+
+    // MARK: Routing
+
+    /// A relationship as its type draws it: a pill label in the type's own style, and the line
+    /// the type draws elbows and curves with, where it has one. The router and the scene both
+    /// take it from here, so they can't disagree.
+    package static func drawn(_ r: Relationship, by traits: DiagramTypePackage.Relationships) -> Relationship {
+        var out = r
+        if r.labelStyle == "pill" { out.labelStyle = traits.pillLabel }
+        if let routed = traits.routedLine, r.line == "elbow" || r.line == "curved" { out.line = routed }
+        return out
+    }
+
+    /// Whether a type with a router routes this line (D778): elbows, curves nobody bent and the
+    /// flowchart's lines. A straight line, a zigzag or a bent curve is as the person set it.
+    package static func isRouted(_ r: Relationship) -> Bool {
+        switch r.line {
+        case "elbow", "flow-vh", "flow-hv": true
+        case "curved": r.bend == nil
+        default: false
+        }
+    }
+
+    /// The lines a type with a router routes, `order` being the topics in its graph: its tree
+    /// edges, and its relationships between two of those topics. An end inside a box is its
+    /// box's. A line with an end on a zone, boundary or summary, or from a topic to itself,
+    /// isn't one of them (D779).
+    package func routeLinks(
+        _ canvas: Canvas, boxes: CompartmentBoxes, order: [NodeID], parents: [NodeID: NodeID],
+        types: [NodeID: NodeType], env: StyleEnvironment
+    ) -> [RankRouter.Link] {
+        let traits = DiagramDescriptor[canvas.type]
+        let inGraph = Set(order)
+        var stubs: [String: CGFloat] = [:]
+        func link(_ r: Relationship) -> RankRouter.Link? {
+            guard Self.isRouted(r), let (a, b) = r.topics else { return nil }
+            let from = boxes.owners[a] ?? a
+            let to = boxes.owners[b] ?? b
+            guard from != to, inGraph.contains(from), inGraph.contains(to) else { return nil }
+            let key = "\(r.ends.first ?? "none") \(r.ends.last ?? "none") \(r.width)"
+            let stub = stubs[key] ?? RelationshipGeometry.stub(r)
+            stubs[key] = stub
+            return RankRouter.Link(
+                id: r.id, from: from, to: to, stub: stub, label: r.label.isEmpty ? nil : Scene.labelSize(r),
+                labelAt: Scene.labelAt(r))
+        }
+        var out: [RankRouter.Link] = []
+        for child in order {
+            guard let parent = parents[child], inGraph.contains(parent) else { continue }
+            let flow = virtualFlow(
+                parent: parent, child: child, canvas: canvas, types: types, env: env, kind: traits.kit?.edgeKinds.first)
+            if let l = link(flow.relationship) { out.append(l) }
+        }
+        for r in canvas.relationships { if let l = link(Self.drawn(r, by: traits.relationships)) { out.append(l) } }
+        return out
+    }
+
+    /// The room each topic's loops (relationships from it to itself) and their labels take
+    /// beside it across the flow, for lines to keep out of.
+    static func loopClearance(
+        _ canvas: Canvas, sizes: [NodeID: CGSize], direction: GraphLayout.Direction
+    ) -> [NodeID: (before: CGFloat, after: CGFloat)] {
+        var out: [NodeID: (before: CGFloat, after: CGFloat)] = [:]
+        var loops: [NodeID: Int] = [:]
+        for stored in canvas.relationships {
+            guard let (a, b) = stored.topics, a == b, let size = sizes[a] else { continue }
+            let r = drawn(stored, by: DiagramDescriptor[canvas.type].relationships)
+            let g = RelationshipGeometry.loop(r, on: CGRect(origin: .zero, size: size), place: loops[a, default: 0])
+            loops[a, default: 0] += 1
+            var box = g.path.boundingBoxOfPath.insetBy(dx: -CGFloat(r.width) / 2, dy: -CGFloat(r.width) / 2)
+            if !r.label.isEmpty {
+                let chip = Scene.labelSize(r)
+                let p = g.point(at: Scene.labelAt(r))
+                box = box.union(
+                    CGRect(x: p.x - chip.width / 2, y: p.y - chip.height / 2, width: chip.width, height: chip.height))
+            }
+            let (before, after) =
+                direction == .down ? (-box.minX, box.maxX - size.width) : (-box.minY, box.maxY - size.height)
+            let was = out[a] ?? (0, 0)
+            out[a] = (max(was.before, before), max(was.after, after))
+        }
+        return out
     }
 
     // MARK: Compartments

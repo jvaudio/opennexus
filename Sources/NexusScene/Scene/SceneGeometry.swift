@@ -15,7 +15,12 @@ package enum RelationshipGeometry {
         package var startAngle: CGFloat
         package var endAngle: CGFloat
         package var control: CGPoint
+        /// The line itself, when it was routed: a label is placed along it, not along the
+        /// quadratic the other lines are measured by.
+        package var route: Route?
+
         package func point(at t: CGFloat) -> CGPoint {
+            if let route { return route.point(at: t).point }
             let u = 1 - t
             return CGPoint(
                 x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
@@ -264,6 +269,42 @@ package enum RelationshipGeometry {
             endAngle: atan2(last.y - b.y, last.x - b.x), control: pts.count == 2 ? mid : control)
     }
 
+    /// The space between a line's start and its topic's edge, and between its end and the edge.
+    static let startGap: CGFloat = 4
+    static let endGap: CGFloat = 6
+
+    /// A route as it's drawn: its ends stop short of the edges they meet, as an elbow's do.
+    package static func routed(_ route: Route) -> Result {
+        var line = route
+        let last = line.points.count - 1
+        guard last >= 1 else { return polyline(route.points) }
+        /// `p` moved towards `q` by `gap`, or by a third of the way when that is less.
+        func toward(_ p: CGPoint, _ q: CGPoint, _ gap: CGFloat) -> CGPoint {
+            let length = abs(q.x - p.x) + abs(q.y - p.y)
+            guard length > 0 else { return p }
+            let f = min(gap, length / 3) / length
+            return CGPoint(x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f)
+        }
+        line.points[0] = toward(route.points[0], route.points[1], startGap)
+        line.points[last] = toward(route.points[last], route.points[last - 1], endGap)
+        var out = polyline(line.points)
+        out.route = line
+        return out
+    }
+
+    /// How far back along the line a cap reaches from its tip.
+    package static func capLength(_ kind: String, width: CGFloat) -> CGFloat {
+        guard let path = cap(kind, at: .zero, angle: 0, width: width).0 else { return 0 }
+        return max(0, -path.boundingBoxOfPath.minX) + width / 2
+    }
+
+    /// The straight run a routed line keeps at each end: its longer cap, the space before the
+    /// topic's edge, and a little line beyond.
+    static func stub(_ r: Relationship) -> CGFloat {
+        let caps = [r.ends.first ?? "none", r.ends.last ?? "none"].map { capLength($0, width: CGFloat(r.width)) }
+        return max(16, (caps.max() ?? 0) + endGap + 4)
+    }
+
     /// The caps filled with the canvas's colour, so the line doesn't show through them.
     package static let hollowCaps: Set<String> = ["triangle", "diamond", "open-dot", "zero-or-one", "zero-or-more"]
 
@@ -361,14 +402,35 @@ extension Scene {
     /// relationships, take it once and pass it in.
     package var topicFrames: [CGRect] { nodes.values.map(\.frame.rect) }
 
-    /// The line between its ends' rectangles: through its fixed points (sequence
-    /// messages), else bowing to whichever side crosses fewer other topics.
+    /// The line between its ends' rectangles: along its route, moved with them while they are
+    /// away from their places in this scene (dragged, or on their way there); through its
+    /// fixed points (sequence messages); else bowing to whichever side crosses fewer other topics.
     package func geometry(
         of r: SceneRelationship, from a: CGRect, to b: CGRect, frames: [CGRect]? = nil
     ) -> RelationshipGeometry.Result {
+        if let route = r.route, let from = rect(of: r.relationship.from), let to = rect(of: r.relationship.to) {
+            return RelationshipGeometry.routed(
+                route.moved(
+                    start: Self.shift(of: route.startSide, from: from, to: a),
+                    end: Self.shift(of: route.endSide, from: to, to: b)))
+        }
         if let pts = r.points { return RelationshipGeometry.polyline(pts) }
         let obstacles = (frames ?? topicFrames).filter { !$0.intersects(a) && !$0.intersects(b) }
         return RelationshipGeometry.make(r.relationship, from: a, to: b, obstacles: obstacles, loop: r.loop)
+    }
+
+    /// How far the middle of a rectangle's side went when the rectangle did.
+    static func shift(of side: Route.Side, from: CGRect, to: CGRect) -> CGVector {
+        func middle(_ r: CGRect) -> CGPoint {
+            switch side {
+            case .left: CGPoint(x: r.minX, y: r.midY)
+            case .right: CGPoint(x: r.maxX, y: r.midY)
+            case .top: CGPoint(x: r.midX, y: r.minY)
+            case .bottom: CGPoint(x: r.midX, y: r.maxY)
+            }
+        }
+        let (a, b) = (middle(from), middle(to))
+        return CGVector(dx: b.x - a.x, dy: b.y - a.y)
     }
 
     /// How far along its line a label sits.
@@ -396,7 +458,9 @@ extension Scene {
             x: g.point(at: min(1, t + 0.01)).x - g.point(at: max(0, t - 0.01)).x,
             y: g.point(at: min(1, t + 0.01)).y - g.point(at: max(0, t - 0.01)).y)
         let tl = max(hypot(tangent.x, tangent.y), 1e-3)
-        let normal = CGPoint(x: -tangent.y / tl, y: tangent.x / tl)
+        var normal = CGPoint(x: -tangent.y / tl, y: tangent.x / tl)
+        // Off a routed line, straight to one side of the segment it sits on.
+        if let route = g.route { normal = route.point(at: t).horizontal ? CGPoint(x: 0, y: 1) : CGPoint(x: 1, y: 0) }
         let blockers = (frames ?? topicFrames).map { $0.insetBy(dx: -4, dy: -4) }
         for k in [0, 1, -1, 2, -2, 3, -3] as [CGFloat] {
             let c = CGPoint(x: center.x + normal.x * 18 * k, y: center.y + normal.y * 18 * k)

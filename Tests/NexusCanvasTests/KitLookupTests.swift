@@ -142,6 +142,9 @@ import Testing
         func list(_ v: JSONValue?) -> [String] { v?["enum"]?.arrayValue?.compactMap(\.stringValue) ?? [] }
         #expect(list(props["drawing"]) == DiagramKit.drawingIDs)
         #expect(list(props["colorMode"]) == DiagramKit.colorModes)
+        let relationships = props["relationships"]?["properties"]
+        #expect(list(relationships?["router"]) == DiagramKit.routerIDs)
+        #expect(list(relationships?["feedback"]) == DiagramKit.feedbackIDs)
         #expect(list(props["inference"]?["properties"]?["provider"]) == DiagramKit.inferenceProviders.map(\.id))
         for d in DiagramDescriptor.all {
             if let name = d.drawing { #expect(DiagramKit.drawingIDs.contains(name), "\(d.type.rawValue)") }
@@ -243,6 +246,34 @@ import Testing
             $0["layout"] = .object(l)
         }
         #expect(ok.loader == "" && ok.schema, "\(ok.loader)")
+    }
+
+    /// A package turns routing on by naming a router, and may say how its lines go back
+    /// (OPN-204, D778, D781). The loader and the schema refuse the same mistakes.
+    @Test func aRouterIsChecked() throws {
+        let on = try Self.refusal { $0["relationships"] = ["router": "ranks", "feedback": "loop"] }
+        #expect(on.loader == "" && on.schema, "\(on.loader)")
+        let plain = try Self.refusal { $0["relationships"] = ["router": "ranks"] }
+        #expect(plain.loader == "" && plain.schema, "\(plain.loader)")
+        let unknown = try Self.refusal { $0["relationships"] = ["router": "maze"] }
+        #expect(unknown.loader.contains("no router is called “maze”") && !unknown.schema)
+        let feedback = try Self.refusal { $0["relationships"] = ["router": "ranks", "feedback": "round"] }
+        #expect(feedback.loader.contains("feedback is direct or loop, not “round”") && !feedback.schema)
+        let alone = try Self.refusal { $0["relationships"] = ["feedback": "loop"] }
+        #expect(alone.loader.contains("feedback says how a router draws lines; name a router") && !alone.schema)
+        let lifelines = try Self.refusal {
+            $0["relationships"] = ["router": "ranks"]
+            $0["layout"] = ["structure": "sequence.lifelines"]
+        }
+        #expect(lifelines.loader.contains("a router needs a technical type laid out as a graph") && !lifelines.schema)
+        let hierarchy = try Self.refusal {
+            $0["relationships"] = ["router": "ranks"]
+            $0["technical"] = false
+        }
+        #expect(hierarchy.loader.contains("a router needs a technical type laid out as a graph") && !hierarchy.schema)
+
+        let feedbacks = DiagramKit.builtIns.filter { $0.relationships.feedback != nil }.map(\.id)
+        #expect(feedbacks == ["stateDiagram"])
     }
 
     // MARK: When the data flow package didn't load
