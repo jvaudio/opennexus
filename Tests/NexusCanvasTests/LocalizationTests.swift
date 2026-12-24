@@ -148,7 +148,8 @@ import Testing
         var out: [(String, String)] = []
         for dir in [
             "Sources/NexusCanvas", "Sources/NexusScene", "Sources/NexusCore", "Sources/NexusAI",
-            "Sources/NexusInterchange", "Sources/NexusTouch", "App/OpenNexus", "App/iOS/OpenNexus", "App/iOS/Extensions",
+            "Sources/NexusInterchange", "Sources/NexusTouch", "App/OpenNexus", "App/iOS/OpenNexus",
+            "App/iOS/Extensions",
         ] {
             let urls =
                 FileManager.default.enumerator(at: repo.appending(path: dir), includingPropertiesForKeys: nil)?

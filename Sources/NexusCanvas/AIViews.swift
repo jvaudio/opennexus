@@ -50,7 +50,8 @@ struct GhostHintsView: View {
             .accessibilityLabel(
                 Loc.n(
                     "%lld suggestion. Control Return accepts, Escape dismisses.",
-                    "%lld suggestions. Control Return accepts, Escape dismisses.", g.ideas.count))
+                    "%lld suggestions. Control Return accepts, Escape dismisses.", g.ideas.count)
+            )
             .accessibilityValue(g.via.map { Loc.f("Answered by %@", $0.badge(on: .current)) } ?? "")
         }
     }
