@@ -252,6 +252,42 @@ extension CollabFileTests {
         #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile("replica"), with: new) }
     }
 
+    /// A copy that's in a live session, so it keeps the original's id, loses its password: the
+    /// original's snapshots stay sealed (D790).
+    @Test func aCopyInASessionDoesntUnsealTheOriginalsSnapshots() async throws {
+        let (a, _, key, _) = try await sealedSession()
+        let id = a.documentID
+        let side = folder("Side")
+        try SnapshotStore.$testBase.withValue(side) {
+            let secret = ["marker.txt": Data(Self.secretText.utf8)]
+            let url = try SnapshotStore.write(secret, documentID: id, topics: 1, key: key)
+            let original = folder("Original.nexus")
+            try FileManager.default.createDirectory(at: original, withIntermediateDirectories: true)
+            try Data(original.path(percentEncoded: false).utf8)
+                .write(to: url.deletingLastPathComponent().appending(path: "owner"))
+            SessionFile.passwordChanged(a.store, to: nil, fileURL: a.fileURL)
+            try a.save()
+            #expect(a.store.fileSeal.key == nil)
+            #expect(filesUnder(side).values.allSatisfy { $0.range(of: Data(Self.secretText.utf8)) == nil })
+            #expect(FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
+        }
+    }
+
+    /// A first password, and a lock before the save with it has landed: the session's files are
+    /// sealed at the lock (D790).
+    @Test func aLockBeforeTheSaveSealsTheSessionsFiles() async throws {
+        let (a, _) = try await session()
+        let s = try #require(a.session)
+        a.rename(try topic(a, "Pricing"), Self.secretText)
+        s.saveNow()
+        let key = CollabMac.key()
+        SessionFile.passwordChanged(a.store, to: key, fileURL: a.fileURL)
+        SessionFile.locked(a.store, placeholder: Self.lockedPlaceholder)
+        let kept = filesUnder(try #require(a.center.directory))
+        #expect(kept.values.allSatisfy { $0.range(of: Data(Self.secretText.utf8)) == nil })
+        #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile("replica"), with: key) }
+    }
+
     /// The rules for the record alone, without a session.
     @Test func theRecordOfVersionsAcceptsOnlyTheLatestFiles() throws {
         var v = SessionFileVersions()

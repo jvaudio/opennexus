@@ -305,11 +305,119 @@ import Testing
             save(copy, to: duplicate)
             save(copy, to: duplicate)
             #expect(chatsSurvive(first))
-            if new != nil { #expect(leaks().isEmpty) }
+            #expect(leaks().isEmpty)
             let again = opened(first, at: original)
             #expect(again.model.chats == [chat])
             save(again, to: original)
             #expect(chatsSurvive(first))
+        }
+    }
+
+    // MARK: Sealed files stay sealed (D790)
+
+    /// Runs with the password "Correct horse" remembered for `key`, and hands over the store, which
+    /// notes what it's asked for.
+    func remembered(_ key: PackageCrypto.Key, _ body: (LookupSecrets) throws -> Void) throws {
+        let secrets = LookupSecrets()
+        secrets.setSecret(Data("Correct horse".utf8), key.info.keychainAccount)
+        try RememberedPasswords.$current.withValue(.init(secrets: secrets, allowed: { true })) { try body(secrets) }
+    }
+
+    func noteOwner(_ url: URL) throws {
+        let folder = SnapshotStore.directory(documentID: id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(url.path(percentEncoded: false).utf8).write(to: folder.appending(path: "owner"))
+    }
+
+    /// The attacker can write to the disk. In a plain document's snapshot folder they put a file
+    /// whose header names another document's salt, and a copy of that document's encrypted content.
+    /// Opening the plain document doesn't open the other one.
+    @Test func aPlantedSnapshotDoesntOpenAnotherDocument() throws {
+        let key = CollabMac.key()
+        try inFolder {
+            var secret = launchPlanDocument()
+            secret.canvases["c1"]?.title = Self.marker
+            let package = try PackageCrypto.encrypt(NexusPackage.files(for: secret), with: key)
+            let info = try #require(PackageCrypto.info(package))
+            let plain = try place("Plan.nexus")
+            try noteOwner(plain)
+            let folder = SnapshotStore.directory(documentID: id)
+            let guess = PackageCrypto.derive(password: "not it", info: info)
+            try PackageCrypto.seal(Data("junk".utf8), with: guess, as: .init(document: id, role: "chats", version: 1))
+                .write(to: folder.appending(path: "20270115T090000_1t.nexuslock"))
+            try #require(package[PackageCrypto.payload])
+                .write(to: folder.appending(path: "20270115T080000_1t.nexuslock"))
+            prefs.set("privacy.keepChats", "document")
+            try remembered(key) { secrets in
+                save(opened(nil, at: plain), to: plain)
+                #expect(leaks().isEmpty)
+                #expect(secrets.asked.isEmpty)
+            }
+        }
+    }
+
+    /// The closed document's encrypted package is replaced with a plain one that has its id.
+    @Test func aPlainPackageInPlaceOfTheEncryptedOneGetsNothing() throws {
+        let key = CollabMac.key()
+        try inFolder {
+            let url = try place("Plan.nexus")
+            save(window(key), to: url)
+            try writeSnapshots(key)
+            try remembered(key) { secrets in
+                let store = opened(nil, at: url)
+                #expect(store.model.chats.isEmpty)
+                save(store, to: url)
+                #expect(leaks().isEmpty)
+                #expect(secrets.asked.isEmpty)
+                #expect(chatsSurvive(key))
+            }
+        }
+    }
+
+    enum Original: CaseIterable { case known, notNoted, renamed }
+
+    /// A copy made in the Finder loses its password. The original, still encrypted, has later chats
+    /// and snapshots: none are written in the clear, and its files are as they were.
+    @Test(arguments: Original.allCases) func removingACopysPasswordLeavesTheOriginalSealed(_ how: Original) throws {
+        let key = CollabMac.key()
+        try inFolder {
+            let (url, duplicate) = (try place("Plan.nexus"), try place("Plan copy.nexus"))
+            save(window(key), to: url)
+            try writeSnapshots(key)
+            switch how {
+            case .known: break
+            case .notNoted:
+                try FileManager.default.removeItem(
+                    at: SnapshotStore.directory(documentID: id).appending(path: "owner"))
+            case .renamed: try FileManager.default.moveItem(at: url, to: root.appending(path: "Renamed.nexus"))
+            }
+            let chats = try Data(contentsOf: ChatStore.url(id, key))
+            try remembered(key) { secrets in
+                let copy = opened(key, at: duplicate)
+                SessionFile.passwordChanged(copy, to: nil, fileURL: duplicate)
+                save(copy, to: duplicate)
+                save(copy, to: duplicate)
+                #expect(leaks().isEmpty)
+                #expect(secrets.asked.isEmpty)
+            }
+            #expect(try Data(contentsOf: ChatStore.url(id, key)) == chats)
+            try expectSnapshots(key, "the original's")
+        }
+    }
+
+    /// Locked after a first password was set and before the save with it has landed.
+    @Test func lockingBeforeTheSaveLeavesNothingInTheClear() throws {
+        try inFolder {
+            let key = CollabMac.key()
+            let store = window(nil)
+            save(store)
+            try writeSnapshots(nil)
+            SessionFile.passwordChanged(store, to: key, fileURL: package)
+            SessionFile.locked(store, placeholder: .blank())
+            #expect(leaks().isEmpty)
+            SessionFile.unlocked(store, document(), key: key)
+            #expect(store.model.chats == [chat])
+            try expectSnapshots(key, "sealed at the lock")
         }
     }
 
@@ -559,4 +667,18 @@ import Testing
             #expect(other.fileSeal.key == nil, "another document's, which has none")
         }
     }
+}
+
+/// Secrets in memory that note which accounts were asked for.
+final class LookupSecrets: SecretStore, @unchecked Sendable {
+    private let items = MemorySecrets()
+    private let lock = NSLock()
+    private var accounts: [String] = []
+    var asked: [String] { lock.withLock { accounts } }
+    func secret(_ account: String) -> Data? {
+        lock.withLock { accounts.append(account) }
+        return items.secret(account)
+    }
+    func setSecret(_ data: Data, _ account: String) { items.setSecret(data, account) }
+    func deleteSecret(_ account: String) { items.deleteSecret(account) }
 }
