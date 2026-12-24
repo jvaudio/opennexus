@@ -11,7 +11,7 @@ import NexusCore
 /// is never kept: it is read once per request, and every error that request throws leaves
 /// without it (review F5). Nothing in the app makes one yet: the ChatGPT provider slice (C4)
 /// will, through the router.
-struct ResponsesProvider: ModelProvider, ModelLister {
+struct ResponsesProvider: AdoptableProvider, ModelLister {
     /// Where the provider may go. One profile today, the ChatGPT plan's.
     struct Profile: Equatable, Sendable {
         /// Requests go to `{base}/responses` and `{base}/models`; anything but the plan's own
@@ -48,6 +48,15 @@ struct ResponsesProvider: ModelProvider, ModelLister {
         self.model = model
         self.transport = transport
         self.token = token
+    }
+
+    /// The profile's host, the only one `address(_:)` lets a request name (D743).
+    var destinationHost: String { Profile.host }
+
+    func sending(through transport: any ProviderTransport) -> any AdoptableProvider {
+        var bound = self
+        bound.transport = transport
+        return bound
     }
 
     var id: ProviderID { "chatgpt" }

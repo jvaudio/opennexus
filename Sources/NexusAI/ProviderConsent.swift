@@ -6,8 +6,10 @@ import Foundation
 ///
 /// Asked once per provider, and again when the consent text changes (`textVersion`) or the
 /// provider's host does: a consent covers only the text and the host it was given for. A
-/// server on this device needs none, because nothing leaves the device: that follows from
-/// the destination's address (`GuardedProvider.locality`), not from the provider's name.
+/// server on this device needs none: that follows from the destination's address
+/// (`GuardedProvider.locality`), not from the provider's name. A model that server marks as a
+/// cloud model needs one (D742), given for the server's own host (`localhost`), the only one
+/// OpenNexus reaches.
 ///
 /// The guard reads it at each request (`ProviderPolicy.consent`) and refuses with
 /// `ProviderError.noConsent` before anything is masked or sent. Nothing in routing R3 records

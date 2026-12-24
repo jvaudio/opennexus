@@ -111,7 +111,7 @@ public final class ProviderSettings {
     @ObservationIgnored var generations: [ProviderID: Int] = [:]
     /// The test running for each provider, cancelled by the same changes, so a request
     /// it hasn't sent yet never goes (OpenRouter's model list after its key check).
-    @ObservationIgnored var running: [ProviderID: Task<ProviderCheck.Outcome, Never>] = [:]
+    @ObservationIgnored var running: [ProviderID: Task<(ProviderCheck.Outcome, CloudMarks?), Never>] = [:]
 
     public init(
         prefs: Preferences, keys: ProviderKeys, device: HostDevice = .current,
@@ -256,7 +256,10 @@ public final class ProviderSettings {
     }
 
     /// Test connection: the smallest request the provider answers (`ProviderCheck`), through
-    /// the network service, behind the switches. Nothing is sent while the provider is off.
+    /// the network service, behind the switches. Nothing is sent while the provider is off. A
+    /// server on this Mac that says which of its models run in the cloud (Ollama) is then
+    /// asked that too, and the answer kept for the guard (D742); if it can't be read, what was
+    /// kept before stays.
     @discardableResult
     public func test(_ id: ProviderID) async -> ProviderCheck.Outcome? {
         guard let c = config(id), !testing.contains(id) else { return nil }
@@ -266,11 +269,15 @@ public final class ProviderSettings {
         let net = self.network()
         let key = keys.reader(for: c)
         let limit = self.timeout
-        let task = Task {
-            await ProviderCheck.run(c, allowList: HostAllowList(), network: net, key: key, timeout: limit)
+        let task = Task { () -> (ProviderCheck.Outcome, CloudMarks?) in
+            let o = await ProviderCheck.run(c, allowList: HostAllowList(), network: net, key: key, timeout: limit)
+            guard o.succeeded, !Task.isCancelled else { return (o, nil) }
+            let marks = await ProviderCheck.cloudMarks(
+                c, allowList: HostAllowList(), network: net, key: key, timeout: limit)
+            return (o, marks)
         }
         running[id] = task
-        let o = await task.value
+        let (o, marks) = await task.value
         running[id] = nil
         testing.remove(id)
         // Turned off, or its key removed or replaced, while it ran: the answer is about
@@ -278,6 +285,7 @@ public final class ProviderSettings {
         guard generations[id, default: 0] == generation else { return o }
         outcomes[id] = o
         if case .works(let m) = o { models[id] = m }
+        if let marks, let data = try? JSONEncoder().encode(marks) { prefs.setData(CloudMarks.key(id), data) }
         return o
     }
 

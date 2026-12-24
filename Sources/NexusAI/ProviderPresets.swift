@@ -82,6 +82,12 @@ public enum ProviderPreset: String, Codable, Sendable, CaseIterable {
     /// https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key
     public var keyCheckPath: String? { self == .openRouter ? "/key" : nil }
 
+    /// Whether the server's own listing marks the models it runs in the cloud (D742): Ollama's
+    /// `GET /api/tags` documents `remote_model` and `remote_host`. LM Studio's listings
+    /// document no such mark. Checked Dec 23, 2026: https://docs.ollama.com/api/tags and
+    /// https://lmstudio.ai/docs/developer/rest/list
+    var marksCloudModels: Bool { self == .ollama }
+
     public var forcing: Forcing {
         switch self {
         case .openAI, .kimi, .openRouter, .anthropic: .named
@@ -142,6 +148,8 @@ public struct ProviderConfig: Codable, Equatable, Sendable, Identifiable {
     /// to another host than the one it shows (OPN-318). A provider without one sends nothing.
     public var url: URL? { ProviderAddress.base(baseURL) }
 
+    /// Where the address is, whatever the model: a server on this Mac may still run a model in
+    /// the cloud (`GuardedProvider.locality` decides for a request).
     public var locality: ProviderLocality {
         url.map { HostAllowList.isLoopback($0) ? .loopback : .remote } ?? .remote
     }
@@ -219,8 +227,8 @@ package enum ProviderFactory {
             case .messages: AnthropicProvider(config, allowList: allowList, transport: transport, key: key)
             }
         return GuardedProvider(
-            adapter, host: config.host, fromPreset: true, lock: lock, remoteAllowed: network.remoteAllowed,
-            policy: policy)
+            adapter, host: config.host, fromPreset: true, model: config.model, lock: lock,
+            remoteAllowed: network.remoteAllowed, policy: policy)
     }
 }
 
@@ -230,10 +238,26 @@ protocol ModelLister: Sendable {
     /// Fails as the provider would for a key it doesn't take, where listing models doesn't
     /// show that (`ProviderPreset.keyCheckPath`).
     func verifyKey() async throws
+    /// The models the server's listing marks as cloud models (D742); nil where it documents
+    /// no mark.
+    func cloudMarks() async throws -> CloudMarks?
 }
 
 extension ModelLister {
     func verifyKey() async throws {}
+    func cloudMarks() async throws -> CloudMarks? { nil }
+}
+
+/// A provider the factory doesn't make, which a document's router may adopt
+/// (`AIRouter.choose(external:network:policy:)`, D743). It states its own host, so no caller
+/// can name another for consent, and takes its way out from the router. Internal: only
+/// NexusAI's own types can meet it.
+protocol AdoptableProvider: ModelProvider {
+    /// The host every request goes to: what consent has to name, and the only host the
+    /// router lets it reach (`PinnedTransport`).
+    var destinationHost: String { get }
+    /// This provider with `transport` as its only way to the network, in place of any it had.
+    func sending(through transport: any ProviderTransport) -> any AdoptableProvider
 }
 
 // MARK: Shared HTTP plumbing

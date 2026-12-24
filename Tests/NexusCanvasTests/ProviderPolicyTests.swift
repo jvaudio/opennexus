@@ -16,7 +16,8 @@ extension ProviderPolicy {
     /// tests written before R3 mask as they did.
     static func consented(to config: ProviderConfig?) -> ProviderPolicy {
         let consent = config?.host.map { ProviderConsent(version: ProviderConsent.textVersion, host: $0) }
-        return ProviderPolicy(isOn: { true }, consent: { consent }, masking: { Masker.Options() })
+        return ProviderPolicy(
+            isOn: { true }, consent: { consent }, masking: { Masker.Options() }, cloudMarks: { .unmarked })
     }
 }
 
@@ -197,6 +198,106 @@ extension ProviderSettingsTests {
         #expect(settings.consent(for: "openai") == nil)
     }
 
+    /// OPN-345, item 1, with the app's own settings: every kind of masking off and no pattern,
+    /// a cloud provider's destination isn't masked; one kind on again, it is.
+    @Test func aDestinationWithEveryMaskOffIsNotMasked() {
+        let prefs = Preferences.isolated()
+        let router = AIRouter(lock: DocumentLock(false))
+        let config = ProviderConfig(id: "openai", preset: .openAI, model: "m", enabled: true)
+        prefs.setData(ProviderSettings.configsKey, try? JSONEncoder().encode([config]))
+        router.choose(
+            config, allowList: HostAllowList(), network: ProviderNetwork(gating: RecordedTransport([])) { true },
+            key: { nil }, policy: .settings(for: "openai", prefs: prefs))
+        #expect(!router.destination.onDevice && router.destination.masked)
+        for k in ["privacy.maskEmails", "privacy.maskPhones", "privacy.maskKeys", "privacy.maskNames"] {
+            prefs.set(k, false)
+        }
+        prefs.set("privacy.maskPatterns", "")
+        #expect(!router.destination.onDevice && !router.destination.masked)
+        prefs.set("privacy.maskNames", true)
+        #expect(router.destination.masked)
+    }
+
+    /// OPN-345, item 4: with a provider chosen, reading what AI can do, over and over, decodes
+    /// the saved providers' settings once, and once more when they change; the change still
+    /// takes effect at the next read.
+    @Test func availabilityDecodesTheSettingsOnlyWhenTheyChange() {
+        let prefs = Preferences.isolated()
+        let (settings, _) = Self.make(prefs)
+        settings.setEnabled(true, for: "openai")
+        let decoded = Count()
+        let isOn = ProviderSettings.onReader("openai", defaults: prefs.defaults) { data in
+            decoded.add()
+            return try? JSONDecoder().decode([ProviderConfig].self, from: data)
+        }
+        let policy = ProviderPolicy(
+            isOn: isOn, consent: { nil }, masking: { Masker.Options() }, cloudMarks: { .unmarked })
+        let router = AIRouter(lock: DocumentLock(false), onDevice: ScriptedEngine(defaultIdeas: []))
+        router.choose(
+            settings.config("openai"), allowList: HostAllowList(),
+            network: ProviderNetwork(gating: RecordedTransport([])) { true }, key: { nil }, policy: policy)
+        for _ in 0..<50 { #expect(router.availability == .ready && router.capabilities.contextTokens == 128_000) }
+        #expect(decoded.value == 1)
+        settings.setEnabled(false, for: "openai")
+        for _ in 0..<50 { #expect(router.route() is ScriptedEngine) }
+        #expect(decoded.value == 2)
+        prefs.setData(ProviderSettings.configsKey, Data("not json".utf8))
+        #expect(!isOn())
+        prefs.setData(ProviderSettings.configsKey, nil)
+        #expect(!isOn())
+    }
+
+    /// OPN-343 (D742) with the app's own settings: Test Connection keeps which models Ollama's
+    /// listing marks as cloud models; the guard then refuses one under the lock, and it can
+    /// have consent, which an ordinary local model can't. A listing that can't be read
+    /// leaves what was kept, and kept marks that can't be read count as marking every model.
+    @Test func ollamasMarksAreKeptAndReadByTheGuard() async throws {
+        let tags =
+            #"{"models":[{"name":"helper:latest","remote_model":"gpt-oss:120b","#
+            + #""remote_host":"https://ollama.com:443"},{"name":"plain:latest"}]}"#
+        FakeProviders.reset { r in
+            if r.url.path() == "/v1/chat/completions" { return .reply(200, hello) }
+            return .reply(200, r.url.path() == "/api/tags" ? tags : #"{"data":[{"id":"helper:latest"}]}"#)
+        }
+        let prefs = Preferences.isolated()
+        let (settings, transport) = Self.make(prefs)
+        settings.setEnabled(true, for: "ollama")
+        let lock = DocumentLock(true)
+        func provider(_ model: String) throws -> GuardedProvider {
+            #expect(settings.setModel(model, for: "ollama"))
+            return try #require(
+                ProviderFactory.make(
+                    try #require(settings.config("ollama")), allowList: HostAllowList(),
+                    network: ProviderNetwork(gating: transport, remoteAllowed: Self.switches(prefs)), key: { nil },
+                    lock: lock, policy: .settings(for: "ollama", prefs: prefs)))
+        }
+        let helper = try provider("helper")
+        #expect(helper.locality == .loopback && !settings.recordConsent(for: "ollama"))
+        #expect(await settings.test("ollama") == .works(models: ["helper:latest"]))
+        #expect(FakeProviders.requests.map { $0.url.path() } == ["/v1/models", "/api/tags"])
+        // The same provider, with nothing rebuilt.
+        #expect(await Self.refusal(helper) == .localOnlyCloudModel)
+        lock.set(false)
+        #expect(await Self.refusal(helper) == .networkOff)
+        Self.networkOn(prefs)
+        #expect(await Self.refusal(helper) == .noConsent)
+        #expect(FakeProviders.requests.count == 2 && transport.entries.count == 2)
+        #expect(settings.recordConsent(for: "ollama") && settings.consent(for: "ollama")?.host == "localhost")
+        #expect(await Self.refusal(helper) == nil && FakeProviders.requests.count == 3)
+
+        lock.set(true)
+        FakeProviders.reset { r in
+            r.url.path() == "/api/tags" ? .reply(500, "") : .reply(200, #"{"data":[{"id":"helper:latest"}]}"#)
+        }
+        #expect(await settings.test("ollama")?.succeeded == true)
+        #expect(await Self.refusal(helper) == .localOnlyCloudModel)
+        let plain = try provider("plain")
+        #expect(plain.locality == .loopback)
+        prefs.setData(CloudMarks.key("ollama"), Data("not json".utf8))
+        #expect(plain.locality == .remote)
+        #expect(await Self.refusal(plain) == .localOnlyCloudModel)
+    }
+
     /// No code in the app records a consent, or makes a policy, outside the two places R3
     /// defines them: until R4's sheet exists, no production path grants consent.
     @Test func noProductionCodeGrantsConsent() throws {
@@ -216,6 +317,14 @@ extension ProviderSettingsTests {
             }
         }
     }
+}
+
+/// How many times something ran, counted from any thread.
+private final class Count: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    var value: Int { lock.withLock { n } }
+    func add() { lock.withLock { n += 1 } }
 }
 
 /// The bodies of the requests a provider hands its transport, as they leave NexusAI, then

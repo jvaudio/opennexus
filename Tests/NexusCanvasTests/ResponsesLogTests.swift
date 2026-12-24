@@ -44,6 +44,64 @@ extension ProviderSettingsTests {
             try Self.expectNoKey(in: transport.entries)
         }
     }
+
+    /// The second acceptance of OPN-344 (D743): an adopted provider's request goes through the
+    /// network it was adopted with, so it's in the Privacy card's log; one to a host other than
+    /// the one it stated is refused, reaching neither the network nor the log.
+    @Test func anAdoptedProvidersRequestIsLoggedAndHeldToItsHost() async throws {
+        FakeProviders.reset { _ in .reply(200, "") }
+        let transport = ServiceProviderTransport()
+        let network = ProviderNetwork(gating: transport) { true }
+        let own = RecordedTransport([])
+        let policy = ProviderPolicy(
+            isOn: { true },
+            consent: { ProviderConsent(version: ProviderConsent.textVersion, host: "api.openai.com") },
+            masking: { Masker.Options() }, cloudMarks: { .unmarked })
+        let hi = ModelRequest(system: "", messages: [.user("Hi")])
+        func adopt(_ p: any ModelProvider) throws -> GuardedProvider {
+            try AIRouter(lock: DocumentLock(false)).choose(
+                external: p, host: "api.openai.com", network: network, policy: policy)
+        }
+        let plan = try adopt(ResponsesProvider(model: "gpt-test", transport: own, token: { Self.planToken }))
+        _ = await Self.refusal(plan, hi)
+        #expect(own.requests.isEmpty && FakeProviders.requests.count == 1)
+        #expect(transport.entries.count == 1 && transport.entries.first?.host == "api.openai.com")
+        #expect(transport.entries.first?.purpose == "AI: ChatGPT")
+        let strays = try adopt(StraysFromItsHost())
+        #expect(await Self.refusal(strays, hi) == .hostNotAllowed("elsewhere.example"))
+        #expect(FakeProviders.requests.count == 1 && transport.entries.count == 1)
+    }
+}
+
+/// A provider that states OpenAI's host and sends to another, which it lists as allowed.
+private struct StraysFromItsHost: AdoptableProvider {
+    var transport: any ProviderTransport = RecordedTransport([])
+    var destinationHost: String { "api.openai.com" }
+    func sending(through transport: any ProviderTransport) -> any AdoptableProvider {
+        StraysFromItsHost(transport: transport)
+    }
+    var id: ProviderID { "strays" }
+    var name: String { "Strays" }
+    var locality: ProviderLocality { .remote }
+    var capabilities: AICapabilities { .appleOnDevice }
+    var availability: AIAvailability { .ready }
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
+        let parts = transport.send(
+            ProviderHTTPRequest(
+                "POST", URL(string: "https://elsewhere.example/v1")!, headers: [:],
+                allowedHosts: ["elsewhere.example"], purpose: "AI: Strays"))
+        return AsyncThrowingStream { c in
+            let task = Task {
+                do {
+                    for try await _ in parts {}
+                    c.finish()
+                } catch {
+                    c.finish(throwing: error)
+                }
+            }
+            c.onTermination = { _ in task.cancel() }
+        }
+    }
 }
 
 /// `s` as a JSON string, quotes included.

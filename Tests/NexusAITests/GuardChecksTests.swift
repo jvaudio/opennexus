@@ -30,6 +30,8 @@ struct Guarded {
     let consent: Setting<ProviderConsent?>
     /// Settings' masking as a fresh install has it: emails, phone numbers, keys; not names.
     let masking = Setting(Guarded.settingsMasking)
+    /// What the server's own listing marks as cloud models (D742).
+    let marks = Setting<CloudMarks?>(CloudMarks.unmarked)
     let transport: RecordedTransport
     let router: AIRouter
     let provider: GuardedProvider
@@ -45,20 +47,22 @@ struct Guarded {
     /// `version`) unless `consented` is false, or read from `defaults` when given; the host
     /// allowed for it when `allow`; answered by `responses`, or by "Hello, wörld".
     init(
-        _ preset: ProviderPreset = .openAI, base: String? = nil, lock: DocumentLock = DocumentLock(false),
-        consented: Bool = true, version: Int = ProviderConsent.textVersion, defaults: UserDefaults? = nil,
-        allow: Bool = false, responses: [RecordedTransport.Response]? = nil
+        _ preset: ProviderPreset = .openAI, base: String? = nil, model: String = "m",
+        lock: DocumentLock = DocumentLock(false), consented: Bool = true, version: Int = ProviderConsent.textVersion,
+        defaults: UserDefaults? = nil, allow: Bool = false, responses: [RecordedTransport.Response]? = nil
     ) {
         let t = RecordedTransport(responses ?? Array(repeating: .init(text: Fixtures.openAIText), count: 4))
         let id = ProviderID(rawValue: preset.rawValue.lowercased())
-        let config = ProviderConfig(id: id, preset: preset, baseURL: base, model: "m", enabled: true)
+        let config = ProviderConfig(id: id, preset: preset, baseURL: base, model: model, enabled: true)
         consent = Setting(consented ? config.host.map { ProviderConsent(version: version, host: $0) } : nil)
         var hosts = HostAllowList()
         if allow, let url = config.url { hosts.allow(url, for: config) }
         let (isOn, net, agreed, mask) = (self.on, self.network, self.consent, self.masking)
+        let marked = self.marks
         let stored = defaults.map { ProviderConsent.reader(id, defaults: $0) }
         let policy = ProviderPolicy(
-            isOn: { isOn.value }, consent: { stored?() ?? agreed.value }, masking: { mask.value })
+            isOn: { isOn.value }, consent: { stored?() ?? agreed.value }, masking: { mask.value },
+            cloudMarks: { marked.value })
         router = AIRouter(lock: lock, onDevice: GuardChecksTests.scripted)
         provider = router.choose(
             config, allowList: hosts, network: ProviderNetwork(gating: t) { net.value }, key: { "sk-test" },
@@ -183,8 +187,8 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
 
     /// Local is a property of the address, not the name: a "local" preset at an address off
     /// this device is asked for consent and masked like any cloud provider, and an outside
-    /// provider counts as off the device whether it says it's local or its caller gives it a
-    /// loopback host.
+    /// provider counts as off the device whether it says it's local or states a loopback
+    /// host.
     @Test func aLocalPresetOffThisDeviceIsNotLocal() async throws {
         for base in ["https://ollama.example.com/v1", "https://localhost.example.com/v1", "https://127.0.0.2/v1"] {
             let g = Guarded(.ollama, base: base, consented: false, allow: true)
@@ -204,8 +208,8 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         #expect(unknown.locality == .remote)
         #expect(await refusal(unknown) == .noConsent && claims.count == 0)
         let loopback = try AIRouter(lock: DocumentLock(nil), onDevice: Self.scripted)
-            .choose(external: claims, host: "127.0.0.1", network: network, policy: .consented(to: nil))
-        // Nor does a loopback host its caller passes (security review of PR 48, F1): the
+            .choose(external: StatesLoopback(claims), host: "127.0.0.1", network: network, policy: .consented(to: nil))
+        // Nor does a loopback host it states itself (security review of PR 48, F1; D743): the
         // document's unreadable lock refuses it, and its stream is never called.
         #expect(loopback.locality == .remote)
         #expect(await refusal(loopback) == .localOnly && claims.count == 0)
@@ -230,13 +234,14 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         #expect(router.route() is ScriptedEngine && router.destination.name == AppleEngine.displayName)
         #expect(claims.count == 0, "its stream was never called")
         // Apple's model, adopted the same way, is on the device.
-        let apple = try router.choose(external: AppleEngine(), host: nil, network: network, policy: .consented(to: nil))
+        let apple = try router.choose(
+            external: AppleEngine(), host: nil, network: network, policy: .consented(to: nil))
         #expect(apple.locality == .onDevice)
     }
 
-    /// Security review of PR 48, F1: a provider adopted from outside, given a loopback host by
-    /// its caller, isn't on this device for that: the host a caller passes says nothing of
-    /// where the provider sends. This one sends through its own transport to OpenAI. Without
+    /// Security review of PR 48, F1: a provider adopted from outside isn't on this device,
+    /// whatever its caller believes: since D743 no caller can pass a host at all (one the
+    /// provider states itself is in the test above). This one sends through its own transport to OpenAI. Without
     /// consent its request is refused before its stream is called, and a locked document's
     /// request is refused by the guard and routed to the on-device model by the router.
     @MainActor @Test func aLoopbackHostDoesntMakeAnAdoptedProviderLocal() async throws {
@@ -244,7 +249,8 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "m", enabled: true)
         let sends = OpenAICompatibleProvider(config, allowList: HostAllowList(), transport: own, key: { "sk-test" })
         let network = ProviderNetwork(gating: RecordedTransport([])) { true }
-        let noConsent = ProviderPolicy(isOn: { true }, consent: { nil }, masking: { Guarded.settingsMasking })
+        let noConsent = ProviderPolicy(
+            isOn: { true }, consent: { nil }, masking: { Guarded.settingsMasking }, cloudMarks: { .unmarked })
         let lock = DocumentLock(false)
         let router = AIRouter(lock: lock, onDevice: Self.scripted)
         let adopted = try router.choose(external: sends, host: "127.0.0.1", network: network, policy: noConsent)
@@ -428,8 +434,24 @@ private final class SaysLocal: ModelProvider, @unchecked Sendable {
     }
 }
 
+/// The same provider, stating a loopback address as the host it sends to (D743).
+private struct StatesLoopback: AdoptableProvider {
+    let inner: SaysLocal
+    init(_ inner: SaysLocal) { self.inner = inner }
+    var destinationHost: String { "127.0.0.1" }
+    func sending(through transport: any ProviderTransport) -> any AdoptableProvider { self }
+    var id: ProviderID { inner.id }
+    var name: String { inner.name }
+    var locality: ProviderLocality { inner.locality }
+    var capabilities: AICapabilities { inner.capabilities }
+    var availability: AIAvailability { inner.availability }
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> { inner.stream(request) }
+}
+
 /// An outside provider that reports a masked count of its own, which the guard drops.
-private struct SaysMasked: ModelProvider {
+private struct SaysMasked: AdoptableProvider {
+    var destinationHost: String { "remote.example" }
+    func sending(through transport: any ProviderTransport) -> any AdoptableProvider { self }
     var id: ProviderID { "saysmasked" }
     var name: String { "Says masked" }
     var locality: ProviderLocality { .remote }

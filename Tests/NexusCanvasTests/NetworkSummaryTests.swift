@@ -65,13 +65,13 @@ struct NetworkSummaryTests {
     static let macIntro =
         "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus itself has no network permission, so macOS blocks any connection it might try."
     static let macOff = "The network is off (Privacy & Data › Network), so the network service connects to nothing."
-    static let macOffLocal = "The network is off (Privacy & Data › Network), so nothing leaves this Mac."
+    static let macOffLocal = "The network is off (Privacy & Data › Network), so OpenNexus sends nothing off this Mac."
     static let macNone =
         "The network is on, but share links, library sync, live co-editing and AI providers are off, so the network service connects to nothing."
     static let macNoneLocal =
-        "The network is on, but share links, library sync, live co-editing and AI providers are off, so nothing leaves this Mac."
+        "The network is on, but share links, library sync, live co-editing and AI providers are off, so OpenNexus sends nothing off this Mac."
     static let macLocal =
-        "Local AI servers are on: the network service connects to Ollama or LM Studio on this Mac only, even with the network off."
+        "Local AI servers are on: the network service connects to a server on this Mac (Ollama or LM Studio), even with the network off. OpenNexus can’t see whether that server forwards requests."
     static let macShare =
         "Share links are on: the separate network service uploads maps, sealed on this Mac, only to the destinations in Settings › Sharing."
     static let macAI =

@@ -8,14 +8,15 @@ import NexusAI
 
 extension ProviderPolicy {
     /// Provider `id`'s policy as Settings keeps it in `prefs`: on or off (Settings › AI,
-    /// `ai.providerConfigs`), the person's consent (`ai.consent.<id>`) and Data masking
-    /// (Settings › Privacy & Data), each read at each request.
+    /// `ai.providerConfigs`), the person's consent (`ai.consent.<id>`), Data masking (Settings ›
+    /// Privacy & Data) and the models its server marks as cloud (`ai.cloudModels.<id>`), each
+    /// read at each request.
     @MainActor package static func settings(for id: ProviderID, prefs: Preferences) -> ProviderPolicy {
         let defaults = prefs.defaults
         return ProviderPolicy(
             isOn: ProviderSettings.onReader(id, defaults: defaults),
             consent: ProviderConsent.reader(id, defaults: defaults),
-            masking: MaskingSettings.reader(defaults))
+            masking: MaskingSettings.reader(defaults), cloudMarks: CloudMarks.reader(id, defaults: defaults))
     }
 }
 
@@ -64,16 +65,28 @@ public enum MaskingSettings {
 
 extension ProviderSettings {
     /// Whether provider `id` is on in Settings › AI as `defaults` holds it now, at each call,
-    /// from any thread. Off when it isn't saved or can't be read.
-    nonisolated static func onReader(_ id: ProviderID, defaults: UserDefaults) -> @Sendable () -> Bool {
+    /// from any thread. Off when it isn't saved or can't be read. The saved settings are
+    /// decoded (`decode`) only when they changed since the last call: the interface asks at
+    /// every read of what AI can do, on the main actor (OPN-345).
+    nonisolated static func onReader(
+        _ id: ProviderID, defaults: UserDefaults,
+        decode: @escaping @Sendable (Data) -> [ProviderConfig]? = ProviderSettings.decoded
+    ) -> @Sendable () -> Bool {
         nonisolated(unsafe) let d = defaults
         let key = configsKey
-        return {
-            guard let data = d.data(forKey: key),
-                let saved = try? JSONDecoder().decode([ProviderConfig].self, from: data)
-            else { return false }
-            return saved.first { $0.id == id }?.enabled ?? false
-        }
+        return { d.data(forKey: key).flatMap(decode)?.first { $0.id == id }?.enabled ?? false }
+    }
+
+    /// The providers' saved settings, or nil when they can't be read.
+    @Sendable nonisolated static func decoded(_ data: Data) -> [ProviderConfig]? {
+        try? JSONDecoder().decode([ProviderConfig].self, from: data)
+    }
+
+    /// Whether provider `c`'s requests leave the device: its address is off it, or its model is
+    /// one a server on this device marks as a cloud model (D742).
+    func leavesDevice(_ c: ProviderConfig) -> Bool {
+        let marks = CloudMarks.reader(c.id, defaults: prefs.defaults)
+        return c.locality.leavesDevice || CloudModel.isCloud(c.model, marks: marks)
     }
 
     /// The consent kept for provider `id`, if any (`ProviderConsent`).
@@ -84,11 +97,11 @@ extension ProviderSettings {
     /// Records that the person agreed to send AI requests to provider `id`, at the host its
     /// address names now, under today's consent text (`ProviderConsent.textVersion`). For
     /// R4's consent sheet, which shows that text: nothing calls this yet. A provider on this
-    /// device needs no consent, and one without a valid address can't have one. Whether it
-    /// was recorded.
+    /// device needs no consent unless its model is a cloud model, and one without a valid
+    /// address can't have one. Whether it was recorded.
     @discardableResult
     package func recordConsent(for id: ProviderID) -> Bool {
-        guard let c = config(id), c.locality.leavesDevice, let host = c.host,
+        guard let c = config(id), leavesDevice(c), let host = c.host,
             let data = try? JSONEncoder().encode(ProviderConsent(version: ProviderConsent.textVersion, host: host))
         else { return false }
         prefs.setData(ProviderConsent.key(id), data)
