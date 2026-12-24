@@ -20,10 +20,6 @@ extension HostedTests {
             #expect(!prefs.bool("network.enabled") && !prefs.bool("network.sharing"))
         }
 
-        /// TEMPORARY (OPN-290): a stall and a crash, to check that scripts/test-ios.py survives them.
-        @Test func temporaryStall() { DispatchSemaphore(value: 0).wait() }
-        @Test func temporaryCrash() { fatalError("temporary crash") }
-
         /// A job whose destination isn't on its own list is refused before anything is sent.
         @Test func theTransportRefusesHostsTheJobDoesNotAllow() async {
             var d = ShareDestination(id: "b", kind: .s3, name: "Bucket")

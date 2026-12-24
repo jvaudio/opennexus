@@ -17,7 +17,7 @@ name: iOS build
 
 on:
   push:
-    branches: ["next/**", "wip/ios-hosted-tests"] # TEMPORARY: the diagnostic runs
+    branches: ["next/**"]
   pull_request:
     paths:
       - "Sources/**"
