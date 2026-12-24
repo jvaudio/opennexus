@@ -293,6 +293,10 @@
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
+    "Decide Later" : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
     "edited while closed" : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
@@ -329,6 +333,14 @@
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
+    "It’s in a live session. If you rejoin, the session’s content is kept on this Mac without a password. If you didn’t remove the password, someone may have replaced the file." : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "Make It a Separate Document" : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
     "Maps save as .nexus files as you work. To send one back, export it as .xmind (%@)." : {
       "comment" : "Text with values filled in (XmindSwitch.swift)",
       "extractionState" : "migrated"
@@ -349,12 +361,20 @@
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
     },
+    "Rejoin Without a Password" : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
     "Relationships are drawn in Connect mode: %@, then a hint letter." : {
       "comment" : "Text with values filled in (XmindSwitch.swift)",
       "extractionState" : "migrated"
     },
     "Sheets become canvases." : {
       "comment" : "UI text (XmindSwitch.swift)",
+      "extractionState" : "migrated"
+    },
+    "Some of your edits were never sent to the session. They stay sealed with the old password, and rejoining doesn’t send them." : {
+      "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
     "Swimlane (columns)" : {
@@ -395,6 +415,10 @@
     },
     "The same service also connects for %@, only to the servers and buckets you set up." : {
       "comment" : "Text with values filled in (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document had a password, and now it doesn’t" : {
+      "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
     "Use the Xmind key profile" : {

@@ -175,8 +175,11 @@ public final class CollabCenter {
     /// A document opened that was in a session: reconnect, sending what changed offline.
     /// `fileURL`: the document's own file, so a copy of it elsewhere isn't taken for it, and
     /// edits made to it while closed that can't join the session are kept beside it.
+    /// `agreed`: the person said to go on without the password the document had (D877).
     @discardableResult
-    public func resume(store: DocumentStore, documentID: String, fileURL: URL? = nil) -> CollabSession? {
+    public func resume(store: DocumentStore, documentID: String, fileURL: URL? = nil, agreed: Bool = false)
+        -> CollabSession?
+    {
         if let s = sessions[documentID] {
             if s.store === store { return s }
             if s.closing {

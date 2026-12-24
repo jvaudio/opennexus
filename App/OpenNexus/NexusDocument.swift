@@ -61,6 +61,7 @@ final class NexusDocument: FileBaseDocument {
             store.updateDocument { $0.repairs = [] }
         }
         store.onNotice = { [weak wc] in wc?.controller.showToast($0) }
+        store.onNeedsSave = { [weak self] in self?.updateChangeCount(.changeDone) }
         // Copies other apps' sync left beside it (M45).
         wc.findConflictCopies(offer: true)
         // A document in a live session reconnects (M46).
