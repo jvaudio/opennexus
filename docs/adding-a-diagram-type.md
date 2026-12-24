@@ -306,13 +306,14 @@ diagram has six:
 Each kind also has a `width` and a `labelStyle`. The optional `name` (added by OPN-138) is
 for lists that show the kinds. With the `classDiagram` chrome's `relationshipKinds`, Connect
 mode draws the first kind, the label editor that opens after it lists the names, and
-committing a name sets the kind. With the `transitions` chrome (the state machine's) Connect
-draws the first kind too, and also offers the state it starts from, last, for a transition to
-itself. Its label is always a label: nothing typed there names a kind. Tab on a state adds the
-next state and the transition to it, label first. With either chrome the format panel's
-"Technical type" menu lists the type's kinds. Committing Mermaid's notation works too, but that is code
+committing a name sets the kind. Committing Mermaid's notation works too, but that is code
 (`CanvasController.relationshipKind`): it knows the class diagram's arrows, by edge kind id,
 and the ER diagram's cardinalities (`||--o{`), by the kinds' `ends`.
+
+With the `transitions` chrome (the state machine's), Connect mode draws the first kind too, and
+also offers the state it starts from, last, for a transition to itself. Its label is always a label: nothing typed there names a kind. Tab on a state adds the
+next state and the transition to it, label first. With either chrome the format panel's
+"Technical type" menu lists the type's kinds.
 
 `dash` is optional too. Leave it out when solid or dashed means something apart from the
 kind, as on the ER diagram, whose sixteen kinds are cardinalities and whose dash says whether
