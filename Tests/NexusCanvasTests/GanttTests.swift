@@ -107,6 +107,7 @@ func ganttDocument() -> DocumentModel {
         let ms = (SuspendingClock.now - t0) / .milliseconds(1)
         #expect(L.rows.count == 1000)
         #expect(ms < 50, "1,000-task Gantt layout took \(ms) ms")
+        Issue.record("deliberately red: proves the steps after Timing tests still run (OPN-341)")
     }
 
     // MARK: Keyboard

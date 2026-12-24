@@ -4,7 +4,7 @@ on:
   push:
     # The integration branches too: a pull request's run tests it against the base as it was
     # then, so the merged result is tested again here.
-    branches: [main, "next/**"]
+    branches: [main, "next/**", "wip/ci-vision-red"]
   pull_request:
 
 concurrency:
