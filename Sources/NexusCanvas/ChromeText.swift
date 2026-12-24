@@ -135,16 +135,17 @@ extension View {
     }
 }
 
-/// The chrome's secondary and tertiary text. On the Mac, the system's `.secondary` and
-/// `.tertiary`; on the iPad, greys darker than the system's (lighter in Dark Mode), so
-/// small text keeps 4.5:1 against the chrome's backgrounds, which the accessibility audit
-/// checks (M47b, D402).
+/// The chrome's secondary and tertiary text: greys darker than the system's (lighter in Dark
+/// Mode), so small text keeps 4.5:1 against the chrome's backgrounds, which the iPad's
+/// accessibility audit checks (M47b, D402). The Mac's secondary text uses the same grey, as
+/// the system's `.secondary` measures 3.1:1 in Light Mode (OPN-287, D732); its tertiary text
+/// is still the system's `.tertiary`.
 public struct ChromeTextStyle: ShapeStyle {
     let level: Int
 
     public func resolve(in environment: EnvironmentValues) -> some ShapeStyle {
         #if os(macOS)
-        level == 2 ? HierarchicalShapeStyle.tertiary : .secondary
+        level == 2 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.settingsSecondary)
         #else
         Color(uiColor: level == 2 ? .chromeTertiary : .chromeSecondary)
         #endif
@@ -177,9 +178,9 @@ extension Color {
 }
 
 extension Color {
-    /// A Settings row's subtitle and value (OPN-64): the iPad's `chromeSecondary`, and the
-    /// same greys on the Mac, where the system's `.secondary` measures 3.1:1 on a Settings
-    /// card. The Watermark row's "Never" is one; M47b drew it as a white badge on green.
+    /// The grey of `.chromeSecondary` as a colour, on the Mac and the iPad: a Settings row's
+    /// subtitle and value (OPN-64), and since D732 all of the Mac's secondary text. The
+    /// Watermark row's "Never" is one; M47b drew it as a white badge on green.
     public static var settingsSecondary: Color {
         #if os(macOS)
         Color(nsColor: .settingsSecondary)
