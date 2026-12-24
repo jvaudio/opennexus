@@ -517,7 +517,8 @@ extension Scene {
 
     /// How far inside its box topic `id`'s outline is where a line meets the box at `p`.
     func outlineInset(_ id: NodeID, _ p: CGPoint?, _ side: Route.Side) -> CGFloat {
-        guard let p, let n = nodes[id] else { return 0 }
+        // Most boxes are plain rectangles.
+        guard let p, let shape = nodes[id]?.appearance.shape, shape != "rectangle", let n = nodes[id] else { return 0 }
         let box = n.frame.rect
         let edge: ShapeLibrary.Edge =
             switch side {

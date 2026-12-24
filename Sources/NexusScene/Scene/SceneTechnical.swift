@@ -87,9 +87,10 @@ extension SceneBuilder {
     package static let emptyCompartment: CGFloat = 10
 
     /// Lays out a technical canvas. `included` are the nodes in the graph, in tree order.
+    /// `owners`: each row's box (`Canvas.compartmentOwners`), when the caller has them.
     package func techLayout(
         _ canvas: Canvas, sizes: [NodeID: CGSize], order: [NodeID], parents: [NodeID: NodeID], env: StyleEnvironment,
-        types: [NodeID: NodeType] = [:]
+        types: [NodeID: NodeType] = [:], owners: [NodeID: NodeID]? = nil
     ) -> TechLayout {
         var out = TechLayout()
         let type = canvas.type
@@ -138,7 +139,8 @@ extension SceneBuilder {
             }
         } else {
             let (boxes, g, links, sizes) = techInput(
-                canvas, sizes: sizes, included: included, parents: parents, env: env, types: types)
+                canvas, sizes: sizes, included: included, parents: parents, env: env, types: types,
+                owners: owners)
             if traits.relationships.router != nil { out.owners = boxes.owners }
             let r = GraphLayout.layout(nodes: g.sizes, order: g.order, edges: g.edges, links: links, options: g.options)
             out.frames = r.frames
@@ -172,12 +174,13 @@ extension SceneBuilder {
     /// boxes and topics alike. `included`: the topics in the diagram, in tree order.
     package func techInput(
         _ canvas: Canvas, sizes: [NodeID: CGSize], included: [NodeID], parents: [NodeID: NodeID],
-        env: StyleEnvironment, types: [NodeID: NodeType]
+        env: StyleEnvironment, types: [NodeID: NodeType], owners: [NodeID: NodeID]? = nil
     ) -> (boxes: CompartmentBoxes, graph: TechGraph, links: [RankRouter.Link], sizes: [NodeID: CGSize]) {
         let traits = DiagramDescriptor[canvas.type]
         // A type with compartments lays out one box per top-level topic, its members inside.
         let boxes = Self.compartmentBoxes(
-            canvas, kinds: traits.compartments, included: included, sizes: sizes, parents: parents, types: types)
+            canvas, kinds: traits.compartments, included: included, sizes: sizes, parents: parents, types: types,
+            owners: owners)
         let boxed = !traits.compartments.isEmpty
         let graph = boxed ? included.filter { boxes.owners[$0] == nil } : included
         let sizes = boxed ? sizes.merging(boxes.sizes) { _, box in box } : sizes
@@ -384,11 +387,11 @@ extension SceneBuilder {
 
     package static func compartmentBoxes(
         _ canvas: Canvas, kinds: [NodeType], included: [NodeID], sizes: [NodeID: CGSize], parents: [NodeID: NodeID],
-        types: [NodeID: NodeType]
+        types: [NodeID: NodeType], owners: [NodeID: NodeID]? = nil
     ) -> CompartmentBoxes {
         var out = CompartmentBoxes()
         guard !kinds.isEmpty else { return out }
-        out.owners = canvas.compartmentOwners(parents: parents)
+        out.owners = owners ?? canvas.compartmentOwners(parents: parents)
         let tops = canvas.compartmentTops
         out.rows.reserveCapacity(tops.count)
         out.headers.reserveCapacity(tops.count)

@@ -582,6 +582,8 @@ private struct LayerSorter {
     let place: Doubles
     let key: Doubles
     let primary: Doubles
+    let spare: Ints
+    let spareToo: Ints
     let hasGroups: Bool
     let hasLanes: Bool
 
@@ -592,6 +594,8 @@ private struct LayerSorter {
         place = scratch.numbers(ids.count)
         key = scratch.numbers(ids.count)
         primary = scratch.numbers(ids.count)
+        spare = scratch.take(ids.count)
+        spareToo = scratch.take(ids.count)
         hasGroups = !options.groups.isEmpty
         hasLanes = options.lanes != nil
         if let lanes = options.lanes { for (i, id) in ids.enumerated() { lane[i] = lanes[id] ?? 0 } }
@@ -618,6 +622,55 @@ private struct LayerSorter {
             if own > 1e-9 || own < -1e-9 { return own < 0 }
         }
         return a < b
+    }
+
+    /// Sorts `n` nodes by merging, and says whether it did. Places a hair apart count as one,
+    /// which three of them in a row can take two ways: then the order is left to `sort(by:)`, as it
+    /// always was, and nothing is changed here.
+    private func merge(_ layer: Ints, _ n: Int) -> Bool {
+        var from = layer
+        var to = spare
+        var width = 1
+        while width < n {
+            var start = 0
+            while start < n {
+                let middle = start + width < n ? start + width : n
+                let end = middle + width < n ? middle + width : n
+                var a = start
+                var b = middle
+                var k = start
+                while k < end {
+                    if b == end || a < middle && !isBefore(from[b], from[a]) {
+                        to[k] = from[a]
+                        a += 1
+                    } else {
+                        to[k] = from[b]
+                        b += 1
+                    }
+                    k += 1
+                }
+                start = end
+            }
+            // The first pass reads the nodes from where they are; they stay there till the end.
+            let sorted = to
+            to = from == layer ? spareToo : from
+            from = sorted
+            width *= 2
+        }
+        var i = 1
+        while i < n {
+            let apart = primary[from[i]] - primary[from[i - 1]]
+            if apart != 0 && apart < 1e-8 && apart > -1e-8 { return false }
+            let own = key[from[i]] - key[from[i - 1]]
+            if own != 0 && own < 1e-8 && own > -1e-8 { return false }
+            i += 1
+        }
+        i = 0
+        while i < n {
+            layer[i] = from[i]
+            i += 1
+        }
+        return true
     }
 
     func sort(_ layer: Ints, _ n: Int, _ r: Int, by neighbours: Neighbours) {
@@ -662,7 +715,7 @@ private struct LayerSorter {
         // sorting would leave it so.
         i = 1
         while i < n && !isBefore(layer[i], layer[i - 1]) { i += 1 }
-        if i < n {
+        if i < n && !merge(layer, n) {
             var nodes = UnsafeMutableBufferPointer(start: layer, count: n)
             nodes.sort(by: isBefore)
         }

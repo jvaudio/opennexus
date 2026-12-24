@@ -350,7 +350,7 @@ public struct Scene {
     /// rectangle, or a summary's bracket.
     public func rect(of end: RelationshipEnd) -> CGRect? {
         switch end {
-        case .topic(let id): (nodes[id] ?? foldedRows[id].flatMap { nodes[$0] })?.frame.rect
+        case .topic(let id): nodes[id]?.frame.rect ?? foldedRows[id].flatMap { nodes[$0]?.frame.rect }
         case .zone(let id): zones.first { $0.zone.id == id }?.rect
         case .boundary(let id): boundaries.first { $0.boundary.id == id }?.rect
         case .summary(let id): summaries.first { $0.summary.id == id }?.bracket
@@ -360,7 +360,7 @@ public struct Scene {
     /// The colour a relationship takes from its source end ("source" colour).
     package func sourceColor(_ end: RelationshipEnd) -> RGBA? {
         switch end {
-        case .topic(let id): (nodes[id] ?? foldedRows[id].flatMap { nodes[$0] })?.branchColor
+        case .topic(let id): nodes[id]?.branchColor ?? foldedRows[id].flatMap { nodes[$0]?.branchColor }
         case .zone(let id): zones.first { $0.zone.id == id }?.color
         case .boundary(let id): boundaries.first { $0.boundary.id == id }?.color
         case .summary(let id): summaries.first { $0.summary.id == id }?.color
@@ -1000,7 +1000,9 @@ public struct SceneBuilder {
                 for id in canvas.subtree(top, includeFolded: false) where layoutNodes[id] != nil { order.append(id) }
             }
             let sizes = layoutNodes.mapValues(\.size)
-            let t = techLayout(canvas, sizes: sizes, order: order, parents: parents, env: env, types: nodeTypes)
+            let t = techLayout(
+                canvas, sizes: sizes, order: order, parents: parents, env: env, types: nodeTypes,
+                owners: compartmentOwners)
             frames = t.frames
             scene.decor += t.decor
             for top in canvas.compartmentTops {
@@ -1127,7 +1129,7 @@ public struct SceneBuilder {
         for top in tops {
             for id in canvas.subtree(top, includeFolded: false) {
                 guard let frame = frames[id], let p = pending[id], let node = canvas.nodes[id] else { continue }
-                scene.nodes[id] = SceneNode(
+                var drawn = SceneNode(
                     id: id, frame: frame, role: p.role, appearance: p.appearance, textStyle: p.style,
                     displayText: p.text, marks: p.marks, isPlaceholder: p.placeholder, branchColor: p.branch,
                     priority: node.priority, otherMarkers: p.others, todo: node.todo, progress: p.progress,
@@ -1136,7 +1138,7 @@ public struct SceneBuilder {
                     textRect: p.textRect, leadRect: p.leadRect, stickerRect: p.stickerRect, imageRect: p.imageRect,
                     indicatorRects: p.indicatorRects, labelRects: p.labelRects, pinnedRect: p.pinnedRect,
                     tech: p.tech)
-                scene.nodes[id]?.commentCount = node.comments.count
+                drawn.commentCount = node.comments.count
                 if !technical, !node.children.isEmpty {
                     let child = node.folded ? nil : node.children.lazy.compactMap { frames[$0] }.first
                     let j = BranchLines.junction(
@@ -1144,9 +1146,10 @@ public struct SceneBuilder {
                         parent: allParents[id].flatMap { frames[$0] },
                         baseline: p.appearance.isUnderline && p.role != .root)
                     let o = frame.rect.origin
-                    scene.nodes[id]?.junction = BranchJunction(
+                    drawn.junction = BranchJunction(
                         CGPoint(x: j.point.x - o.x, y: j.point.y - o.y), j.edge, slant: j.slant)
                 }
+                scene.nodes[id] = drawn
                 scene.order.append(id)
                 if technical {
                     if let parent = allParents[id], frames[parent] != nil, !(titleRoot && parent == canvas.root),
