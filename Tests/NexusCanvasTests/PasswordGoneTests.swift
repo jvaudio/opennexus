@@ -318,18 +318,165 @@ extension CollabFileTests {
         #expect(try keptOf(a, id) == before)
     }
 
-    /// A password set on the plain file before the question is answered isn't an answer.
-    @Test func aPasswordSetMeanwhileChangesNothingForTheSession() async throws {
+    /// The same when the session's record was deleted, but its sealed files are there: a new session
+    /// would clear their versions. There's nothing to rejoin with, so that isn't offered (D880).
+    @Test func collaborateAsksWithoutTheRecordToo() async throws {
+        let (a, _, _, id) = try await closedSealedSession()
+        try plant(a, id)
+        try FileManager.default.removeItem(at: a.center.file(id, "json"))
+        let before = try keptOf(a, id)
+        #expect(try a.openFile() == nil)
+        a.controller.documentPath = a.fileURL?.path(percentEncoded: false)
+        a.controller.openCollaborate()
+        #expect(a.controller.collabSheet == nil)
+        #expect(try #require(a.store.passwordGone).canRejoin == false)
+        #expect(SessionFile.answer(.rejoin, a.controller) == nil)
+        #expect(try keptOf(a, id) == before)
+        a.controller.openCollaborate()
+        SessionFile.answer(.separate, a.controller)
+        a.documentID = try #require(a.currentID)
+        a.controller.openCollaborate()
+        #expect(a.controller.collabSheet != nil && a.store.passwordGone == nil, "a document of its own can start one")
+        #expect(try keptOf(a, id) == before)
+    }
+
+    /// A password set on the plain file before the question is answered isn't an answer (D880): the
+    /// session's files stay as they are, and the next opening asks before anything rejoins, as often
+    /// as it's put off or the password changes.
+    @Test func aPasswordSetMeanwhileDoesntAnswer() async throws {
+        let (a, b, original, id) = try await closedSealedSession()
+        await whenPresence(try #require(b.session)) { b.session?.people.isEmpty == true }
+        let real = try a.read(key: original)
+        let before = try keptOf(a, id)
+        try plant(a, id)
+        #expect(try a.openFile() == nil)
+        for password in ["Battery staple", "Another one"] {
+            let key = CollabMac.key(password)
+            SessionFile.passwordChanged(a.store, to: key, fileURL: a.fileURL, center: a.center)
+            let ticket = SessionFile.willSave(a.store, inPlace: true)
+            try a.write(a.store.model, key: key)
+            SessionFile.wrote(a.store, ok: true, ticket: ticket, fileURL: a.fileURL, center: a.center)
+            SessionFile.closed(documentID: id, center: a.center)
+            a.relaunch()
+            for _ in 0..<2 {
+                #expect(try a.open(key: key) == nil)
+                #expect(a.store.passwordGone?.hasNewPassword == true)
+                #expect(a.center.sessions.isEmpty && a.store.collab == nil)
+                SessionFile.answer(.later, a.controller)
+                #expect(try keptOf(a, id).files == before.files)
+                #expect(try keptOf(a, id).secret == before.secret)
+                for ext in ["json"] + CollabCenter.contentFiles {
+                    #expect(a.center.versions(id)?.isBound(ext) == true, "\(ext)")
+                }
+            }
+        }
+        #expect(b.session?.people.isEmpty == true, "nothing connected")
+        // The real file isn't asked about.
+        try a.write(real, key: original)
+        let s = try #require(try a.open(key: original))
+        #expect(s.pending == nil && a.store.passwordGone == nil)
+    }
+
+    /// Rejoin, for one that has a new password: the session's files are sealed with it.
+    @Test func rejoiningWithANewPasswordIsAnAnswer() async throws {
+        let (a, _, _, id) = try await closedSealedSession()
+        try plant(a, id)
+        #expect(try a.openFile() == nil)
+        let key = CollabMac.key("Battery staple")
+        SessionFile.passwordChanged(a.store, to: key, fileURL: a.fileURL, center: a.center)
+        let ticket = SessionFile.willSave(a.store, inPlace: true)
+        try a.write(a.store.model, key: key)
+        SessionFile.wrote(a.store, ok: true, ticket: ticket, fileURL: a.fileURL, center: a.center)
+        #expect(try a.open(key: key) == nil)
+        let s = try #require(SessionFile.answer(.rejoin, a.controller))
+        #expect(s.pending != nil)
+        await whenReplica(s) { s.status == .live && s.pending == nil }
+        await whenSaved(s) { $0.outbox.isEmpty }
+        try a.save()
+        SessionFile.closed(documentID: id, center: a.center)
+        #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile("replica"), with: key) }
+        #expect(try plainCopies(a).isEmpty)
+        a.relaunch()
+        let again = try #require(try a.open(key: key))
+        #expect(a.store.passwordGone == nil && again.pending == nil)
+    }
+
+    /// Save As while the question is up, through AppKit, then Rejoin: the new file is another
+    /// document, and doesn't go into the session (D880).
+    @Test func anAnswerAfterSaveAsDoesntPutTheNewFileInTheSession() async throws {
+        let (a, _, _, id) = try await closedSealedSession()
+        let before = try keptOf(a, id)
+        try plant(a, id)
+        let url = try #require(a.fileURL)
+        let doc = SavingDocument()
+        defer { doc.close() }
+        doc.store.replace(with: try a.readFile())
+        doc.fileBase.read(doc.store.model)
+        doc.fileURL = url
+        doc.fileType = SavePathTests.type
+        let controller = CanvasController(store: doc.store)
+        controller.collabCenter = a.center
+        #expect(SessionFile.opened(controller, documentID: id, fileURL: url, center: a.center) == nil)
+        let asked = try #require(doc.store.passwordGone)
+        let other = folder("Ana").appending(path: "Other plan.nexus")
+        let error = await withCheckedContinuation { c in
+            doc.save(to: other, ofType: SavePathTests.type, for: .saveAsOperation) { c.resume(returning: $0) }
+        }
+        #expect(error == nil)
+        // The click may come from a sheet drawn before the save.
+        doc.store.passwordGone = asked
+        #expect(SessionFile.answer(.rejoin, controller) == nil)
+        #expect(doc.store.collab == nil && a.center.sessions.isEmpty && doc.store.passwordGone == nil)
+        #expect(try keptOf(a, id) == before)
+        #expect(try NexusPackage.read(from: other).manifestExtra["documentID"] != .string(id))
+    }
+
+    /// The window's file is another one with the same id by the time of the answer: it does nothing,
+    /// and the question is asked again, about that file.
+    @Test func anAnswerForAnotherPlaceAsksAgain() async throws {
         let (a, _, _, id) = try await closedSealedSession()
         let before = try keptOf(a, id)
         try plant(a, id)
         #expect(try a.openFile() == nil)
-        SessionFile.passwordChanged(a.store, to: CollabMac.key("Battery staple"), fileURL: a.fileURL)
-        #expect(a.store.passwordGone == nil, "it has a password again")
-        let ticket = SessionFile.willSave(a.store, inPlace: true)
-        try a.write(a.store.model, key: a.store.fileSeal.key)
-        SessionFile.wrote(a.store, ok: true, ticket: ticket, fileURL: a.fileURL, center: a.center)
+        try FileManager.default.removeItem(at: try #require(a.fileURL))
+        a.fileURL = folder("Elsewhere").appending(path: "Plan.nexus")
+        try a.saveToDisk()
+        #expect(SessionFile.answer(.rejoin, a.controller) == nil)
+        #expect(a.store.collab == nil && a.center.sessions.isEmpty)
+        #expect(a.store.passwordGone?.fileURL == a.fileURL)
         #expect(try keptOf(a, id) == before)
+    }
+
+    /// Someone points the record at a copy of the original, whose password is then removed with live
+    /// sessions off: the path alone doesn't make the copy the session's, so the versions stay (D880).
+    @Test func anEditedPathDoesntClearTheOriginalsVersions() async throws {
+        let (a, _, key, id) = try await closedSealedSession()
+        let doc = try a.read(key: key)
+        let original = try #require(a.fileURL)
+        let copy = folder("Copy").appending(path: "Secret plan.nexus")
+        var record = try #require(a.center.record(id))
+        record.file = copy.path(percentEncoded: false)
+        try ShareStore.encoder.encode(record).write(to: a.center.file(id, "json"), options: .atomic)
+        let before = try keptOf(a, id)
+        a.fileURL = copy
+        try a.write(doc, key: key)
+        a.prefs.set("network.collab", false)
+        #expect(try a.open(key: key) == nil)
+        SessionFile.passwordChanged(a.store, to: nil, fileURL: copy, center: a.center)
+        let ticket = SessionFile.willSave(a.store, inPlace: true)
+        try a.write(a.store.model, key: nil)
+        SessionFile.wrote(a.store, ok: true, ticket: ticket, fileURL: copy, center: a.center)
+        #expect(try keptOf(a, id) == before)
+        for ext in ["json"] + CollabCenter.contentFiles {
+            #expect(a.center.versions(id)?.isBound(ext) == true, "\(ext)")
+        }
+        // The original swapped for a plain file is still asked about, once the record names it again.
+        try FileManager.default.removeItem(at: copy)
+        a.fileURL = original
+        try plant(a, id)
+        a.prefs.set("network.collab", true)
+        #expect(try a.openFile() == nil)
+        #expect(a.store.passwordGone != nil)
     }
 
     /// Return and Escape are both Decide Later on the Mac's sheet, and neither reaches the canvas.

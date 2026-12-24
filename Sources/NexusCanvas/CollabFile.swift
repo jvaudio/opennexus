@@ -596,7 +596,11 @@ open class FileBaseDocument: NSDocument {
 
     /// Whether a save writes the store's model (not while an encrypted document is locked:
     /// it's written back exactly as it was read).
-    open var savesStoreModel: Bool { true }
+    open var savesStoreModel: Bool { lockedFiles == nil }
+
+    /// An encrypted package waiting for its password (the window shows the unlock prompt): what every
+    /// save writes until then.
+    public nonisolated(unsafe) var lockedFiles: [String: Data]?
 
     open override func save(
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,

@@ -18,7 +18,6 @@ final class CopiedDocument: SavingDocument {
     static var prefs = Preferences.isolated()
     static var chats: URL?
     static var snapshots: URL?
-    var lockedFiles: [String: Data]?
 
     var id: String? {
         if case .string(let s)? = store.model.manifestExtra["documentID"] { s } else { nil }
@@ -226,6 +225,50 @@ final class CopiedDocument: SavingDocument {
             CopiedDocument.failing = true
             #expect(await save(doc, to: root.appending(path: "Other plan.nexus"), .saveAsOperation) != nil)
             #expect(doc.id == id)
+        }
+    }
+
+    // MARK: A locked window that reads its file again (D880)
+
+    enum Reverted: CaseIterable { case plain, remembered }
+
+    /// A window locked, then Revert To Saved reads a file that's plain now, or one whose password the
+    /// Keychain knows. The window shows it, and what's typed next is what the file holds after a save.
+    @Test(arguments: Reverted.allCases) func editsAfterALockedWindowRevertsReachTheFile(_ to: Reverted) async throws {
+        try await inFolder {
+            let key = CollabMac.key()
+            let doc = try original(key)
+            defer { doc.close() }
+            let url = try #require(doc.fileURL)
+            func write(_ model: DocumentModel, _ key: PackageCrypto.Key?) throws {
+                var files = NexusPackage.files(for: model)
+                if let key { files = try PackageCrypto.encrypt(files, with: key) }
+                try FileManager.default.removeItem(at: url)
+                try NexusPackage.directoryWrapper(from: files)
+                    .write(to: url, options: .atomic, originalContentsURL: nil)
+            }
+            let saved = doc.store.model
+            doc.lockedFiles = try PackageCrypto.encrypt(NexusPackage.files(for: saved), with: key)
+            SessionFile.locked(doc.store, placeholder: .blank())
+            // A file that can't be read leaves the window locked, with what it holds.
+            #expect(throws: (any Error).self) {
+                try doc.revert(toContentsOf: root.appending(path: "Missing.nexus"), ofType: Self.type)
+            }
+            #expect(doc.lockedFiles != nil)
+            try write(saved, to == .plain ? nil : key)
+            try doc.revert(toContentsOf: url, ofType: Self.type)
+            #expect(doc.lockedFiles == nil)
+            doc.fileModificationDate =
+                try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            let pricing = try #require(
+                doc.store.model.canvases["c1"]?.nodes.first { $0.value.text == "Pricing" }?.key)
+            doc.store.replace(with: editedFile(doc.store.model, pricing, "Pricing (after the revert)"))
+            #expect(await save(doc, to: url, .saveOperation) == nil)
+            var files = NexusPackage.flatten(try FileWrapper(url: url, options: .immediate))
+            #expect(PackageCrypto.isEncrypted(files) == (to == .remembered))
+            if to == .remembered { files = try PackageCrypto.decrypt(files, with: key) }
+            let read = try NexusPackage.read(files: files)
+            #expect(read.canvases["c1"]?.nodes[pricing]?.text == "Pricing (after the revert)")
         }
     }
 

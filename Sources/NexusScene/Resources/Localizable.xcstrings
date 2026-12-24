@@ -333,7 +333,15 @@
       "comment" : "UI text (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
+    "It was in a live session, but this Mac has no record of it to rejoin with. To start another session, make this a separate document. If you didn’t remove the password, someone may have replaced the file." : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
     "It’s in a live session. If you rejoin, the session’s content is kept on this Mac without a password. If you didn’t remove the password, someone may have replaced the file." : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "It’s in a live session. If you rejoin, this file’s content goes into the session. If you didn’t remove the old password, someone may have replaced the file." : {
       "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
@@ -359,6 +367,10 @@
     },
     "Opens as a new map, with a report of what converted" : {
       "comment" : "Command note (palette subtitle)",
+      "extractionState" : "migrated"
+    },
+    "Rejoin" : {
+      "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
     "Rejoin Without a Password" : {
@@ -418,6 +430,10 @@
       "extractionState" : "migrated"
     },
     "This document had a password, and now it doesn’t" : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document lost its password, and has a new one" : {
       "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },

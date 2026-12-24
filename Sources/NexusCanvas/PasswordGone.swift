@@ -11,11 +11,41 @@ public struct PasswordGone: Equatable, Sendable {
     public var fileURL: URL?
     /// The sealed files hold edits that were never sent.
     public var unsent: Bool
+    /// It was given another password before the question was answered, which doesn't answer it (D880).
+    public var hasNewPassword: Bool
+    /// There's a record of the session to rejoin with. Without one (deleted, say) it's still asked
+    /// before another session starts in its place (D880).
+    public var canRejoin: Bool
 
-    public init(documentID: String, fileURL: URL?, unsent: Bool) {
+    public init(
+        documentID: String, fileURL: URL?, unsent: Bool, hasNewPassword: Bool = false, canRejoin: Bool = true
+    ) {
         self.documentID = documentID
         self.fileURL = fileURL
         self.unsent = unsent
+        self.hasNewPassword = hasNewPassword
+        self.canRejoin = canRejoin
+    }
+
+    var title: String {
+        hasNewPassword
+            ? Loc.t("This document lost its password, and has a new one")
+            : Loc.t("This document had a password, and now it doesn’t")
+    }
+
+    var explanation: String {
+        if !canRejoin {
+            return Loc.t(
+                "It was in a live session, but this Mac has no record of it to rejoin with. To start another session, make this a separate document. If you didn’t remove the password, someone may have replaced the file."
+            )
+        }
+        return hasNewPassword
+            ? Loc.t(
+                "It’s in a live session. If you rejoin, this file’s content goes into the session. If you didn’t remove the old password, someone may have replaced the file."
+            )
+            : Loc.t(
+                "It’s in a live session. If you rejoin, the session’s content is kept on this Mac without a password. If you didn’t remove the password, someone may have replaced the file."
+            )
     }
 
     public enum Answer: CaseIterable, Sendable {
@@ -59,16 +89,12 @@ public struct PasswordGoneView: View {
     public var body: some View {
         if let asked = controller.store.passwordGone {
             VStack(alignment: .leading, spacing: 0) {
-                Text("This document had a password, and now it doesn’t").font(.chrome(18, weight: .semibold))
+                Text(verbatim: asked.title).font(.chrome(18, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(18)
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(
-                        verbatim: HostDevice.current.says(
-                            Loc.t(
-                                "It’s in a live session. If you rejoin, the session’s content is kept on this Mac without a password. If you didn’t remove the password, someone may have replaced the file."
-                            )))
+                    Text(verbatim: HostDevice.current.says(asked.explanation))
                     if asked.unsent {
                         Text(
                             "Some of your edits were never sent to the session. They stay sealed with the old password, and rejoining doesn’t send them."
@@ -83,9 +109,9 @@ public struct PasswordGoneView: View {
                 ViewThatFits(in: .horizontal) {
                     HStack {
                         Spacer(minLength: 0)
-                        buttons
+                        buttons(asked)
                     }
-                    VStack(alignment: .trailing, spacing: 8) { buttons }
+                    VStack(alignment: .trailing, spacing: 8) { buttons(asked) }
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .padding(16)
@@ -102,12 +128,17 @@ public struct PasswordGoneView: View {
                     .accessibilityHidden(true)
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("This document had a password, and now it doesn’t")
+            .accessibilityLabel(Text(verbatim: asked.title))
         }
     }
 
-    @ViewBuilder private var buttons: some View {
-        Button("Rejoin Without a Password") { SessionFile.answer(.rejoin, controller) }.buttonStyle(FileButtonStyle())
+    @ViewBuilder private func buttons(_ asked: PasswordGone) -> some View {
+        if asked.canRejoin {
+            Button(asked.hasNewPassword ? Loc.t("Rejoin") : Loc.t("Rejoin Without a Password")) {
+                SessionFile.answer(.rejoin, controller)
+            }
+            .buttonStyle(FileButtonStyle())
+        }
         Button("Make It a Separate Document") { SessionFile.answer(.separate, controller) }
             .buttonStyle(FileButtonStyle())
         Button("Decide Later") { SessionFile.answer(.later, controller) }
