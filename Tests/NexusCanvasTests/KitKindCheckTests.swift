@@ -18,6 +18,7 @@ import Testing
     static let texts = [
         "", "   ", "?", "Done", "done", "Done?", "Is it done?", "Stop", "Exit", "Refunded", "Finish now",
         "Process the order", "End of line", "Ending", "Weekend?", "Ünïcødé ✓", "注文を処理する", "Client", "Database",
+        "int id PK",  // an entity relationship diagram's primary key column (OPN-139)
     ]
 
     /// Canvases made for the corpus: each text as the root, as a leaf under the root, as a

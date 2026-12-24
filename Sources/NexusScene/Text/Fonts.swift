@@ -1,16 +1,6 @@
 import CoreText
 import Foundation
 
-/// System font weights, as AppKit and UIKit name them.
-public enum FontWeight: Int, Hashable, Sendable, CaseIterable {
-    case regular, medium, semibold, bold, heavy
-}
-
-/// The system font's designs.
-public enum FontDesign: Hashable, Sendable {
-    case `default`, serif, rounded, monospaced
-}
-
 /// Fonts built with CoreText. The system faces come from the same UI font descriptors
 /// AppKit's `systemFont(ofSize:weight:)`, `monospacedSystemFont` and `withDesign` build
 /// (and UIKit's), so they're the same fonts: same face, axes and metrics (NexusSceneTests).
@@ -33,6 +23,29 @@ public enum Fonts {
         let d = CTFontDescriptorCreateWithAttributes(
             [usageKey as CFString: usage, kCTFontSizeAttribute: size] as CFDictionary)
         return CTFontCreateWithFontDescriptor(d, size, nil)
+    }
+
+    /// The font a `SceneFont` names, built step by step: its face, then each change in
+    /// order. `CoreTextEngine` caches what this builds.
+    public static func make(_ spec: SceneFont) -> CTFont {
+        let size = spec.size
+        var f: CTFont
+        switch spec.face {
+        case .system(let weight, let design):
+            f = system(size, weight, design: design)
+        case .named(let names, let fallback):
+            f = names.lazy.compactMap { named($0, size: size) }.first ?? system(size, fallback)
+        case .family(let name, let weight, let fallback):
+            f = family(name, weight: weight, size: size) ?? system(size, fallback)
+        }
+        for c in spec.changes {
+            switch c {
+            case .bold: f = adding(.traitBold, to: f)
+            case .italic: f = adding(.traitItalic, to: f)
+            case .cascade(let family): f = cascading(f, to: family)
+            }
+        }
+        return f
     }
 
     /// The monospaced system font.
@@ -107,8 +120,8 @@ public enum Fonts {
     }
 
     /// Ascender (positive), descender (negative) and leading, as AppKit reports them.
-    public static func metrics(_ f: CTFont) -> (ascender: CGFloat, descender: CGFloat, leading: CGFloat) {
-        (CTFontGetAscent(f), -CTFontGetDescent(f), CTFontGetLeading(f))
+    public static func metrics(_ f: CTFont) -> FontMetrics {
+        FontMetrics(ascender: CTFontGetAscent(f), descender: -CTFontGetDescent(f), leading: CTFontGetLeading(f))
     }
 
     /// TextKit's default line height for the font (`NSLayoutManager.defaultLineHeight`):
