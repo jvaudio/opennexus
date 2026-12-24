@@ -390,7 +390,10 @@ import Testing
         try check(type, texts)
     }
 
-    func check(_ type: String, _ texts: [String]) throws {}
+    func check(_ type: String, _ texts: [String]) throws {
+        for t in texts { print("MMD", type, Data(t.utf8).base64EncodedString()) }
+        print("MMDHASH", type, Self.hash(texts.joined()))
+    }
 
     /// A column in Mermaid's form, of words it reads as they are and words it doesn't.
     static func column(_ rng: inout Seeded) -> String {

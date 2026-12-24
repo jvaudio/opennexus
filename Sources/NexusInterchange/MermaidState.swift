@@ -23,98 +23,8 @@ public enum MermaidState {
     /// The kinds Mermaid writes as a stereotype, `state Paid <<choice>>`.
     static let stereotypes: Set<String> = ["choice", "fork", "join"]
 
-    // MARK: Text
-
-    /// Words Mermaid's lexer takes as its own where a state's name goes, in any case, and
-    /// `root`, the name its renderer gives the whole diagram. Found by running each word
-    /// through the parsers of Mermaid 11 and 13.
-    static let reserved: Set<String> = [
-        "accdescr", "acctitle", "class", "classdef", "click", "default", "href", "note", "root", "scale", "state",
-        "statediagram", "style",
-    ]
-
-    /// Whether `s` can be a state's name in Mermaid as it is.
-    static func isName(_ s: String) -> Bool {
-        s.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/) != nil && !reserved.contains(s.lowercased())
-            && !s.hasSuffix("_start") && !s.hasSuffix("_end") && !s.hasPrefix("__")
-    }
-
-    /// A name made from `s`: its ASCII words run together, each capitalised (`Order placed`
-    /// is `OrderPlaced`), or `fallback` when it has none.
-    static func name(from s: String, fallback: String) -> String {
-        let words = s.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
-        let joined = words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
-        guard let first = joined.first else { return fallback }
-        return first.isNumber ? fallback + joined : joined
-    }
-
-    /// `s` as Mermaid text, in quotes or after a colon: letters, digits and the punctuation
-    /// Mermaid reads nowhere as its own stay as they are, a line break is `<br/>` and
-    /// everything else a character code (`#58;` is a colon), which Mermaid draws as the
-    /// character. An empty text is a coded space, since Mermaid refuses `""`.
-    static func escaped(_ s: String) -> String {
-        guard !s.isEmpty else { return "#32;" }
-        let scalars = Array(s.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars)
-        var out = String.UnicodeScalarView()
-        func code(_ u: Unicode.Scalar) { out.append(contentsOf: "#\(u.value);".unicodeScalars) }
-        /// Mermaid reads `direction LR` as a statement wherever it is in a line.
-        func followsDirection(_ i: Int) -> Bool {
-            i >= 9 && String(String.UnicodeScalarView(scalars[(i - 9)..<i])).lowercased() == "direction"
-        }
-        for (i, u) in scalars.enumerated() {
-            if u.isASCII {
-                switch u {
-                case "\n": out.append(contentsOf: "<br/>".unicodeScalars)
-                case "\"": out.append(contentsOf: "#quot;".unicodeScalars)
-                case " " where i == 0 || i == scalars.count - 1 || followsDirection(i): code(u)
-                case "[" where i > 0 && scalars[i - 1] == "[": code(u)
-                case _ where plain.contains(u): out.append(u)
-                default: code(u)
-                }
-            } else if u.properties.isWhitespace || u.properties.generalCategory == .control || joins(u) {
-                code(u)
-            } else {
-                out.append(u)
-            }
-        }
-        return String(out)
-    }
-
-    private static let plain = Set(
-        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _.,()[]/!?'+-=@".unicodeScalars)
-
-    /// Whether `u` makes one character with a letter beside it, as a combining mark does: next
-    /// to a quote or a colon it would hide it from a reader that goes by characters.
-    private static func joins(_ u: Unicode.Scalar) -> Bool {
-        var after = String.UnicodeScalarView("a".unicodeScalars)
-        after.append(u)
-        var before = String.UnicodeScalarView([u])
-        before.append("a")
-        return String(after).count == 1 || String(before).count == 1
-    }
-
-    /// The text Mermaid draws for `s`: character codes and the entities `quot`, `lt`, `gt` and
-    /// `amp` decoded, `<br/>` and `\n` as line breaks. Any other code stays as written.
-    static func decoded(_ s: String) -> String {
-        if s == "#32;" { return "" }
-        let entities: [String: Unicode.Scalar] = ["quot": "\"", "lt": "<", "gt": ">", "amp": "&"]
-        var text = s.replacing(/(?i)<br\s*\/?>/) { _ in "\n" }
-        text = text.replacingOccurrences(of: "\\n", with: "\n")
-        var rest = Array(text.unicodeScalars)[...]
-        var out = String.UnicodeScalarView()
-        while let u = rest.popFirst() {
-            if u == "#", let end = rest.prefix(12).firstIndex(of: ";") {
-                let name = String(String.UnicodeScalarView(rest[rest.startIndex..<end]))
-                if let known = entities[name] ?? UInt32(name).flatMap(Unicode.Scalar.init) {
-                    out.append(known)
-                    rest = rest[(end + 1)...]
-                    continue
-                }
-            }
-            out.append(u)
-        }
-        return String(out)
-    }
+    /// What a name and a text may be, as every flavour's are decided (OPN-351).
+    static let rule = MermaidNames.state
 
     // MARK: Export
 
@@ -205,26 +115,13 @@ public enum MermaidState {
 
         // Every other state and composite state has a name of its own: its text where that is
         // one, else a name made from it, its text then its description.
-        var names: [End: String] = [:]
-        var used = Set<String>()
         let named = states.filter { !marks.contains($0) }.map { (End.state($0), c.nodes[$0]?.text ?? "", "State") }
         let boxes = groups.values.sorted { (first[$0.ref] ?? 0, $0.ref) < (first[$1.ref] ?? 0, $1.ref) }
             .map { (End.group($0.ref), $0.title, "Group") }
-        for (e, text, _) in named + boxes where isName(text) && !used.contains(text) {
-            names[e] = text
-            used.insert(text)
-        }
-        for (e, text, fallback) in named + boxes where names[e] == nil {
-            let base = Self.name(from: text, fallback: fallback)
-            var name = base
-            var n = 2
-            while used.contains(name) || !isName(name) {
-                name = "\(base)\(n)"
-                n += 1
-            }
-            names[e] = name
-            used.insert(name)
-        }
+        let names: [End: String] = rule.names(
+            (named + boxes).map { end, text, fallback in
+                (key: end, name: text, base: MermaidNames.base(from: text, fallback: fallback))
+            })
         func ref(_ e: End) -> String { names[e] ?? "[*]" }
 
         /// A state's lines before any transition; none for one that is only its name.
@@ -233,9 +130,9 @@ public enum MermaidState {
             let name = ref(.state(id))
             let kind = kinds[id]?.rawValue ?? ""
             if stereotypes.contains(kind) {
-                return ["state \(name) <<\(kind)>>"] + (name == text ? [] : ["\(name) : \(escaped(text))"])
+                return ["state \(name) <<\(kind)>>"] + (name == text ? [] : ["\(name) : \(rule.escaped(text, .line))"])
             }
-            var out = name == text ? [] : ["state \"\(escaped(text))\" as \(name)"]
+            var out = name == text ? [] : ["state \"\(rule.escaped(text))\" as \(name)"]
             if kinds[id] == .start || kinds[id] == .end {
                 if out.isEmpty { out = [name] }
                 out.append("class \(name) \(kinds[id] == .start ? startClass : endClass)")
@@ -266,12 +163,12 @@ public enum MermaidState {
                 case .group(let r):
                     let title = groups[r]?.title ?? ""
                     let name = ref(e)
-                    let head = title == name ? "state \(name) {" : "state \"\(escaped(title))\" as \(name) {"
+                    let head = title == name ? "state \(name) {" : "state \"\(rule.escaped(title))\" as \(name) {"
                     return [head] + body(r).map { "    " + $0 } + ["}"]
                 }
             }
             func line(_ t: Transition) -> String {
-                "\(ref(t.from)) --> \(ref(t.to))" + (t.label.isEmpty ? "" : " : \(escaped(t.label))")
+                "\(ref(t.from)) --> \(ref(t.to))" + (t.label.isEmpty ? "" : " : \(rule.escaped(t.label, .line))")
             }
             func isMark(_ e: End, _ kind: NodeType) -> Bool {
                 guard case .state(let id) = e else { return false }
@@ -308,7 +205,7 @@ public enum MermaidState {
             out += rest.map(line)
             for e in members {
                 guard case .state(let id) = e, !note(id).isEmpty else { continue }
-                out.append("note right of \(ref(e)) : \(escaped(note(id)))")
+                out.append("note right of \(ref(e)) : \(rule.escaped(note(id), .line))")
             }
             return out
         }
@@ -322,7 +219,7 @@ public enum MermaidState {
         if marked.contains(.start) { out += "    classDef \(startClass) fill:black,color:white\n" }
         if marked.contains(.end) { out += "    classDef \(endClass) fill:white,stroke:black,stroke-width:4px\n" }
         for l in body(nil) { out += "    \(l)\n" }
-        if titled, !note(c.root).isEmpty { out += "    note \"\(escaped(note(c.root)))\" as DiagramNote\n" }
+        if titled, !note(c.root).isEmpty { out += "    note \"\(rule.escaped(note(c.root), .note))\" as DiagramNote\n" }
         return out
     }
 
@@ -431,7 +328,7 @@ public enum MermaidState {
         mutating func colonText() -> String? {
             guard let m = take(/[ \t]*:((?:#\w+;|[^\n;])*)/) else { return nil }
             let text = String(m.1).trimmed
-            return text.isEmpty ? nil : MermaidState.decoded(text)
+            return text.isEmpty ? nil : MermaidState.rule.decoded(text)
         }
 
         mutating func refuse() {
@@ -552,7 +449,7 @@ public enum MermaidState {
             let ref: String
             var text: String?
             if let m = take(/"([^"]*)"[ \t]*as[ \t]+([^\s{}:<\[;]+)/) {
-                text = MermaidState.decoded(String(m.1))
+                text = MermaidState.rule.decoded(String(m.1))
                 ref = String(m.2)
             } else if let m = take(/[^\s{}:<\[;"]+/) {
                 ref = String(m)
@@ -584,7 +481,7 @@ public enum MermaidState {
         /// `note "text" as Name`, which is about the diagram.
         mutating func noteStatement() -> Bool {
             if let m = take(/(?i)note[ \t]+"([^"]*)"[ \t]*as[ \t]+[^\n]*/) {
-                notes.append(MermaidState.decoded(String(m.1)))
+                notes.append(MermaidState.rule.decoded(String(m.1)))
                 return true
             }
             guard let m = take(/(?i)note[ \t]+(?:left|right)[ \t]+of[ \t]+([^:\s\-{};"]+)/) else { return false }
@@ -599,7 +496,7 @@ public enum MermaidState {
                 states[ref]?.note.append(text)
                 finish()
             } else if let m = take(/(?i)[ \t]*\n((?:[^\n]*\n)*?)[ \t]*end note\b/) {
-                let lines = m.1.split(separator: "\n").map { MermaidState.decoded($0.trimmed) }
+                let lines = m.1.split(separator: "\n").map { MermaidState.rule.decoded($0.trimmed) }
                 states[ref]?.note.append(lines.joined(separator: "\n"))
             } else {
                 refuse()
@@ -616,7 +513,12 @@ public enum MermaidState {
                 guard let to = end(from: false) else { return refuse() }
                 links.append(ICanvas.Link(from: from, to: to, label: colonText() ?? ""))
             } else if let text = colonText() {
-                if !from.hasPrefix("[*]") { states[from]?.text.append(text) }
+                // `[*]` is a start with no name here to give the text to.
+                if from.hasPrefix("[*]") {
+                    report.skip(StateDiagramReport.statement)
+                } else {
+                    states[from]?.text.append(text)
+                }
             } else {
                 name(from, declared: true)
             }

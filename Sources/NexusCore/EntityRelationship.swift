@@ -166,14 +166,47 @@ public struct ERColumn: Equatable, Sendable {
             comment = String(s[s.index(after: open)..<s.index(before: s.endIndex)])
             s = s[..<open]
         }
-        let words = s.split { $0 == " " || $0 == "\t" || $0 == "," }.map(String.init)
+        let words = Self.words(s)
         guard words.count >= 2, !words[0].contains("\""), !words[1].contains("\"") else { return nil }
         let keys = words.dropFirst(2).map { $0.uppercased() }
         guard keys.allSatisfy(Self.keyWords.contains) else { return nil }
-        // A comma belongs between keys, not in the type or name.
-        guard !s.split(whereSeparator: { $0 == " " || $0 == "\t" }).prefix(2).contains(where: { $0.contains(",") })
+        // A comma belongs between keys, not in the type or name, but in a type's parentheses.
+        guard
+            s.split(whereSeparator: { $0 == " " || $0 == "\t" }).prefix(2)
+                .allSatisfy({ Self.wordEnd($0) == $0.endIndex })
         else { return nil }
         self.init(type: words[0], name: words[1], keys: keys, comment: comment)
+    }
+
+    /// Where the word at the start of `s` ends: at a blank, or at a comma that isn't in
+    /// parentheses, so `decimal(10,2)` is one word.
+    public static func wordEnd(_ s: Substring) -> Substring.Index {
+        var open = 0
+        for i in s.indices {
+            switch s[i] {
+            case " ", "\t": return i
+            case "(": open += 1
+            case ")": open = max(0, open - 1)
+            case ",":
+                let rest = s[i...].prefix { $0 != " " && $0 != "\t" }
+                if open == 0 || !rest.contains(")") { return i }
+            default: break
+            }
+        }
+        return s.endIndex
+    }
+
+    /// The words of `s`, between blanks and commas.
+    private static func words(_ s: Substring) -> [String] {
+        var out: [String] = []
+        var rest = s
+        while true {
+            rest = rest.drop { $0 == " " || $0 == "\t" || $0 == "," }
+            guard !rest.isEmpty else { return out }
+            let end = wordEnd(rest)
+            out.append(String(rest[..<end]))
+            rest = rest[end...]
+        }
     }
 
     /// A primary key column.

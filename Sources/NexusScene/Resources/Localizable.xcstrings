@@ -1,6 +1,14 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "ER diagram statement" : {
+      "comment" : "UI text (ERDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
+    "ER diagram subgraphs (their entities are kept)" : {
+      "comment" : "UI text (ERDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
     "Choice" : {
       "comment" : "Node type (State Machine)",
       "extractionState" : "migrated"

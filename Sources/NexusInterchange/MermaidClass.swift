@@ -26,6 +26,9 @@ public enum MermaidClass {
         DiagramDescriptor.all.first { !$0.compartments.isEmpty && $0.export.mermaid == "class" }?.type
     }
 
+    /// What a name and a text may be, as every flavour's are decided (OPN-351).
+    static let rule = MermaidNames.class
+
     // MARK: Export
 
     public static func export(_ c: Canvas) -> String {
@@ -37,34 +40,19 @@ public enum MermaidClass {
         let parents = c.parentMap()
         let tops = c.compartmentTops
         let owners = c.compartmentOwners(parents: parents)
-        var names: [NodeID: String] = [:]
-        var used = Set<String>()
-        // Every name is unique: a class whose name is taken, or isn't an identifier, gets `C`
-        // and its id, with a number when a class is called that too. The id's other
-        // characters become `_`: a co-editing replica's `n12-k3x9qa` would read as `Cn12`.
-        let literal = Set(tops.compactMap { identifier(c.nodes[$0]?.text ?? "")?.name })
-        for top in tops {
-            let text = c.nodes[top]?.text ?? ""
-            var name = identifier(text)?.name ?? ""
-            if name.isEmpty || used.contains(name) {
-                let safe = String(top.rawValue.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "_" })
-                name = "C\(safe)"
-                var n = 2
-                while used.contains(name) || literal.contains(name) {
-                    name = "C\(safe)_\(n)"
-                    n += 1
-                }
-            }
-            names[top] = name
-            used.insert(name)
-        }
+        // Every name is unique: a class whose name is taken, or isn't one, gets `C` and its id,
+        // with a number when a class is called that too.
+        let names: [NodeID: String] = rule.names(
+            tops.map { top in
+                (key: top, name: identifier(c.nodes[top]?.text ?? "")?.name, base: MermaidNames.base("C", top))
+            })
         for top in tops {
             guard let node = c.nodes[top], let name = names[top] else { continue }
             var head = "class "
             if let n = identifier(node.text), n.name == name {
                 head += n.generic.map { "\(name)~\($0)~" } ?? name
             } else {
-                head += "\(name)[\"\(quoted(node.text))\"]"
+                head += "\(name)[\"\(rule.escaped(node.text))\"]"
             }
             let kind = DiagramCatalog.effectiveType(top, in: c, parents: parents)
             let annotation = annotations.first { $0.kind == kind }?.annotation
@@ -75,7 +63,7 @@ public enum MermaidClass {
             }
             out += "    \(head) {\n"
             if let annotation { out += "        <<\(annotation)>>\n" }
-            for m in members { out += "        \(generics(oneLine(c.nodes[m]?.text ?? "")))\n" }
+            for m in members { out += "        \(member(c.nodes[m]?.text ?? ""))\n" }
             out += "    }\n"
         }
         for r in c.relationships {
@@ -83,33 +71,39 @@ public enum MermaidClass {
                 continue
             }
             let arrow = arrows.first { $0.kind == r.kind }?.arrow ?? "-->"
-            out += "    \(from) \(arrow) \(to)" + (r.label.isEmpty ? "" : " : \(oneLine(r.label))") + "\n"
+            out += "    \(from) \(arrow) \(to)" + (r.label.isEmpty ? "" : " : \(rule.escaped(r.label, .line))") + "\n"
         }
         for top in tops {
             guard let note = c.nodes[top]?.note?.text, !note.isEmpty, let name = names[top] else { continue }
-            out += "    note for \(name) \"\(quoted(note))\"\n"
+            out += "    note for \(name) \"\(rule.escaped(note))\"\n"
         }
         if let note = c.nodes[c.root]?.note?.text, !note.isEmpty {
-            out += "    note \"\(quoted(note))\"\n"
+            out += "    note \"\(rule.escaped(note))\"\n"
         }
         return out
     }
 
-    /// `Name` or `Name<T>` as Mermaid writes a class's name: the identifier and its generic.
+    /// `Name` or `Name<T>` as Mermaid writes a class's name: the identifier and its generic. Nil
+    /// for any other text, one of Mermaid's words and a generic it would misread included.
     static func identifier(_ text: String) -> (name: String, generic: String?)? {
         guard let m = text.wholeMatch(of: /([A-Za-z_][A-Za-z0-9_]*)(?:<([^<>~"\n]+)>)?/) else { return nil }
-        return (String(m.1), m.2.map(String.init))
+        let (name, generic) = (String(m.1), m.2.map(String.init))
+        guard rule.isName(name), generic.map({ rule.escaped($0) == $0 }) ?? true else { return nil }
+        return (name, generic)
     }
 
-    static func oneLine(_ s: String) -> String {
-        s.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ")
+    /// A member's line: its generics as Mermaid writes them (`List<int>` is `List~int~`), and
+    /// codes for what Mermaid would misread.
+    static func member(_ s: String) -> String {
+        rule.escaped(s, .member).replacing(/<([^<>]*)>/) { "~\($0.1)~" }
     }
 
-    static func quoted(_ s: String) -> String { oneLine(s).replacingOccurrences(of: "\"", with: "#quot;") }
-
-    /// `List<int>` as Mermaid writes generics: `List~int~`.
-    static func generics(_ s: String) -> String {
-        s.replacing(/<([^<>]*)>/) { "~\($0.1)~" }
+    /// A member's text from its line. A `~` that opens it and has no partner is its visibility.
+    static func memberText(_ line: String) -> String {
+        let visible = line.hasPrefix("~") && line.count(where: { $0 == "~" }) % 2 == 1
+        let rest = String(visible ? line.dropFirst() : line[...])
+        let written = rest.replacing(/~([^~]*)~/) { "#60;\($0.1)#62;" }
+        return rule.decoded(visible ? "~" + written : written)
     }
 
     /// `List~int~` back to `List<int>`.
@@ -159,7 +153,7 @@ public enum MermaidClass {
                 if let a = l.wholeMatch(of: /<<\s*(.+?)\s*>>/) {
                     annotate(cls, String(a.1), &kinds, &report)
                 } else if !l.isEmpty {
-                    members[cls, default: []].append(ungenerics(l))
+                    members[cls, default: []].append(memberText(l))
                 }
                 continue
             }
@@ -194,7 +188,7 @@ public enum MermaidClass {
                 }
                 declare(id)
                 if let label = rest.wholeMatch(of: /\[\s*"?(.*?)"?\s*\]/) {
-                    text[id] = decode(String(label.1))
+                    text[id] = rule.decoded(String(label.1))
                 } else if text[id] == nil {
                     text[id] = generic.map { "\(id)<\(ungenerics($0))>" } ?? id
                 }
@@ -202,11 +196,11 @@ public enum MermaidClass {
                 continue
             }
             if let m = l.wholeMatch(of: /note\s+for\s+([A-Za-z_]\w*)\s+"(.*)"/) {
-                notes[String(m.1), default: []].append(decode(String(m.2)))
+                notes[String(m.1), default: []].append(rule.decoded(String(m.2)))
                 continue
             }
             if let m = l.wholeMatch(of: /note\s+"(.*)"/) {
-                rootNotes.append(decode(String(m.1)))
+                rootNotes.append(rule.decoded(String(m.1)))
                 continue
             }
             if let m = l.wholeMatch(of: relation) {
@@ -227,7 +221,7 @@ public enum MermaidClass {
                 // Cardinality has no field: it reads as part of the label.
                 let fromCard = read.reversed ? m.cb : m.ca
                 let toCard = read.reversed ? m.ca : m.cb
-                let label = m.label.map { String($0).trimmed } ?? ""
+                let label = m.label.map { rule.decoded(String($0).trimmed) } ?? ""
                 var words: [String] = []
                 if let f = fromCard { words.append(String(f)) }
                 if !label.isEmpty { words.append(label) } else if fromCard != nil && toCard != nil { words.append("→") }
@@ -247,7 +241,7 @@ public enum MermaidClass {
             if let colon = l.firstIndex(of: ":"), let n = l[..<colon].trimmed.wholeMatch(of: name) {
                 let id = String(n.output)
                 declare(id)
-                members[id, default: []].append(ungenerics(l[l.index(after: colon)...].trimmed))
+                members[id, default: []].append(memberText(l[l.index(after: colon)...].trimmed))
                 continue
             }
             let word = l.split(separator: " ").first.map(String.init) ?? l
@@ -281,9 +275,5 @@ public enum MermaidClass {
         } else {
             report.skip("Class annotations other than interface, abstract and enumeration")
         }
-    }
-
-    static func decode(_ s: String) -> String {
-        s.replacingOccurrences(of: "#quot;", with: "\"").replacingOccurrences(of: "<br/>", with: " ")
     }
 }
