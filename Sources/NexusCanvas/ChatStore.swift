@@ -97,7 +97,9 @@ public enum ChatStore {
         from source: String, to documentID: String, open: [PackageCrypto.Key], seal: PackageCrypto.Key?
     ) -> Bool {
         guard !exists(url(documentID, seal)) else { return true }
-        for key in open.map(Optional.some) + [nil] {
+        var keys: [PackageCrypto.Key?] = open
+        keys.append(nil)
+        for key in keys {
             guard let data = try? Data(contentsOf: url(source, key)), let found = content(data, source, key) else {
                 continue
             }

@@ -213,7 +213,10 @@ public enum SessionFile {
             id = new.source
             chats = kept(id)
             // Its own from before, beside those kept since.
-            if new.kind == .follows { chats += kept(new.id).filter { c in !chats.contains { $0.id == c.id } } }
+            if new.kind == .follows {
+                let since = Set(chats.map(\.id))
+                chats += kept(new.id).filter { !since.contains($0.id) }
+            }
         } else {
             chats = kept(id)
         }
