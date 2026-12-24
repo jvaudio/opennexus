@@ -1211,7 +1211,6 @@ public struct SceneBuilder {
                 if a == b {
                     sr.loop = loops[a, default: 0]
                     loops[a] = sr.loop + 1
-                    
                 }
                 if var route = sr.route {
                     route.startInset = scene.outlineInset(a, route.points.first, route.startSide)
