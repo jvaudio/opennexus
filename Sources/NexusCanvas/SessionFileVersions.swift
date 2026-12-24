@@ -20,6 +20,10 @@ struct SessionFileVersions: Codable, Equatable {
     /// The `base-next` that a confirmed save made the base, by renaming it: the document is closed
     /// by then and its key gone, so the file still says `base-next`.
     private(set) var confirmed: Int?
+    /// The document's password was removed in this app, or the person said to go on without it, and
+    /// nothing has been sealed since: files still sealed on disk were left by that (D863), and there's
+    /// nothing to ask (D877). Nil otherwise, as in a record from before this was kept.
+    private(set) var plain: Bool?
 
     /// A number later than any before it. It follows the clock, so it still is one if this
     /// record is lost.
@@ -40,6 +44,7 @@ struct SessionFileVersions: Codable, Equatable {
     mutating func wrote(_ place: String, _ version: Int) {
         floors[place] = version
         last = max(last, version)
+        plain = nil
         if place == "base" { confirmed = nil }
     }
 
@@ -57,6 +62,15 @@ struct SessionFileVersions: Codable, Equatable {
     mutating func unbind(_ place: String) {
         floors[place] = nil
         if place == "base" { confirmed = nil }
+    }
+
+    var isBoundAnywhere: Bool { !floors.isEmpty }
+
+    /// The document has no password any more, and the person knows.
+    mutating func passwordRemoved() {
+        floors = [:]
+        confirmed = nil
+        plain = true
     }
 
     /// `base-next` was renamed to `base`.
@@ -102,6 +116,35 @@ extension CollabCenter {
             secretWriter.write(data, Self.versionsAccount(documentID), to: share.secrets)
             if now { secretWriter.finish() }
         }
+    }
+
+    /// Whether the document had a password when its session's files were last written, as far as this
+    /// device knows (OPN-378): the Keychain has a version of one of them, or one is still there sealed
+    /// and the Keychain doesn't say that the password was removed.
+    func wasSealed(_ documentID: String) -> Bool {
+        guard let v = versions(documentID) else { return false }
+        if v.isBoundAnywhere { return true }
+        if v.plain == true { return false }
+        return record(documentID)?.seal != nil
+            || Self.contentFiles.contains {
+                FileManager.default.fileExists(
+                    atPath: place(documentID, $0, sealed: true).path(percentEncoded: false))
+            }
+    }
+
+    /// Records that the document has no password any more, and that the person knows (D877).
+    func passwordRemoved(_ documentID: String) {
+        recordVersions(documentID, now: true) { $0.passwordRemoved() }
+    }
+
+    /// The question for a plain document that would rejoin a session whose files were sealed, if
+    /// there is one (Collaborate…, which would start another session in its place).
+    func passwordGone(_ store: DocumentStore, documentID: String, fileURL: URL?) -> PasswordGone? {
+        guard !store.fileSeal.isWithheld, store.fileSeal.forSession(at: fileURL).sealingKey == nil,
+            let record = record(documentID), share.secrets.secret(Self.account(documentID)) != nil,
+            isSessionsFile(fileURL, documentID), wasSealed(documentID)
+        else { return nil }
+        return PasswordGone(documentID: documentID, fileURL: fileURL, unsent: !record.saved.outbox.isEmpty)
     }
 
     func forgetVersions(_ documentID: String) {
