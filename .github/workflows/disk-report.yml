@@ -1,0 +1,38 @@
+# Read-only report of disk use on the CI Mac. Runs only on push to diag/**. It deletes nothing.
+name: Disk report
+on:
+  push:
+    branches: ["diag/**"]
+jobs:
+  report:
+    runs-on: self-hosted
+    timeout-minutes: 10
+    steps:
+      - name: Disk and memory
+        run: |
+          df -h / /System/Volumes/Data 2>/dev/null || df -h
+          sysctl -n vm.swapusage || true
+          uptime || true
+      - name: What CI keeps (sizes only)
+        run: |
+          size() { [ -e "$1" ] && du -sh "$1" 2>/dev/null || echo "-   $1 (absent)"; }
+          W="${RUNNER_WORKSPACE:-$PWD}"
+          echo "runner workspace: $W"
+          size "$W"
+          size "$W/.."
+          for d in "$W"/*/.build "$W"/*/.build/xcode "$W"/*/web/node_modules "$W"/*/server/.build; do size "$d"; done
+          size "$HOME/Library/Developer/Xcode/DerivedData"
+          size "$HOME/Library/Developer/CoreSimulator"
+          size "$HOME/Library/Developer/CoreSimulator/Devices"
+          size "$HOME/Library/Developer/CoreSimulator/Caches"
+          size "$HOME/Library/Developer/XCTestDevices"
+          size "$HOME/Library/Caches/ms-playwright"
+          size "$HOME/Library/Caches/org.swift.swiftpm"
+          size "$HOME/Library/Logs/DiagnosticReports"
+          size "${RUNNER_TEMP:-/tmp}"
+          size "${RUNNER_TOOL_CACHE:-/nonexistent}"
+          echo "--- largest folders in the workspace"
+          du -sh "$W"/* "$W"/*/.build/* 2>/dev/null | sort -rh | head -25
+          echo "--- simulators"
+          xcrun simctl list devices 2>/dev/null | grep -c . || true
+          xcrun simctl list devices 2>/dev/null | grep -i 'OpenNexus' || true
