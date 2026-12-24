@@ -433,6 +433,10 @@
       "comment" : "Text with values filled in (MyStarters.swift)",
       "extractionState" : "migrated"
     },
+    "“%@” is back: it had edits that weren’t in the newer copy" : {
+      "comment" : "Text with values filled in (Collab.swift)",
+      "extractionState" : "migrated"
+    },
     "“%@” is password-protected" : {
       "comment" : "Text with values filled in (TouchDocumentScreen.swift)",
       "extractionState" : "migrated"

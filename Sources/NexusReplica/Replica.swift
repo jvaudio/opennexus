@@ -74,13 +74,20 @@ public struct Replica: Sendable {
     // MARK: Remote ops
 
     /// Applies ops from elsewhere (any order, duplicates welcome) and returns the patches
-    /// that bring the document up to date, already applied to `doc`.
-    public mutating func receive(_ ops: [Op]) -> Changes {
+    /// that bring the document up to date, already applied to `doc`. `placing`: a folded copy
+    /// canvas that turns out to have been edited is placed again (`bringBack`), and the ops for
+    /// that are in the result, to send.
+    public mutating func receive(_ ops: [Op], placing: Bool = false) -> Changes {
+        let folded = foldedCanvases()
         for op in ops {
             clock.observe(op.stamp)
             state.apply(op)
         }
-        return materialize()
+        let back = bringBack(before: folded, placing: placing)
+        var out = materialize()
+        out.back = back.canvases
+        out.ops = back.ops
+        return out
     }
 
     /// What applying ops changed: patches for the store (whole canvases, the tab order and
@@ -88,7 +95,11 @@ public struct Replica: Sendable {
     public struct Changes: Sendable {
         public var patches: [Patch] = []
         public var assets: [String: Data] = [:]
-        public var isEmpty: Bool { patches.isEmpty && assets.isEmpty }
+        /// Folded copy canvases that are back, because they had been edited (`bringBack`).
+        public var back: [CanvasID] = []
+        /// Ops this replica made in answer, to send.
+        public var ops: [Op] = []
+        public var isEmpty: Bool { patches.isEmpty && assets.isEmpty && back.isEmpty }
     }
 
     // MARK: Snapshot

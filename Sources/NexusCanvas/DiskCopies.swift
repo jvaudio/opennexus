@@ -29,7 +29,8 @@ struct DiskCopy {
     var copy: CanvasID
     /// The canvas as it was left: one that differs now has been edited.
     var canvas: Canvas
-    /// The file's side alone, without headings.
+    /// The file's own canvas at that reading: no headings, its own title, and its links as the
+    /// file has them, not as they were rewritten for the copy (D783).
     var file: Canvas
     var readAt: Date
     /// Values from before that, under headings on this canvas.
@@ -184,16 +185,35 @@ struct DiskCopy {
 
     /// Values as a topic's fields (Data tab), by name.
     private static func written(_ values: [String: JSONValue]) -> [MetadataField] {
-        values.sorted { $0.key < $1.key }.map { MetadataField(key: $0.key, value: CanonicalJSON.compact($0.value)) }
+        values.sorted { $0.key < $1.key }.map {
+            MetadataField(key: $0.key, value: $0.value.stringValue ?? CanonicalJSON.compact($0.value))
+        }
+    }
+
+    /// `canvas` under an id no canvas of the document has had or will have, on any device: 122
+    /// random bits, where `DocumentModel.add` counts up and takes the ids of deleted canvases
+    /// again. An edit on its way to a copy that's gone then can't land on a newer one (D782).
+    static func underNewID(_ canvas: Canvas) -> Canvas {
+        var out = canvas
+        out.id = CanvasID("disk-" + UUID().uuidString.lowercased())
+        // Links the copy has to itself follow.
+        for (id, n) in canvas.nodes {
+            if let link = n.link, let t = TopicLink.parse(link), t.canvas == canvas.id {
+                out.nodes[id]?.link = TopicLink.make(canvas: out.id, node: t.node)
+            }
+            if n.subCanvas == canvas.id { out.nodes[id]?.subCanvas = out.id }
+        }
+        if out.diagram.parent?.canvas == canvas.id { out.diagram.parent?.canvas = out.id }
+        return out
     }
 
     private static func fields(_ node: Node?) -> [String: JSONValue] { node?.json.objectValue ?? [:] }
 
-    /// The canvas's settings: everything the format writes for it but its topics, id and title (a
-    /// copy's own). Which topics float isn't one: each is kept as a topic.
+    /// The canvas's settings, its title among them: everything the format writes for it but its
+    /// topics and id. Which topics float isn't one: each is kept as a topic.
     private static func settings(_ canvas: Canvas?) -> [String: JSONValue] {
         var o = canvas?.json.objectValue ?? [:]
-        for k in ["nodes", "id", "title", "floating"] { o[k] = nil }
+        for k in ["nodes", "id", "floating"] { o[k] = nil }
         return o
     }
 }
@@ -216,20 +236,25 @@ extension CollabSession {
         var model = r.model
         let readAt = now()
         for (copy, source) in r.copiedFrom.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
-            guard let new = model.canvases[copy] else { continue }
+            guard let made = model.canvases.removeValue(forKey: copy) else { continue }
+            let new = DiskCopy.underNewID(made)
+            let copy = new.id
+            model.canvases[copy] = new
+            if let at = model.canvasOrder.firstIndex(of: made.id) { model.canvasOrder[at] = copy }
+            let file = disk.canvases[source] ?? new
             // Edited or deleted since: the person's own, values and all.
             var earlier = (diskCopies[source] ?? []).filter {
                 store.model.canvases[$0.copy] == $0.canvas && model.canvases[$0.copy] == $0.canvas
             }
             for i in earlier.indices {
-                earlier[i].later.append((file: disk.canvases[source], base: base.canvases[source]))
+                earlier[i].later.append((file: file, base: base.canvases[source]))
             }
-            var entry = DiskCopy(copy: copy, canvas: new, file: new, readAt: readAt)
+            var entry = DiskCopy(copy: copy, canvas: new, file: file, readAt: readAt)
             let going = isAlone ? earlier.filter { !isOpen($0.copy) } : []
             if !going.isEmpty {
                 var values: [FileValue] = []
                 let window = model.canvases[source]
-                let all = going.flatMap { $0.values + $0.lost(to: new, window: window) }
+                let all = going.flatMap { $0.values + $0.lost(to: file, window: window) }
                 for v in all where !values.contains(where: { $0.isSame(as: v) }) { values.append(v) }
                 let folded = DiskCopy.placing(values, in: new)
                 // Never a canvas the document couldn't be read back from.
@@ -242,7 +267,10 @@ extension CollabSession {
                     let at = model.canvasOrder.firstIndex { gone.contains($0) } ?? model.canvasOrder.count
                     model.canvasOrder.insert(copy, at: at)
                     model.canvasOrder.removeAll { gone.contains($0) }
-                    for id in gone { model.canvases[id] = nil }
+                    for id in gone {
+                        model.canvases[id] = nil
+                        folding[id] = copy
+                    }
                     earlier.removeAll { gone.contains($0.copy) }
                 }
             }

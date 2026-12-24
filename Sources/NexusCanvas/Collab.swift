@@ -640,6 +640,11 @@ public final class CollabSession: CollabBinding {
     /// The "(changed on disk)" canvases clashes with the file left for each canvas, oldest
     /// first, while the document is open (`foldingDiskCopies`).
     @ObservationIgnored var diskCopies: [CanvasID: [DiskCopy]] = [:]
+    /// The copies the change being committed folds, each with the one that takes its place: the
+    /// replica marks them, so an edit made offline brings one back (D782).
+    @ObservationIgnored var folding: [CanvasID: CanvasID] = [:]
+    /// Something to tell the person about the session (a toast).
+    @ObservationIgnored public var onNotice: ((String) -> Void)?
     /// The clock that names when the file was read (tests set it).
     @ObservationIgnored var now: () -> Date = { Date() }
     /// The canvas this window last said it's on (`setPresence`).
@@ -862,6 +867,7 @@ public final class CollabSession: CollabBinding {
     /// session dealt with it and said so itself (a view-only copy).
     public func fileChanged(_ disk: DocumentModel, base: DocumentModel, focus: CanvasID) -> [String]? {
         guard let store else { return nil }
+        defer { folding = [:] }
         // A view-only window can't send it: the file's version is kept apart (`keepAside`).
         if !client.canEdit, pending == nil {
             keepAside(disk)
@@ -1085,7 +1091,7 @@ public final class CollabSession: CollabBinding {
         // Waiting for the session's state: the edit is in the window, and joins the session
         // with the file's version when that's merged (`reconcilePending`).
         guard pending == nil else { return }
-        client.record(patch, assets: store.model.assets)
+        client.record(patch, assets: store.model.assets, folded: folding)
         scheduleView()
     }
 
@@ -1143,6 +1149,9 @@ public final class CollabSession: CollabBinding {
             if !c.assets.isEmpty { store.updateDocument { $0.assets.merge(c.assets) { a, _ in a } } }
             for p in c.patches { store.applyRemote(p) }
             onRemoteChange?()
+            if let title = c.back.compactMap({ store.model.canvases[$0]?.title }).first {
+                onNotice?(Loc.f("“%@” is back: it had edits that weren’t in the newer copy", title))
+            }
             // Their author refreshes the view; but a view this participant sent a moment ago
             // may have crossed these edits on the way and landed last, so it goes again.
             if let sent = viewSentAt, ContinuousClock.now - sent < viewQuiet { scheduleView(recheck: true) }
