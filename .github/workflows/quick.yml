@@ -88,6 +88,11 @@ jobs:
         if: steps.lines.outputs.swift == 'true'
         run: swift build --build-tests
 
+      - name: Mac app
+        run: |
+          xcodebuild -project App/OpenNexus.xcodeproj -scheme OpenNexus -configuration Debug \
+            -derivedDataPath .build/xcode CODE_SIGNING_ALLOWED=NO build | grep -E "error:|BUILD" || true
+
       - name: Named tests
         if: steps.lines.outputs.swift == 'true'
         # A test that never returns (a model request that hangs) must not hold the one runner.

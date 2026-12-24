@@ -17,7 +17,7 @@ name: iOS build
 
 on:
   push:
-    branches: ["next/**"]
+    branches: ["next/**", "wip/small-fixes-11-fix*"]
   pull_request:
     paths:
       - "Sources/**"
