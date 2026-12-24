@@ -407,7 +407,7 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         let outcome = await ProviderCheck.run(
             config, allowList: HostAllowList(), network: ProviderNetwork(gating: t) { true }, key: { "sk-test" })
         #expect(outcome == .works(models: ["m"]))
-        #expect(t.requests.map(\.body).allSatisfy(\.isEmpty), "the key, and no content")
+        #expect(t.requests.allSatisfy { $0.body.isEmpty }, "the key, and no content")
     }
 
     /// D737 in the guard itself: a request nobody asked for is refused if its model turns out to
