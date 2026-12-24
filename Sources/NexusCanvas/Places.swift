@@ -176,10 +176,15 @@ struct Places {
 
     /// There, or in iCloud and not downloaded.
     static func exists(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) || isWaiting(url)
+    }
+
+    /// In iCloud, and not downloaded.
+    static func isWaiting(_ url: URL) -> Bool {
         let fm = FileManager.default
-        let waiting = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).icloud")
-        return fm.fileExists(atPath: url.path(percentEncoded: false))
-            || fm.fileExists(atPath: waiting.path(percentEncoded: false))
+        let placeholder = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).icloud")
+        return !fm.fileExists(atPath: url.path(percentEncoded: false))
+            && fm.fileExists(atPath: placeholder.path(percentEncoded: false))
     }
 
     private static func resolve(_ bookmark: Data) -> URL? {
@@ -240,6 +245,11 @@ extension SessionFile {
         // Nor is it the document's when its live session has recorded another file, which is there.
         if !store.isNotedFile, center.hasSecret(id), let path = center.record(id)?.file {
             let recorded = URL(fileURLWithPath: path)
+            if Places.isWaiting(recorded), center.networkOn {
+                // It's in iCloud, not here, so whether this is a copy of it can't be told: this one stays in
+                // the session, and the window says so (OPN-303).
+                return isIt()
+            }
             if Places.exists(recorded), !Places.same(recorded, url) { return second(store, id, center) }
         }
         let before = places.previous(at: url, for: id)

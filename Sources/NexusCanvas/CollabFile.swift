@@ -317,8 +317,8 @@ public enum SessionFile {
         sayKept(store, center: center)
     }
 
-    /// Whether a file that's kept, or another document's own, is still sealed with that key. The names of chats and snapshots say
-    /// so, for every document; the headers of this one's session files do.
+    /// Whether a file that's kept, or another document's own, is still sealed with that key. The names of
+    /// chats and snapshots say so, for every document; the headers of this one's session files do.
     private static func keepsAny(
         _ store: DocumentStore, sealedWith info: PackageCrypto.Info, center: CollabCenter?
     ) -> Bool {

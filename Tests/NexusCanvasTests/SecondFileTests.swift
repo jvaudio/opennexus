@@ -673,7 +673,9 @@ extension CollabFileTests {
         let s = try #require(SessionFile.answer(.rejoin, a.controller))
         #expect(a.currentID == id && a.store.collab === s && toSave == 1)
         a.rename(try topic(a, "Pricing"), "Pricing (back)")
-        await whenReplica(try #require(b.session)) { (try? self.topic(b, "Pricing (back)")) != nil }
+        await whenReplica(try #require(b.session)) {
+            b.store.model.canvases["c1"]?.nodes.values.contains { $0.text == "Pricing (back)" } == true
+        }
         try a.closeFile()
         #expect(try a.openFile() != nil && a.store.passwordGone == nil)
         try a.closeFile()
