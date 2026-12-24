@@ -1,5 +1,6 @@
 import Foundation
 import NexusCore
+import NexusKeys
 import NexusScene
 import SwiftUI
 
@@ -125,7 +126,7 @@ extension CanvasController {
     /// Another document took this one's place: the locked one's placeholder, or what it held once
     /// it's unlocked. Nothing that was typed shows on a locked window. What isn't in the document by
     /// then stays in memory, never on disk, until it's unlocked.
-    private func hideOrShowTexts() {
+    func hideOrShowTexts() {
         guard store.fileSeal.isWithheld else {
             keptTexts += hiddenTexts
             hiddenTexts = []

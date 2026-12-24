@@ -32,7 +32,7 @@ public struct EditSession: Equatable, Sendable {
     /// Something was typed since the editor opened.
     public var typed = false
     /// Where the caret goes, or what's selected, when the editor opens on text it had before.
-    var caret: NSRange?
+    public var caret: NSRange?
     /// After this session commits, edit this topic (a decision branch: label, then step).
     public var then: NodeID?
 }
@@ -79,7 +79,7 @@ public final class CanvasController {
         }
     }
     /// What's selected in the open editor, or where its caret is: the editor says so as it moves.
-    @ObservationIgnored var editorSelection: NSRange?
+    @ObservationIgnored public var editorSelection: NSRange?
     /// The slash menu (`/`), in Select mode or at the start of an empty topic.
     public internal(set) var slash: SlashState?
     /// The Convert picker (⌥⌘T).
