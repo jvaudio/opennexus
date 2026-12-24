@@ -417,16 +417,31 @@ public enum SnapshotStore {
 
     /// The latest five of those that aren't shown in another form either are linked under a name that
     /// doesn't age out (D790). The files themselves aren't read or changed, as they may be a copy's.
-    public static func keepHidden(documentID: String, for key: PackageCrypto.Key?, base: URL? = nil) {
+    /// Only for a document with a password, which can't open them. Those that stay sealed because a
+    /// password was removed go when they're too old, as they would have with it (OPN-385).
+    public static func keepHidden(documentID: String, for key: PackageCrypto.Key, base: URL? = nil) {
         let shown = Set(list(documentID: documentID, for: key, base: base).map(\.name))
-        let missing = others(documentID, key?.info.tag, base).filter { !shown.contains($0.name) }
+        let missing = others(documentID, key.info.tag, base).filter { !shown.contains($0.name) }
         for s in missing.prefix(unopenedKept) {
             try? FileManager.default.linkItem(at: s.url, to: s.url.appendingPathExtension(unopened))
         }
-        // Only for a document that seals: removing a password takes nothing sealed away (D863).
-        guard key != nil else { return }
         for old in allSetAside(directory(documentID: documentID, base: base)).dropFirst(unopenedKept) {
             try? FileManager.default.removeItem(at: old)
+        }
+    }
+
+    /// Whether any snapshot is sealed with that key, whichever document it's of (a copy may have an id
+    /// of its own by now). One of `documentID` that doesn't say what it's sealed with counts.
+    public static func keepsAny(sealedWith info: PackageCrypto.Info, documentID: String, base: URL? = nil) -> Bool {
+        let root = directory(documentID: documentID, base: base).deletingLastPathComponent()
+        let ids = (try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []
+        return ids.contains { id in
+            let folder = root.appending(path: id).path(percentEncoded: false)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            return names.contains { name in
+                name.contains(".\(info.tag).")
+                    || (id == documentID && name.split(separator: ".").dropFirst().first == "nexuslock")
+            }
         }
     }
 

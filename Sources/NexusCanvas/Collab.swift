@@ -455,6 +455,20 @@ public final class CollabCenter {
         file(documentID, sealed ? ext + "-sealed" : ext)
     }
 
+    /// Those that are there, sealed and plain.
+    private func contentPlaces(_ documentID: String) -> [URL] {
+        Self.contentFiles.flatMap { [place(documentID, $0, sealed: false), place(documentID, $0, sealed: true)] }
+            .filter { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
+    }
+
+    /// Whether one of a document's session files is sealed with that key, those set aside included.
+    func keepsAny(_ documentID: String, sealedWith info: PackageCrypto.Info) -> Bool {
+        let aside = Self.contentFiles.flatMap { filesSetAside(documentID, $0).map(\.url) }
+        return (contentPlaces(documentID) + aside).contains {
+            (try? Data(contentsOf: $0)).flatMap { PackageCrypto.info(ofSealed: $0) }?.tag == info.tag
+        }
+    }
+
     /// The names of those kept for a document that it can't use: set aside, or sealed when it has no
     /// password.
     func hiddenFiles(_ documentID: String, sealed: Bool) -> [String] {
@@ -558,7 +572,10 @@ public final class CollabCenter {
     /// done: what's sealed is never written in the clear (D863), and what the session holds in
     /// memory is saved as plain files of its own.
     func convertFiles(_ documentID: String, to seal: FileSeal, from old: PackageCrypto.Key? = nil) {
-        guard directory != nil, let key = seal.sealingKey, let kept = record(documentID), versions(documentID) != nil
+        let kept = record(documentID)
+        guard directory != nil, let key = seal.sealingKey,
+            // Also when their record is missing or damaged: they hold the document all the same.
+            kept != nil || !contentPlaces(documentID).isEmpty, versions(documentID) != nil
         else { return }
         // No other password is tried, remembered or not (D790).
         let keys = [key] + (old.map { [$0] } ?? [])
@@ -591,7 +608,7 @@ public final class CollabCenter {
             }
             if found.key.info.tag != key.info.tag { writeContent(found.content, documentID, ext, seal) }
         }
-        convertRecord(kept, seal, keys)
+        if let kept { convertRecord(kept, seal, keys) }
         secretWriter.finish()
     }
 

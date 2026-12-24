@@ -250,7 +250,8 @@ document's password too, except a single-file document's.
 A session file that the document's password can't open is kept rather than deleted, the latest
 five of each kind, also after you leave the session or it ends. So are chats and snapshots sealed
 with a password the document had before. The window says so once for each new set; OpenNexus never tries a
-password it remembers on them, and has no way to open them yet.
+password it remembers on them, and has no way to open them yet. Removing a password leaves it in the
+Keychain, if it was remembered, as those files still need it.
 
 ### Command-line tool
 

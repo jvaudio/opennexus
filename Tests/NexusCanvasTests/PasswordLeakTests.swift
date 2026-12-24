@@ -199,17 +199,22 @@ import Testing
         }
     }
 
-    /// The old password is forgotten once everything it opened has been written again.
-    @Test func theOldPasswordIsRememberedUntilTheSave() throws {
-        try inFolder {
-            let first = CollabMac.key()
-            try remembered(first) { secrets in
-                let store = window(first)
-                save(store)
-                SessionFile.passwordChanged(store, to: CollabMac.key("Battery staple"), fileURL: package)
-                #expect(secrets.secret(first.info.keychainAccount) != nil)
-                save(store)
-                #expect(secrets.secret(first.info.keychainAccount) == nil)
+    /// After a change the old password is forgotten, but only when no file that's kept is sealed with
+    /// it any more (OPN-385).
+    @Test func theOldPasswordIsRememberedWhileAFileHasIt() throws {
+        let (first, second) = (CollabMac.key(), CollabMac.key("Battery staple"))
+        for kept in ["nothing", "chats", "snapshots"] {
+            try inFolder {
+                try remembered(first) { secrets in
+                    let store = window(first)
+                    if kept != "chats" { prefs.set("privacy.keepChats", "document") }
+                    save(store)
+                    if kept == "snapshots" { try writeSnapshots(first) }
+                    SessionFile.passwordChanged(store, to: second, fileURL: package)
+                    #expect(secrets.secret(first.info.keychainAccount) != nil, "\(kept): not saved yet")
+                    save(store)
+                    #expect((secrets.secret(first.info.keychainAccount) == nil) == (kept == "nothing"), "\(kept)")
+                }
             }
         }
     }
@@ -528,10 +533,13 @@ import Testing
             let newer = AIChat(id: "newer", title: "Since then")
             store.updateDocument { $0.chats.append(newer) }
             save(store)
-            let restored = opened(key, at: package)
-            #expect(restored.model.chats == [chat, newer])
+            // In the open window, as Revert To does.
+            let restored = store
             var said: [String] = []
             restored.onNotice = { said.append($0) }
+            said = []
+            SessionFile.read(restored, document(), key: key, fileURL: package)
+            #expect(restored.model.chats == [chat, newer])
             #expect(said == [SessionFile.keptNotShown])
             #expect(leaks().isEmpty)
             save(restored)

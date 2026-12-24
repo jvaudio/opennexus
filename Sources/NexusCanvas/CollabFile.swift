@@ -109,9 +109,10 @@ public enum SessionFile {
     /// restored, a reload). `key`: what it was decrypted with, if it's encrypted (D730).
     /// Chats kept on this device aren't in the file, so they're put back, whichever way the file
     /// was opened: without them the next save would write none over them (OPN-348's follow-ups).
-    /// `keptChats`: those kept for a document id, as for `unlocked`.
+    /// `keptChats`: those kept for a document id, as for `unlocked`. `fileURL`: the document's file, if
+    /// it's known by now.
     public static func read(
-        _ store: DocumentStore, _ doc: DocumentModel, key: PackageCrypto.Key? = nil,
+        _ store: DocumentStore, _ doc: DocumentModel, key: PackageCrypto.Key? = nil, fileURL: URL? = nil,
         keptChats: ((String) -> [AIChat])? = nil
     ) {
         let old = store.fileSeal.sealingKey
@@ -125,13 +126,18 @@ public enum SessionFile {
         if let s = session(store) { s.fileReverted(doc) } else { store.replace(with: doc) }
         if let key, let old, old.info != key.info {
             // A version with another password: what's kept beside it follows, as when it's changed.
-            settle(store, fileURL: nil, change: .init(old: old))
+            settle(store, fileURL: fileURL, change: .init(old: old))
+        } else if key != nil, let fileURL {
+            // Maybe a version from before the password was removed: what was kept in the clear since
+            // is sealed, and is what the window shows.
+            settle(store, fileURL: fileURL)
         } else if key == nil, doc.encrypted {
             // Only a single file says so and opens without a key: Set Password did that before
             // D787. It isn't written again for it; the next save leaves the claim out.
             store.say(Loc.t("This file isn’t encrypted: single-file documents (.nexusjson) can’t have a password"))
         }
         putBackChats(store, keptChats)
+        if key != nil, fileURL != nil { sayKept(store, center: nil) }
         store.didRead()
     }
 
@@ -165,14 +171,14 @@ public enum SessionFile {
     /// key in memory opens it, whatever Touch ID and the Keychain say. Returns what it read, or
     /// nil, with nothing changed, when that key isn't the file's.
     public static func readWithKeyInMemory(
-        _ store: DocumentStore, _ files: [String: Data],
+        _ store: DocumentStore, _ files: [String: Data], fileURL: URL? = nil,
         keptChats: ((String) -> [AIChat])? = nil
     ) throws -> DocumentModel? {
         guard let info = PackageCrypto.info(files), let key = keyInMemory(store, for: info),
             let opened = try? PackageCrypto.decrypt(files, with: key)
         else { return nil }
         let doc = try NexusPackage.read(files: opened)
-        read(store, doc, key: key, keptChats: keptChats)
+        read(store, doc, key: key, fileURL: fileURL, keptChats: keptChats)
         return doc
     }
 
@@ -220,7 +226,10 @@ public enum SessionFile {
     ) {
         reseal(store, from: old, fileURL: fileURL, center: center)
         let done = settle(store, fileURL: fileURL, change: .init(old: old))
-        if done, let old { RememberedPasswords.current.forget(old.info) }
+        // Never after a removal: what's kept is still sealed with it, and so may a copy be (OPN-385).
+        if done, store.fileSeal.key != nil, let old, !keepsAny(store, sealedWith: old.info, center: center) {
+            RememberedPasswords.current.forget(old.info)
+        }
         if store.chatsWait, let id = documentID(store) {
             ChatStore.save(store.model.chats, documentID: id, seal: store.fileSeal)
         }
@@ -232,12 +241,23 @@ public enum SessionFile {
         sayKept(store, center: center)
     }
 
+    /// Whether a file that's kept is still sealed with that key. The names of chats and snapshots say
+    /// so, for every document; the headers of this one's session files do.
+    private static func keepsAny(
+        _ store: DocumentStore, sealedWith info: PackageCrypto.Info, center: CollabCenter?
+    ) -> Bool {
+        guard let id = documentID(store) else { return false }
+        return ChatStore.keepsAny(sealedWith: info) || SnapshotStore.keepsAny(sealedWith: info, documentID: id)
+            || (center ?? session(store)?.center ?? .shared).keepsAny(id, sealedWith: info)
+    }
+
     /// What's kept beside a document with a password is sealed with it: when it opens (`change` nil),
     /// and after the password was set or changed. True when all of it could be.
     @discardableResult
     static func settle(_ store: DocumentStore, fileURL: URL?, change: PasswordChange? = nil) -> Bool {
         guard store.fileSeal.isSettled, let id = documentID(store), let key = store.fileSeal.key else { return true }
         let another = SideFiles.areAnothers(id, fileURL)
+        let shown = ChatStore.load(documentID: id, seal: store.fileSeal)
         var chats = ChatStore.settle(documentID: id, key: key, another: another, change: change)
         var left = SnapshotStore.settle(documentID: id, key: key, another: another, change: change)
         if let source = store.idBeforePassword {
@@ -250,7 +270,11 @@ public enum SessionFile {
             left.unwritten += copied.unwritten
             store.idBeforePassword = nil
         }
-        if chats == .taken { putBackChats(store, nil) }
+        if chats == .taken {
+            // Not those that came in the document's own file.
+            if store.model.chats == shown { store.updateDocument { $0.chats = [] } }
+            putBackChats(store, nil)
+        }
         sayUnconverted(store, left)
         return chats != .failed && left == .init()
     }
@@ -268,7 +292,7 @@ public enum SessionFile {
         guard store.fileSeal.isSettled, let id = documentID(store),
             SideFiles.mention(hidden(store, id, center: center), id)
         else { return }
-        SnapshotStore.keepHidden(documentID: id, for: store.fileSeal.key)
+        if let key = store.fileSeal.key { SnapshotStore.keepHidden(documentID: id, for: key) }
         SideFiles.mention(hidden(store, id, center: center), id)
         store.say(keptNotShown)
     }
@@ -374,6 +398,8 @@ public enum SessionFile {
     ) -> CollabSession? {
         store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
         store.replace(with: doc)
+        // Maybe a version from before the password was removed, as in `read`.
+        if let fileURL { settle(store, fileURL: fileURL) }
         // Chats kept on this device were left out of the sealed files: back, as on opening (OPN-349).
         putBackChats(store, keptChats)
         if let s = session(store) {
@@ -387,6 +413,7 @@ public enum SessionFile {
             // What arrived while it was locked is written now, with the key it was unlocked
             // with, which may be another version's (D730).
             s.center?.reseal(s, from: nil)
+            if fileURL != nil { sayKept(store, center: s.center) }
             return s
         }
         // Opened locked: the session couldn't be found before; it can now (OPN-347).
