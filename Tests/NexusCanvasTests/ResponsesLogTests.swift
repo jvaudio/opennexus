@@ -60,8 +60,7 @@ extension ProviderSettingsTests {
             masking: { Masker.Options() }, cloudMarks: { .unmarked })
         let hi = ModelRequest(system: "", messages: [.user("Hi")])
         func adopt(_ p: any ModelProvider) throws -> GuardedProvider {
-            try AIRouter(lock: DocumentLock(false)).choose(
-                external: p, host: "api.openai.com", network: network, policy: policy)
+            try AIRouter(lock: DocumentLock(false)).choose(external: p, network: network, policy: policy)
         }
         let plan = try adopt(ResponsesProvider(model: "gpt-test", transport: own, token: { Self.planToken }))
         _ = await Self.refusal(plan, hi)

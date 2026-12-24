@@ -12,7 +12,7 @@ import Testing
     /// Offers `provider` to `router` as a provider made elsewhere (`choose(external:)`).
     static func offer(_ provider: GuardedProvider, to router: AIRouter) throws {
         let network = ProviderNetwork(gating: RecordedTransport([])) { true }
-        try router.choose(external: provider, host: nil, network: network, policy: .consented(to: nil))
+        try router.choose(external: provider, network: network, policy: .consented(to: nil))
     }
 
     /// `preset`'s provider chosen on `router`, answered by `responses`.

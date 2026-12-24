@@ -28,7 +28,7 @@ private func refusal(_ p: any ModelProvider) async -> ProviderError? {
         _ provider: any ModelProvider, believed: String, network: ProviderNetwork
     ) throws -> GuardedProvider {
         try AIRouter(lock: DocumentLock(false), onDevice: GuardChecksTests.scripted)
-            .choose(external: provider, host: believed, network: network, policy: .consented(to: believed))
+            .choose(external: provider, network: network, policy: .consented(to: believed))
     }
 
     static func responses(_ own: RecordedTransport) -> ResponsesProvider {

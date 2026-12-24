@@ -324,9 +324,9 @@ public struct AIDestination: Codable, Equatable, Sendable {
 /// behind its lock (`lock`), the settings its policy reads and masking, and is used through
 /// `ProviderEngine`:
 /// - `choose(_:allowList:network:key:policy:)` makes it here, with this router's lock;
-/// - `choose(external:host:network:policy:)` puts a provider made outside NexusAI behind the
-///   same lock, and refuses a guarded provider made for another document
-///   (`ProviderError.wrongDocument`).
+/// - `choose(external:network:policy:)` puts a provider the factory didn't make behind the
+///   same lock, bound to that network and to the host it states, and refuses a guarded
+///   provider made for another document (`ProviderError.wrongDocument`).
 /// Nothing else can set it. Each request is routed once (`routed()`), reading the lock and
 /// the provider's on-off setting then: while the document is locked (or its lock can't be
 /// read) a provider off this device is passed over for the on-device model, and so is a
@@ -367,32 +367,41 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
         return made
     }
 
-    /// Chooses a provider made outside NexusAI (a sign-in provider), behind this document's
-    /// lock, the switches of `network` and `policy`; `host` is the host its consent must name.
-    /// It is always off the device, whatever `host` is, unless it is Apple's model. A provider that is
-    /// already guarded is taken as it is, never wrapped twice, and only if it was made for
-    /// this document: one made for another document throws `ProviderError.wrongDocument`,
-    /// and the choice stays as it was.
+    /// Chooses a provider the factory doesn't make (a sign-in provider), behind this document's
+    /// lock, the switches of `network` and `policy`. The host its consent must name is the one
+    /// the provider itself states, and it sends only through `network`, only to that host
+    /// (`AdoptableProvider`, D743); one that states none has every request refused. It is
+    /// always off the device, unless it is Apple's model. A provider that is already guarded is
+    /// taken as it is, never wrapped twice, and only if it was made for this document: one made
+    /// for another document throws `ProviderError.wrongDocument`, and the choice stays as it was.
     @discardableResult
     public func choose(
-        external provider: any ModelProvider, host: String?, network: ProviderNetwork, policy: ProviderPolicy
+        external provider: any ModelProvider, network: ProviderNetwork, policy: ProviderPolicy
     ) throws -> GuardedProvider {
-        let guarded = try adopt(provider, host: host, network: network, policy: policy)
+        let guarded = try adopt(provider, network: network, policy: policy)
         chosenLock.withLock { chosen = guarded }
         return guarded
     }
 
     /// `provider` behind this document's lock: the one check that a guarded provider serves
-    /// only the document it was made for.
+    /// only the document it was made for. An `AdoptableProvider` is taken with its own host and
+    /// `network`, pinned to that host, in place of its transport. Any other provider has no
+    /// host, so no consent covers it and its `stream` is never called.
     func adopt(
-        _ provider: any ModelProvider, host: String?, network: ProviderNetwork, policy: ProviderPolicy
+        _ provider: any ModelProvider, network: ProviderNetwork, policy: ProviderPolicy
     ) throws -> GuardedProvider {
         if let g = provider as? GuardedProvider {
             guard g.lock === lock else { throw ProviderError.wrongDocument }
             return g
         }
+        let adoptable = provider as? any AdoptableProvider
+        let host = adoptable?.destinationHost.lowercased()
+        var bound = provider
+        if let adoptable, let host {
+            bound = adoptable.sending(through: PinnedTransport(base: network.transport, host: host))
+        }
         return GuardedProvider(
-            provider, host: host, fromPreset: false, lock: lock, remoteAllowed: network.remoteAllowed, policy: policy)
+            bound, host: host, fromPreset: false, lock: lock, remoteAllowed: network.remoteAllowed, policy: policy)
     }
 
     /// One request's route: the engine that answers it and where it goes, decided together.

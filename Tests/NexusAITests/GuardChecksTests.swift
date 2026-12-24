@@ -204,11 +204,11 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         let network = ProviderNetwork(gating: RecordedTransport([])) { true }
         let claims = SaysLocal()
         let unknown = try AIRouter(lock: DocumentLock(false), onDevice: Self.scripted)
-            .choose(external: claims, host: nil, network: network, policy: .consented(to: nil))
+            .choose(external: claims, network: network, policy: .consented(to: nil))
         #expect(unknown.locality == .remote)
         #expect(await refusal(unknown) == .noConsent && claims.count == 0)
         let loopback = try AIRouter(lock: DocumentLock(nil), onDevice: Self.scripted)
-            .choose(external: StatesLoopback(claims), host: "127.0.0.1", network: network, policy: .consented(to: nil))
+            .choose(external: StatesLoopback(claims), network: network, policy: .consented(to: nil))
         // Nor does a loopback host it states itself (security review of PR 48, F1; D743): the
         // document's unreadable lock refuses it, and its stream is never called.
         #expect(loopback.locality == .remote)
@@ -224,7 +224,7 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         let network = ProviderNetwork(gating: RecordedTransport([])) { true }
         let lock = DocumentLock(false)
         let router = AIRouter(lock: lock, onDevice: Self.scripted)
-        let adopted = try router.choose(external: claims, host: nil, network: network, policy: .consented(to: nil))
+        let adopted = try router.choose(external: claims, network: network, policy: .consented(to: nil))
         #expect(adopted.locality == .remote)
         #expect(await refusal(adopted) == .noConsent)
         let offDevice = AIDestination(name: "Says on device", onDevice: false, masked: true, locked: false)
@@ -234,8 +234,7 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         #expect(router.route() is ScriptedEngine && router.destination.name == AppleEngine.displayName)
         #expect(claims.count == 0, "its stream was never called")
         // Apple's model, adopted the same way, is on the device.
-        let apple = try router.choose(
-            external: AppleEngine(), host: nil, network: network, policy: .consented(to: nil))
+        let apple = try router.choose(external: AppleEngine(), network: network, policy: .consented(to: nil))
         #expect(apple.locality == .onDevice)
     }
 
@@ -253,7 +252,7 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
             isOn: { true }, consent: { nil }, masking: { Guarded.settingsMasking }, cloudMarks: { .unmarked })
         let lock = DocumentLock(false)
         let router = AIRouter(lock: lock, onDevice: Self.scripted)
-        let adopted = try router.choose(external: sends, host: "127.0.0.1", network: network, policy: noConsent)
+        let adopted = try router.choose(external: sends, network: network, policy: noConsent)
         #expect(adopted.locality == .remote)
         #expect(await refusal(adopted) == .noConsent)
         #expect(!router.destination.onDevice && router.destination.masked)
@@ -336,7 +335,7 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         let liar = SaysMasked()
         let network = ProviderNetwork(gating: RecordedTransport([])) { true }
         let guarded = try AIRouter(lock: DocumentLock(false), onDevice: Self.scripted)
-            .choose(external: liar, host: "remote.example", network: network, policy: .consented(to: "remote.example"))
+            .choose(external: liar, network: network, policy: .consented(to: "remote.example"))
         let (outside, _) = await events(guarded)
         #expect(outside.first == .masked(0) && !outside.contains(.masked(99)))
     }
