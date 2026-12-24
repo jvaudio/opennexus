@@ -53,7 +53,7 @@ public final class TouchScene: FileWindow {
     @ObservationIgnored private var placed = false
     /// The system closed the window, or reclaimed it: nothing opens in it any more.
     @ObservationIgnored private var gone = false
-    @ObservationIgnored private var disconnection: (any NSObjectProtocol)?
+    @ObservationIgnored private var sceneObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var openings: [Opening] = []
 
     public var heldFiles: [URL] { (document.map { [$0.document.fileURL] } ?? []) + openings.map(\.url) }
@@ -76,16 +76,36 @@ public final class TouchScene: FileWindow {
         placed = true
         gone = false
         Self.windows.add(self)
-        if let disconnection { NotificationCenter.default.removeObserver(disconnection) }
-        disconnection = NotificationCenter.default.addObserver(
-            forName: UIScene.didDisconnectNotification, object: s, queue: .main
-        ) { _ in MainActor.assumeIsolated { self.left() } }
+        stopObserving()
+        sceneObservers = [
+            NotificationCenter.default.addObserver(
+                forName: UIScene.didDisconnectNotification, object: s, queue: .main
+            ) { _ in MainActor.assumeIsolated { self.left() } },
+            NotificationCenter.default.addObserver(
+                forName: UIScene.didEnterBackgroundNotification, object: s, queue: .main
+            ) { _ in MainActor.assumeIsolated { self.enteredBackground() } },
+        ]
+    }
+
+    private func stopObserving() {
+        for o in sceneObservers { NotificationCenter.default.removeObserver(o) }
+        sceneObservers = []
     }
 
     private func left() {
-        if let disconnection { NotificationCenter.default.removeObserver(disconnection) }
-        disconnection = nil
+        stopObserving()
         Self.windows.windowGone(self)
+    }
+
+    /// The system may discard the app from here without another word, so the document is saved
+    /// now, with the text still being typed.
+    func enteredBackground(saved: @escaping @MainActor () -> Void = {}) {
+        guard let document else { return saved() }
+        let time = BackgroundTime()
+        document.saveInBackground {
+            time.end()
+            saved()
+        }
     }
 
     /// The window has gone (D784): its document is saved and closed, with time to finish if the
