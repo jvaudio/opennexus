@@ -137,48 +137,9 @@ extension SceneBuilder {
                 parents: parents, types: types)
             let boxed = !traits.compartments.isEmpty
             let graph = boxed ? included.filter { boxes.owners[$0] == nil } : included
-            let inGraph = boxed ? Set(graph) : set
             let sizes = boxed ? sizes.merging(boxes.sizes) { _, box in box } : sizes
-            var edges: [(NodeID, NodeID)] = []
-            for id in graph {
-                if let p = parents[id], inGraph.contains(p) { edges.append((p, id)) }
-            }
-            for r in canvas.relationships {
-                // Returns and feedback loops shouldn't pull ranks backwards.
-                guard let (a, b) = r.topics else { continue }
-                // An end inside a box ranks as its box.
-                let from = boxes.owners[a] ?? a
-                let to = boxes.owners[b] ?? b
-                guard inGraph.contains(from) && inGraph.contains(to) else { continue }
-                edges.append((from, to))
-            }
-            var o = GraphLayout.Options()
-            // The type's direction and spacing, for the structure the canvas is laid out as.
-            let spacing = traits.spacing(for: canvas.layout.structure)
-            o.direction = spacing.direction == "down" ? .down : .right
-            o.rankGap = CGFloat(spacing.rankGap)
-            o.nodeGap = CGFloat(spacing.nodeGap)
-            for (i, b) in canvas.boundaries.enumerated() {
-                for n in b.nodes where set.contains(n) { o.groups[n] = i }
-            }
-            if traits.lanes != nil {
-                let lanes = canvas.diagram.lanes
-                let index = Dictionary(uniqueKeysWithValues: lanes.enumerated().map { ($1.id, $0) })
-                var laneOf: [NodeID: Int] = [:]
-                for id in included {
-                    // A step without a lane inherits its parent's.
-                    var cur: NodeID? = id
-                    var lane: Int?
-                    while let c = cur, lane == nil {
-                        lane = canvas.nodes[c]?.lane.flatMap { index[$0] }
-                        cur = parents[c]
-                    }
-                    laneOf[id] = lane ?? 0
-                }
-                o.lanes = laneOf
-                o.laneCount = max(lanes.count, 1)
-            }
-            let r = GraphLayout.layout(nodes: sizes, order: graph, edges: edges, options: o)
+            let g = Self.techGraph(canvas, sizes: sizes, order: graph, owners: boxes.owners, parents: parents)
+            let r = GraphLayout.layout(nodes: g.sizes, order: g.order, edges: g.edges, options: g.options)
             out.frames = r.frames
             Self.placeCompartments(boxes, sizes: sizes, into: &out)
             // Customer blue, support indigo, finance teal (artboard 19).
@@ -197,6 +158,65 @@ extension SceneBuilder {
                 depth: 0)
         }
         return out
+    }
+
+    /// A technical canvas as `GraphLayout` takes it: what is laid out, and the edges that rank
+    /// it, one for each line drawn between two of its nodes.
+    package struct TechGraph {
+        package var sizes: [NodeID: CGSize]
+        package var order: [NodeID]
+        /// Tree edges in tree order, then relationships in the canvas's.
+        package var edges: [(NodeID, NodeID)] = []
+        package var options = GraphLayout.Options()
+    }
+
+    /// `order`: the nodes laid out, in tree order, a box standing for its members; `owners`:
+    /// each member's box.
+    package static func techGraph(
+        _ canvas: Canvas, sizes: [NodeID: CGSize], order: [NodeID], owners: [NodeID: NodeID],
+        parents: [NodeID: NodeID]
+    ) -> TechGraph {
+        let traits = DiagramDescriptor[canvas.type]
+        let inGraph = Set(order)
+        var g = TechGraph(sizes: sizes, order: order)
+        for id in order {
+            if let p = parents[id], inGraph.contains(p) { g.edges.append((p, id)) }
+        }
+        for r in canvas.relationships {
+            // Returns and feedback loops shouldn't pull ranks backwards.
+            guard let (a, b) = r.topics else { continue }
+            // An end inside a box ranks as its box.
+            let from = owners[a] ?? a
+            let to = owners[b] ?? b
+            guard inGraph.contains(from) && inGraph.contains(to) else { continue }
+            g.edges.append((from, to))
+        }
+        // The type's direction and spacing, for the structure the canvas is laid out as.
+        let spacing = traits.spacing(for: canvas.layout.structure)
+        g.options.direction = spacing.direction == "down" ? .down : .right
+        g.options.rankGap = CGFloat(spacing.rankGap)
+        g.options.nodeGap = CGFloat(spacing.nodeGap)
+        for (i, b) in canvas.boundaries.enumerated() {
+            for n in b.nodes where inGraph.contains(n) { g.options.groups[n] = i }
+        }
+        if traits.lanes != nil {
+            let lanes = canvas.diagram.lanes
+            let index = Dictionary(uniqueKeysWithValues: lanes.enumerated().map { ($1.id, $0) })
+            var laneOf: [NodeID: Int] = [:]
+            for id in order {
+                // A step without a lane inherits its parent's.
+                var cur: NodeID? = id
+                var lane: Int?
+                while let c = cur, lane == nil {
+                    lane = canvas.nodes[c]?.lane.flatMap { index[$0] }
+                    cur = parents[c]
+                }
+                laneOf[id] = lane ?? 0
+            }
+            g.options.lanes = laneOf
+            g.options.laneCount = max(lanes.count, 1)
+        }
+        return g
     }
 
     // MARK: Compartments
