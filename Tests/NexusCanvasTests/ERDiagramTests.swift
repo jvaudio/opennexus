@@ -218,7 +218,7 @@ import Testing
         for k in ["int order_id PK, FK", "string sku PK, FK"] {
             #expect(try #require(scene.nodes[try node(h, k)]?.frame.rect).maxY <= key.minY, "\(k) is above")
         }
-        for cap in ["exactly-one", "zero-or-more", "one-or-more"] {
+        for cap in ["exactly-one", "zero-or-one", "one-or-more", "zero-or-more"] {
             let (path, _) = RelationshipGeometry.cap(cap, at: .zero, angle: 0, width: 1.5)
             #expect(path != nil, "\(cap) draws")
         }
