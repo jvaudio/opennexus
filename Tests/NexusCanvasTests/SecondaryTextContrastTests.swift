@@ -41,7 +41,9 @@ import Testing
         return out
     }
 
-    /// The pixel at the centre of a view drawn by `ImageRenderer` in an appearance.
+    /// The pixel at the centre of a view drawn by `ImageRenderer` in an appearance, redrawn in
+    /// sRGB first. A picture with only greys in it is a grey image, and `colorAt` reads those
+    /// at another gamma: 0.36 comes back as 0.436, and 0.118 as 0.157.
     static func drawn(_ view: some View, _ name: NSAppearance.Name, dark: Bool) -> RGBA? {
         var out: RGBA?
         NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
@@ -49,10 +51,10 @@ import Testing
             let r = ImageRenderer(content: sized)
             r.scale = 1
             guard let cg = r.cgImage else { return }
-            let rep = NSBitmapImageRep(cgImage: cg)
-            if let c = rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB) {
-                out = RGBA(r: c.redComponent, g: c.greenComponent, b: c.blueComponent, a: c.alphaComponent)
-            }
+            guard let px = ImageDiff.rgba(NSBitmapImageRep(cgImage: cg)) else { return }
+            let i = (cg.height / 2 * cg.width + cg.width / 2) * 4
+            let c = px[i..<i + 4].map { Double($0) / 255 }
+            out = RGBA(r: c[0], g: c[1], b: c[2], a: c[3])
         }
         return out
     }
@@ -99,6 +101,10 @@ import Testing
                 let ink = try #require(
                     Self.drawn(Swatch(ground: swiftUI), name, dark: dark), "chromeSecondary on \(bgName) in \(mode)")
                 Self.log("\(mode) drawn \(bgName): \(Self.text(ground))")
+                // The reader is right: the background reads as the colour AppKit resolves.
+                #expect(
+                    abs(ground.r - b.r) < 0.01 && abs(ground.g - b.g) < 0.01 && abs(ground.b - b.b) < 0.01,
+                    "\(bgName) in \(mode): drawn \(Self.text(ground)), resolved \(Self.text(b))")
                 Self.log("\(mode) drawn chromeSecondary on \(bgName): \(Self.text(ink))")
                 Self.log("\(mode) ratio drawn chromeSecondary on \(bgName): \(Self.ratio(ink, ground))")
                 #expect(
@@ -106,6 +112,16 @@ import Testing
                     "chromeSecondary on \(bgName) in \(mode): \(Self.ratio(ink, ground))")
             }
         }
+        // The system's `.secondary`, which the style drew before D732, fails in Light Mode, so
+        // the measure would have caught it.
+        let system = ZStack {
+            Color.windowBackground
+            Rectangle().fill(.secondary)
+        }
+        let white = try #require(Self.drawn(Rectangle().fill(Color.windowBackground), .aqua, dark: false))
+        let old = try #require(Self.drawn(system, .aqua, dark: false))
+        Self.log("light ratio drawn .secondary on windowBackgroundColor: \(Self.ratio(old, white))")
+        #expect(Contrast.ratio(old, white) < 4.5)
         // The appearances really differ, so the dark lines are Dark Mode's.
         #expect(Self.resolved(.windowBackgroundColor, .aqua) != Self.resolved(.windowBackgroundColor, .darkAqua))
     }

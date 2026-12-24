@@ -138,8 +138,8 @@ extension View {
 /// The chrome's secondary and tertiary text: greys darker than the system's (lighter in Dark
 /// Mode), so small text keeps 4.5:1 against the chrome's backgrounds, which the iPad's
 /// accessibility audit checks (M47b, D402). The Mac's secondary text uses the same grey, as
-/// the system's `.secondary` measures 3.1:1 in Light Mode (OPN-287, D732); its tertiary text
-/// is still the system's `.tertiary`.
+/// the system's `.secondary` is under 4:1 in Light Mode (OPN-287, D732); its tertiary text is
+/// still the system's `.tertiary`.
 public struct ChromeTextStyle: ShapeStyle {
     let level: Int
 
