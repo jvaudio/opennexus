@@ -18,6 +18,10 @@ extension MermaidFormat {
         /// this one's. It is asked before the kinds that have none (a network is a flowchart
         /// with our mark, OPN-142).
         let claims: (@Sendable (_ lines: [String]) -> Bool)?
+        /// What a comment of ours begins with, for a kind that writes there what Mermaid can't draw
+        /// and reads it back (a C4 relationship to a boundary, OPN-141). Other comments are never
+        /// read.
+        let note: String?
         /// The canvas as this kind of diagram.
         let write: @Sendable (Canvas) -> String
         /// Reads the lines after the header. Nil when the type it reads as isn't loaded.
@@ -27,7 +31,7 @@ extension MermaidFormat {
 
         init(
             _ rawValue: String, opens: @escaping @Sendable (String) -> Bool,
-            claims: (@Sendable ([String]) -> Bool)? = nil,
+            claims: (@Sendable ([String]) -> Bool)? = nil, note: String? = nil,
             write: @escaping @Sendable (Canvas) -> String,
             read: @escaping @Sendable ([String], String, inout ImportReport) -> ICanvas?,
             plantUML: (@Sendable (Canvas) -> String)? = nil
@@ -35,6 +39,7 @@ extension MermaidFormat {
             self.rawValue = rawValue
             self.opens = opens
             self.claims = claims
+            self.note = note
             self.write = write
             self.read = read
             self.plantUML = plantUML
@@ -47,7 +52,7 @@ extension MermaidFormat {
         }
 
         /// The registered flavours, in the order the export sheet and Settings list them.
-        public static let allCases: [Flavour] = [.mindmap, .flowchart, .sequence, .class, .er, .state, .network]
+        public static let allCases: [Flavour] = [.mindmap, .flowchart, .sequence, .class, .er, .state, .network, .c4]
 
         public static func == (a: Flavour, b: Flavour) -> Bool { a.rawValue == b.rawValue }
         public func hash(into hasher: inout Hasher) { hasher.combine(rawValue) }

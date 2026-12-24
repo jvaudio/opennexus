@@ -51,58 +51,20 @@ public enum MermaidNetwork {
 
     // MARK: Export
 
-    /// What has a name in the text: a device, or a subgraph by its group's reference.
-    private enum Item: Hashable {
-        case device(NodeID)
-        case group(String)
-    }
-
     /// Any canvas. Its topics are devices (its root too, where that isn't the title); its
     /// boundaries and zones are subgraphs, nested when one holds another. A topic under another
     /// is linked to it, as the canvas draws it.
     public static func export(_ c: Canvas) -> String {
-        let titled = !DiagramCatalog.isTechnical(c.type) || DiagramCatalog.rootIsTitle(c.type)
-        let tops = (titled ? c.nodes[c.root]?.children ?? [] : [c.root]) + c.floating
-        let devices = tops.flatMap { c.subtree($0) }
-        let place = Dictionary(devices.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let outline = MermaidOutline(c)
+        let devices = outline.topics
         let parents = c.parentMap()
-
-        /// The place of a group's first device; nil for a group around none, which isn't written.
-        func first(_ g: EndGroup) -> Int? {
-            (g.nodes.compactMap { place[$0] } + g.groups.compactMap(first)).min()
-        }
-        /// What a subgraph holds, or the diagram, in the canvas's order: a group is where its
-        /// first device is.
-        func inside(_ nodes: [NodeID], _ groups: [EndGroup]) -> [(id: NodeID?, group: EndGroup?)] {
-            var held: [(at: Int, id: NodeID?, group: EndGroup?)] = []
-            for id in nodes { if let at = place[id] { held.append((at, id, nil)) } }
-            for g in groups { if let at = first(g) { held.append((at, nil, g)) } }
-            return held.sorted { $0.at < $1.at }.map { ($0.id, $0.group) }
-        }
-        let outermost = c.endGroups(all: true)
-        func members(_ g: EndGroup) -> [NodeID] { g.nodes + g.groups.flatMap(members) }
-        let grouped = Set(outermost.flatMap(members))
-        let loose = devices.filter { !grouped.contains($0) }
         let meaning = Dictionary(
             c.boundaries.map { (c.textRef(.boundary($0.id)), $0.meaning) }, uniquingKeysWith: { a, _ in a })
 
         // Every device and subgraph has a name of its own: its text where that is one, else a
         // name made from it, numbered in the order they are written. What it is called is always
         // its label.
-        var items: [(key: Item, name: String?, base: String)] = []
-        func name(_ nodes: [NodeID], _ groups: [EndGroup]) {
-            for x in inside(nodes, groups) {
-                if let id = x.id {
-                    let text = c.nodes[id]?.text ?? ""
-                    items.append((.device(id), text, MermaidNames.base(from: text, fallback: "Device")))
-                } else if let g = x.group {
-                    items.append((.group(g.ref), g.title, MermaidNames.base(from: g.title, fallback: "Group")))
-                    name(g.nodes, g.groups)
-                }
-            }
-        }
-        name(loose, outermost)
-        let names = rule.names(items)
+        let names = rule.names(outline.items(topic: "Device", group: "Group") { c.nodes[$0]?.text ?? "" })
 
         func style(_ s: String) -> String? {
             s.wholeMatch(of: /[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/) == nil ? nil : classPrefix + s
@@ -111,13 +73,13 @@ public enum MermaidNetwork {
             let kind = DiagramCatalog.effectiveType(id, in: c, parents: parents)?.rawValue
             let shape = kind.flatMap { shapes[$0] } ?? ("[", "]")
             let label = "\"\(rule.escaped(c.nodes[id]?.text ?? ""))\""
-            return "\(names[.device(id)] ?? "")\(shape.open)\(label)\(shape.close)"
+            return "\(names[.topic(id)] ?? "")\(shape.open)\(label)\(shape.close)"
                 + (kind.flatMap(style).map { ":::\($0)" } ?? "")
         }
         /// The lines of a subgraph's body, or the diagram's.
         func body(_ nodes: [NodeID], _ groups: [EndGroup]) -> [String] {
             var out: [String] = []
-            for x in inside(nodes, groups) {
+            for x in outline.inside(nodes, groups) {
                 if let id = x.id {
                     out.append(device(id))
                 } else if let g = x.group {
@@ -135,19 +97,17 @@ public enum MermaidNetwork {
             return "\(from) \(line)" + (label.isEmpty ? "" : "|\"\(rule.escaped(label))\"|") + " \(to)"
         }
         func end(_ e: RelationshipEnd) -> String? {
-            e.topic.map { names[.device($0)] } ?? names[.group(c.textRef(e))]
+            e.topic.map { names[.topic($0)] } ?? names[.group(c.textRef(e))]
         }
 
         var out = ""
-        if titled, let title = c.nodes[c.root]?.text, !title.isEmpty {
+        if let title = outline.title, !title.isEmpty {
             out += "---\ntitle: \(MermaidFormat.yamlScalar(title))\n---\n"
         }
         out += "flowchart TD\n    classDef \(mark) stroke-width:1px\n"
-        for l in body(loose, outermost) { out += "    \(l)\n" }
+        for l in body(outline.loose, outline.groups) { out += "    \(l)\n" }
         for id in devices {
-            guard let p = parents[id], place[p] != nil, let a = names[.device(p)], let b = names[.device(id)] else {
-                continue
-            }
+            guard let p = parents[id], let a = names[.topic(p)], let b = names[.topic(id)] else { continue }
             out += "    \(link(a, b, nil, c.nodes[id]?.edgeLabel ?? ""))\n"
         }
         for r in c.relationships {

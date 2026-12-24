@@ -61,7 +61,8 @@ import Testing
         for request in ["convert into a C4 diagram", "turn this into a c4 model"] {
             #expect(CanvasController.conversionTarget(request) == t, "“\(request)”")
         }
-        // Every icon named is one the app draws.
+        // Every kind has a word in Mermaid, and every icon named is one the app draws.
+        #expect(Set(DiagramCatalog.nodeTypes(for: t).map(\.id)) == Set(MermaidC4.elements.map(\.kind)))
         for icon in DiagramCatalog.nodeTypes(for: t).compactMap(\.icon) {
             #expect(TechIcons.path(icon, in: CGRect(x: 0, y: 0, width: 24, height: 24)) != nil, "\(icon)")
         }
@@ -305,6 +306,27 @@ import Testing
             #expect(boundaries(back) == boundaries(h.canvas))
             #expect(imported.report.notConverted == 0 && imported.report.approximations == 0)
             #expect(MermaidFormat.export(back) == text)
+        }
+    }
+
+    /// The slash menu has the three boundaries beside the plain one, and the format panel offers
+    /// the same three as meanings; elsewhere both are as they were.
+    @Test func itsBoundariesAreOffered() throws {
+        let h = CanvasHarness(model: .blank(type: Self.type, title: "C"))
+        let slugs = h.controller.slashItems().map(\.slug)
+        for slug in ["enterprise-boundary", "system-boundary", "container-boundary", "boundary", "zone"] {
+            #expect(slugs.count { $0 == slug } == 1, "\(slug)")
+        }
+        #expect(slugs.count == Set(slugs).count)
+        #expect(
+            BoundarySection.meanings(h.controller.diagramChrome).map(\.0) == [
+                "group", "enterprise", "system", "container",
+            ])
+        let usual = ["group", "zone", "region", "vpc", "subnet", "trust"]
+        for type: DiagramType in [.architecture, DiagramType(rawValue: "networkDiagram"), .mindmap] {
+            #expect(BoundarySection.meanings(DiagramChrome.of(type)).map(\.0) == usual, "\(type.rawValue)")
+            let other = CanvasHarness(model: .blank(type: type, title: "O"))
+            #expect(!other.controller.slashItems().contains { $0.slug == "system-boundary" })
         }
     }
 }

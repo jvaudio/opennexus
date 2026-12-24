@@ -188,8 +188,8 @@ extension CanvasController {
         }
     }
 
-    /// `/subnet` and `/zone` on a network (OPN-142): a boundary with that meaning around the
-    /// selected topics, its title open.
+    /// `/subnet` and `/zone` on a network (OPN-142), `/system-boundary` on a C4 diagram (OPN-141):
+    /// a boundary with that meaning around the selected topics, its title open.
     func addBoundary(meaning: String) {
         let ids = selection.nodes
         let added = perform(Loc.t("Boundary")) { e -> String in
