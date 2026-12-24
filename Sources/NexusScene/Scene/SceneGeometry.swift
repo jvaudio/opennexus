@@ -33,6 +33,7 @@ package enum RelationshipGeometry {
 
     /// `obstacles` are other topics: a curve bows to whichever side crosses fewer of them.
     package static func make(_ r: Relationship, from a: CGRect, to b: CGRect, obstacles: [CGRect] = []) -> Result {
+        if a == b { return loop(r, on: a) }
         if b.contains(a) || a.contains(b) { return nested(r, from: a, to: b) }
         let ca = CGPoint(x: a.midX, y: a.midY)
         let cb = CGPoint(x: b.midX, y: b.midY)
@@ -161,6 +162,26 @@ package enum RelationshipGeometry {
                 x: u * u * s.x + 2 * u * t * c.x + t * t * e.x, y: u * u * s.y + 2 * u * t * c.y + t * t * e.y)
         }
         return (box([ca, cb, c, flipped]), box(anchors))
+    }
+
+    /// A topic's relationship with itself (a state machine's `Idle --> Idle : tick`, OPN-140): a
+    /// loop over its top edge, bowed by any hand-dragged bend, its label at the top of the loop.
+    package static func loop(_ r: Relationship, on a: CGRect) -> Result {
+        let half = min(22, a.width / 4)
+        let s = CGPoint(x: a.midX - half, y: a.minY - 4)
+        let e = CGPoint(x: a.midX + half, y: a.minY - 6)
+        let top = CGPoint(x: a.midX + (r.bend?.x ?? 0), y: a.minY - 46 + (r.bend?.y ?? 0))
+        let c1 = CGPoint(x: top.x - half * 1.8, y: top.y)
+        let c2 = CGPoint(x: top.x + half * 1.8, y: top.y)
+        let p = CGMutablePath()
+        p.move(to: s)
+        p.addCurve(to: e, control1: c1, control2: c2)
+        // `Result` places a label along a quadratic: the one through this curve's middle.
+        let mid = CGPoint(x: (s.x + 3 * c1.x + 3 * c2.x + e.x) / 8, y: (s.y + 3 * c1.y + 3 * c2.y + e.y) / 8)
+        return Result(
+            path: p, start: s, end: e, startAngle: atan2(s.y - c1.y, s.x - c1.x),
+            endAngle: atan2(e.y - c2.y, e.x - c2.x),
+            control: CGPoint(x: 2 * mid.x - (s.x + e.x) / 2, y: 2 * mid.y - (s.y + e.y) / 2))
     }
 
     /// A topic and the zone around it: a short line from the topic to the zone's nearest

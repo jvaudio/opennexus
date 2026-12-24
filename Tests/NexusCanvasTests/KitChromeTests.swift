@@ -411,7 +411,7 @@ import Testing
     /// tests can copy it under another id.
     static func placedErd(_ change: (inout [String: JSONValue]) -> Void = { _ in }) throws -> DiagramTypePackage {
         try erd {
-            $0["convert"] = ["tile": "more", "order": 10, "words": ["erd", "entity relationship"], "wordOrder": 20]
+            $0["convert"] = ["tile": "more", "order": 11, "words": ["erd", "entity relationship"], "wordOrder": 20]
             $0["home"] = ["order": 8]
             change(&$0)
         }
@@ -444,7 +444,7 @@ import Testing
             $0["order"] = 91
         }
         let clashes = [
-            "its Convert tile more 10 is “testErd”’s", "its convert wordOrder 20 is “testErd”’s",
+            "its Convert tile more 11 is “testErd”’s", "its convert wordOrder 20 is “testErd”’s",
             "its Home card 8 is “testErd”’s",
         ]
         #expect(Self.refused([p, twin]) == clashes)

@@ -52,7 +52,8 @@
     "swimlane",
     "threatModel",
     "classDiagram",
-    "erDiagram"
+    "erDiagram",
+    "stateDiagram"
   ],
   "guides": [
     "architecture",
@@ -190,6 +191,7 @@
     "sequence",
     "whiteboard",
     "classDiagram",
-    "erDiagram"
+    "erDiagram",
+    "stateDiagram"
   ]
 }

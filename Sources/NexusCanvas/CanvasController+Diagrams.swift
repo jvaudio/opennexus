@@ -425,7 +425,31 @@ extension CanvasController {
             addMessage(from: id, after: nil)
             return true
         }
-        return addNextMember()
+        return addNextMember() || addTransition()
+    }
+
+    /// Tab on a state (`DiagramChrome.transitions`, OPN-140): a new state and the transition to
+    /// it, one undo step, with the transition's label open (`event [guard] / action`) and the
+    /// state's name after it. False on the title, whose Tab adds a state on its own.
+    func addTransition() -> Bool {
+        let id = selection.primary
+        let c = canvas
+        guard diagramChrome.transitions, id != c.root, let node = c.nodes[id], [.topic, .floating].contains(node.kind),
+            let kind = drawnRelationshipKinds.first
+        else { return false }
+        let added = perform(
+            Loc.t("Add Topic"), selectionAfter: { (r: (NodeID, String)) in Selection(r.0) },
+            { e -> (NodeID, String) in
+                let next = try e.addChild(of: c.root)
+                let transition = e.connect(id, to: next)
+                e.updateRelationship(transition) { Self.draw(&$0, as: kind) }
+                return (next, transition)
+            })
+        guard let (next, transition) = added else { return true }
+        beginEditingElement(.relationship(transition))
+        edit?.then = next
+        onEditChange?(edit)
+        return true
     }
 
     /// Tab on a member of a box of compartments (a class's attribute or method): the next
@@ -534,6 +558,22 @@ extension CanvasController {
     /// The edge kinds a relationship on this canvas can be (`DiagramChrome.relationshipKinds`).
     public var relationshipKinds: [DiagramTypePackage.EdgeKind] {
         diagramChrome.relationshipKinds ? DiagramDescriptor[canvas.type].kit?.edgeKinds ?? [] : []
+    }
+
+    /// The edge kinds a relationship on this canvas is drawn as, chosen or not: those above, and
+    /// a state machine's transition (`DiagramChrome.transitions`).
+    var drawnRelationshipKinds: [DiagramTypePackage.EdgeKind] {
+        diagramChrome.transitions ? DiagramDescriptor[canvas.type].kit?.edgeKinds ?? [] : relationshipKinds
+    }
+
+    /// Makes a new relationship one of `kind`, in the theme's colour. A kind that leaves the dash
+    /// open (an entity relationship's cardinality) starts solid: identifying, Mermaid's `--`
+    /// (OPN-139).
+    static func draw(_ r: inout Relationship, as kind: DiagramTypePackage.EdgeKind) {
+        kind.apply(to: &r)
+        r.kind = kind.id
+        r.color = "theme"
+        if kind.dash == nil { r.dash = "solid" }
     }
 
     /// The kind `text` names, and the label left after it: a kind's name (in English or as

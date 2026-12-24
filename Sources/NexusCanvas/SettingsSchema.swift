@@ -673,7 +673,7 @@ public enum SettingsSchema {
                         "export.flavour", "Mermaid / PlantUML flavour",
                         [
                             ("auto", "Auto from type"), ("mindmap", "mindmap"), ("flowchart", "flowchart"),
-                            ("sequence", "sequence"), ("class", "class"),
+                            ("sequence", "sequence"), ("class", "class"), ("state", "state"),
                         ], "auto"),
                     S("export.json", "JSON", [("pretty", "Pretty"), ("compact", "Compact")], "pretty"),
                 ]),

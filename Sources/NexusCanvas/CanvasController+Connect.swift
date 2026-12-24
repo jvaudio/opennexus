@@ -115,22 +115,16 @@ extension CanvasController {
         mode = .select
         let root = canvas.root
         let primary = source.topic ?? selection.primary
-        // A type whose relationships are kinds draws its first (a class diagram's association).
-        let firstKind = relationshipKinds.first
+        // A type whose relationships are kinds draws its first (a class diagram's association,
+        // a state machine's transition).
+        let firstKind = drawnRelationshipKinds.first
         let result = perform(
             Loc.t("Relationship"), selectionAfter: { (r: (RelationshipEnd, String)) in Selection(r.0.topic ?? primary) }
         ) { e in
             let to = try target ?? .topic(e.addChild(of: root, text: newText))
             let rid = e.connect(source, to: to)
             if let firstKind {
-                e.updateRelationship(rid) {
-                    firstKind.apply(to: &$0)
-                    $0.kind = firstKind.id
-                    $0.color = "theme"
-                    // A kind that leaves the dash open (an entity relationship's cardinality)
-                    // starts solid: identifying, Mermaid's `--` (OPN-139).
-                    if firstKind.dash == nil { $0.dash = "solid" }
-                }
+                e.updateRelationship(rid) { Self.draw(&$0, as: firstKind) }
             }
             return (to, rid)
         }

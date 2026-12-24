@@ -6,7 +6,7 @@ import NexusFormat
 
 public enum MermaidFormat {
     public enum Flavour: String, CaseIterable, Sendable {
-        case mindmap, flowchart, sequence, `class`, er
+        case mindmap, flowchart, sequence, `class`, er, state
         public var title: String { rawValue }
     }
 
@@ -23,6 +23,7 @@ public enum MermaidFormat {
         case .mindmap: mindmap(c)
         case .class: classDiagram(c)
         case .er: MermaidER.export(c)
+        case .state: MermaidState.export(c)
         }
     }
 
@@ -213,6 +214,13 @@ public enum MermaidFormat {
         if head.hasPrefix("erdiagram"), let er = MermaidER.parse(Array(body.dropFirst()), title: title, report: &report)
         {
             return er
+        }
+        // `stateDiagram-v2` and the older `stateDiagram` alike, as the state machine type, when
+        // it's loaded (OPN-140).
+        if head.hasPrefix("statediagram"),
+            let states = MermaidState.parse(Array(body.dropFirst()), title: title, report: &report)
+        {
+            return states
         }
         throw ImportError.invalid(title, "Mermaid \(head.split(separator: " ").first ?? "") diagrams aren’t supported")
     }

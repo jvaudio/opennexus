@@ -138,6 +138,8 @@ extension NodeType {
     // Entity relationship diagram (OPN-139); its entities are `entity`, as a DFD's are.
     public static let primaryKey: NodeType = "key"
     public static let column: NodeType = "column"
+    // State machine (OPN-140); its start and end are `start` and `end`, as a flowchart's are.
+    public static let state: NodeType = "state"
 }
 
 /// What a node type looks like and how it is named (artboards 13, 19–23).
