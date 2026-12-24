@@ -61,6 +61,7 @@ extension CanvasController {
     func typeNote(_ text: String, on node: NodeID, canvas: CanvasID) {
         if case .note(canvas, node, _)? = popoverDraft {} else { savePopoverDraft() }
         popoverDraft = .note(canvas, node, text)
+        typedCount += 1
     }
 
     /// Typing a marker's description in the legend's popover.
@@ -69,6 +70,7 @@ extension CanvasController {
         if case .legend(canvas, let t)? = popoverDraft { typed = t } else { savePopoverDraft() }
         typed[marker] = text
         popoverDraft = .legend(canvas, typed)
+        typedCount += 1
     }
 
     public func closeKeptTexts() {
@@ -106,7 +108,7 @@ extension CanvasController {
         if mode == .edit { commitEdit() }
         savePopoverDraft()
         // Someone who may only watch can't add a topic, and a locked document takes none.
-        guard false, !keptTexts.isEmpty, !store.fileSeal.isWithheld, store.collab?.allowsEdits != false else { return }
+        guard !keptTexts.isEmpty, !store.fileSeal.isWithheld, store.collab?.allowsEdits != false else { return }
         let texts = keptTexts
         let point = defaultFloatingPoint()
         let added: Void? = perform("Typing") { e in
@@ -153,6 +155,7 @@ extension CanvasController {
     /// the text in the card.
     private func keep(_ u: Unsaved, from id: CanvasID) {
         if let c = store.canvas(id), Self.hasPlace(u, in: c) {
+            if case .edit(let e) = u { return reopen(e, on: id) }
             var e = CanvasEditor(c)
             write(u, in: &e)
             let at = id == canvasID ? selection : Selection(c.root)
@@ -173,7 +176,15 @@ extension CanvasController {
     /// continues it (D882).
     private func reopen(_ e: EditSession, on id: CanvasID) {
         if id != canvasID { switchCanvas(to: id) }
-        select(e.node)
+        if canvas.nodes[e.node] != nil { selection = Selection(e.node) }
+        selectedElement = e.element
+        edit = e
+        mode = .edit
+        rebuildScene()
+        onSceneChange?(false)
+        onEditChange?(edit)
+        // Only for this opening: the editor says where the caret goes from here.
+        edit?.caret = nil
     }
 
     static func hasPlace(_ u: Unsaved, in canvas: NexusCore.Canvas?) -> Bool {

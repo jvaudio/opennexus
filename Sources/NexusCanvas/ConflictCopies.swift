@@ -148,7 +148,7 @@ public enum ConflictCopies {
             // Unreadable: left for iCloud, not resolved away.
             guard let m = read(v.url) else { continue }
             conflicts += store.mergeExternal(
-                m, base: base, focus: store.model.canvasOrder.first ?? "c1",
+                m, base: base, focus: focus ?? store.model.canvasOrder.first ?? "c1",
                 keepBoth: Loc.t("iCloud version"))
             merged.append(v.url)
         }

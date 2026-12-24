@@ -316,7 +316,7 @@ public final class TouchDocument: UIDocument {
     /// The canvas the window shows (its model sets it): a change made elsewhere leaves the person
     /// there (D882).
     var canvasInView: () -> CanvasID? = { nil }
-    private var focus: CanvasID { store.model.canvasOrder.first ?? "c1" }
+    private var focus: CanvasID { canvasInView() ?? store.model.canvasOrder.first ?? "c1" }
 
     func merge(_ disk: DocumentModel, base: DocumentModel) {
         let wasClean = !hasUnsavedChanges
