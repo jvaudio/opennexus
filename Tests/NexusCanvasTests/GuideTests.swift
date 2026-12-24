@@ -5,6 +5,7 @@ import NexusFormat
 import NexusKeys
 import SwiftUI
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusScene
@@ -92,11 +93,11 @@ import Testing
         h.type("Goals")
         h.press("return")
         #expect(h.controller.guideUpdatePending, "matching waits for the next turn")
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50), clock: .suspending)
         let p = try #require(h.controller.guideProgress)
         #expect(p.steps[0].met && p.steps[1].count == 1 && p.current == 1, "the selected main topic's step")
         h.controller.select(h.canvas.root)
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50), clock: .suspending)
         #expect(h.controller.guideProgress?.current == 0)
         // A step with a match selects it; one without says so.
         #expect(h.controller.selectGuideStep(1) && h.canvas.nodes[h.controller.selection.primary]?.text == "Goals")
@@ -173,7 +174,7 @@ import Testing
     /// the scene's node types: under 2 ms for a mind map, and under a quarter of the scene
     /// rebuild it follows for the rest (the data flow guide also runs the rule checks).
     @Test func matchingBudgets() throws {
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         let base = bigDocument(mains: 10, subs: 10, leaves: 9).orderedCanvases[0]  // 1,011 topics
         for g in GuideLibrary.all {
             var c = base
@@ -184,11 +185,14 @@ import Testing
             let evaluate = median((0..<5).map { _ in clock.measure { _ = GuideMatcher.evaluate(c, g, types: types) } })
             let focus = median((0..<9).map { _ in clock.measure { _ = p.focused(on: c.root) } })
             let scene = median((0..<3).map { _ in clock.measure { h.controller.rebuildScene() } })
-            #expect(ms(focus) < 2, "\(g.id): refocus \(ms(focus)) ms")
+            let refocus = timed("\(g.id): refocus", ms(focus), under: 2)
+            #expect(ms(focus) < 2, "\(refocus)")
             if g.type == .mindmap {
-                #expect(ms(evaluate) < 2, "mindmap: \(ms(evaluate)) ms")
+                let note = timed("mindmap: evaluate", ms(evaluate), under: 2)
+                #expect(ms(evaluate) < 2, "\(note)")
             } else {
-                #expect(ms(evaluate) < ms(scene) / 4, "\(g.id): \(ms(evaluate)) ms vs scene \(ms(scene)) ms")
+                let note = timed("\(g.id): evaluate, against a scene quarter", ms(evaluate), under: ms(scene) / 4)
+                #expect(ms(evaluate) < ms(scene) / 4, "\(note)")
             }
         }
     }
@@ -234,7 +238,7 @@ import Testing
             w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             w.contentView = NSHostingView(rootView: view)
             w.layoutIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            runMainLoop(for: 0.6)
             guard let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
             v.cacheDisplay(in: v.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appending(path: "m41-\(name).png"))

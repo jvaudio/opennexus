@@ -15,7 +15,7 @@ import Testing
     }
 
     func shoot(_ h: CanvasHarness, _ name: String) {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        runMainLoop(for: 0.4)
         h.snapshot(to: Self.dir!.appendingPathComponent("m6-\(name).png"))
         h.window.orderOut(nil)
     }
@@ -69,7 +69,7 @@ import Testing
         ]
         h.store.updateDocument { $0.chats = [chat] }
         h.controller.aiPanelVisible = true
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100), clock: .suspending)
         h.host.layoutSubtreeIfNeeded()
         h.host.canvasView.fitToWindow()
         h.controller.select(onboarding)
@@ -98,7 +98,7 @@ import Testing
         w.contentView = NSHostingView(rootView: SettingsView(prefs: .isolated(), availability: .ready, pane: "ai"))
         w.appearance = NSAppearance(named: .aqua)
         w.orderFrontRegardless()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        runMainLoop(for: 0.8)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = [
@@ -123,7 +123,7 @@ import Testing
         h.host.canvasView.fitToWindow()
         h.controller.select(node(h, "Timeline"))
         _ = h.controller.perform(.aiBreakdown)
-        try await Task.sleep(for: .milliseconds(900))
+        try await Task.sleep(for: .milliseconds(900), clock: .suspending)
         shoot(h, "52-breakdown")
 
         h = CanvasHarness(model: launchPlanDocument(), width: 1200, height: 800)

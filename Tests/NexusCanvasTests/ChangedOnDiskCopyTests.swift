@@ -168,7 +168,7 @@ func signalled(limit: Duration = .seconds(180), _ register: (Once) -> Void) asyn
         once.waiter = waiter
         register(once)
         Task {
-            try? await Task.sleep(for: limit)
+            try? await Task.sleep(for: limit, clock: .suspending)
             once.fire(false)
         }
     }

@@ -6,6 +6,7 @@ import NexusKeys
 import NexusTheme
 import SwiftUI
 import Testing
+import TimingBudget
 
 @testable import NexusCanvas
 @testable import NexusScene
@@ -228,7 +229,7 @@ import Testing
             h.controller.goToSlide(h.controller.slides.count - 1)
             let to = v.camera
             let path = FlyPath(from: from, to: to, in: v.bounds)
-            let clock = ContinuousClock()
+            let clock = SuspendingClock()
             var frames: [Duration] = []
             for i in 0...42 {
                 let c = path.camera(at: CGFloat(i) / 42, in: v.bounds)
@@ -239,7 +240,8 @@ import Testing
                     })
             }
             let m = ms(median(frames))
-            #expect(m < budget, "\(doc.topicCount) topics: median fly-to frame \(m) ms")
+            let note = timed("\(doc.topicCount) topics: median fly-to frame", m, under: budget)
+            #expect(m < budget, "\(note)")
         }
     }
 
@@ -278,7 +280,7 @@ import Testing
         w.layoutIfNeeded()
         w.orderFrontRegardless()
         // The cards draw their slides in tasks, which need the main actor free.
-        try await Task.sleep(for: .seconds(2))
+        try await Task.sleep(for: .seconds(2), clock: .suspending)
         if let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
             v.cacheDisplay(in: v.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])?.write(to: dir.appending(path: "m42-presenter.png"))

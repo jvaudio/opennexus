@@ -86,6 +86,17 @@ date with `brand/`), and no AppKit, UIKit or SwiftUI in the modules the iPad app
 scripts/lint.sh
 ```
 
+Timing. CI runs the tests that check a time budget on every pull request, one at a time, and
+reports them: a missed budget is a warning on the run and doesn't fail it, because a busy
+laptop can't say whether a change made the app slower. The budgets are enforced by the
+"Timing (quiet)" workflow, on a push to a `perf/…` branch: it runs those tests three times
+and fails when one budget is missed in two or more. A budget is an expectation whose message
+comes from `timed(…)`; anything else that fails in a timing test fails CI as usual. Here:
+
+```bash
+scripts/test-timing.py
+```
+
 Build the shared modules, NexusCanvas included, for the iOS Simulator:
 
 ```bash
