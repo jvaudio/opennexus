@@ -190,7 +190,7 @@ extension CollabFileTests {
     /// refused, and nothing of it is sent.
     @Test func aRequestInFlightFinishesAndTheNextIsRefused() async throws {
         let (a, b) = try await unlockedSession()
-        let held = HeldTransport(reply: DocumentAITests.reply)
+        let held = HeldAnswer(reply: DocumentAITests.reply)
         let config = ProviderConfig(id: "openai", preset: .openAI, model: "gpt-test", enabled: true)
         b.store.ai.router.choose(
             config, allowList: HostAllowList(), network: ProviderNetwork(gating: held) { true },
@@ -269,7 +269,7 @@ func whenLocked(_ store: DocumentStore, _ check: @escaping @MainActor () -> Bool
 }
 
 /// A provider's answer that waits until it's let go.
-final class HeldTransport: ProviderTransport, @unchecked Sendable {
+final class HeldAnswer: ProviderTransport, @unchecked Sendable {
     private struct State {
         var sent = 0
         var waiting: [CheckedContinuation<Void, Never>] = []
