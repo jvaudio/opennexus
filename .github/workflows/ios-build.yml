@@ -1,27 +1,30 @@
 name: iOS build
 
-# The iPad and iPhone app and its tests still compile for the simulator. ci.yml builds and
-# tests only the Mac side, so code inside `#if os(iOS)`, `Sources/NexusTouch` and `App/iOS`
-# would otherwise go uncompiled until someone ran it by hand.
+# The iPad and iPhone app and its tests still compile for the simulator, and the app's hosted
+# tests pass there. ci.yml builds and tests only the Mac side, so code inside `#if os(iOS)`,
+# `Sources/NexusTouch` and `App/iOS` would otherwise go unchecked until someone ran it by hand.
 #
 # Runs on the integration branches (`next/**`) after each merge, and on a pull request that
 # changes anything this build compiles (OPN-342): a pull request that broke the iPad build
 # used to be green until a person built it. Documentation, the web viewer and the relay
 # don't start it, so the one runner isn't held for changes that can't affect it.
 #
-# The tests are built, not run: on this runner the hosted suite ran past 18 minutes with the
-# one runner held, so running it (and scripts/test-ipad.sh: Docker, MinIO, the relay) stays a
-# hand run.
+# The hosted tests run whenever this workflow does, not only for `App/iOS` and `NexusTouch`:
+# they check the shared modules on iOS too (the goldens, text sizes and formulas against the
+# Mac's). The run that once held the runner for 18 minutes (OPN-290) spent 45 seconds in them
+# and the rest in the UI tests, which are left out by name in scripts/test-ios.py. Those, and
+# scripts/test-ipad.sh (Docker, MinIO, the relay), stay hand runs.
 
 on:
   push:
-    branches: ["next/**"]
+    branches: ["next/**", "wip/ios-hosted-tests"] # TEMPORARY: the diagnostic runs
   pull_request:
     paths:
       - "Sources/**"
       - "App/**"
       - "Package.swift"
       - "scripts/build-ios.sh"
+      - "scripts/test-ios.py"
       - ".github/workflows/ios-build.yml"
 
 concurrency:
@@ -56,8 +59,26 @@ jobs:
       - name: Shared modules for the iOS Simulator
         run: scripts/build-ios.sh
 
-      - name: iPad and iPhone app and its tests (built, not run)
+      - name: iPad and iPhone app and its tests (built)
         run: |
           xcodebuild -project App/OpenNexusiOS.xcodeproj -scheme "OpenNexus iOS" \
             -destination "platform=iOS Simulator,name=${OPENNEXUS_IPAD_DEVICE:-iPad Pro 13-inch (M5)}" \
             -derivedDataPath .build/ipad-dd build-for-testing
+
+      - name: Hosted tests in the simulator
+        id: hosted
+        # The script stops itself after 6 minutes, and a test that stalls after one. This limit
+        # is for the script itself going wrong; the next step still runs after it.
+        timeout-minutes: 9
+        run: scripts/test-ios.py
+
+      - name: Keep the hosted tests' results when they fail
+        # The result bundle and, for a test that stalled, the app's stack, log and screen.
+        if: ${{ !cancelled() && steps.hosted.conclusion == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-test-results
+          path: .build/ios-tests
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
