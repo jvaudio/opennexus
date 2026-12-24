@@ -211,6 +211,12 @@ seconds behind. End Session deletes what the server kept; everyone keeps their c
 made to a session's document while it's closed are merged in when it reopens. Turn on "Live
 co-editing" in Settings › Privacy & Data › Network first.
 
+What a session keeps on your disk (its state, what it last saw in the file, and any "(edited
+while closed)" copy) is sealed with the document's password when it has one, and nothing is
+written for the session while the document is locked. A password has two limits in a session:
+the session keeps the document in memory while it's locked, until you close it, and everyone
+you invite gets the content, in a copy that has no password unless they set one.
+
 ### Command-line tool
 
 The command-line tool is inside the app. To use it from Terminal:

@@ -425,7 +425,7 @@ public final class CollabCenter {
     /// written again is removed: it may hold plain text, and it's no use to the session, whose
     /// state comes back from the relay.
     func convertFiles(_ documentID: String, to seal: FileSeal, from old: PackageCrypto.Key? = nil) {
-        guard directory != nil, !seal.isWithheld, false else { return }
+        guard directory != nil, !seal.isWithheld else { return }
         for ext in Self.contentFiles {
             let url = file(documentID, ext)
             guard let data = try? Data(contentsOf: url) else { continue }
@@ -451,7 +451,7 @@ public final class CollabCenter {
         // file's edits: nothing on disk changes (OPN-63). Nor while the document is locked:
         // what arrives then is written at the unlock (D730). The record goes with the replica,
         // whose place in the session it holds, so neither is written without the other.
-        guard let directory, s.pending == nil, !s.detached,
+        guard let directory, s.pending == nil, !s.detached, !s.locked,
             let replica = (try? s.client.replica.encoded()).flatMap({ s.seal.seal($0) })
         else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -474,7 +474,7 @@ public final class CollabCenter {
     /// known to be done, so a crash in between can still tell its own save from an edit made
     /// elsewhere.
     func saveNext(_ s: CollabSession, _ model: DocumentModel) {
-        guard let directory, let data = s.seal.seal(Reopening.encodeBase(model)) else { return }
+        guard let directory, !s.locked, let data = s.seal.seal(Reopening.encodeBase(model)) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: file(s.documentID, "base-next"), options: .atomic)
     }

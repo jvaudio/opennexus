@@ -37,17 +37,26 @@ public enum FileSeal: Sendable {
 
     /// `data` as it goes on disk; nil when it may not be written.
     func seal(_ data: Data) -> Data? {
-        data  // Not sealed yet: today's behaviour, which the tests show.
+        if isWithheld { return nil }
+        guard let k = sealingKey else { return data }
+        return try? PackageCrypto.seal(data, with: k)
     }
 
     /// What `seal` wrote; nil when it can't be opened (another key, damaged, or locked).
     func open(_ data: Data) -> Data? {
-        data
+        if isWithheld { return nil }
+        guard let k = sealingKey else { return data }
+        return try? PackageCrypto.open(data, with: k)
     }
 
     /// The files of a package holding `doc`, encrypted as the document's own are; nil when it
     /// may not be written.
     func package(_ doc: DocumentModel) -> [String: Data]? {
-        NexusPackage.files(for: doc)
+        if isWithheld { return nil }
+        var doc = doc
+        doc.encrypted = sealingKey != nil
+        let files = NexusPackage.files(for: doc)
+        guard let k = sealingKey else { return files }
+        return try? PackageCrypto.encrypt(files, with: k)
     }
 }

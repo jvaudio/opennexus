@@ -160,7 +160,7 @@ public enum NetworkActivity {
 
     /// What a password doesn't cover while live sessions are on (D730).
     static func sessionLimit(_ prefs: Preferences) -> String {
-        guard networkOn(prefs), prefs.bool("network.collab"), false else { return "" }
+        guard networkOn(prefs), prefs.bool("network.collab") else { return "" }
         return " "
             + Loc.t(
                 "A live session keeps a password-protected document in memory while it’s locked. What it keeps on this Mac’s disk is sealed with the document’s password."
