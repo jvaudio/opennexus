@@ -108,7 +108,8 @@ import Testing
     /// see a kind the type doesn't have, or miss one the provider names.
     @Test func dataFlowRulesSeeOnlyTheirKinds() throws {
         let users = DiagramDescriptor.all.filter { $0.ruleSource?.rules?.provider == DFDRules.id }
-        #expect(users.map(\.type) == [.dfd, .threatModel])
+        // These two, in this order, whatever types name the rules after them.
+        #expect(users.map(\.type).prefix(2) == [.dfd, .threatModel])
         #expect(DFDRules.kinds == [.process, .store])
         let corpus = KitLookupTests.samples + StarterLibrary.all.flatMap { $0.document().canvases.values }
         for d in users {
@@ -268,7 +269,12 @@ import Testing
         let dfdRow = "DFD · Architecture|dfd|[\"dfd\", \"architecture\"]|[\"type\", \"branch\"]|type"
         let threatRow = "Threat model|threatModel|[\"threatModel\"]|[\"risk\", \"type\"]|risk"
         let rows = ThemeBuilder.colorModeRows()
-        #expect(describe(rows) == ["Mind maps|mindmap|[\"mindmap\"]|[\"branch\"]|branch", dfdRow, threatRow])
+        // The rows there were, in order. A row a later type brings is the inventory's to pin
+        // (`KitChromeTests.interfaceMatches`).
+        func first(_ rows: [ThemeBuilder.ColorModeRow]) -> [ThemeBuilder.ColorModeRow] {
+            rows.filter { ["mindmap", "dfd", "threatModel"].contains($0.key) }
+        }
+        #expect(describe(first(rows)) == ["Mind maps|mindmap|[\"mindmap\"]|[\"branch\"]|branch", dfdRow, threatRow])
         let dfd = try #require(rows.first { $0.key == "dfd" })
         let threat = try #require(rows.first { $0.key == "threatModel" })
         // Every mode each type can hold in a theme, or none: the row shows its key type's.
@@ -294,6 +300,6 @@ import Testing
         #expect(describe(withoutDFD).contains(threatRow))
         // Without the threat model's, the shared row is unchanged and there is no threat row.
         let withoutThreat = ThemeBuilder.colorModeRows(DiagramDescriptor.builtIn.filter { $0.type != .threatModel })
-        #expect(describe(withoutThreat) == ["Mind maps|mindmap|[\"mindmap\"]|[\"branch\"]|branch", dfdRow])
+        #expect(describe(first(withoutThreat)) == ["Mind maps|mindmap|[\"mindmap\"]|[\"branch\"]|branch", dfdRow])
     }
 }

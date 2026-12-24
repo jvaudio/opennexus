@@ -146,29 +146,20 @@ public struct CanvasStatusBar: View {
         }
         let child = key(.addChild)
         let sibling = key(.addSiblingAfter)
-        switch controller.canvas.type {
-        // Still here for the architecture diagram and the sequence, though their packages have
-        // moved: a ticket of its own moves every type's hints, and the sequence's "return
-        // message" key (⌥↩) names no command, which a package's hint must
-        // (docs/plans/0.6-kit-types-c3.md).
-        case .architecture:
-            return [
-                Hint(key: child, label: Loc.t("dependency")), Hint(key: sibling, label: Loc.t("peer service")),
-                Hint(key: key(.boundary), label: Loc.t("wrap in VPC/subnet")),
-            ]
-        case .sequence:
+        // The sequence's, whose "return message" key (⌥↩) names no command, which a package's hint
+        // must (docs/plans/0.6-kit-types-c3.md).
+        if controller.diagramChrome.messages {
             return [
                 Hint(key: child, label: Loc.t("message to next participant")),
                 Hint(key: sibling, label: Loc.t("next message in time")),
                 Hint(key: "⌥↩", label: Loc.t("return message")),
             ]
-        default:
-            return [
-                Hint(key: child, label: Loc.t("child")), Hint(key: sibling, label: Loc.t("sibling")),
-                Hint(key: key(.editKeepText), label: Loc.t("edit")), Hint(key: key(.connect), label: Loc.t("connect")),
-                Hint(key: key(.convert), label: Loc.t("convert")), Hint(key: key(.aiGhosts), label: Loc.t("AI ideas")),
-            ]
         }
+        return [
+            Hint(key: child, label: Loc.t("child")), Hint(key: sibling, label: Loc.t("sibling")),
+            Hint(key: key(.editKeepText), label: Loc.t("edit")), Hint(key: key(.connect), label: Loc.t("connect")),
+            Hint(key: key(.convert), label: Loc.t("convert")), Hint(key: key(.aiGhosts), label: Loc.t("AI ideas")),
+        ]
     }
 }
 

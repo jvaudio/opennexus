@@ -308,7 +308,7 @@ extension SavePathTests {
         var window: CanvasController? = try await untrashableWindow(url, prefs: prefs)
         let store = try #require(window?.store)
         window?.mergeConflictCopies()
-        weak var gone = window
+        weak let gone = window
         window = nil
         #expect(gone == nil, "the window is still held, so this doesn't show the close")
         let ticket = SessionFile.willSave(store, inPlace: true)

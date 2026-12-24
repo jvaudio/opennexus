@@ -713,10 +713,17 @@ package final class ElementRenderer {
                 Relationship(id: "", from: c.source, to: t.end, line: "straight"), from: a, to: b)
             let (s, e) = (g.start, g.end)
             let p = CGMutablePath()
-            p.move(to: s)
-            p.addLine(to: e)
+            // To the topic it starts from: the loop it will draw.
+            let loops = c.source == t.end
+            if loops {
+                p.addPath(g.path)
+            } else {
+                p.move(to: s)
+                p.addLine(to: e)
+            }
+            let angle = loops ? g.endAngle : atan2(e.y - s.y, e.x - s.x)
             if let (cap, _) = RelationshipGeometry.cap(
-                "filled-arrow", at: e, angle: atan2(e.y - s.y, e.x - s.x), width: 2) as (CGPath?, Bool)?, let cap
+                "filled-arrow", at: e, angle: angle, width: 2) as (CGPath?, Bool)?, let cap
             {
                 p.addPath(cap)
             }

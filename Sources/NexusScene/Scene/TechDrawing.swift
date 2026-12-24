@@ -49,7 +49,7 @@ extension SceneBuilder {
         _ t: Theme
     ) -> TechDecor {
         var d = TechDecor()
-        d.caption = info.caption
+        d.caption = Loc.t(info.caption)
         d.captionPlacement = info.id == .end ? .below : info.look == .io ? .trailing : .above
         d.tint = t.ink2
         return d
@@ -74,7 +74,7 @@ extension SceneBuilder {
         var d = TechDecor()
         switch info.look {
         case .process:
-            d.caption = "PROCESS"
+            d.caption = Loc.t("PROCESS")
             d.kicker = numbers[id]
             d.tint = t.processLine
         case .store:
@@ -113,7 +113,7 @@ extension SceneBuilder {
     ) -> TechDecor {
         var d = TechDecor()
         d.icon = info.icon
-        d.kicker = info.caption
+        d.kicker = Loc.t(info.caption)
         d.tint = t.entityLine
         return d
     }

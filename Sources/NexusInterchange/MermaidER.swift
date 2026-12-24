@@ -17,7 +17,21 @@ public enum MermaidER {
     }
 
     /// What a name and a text may be, as every flavour's are decided (OPN-351).
-    static let rule = MermaidNames.er
+    static let rule = MermaidNames(
+        reserved: [
+            "accdescr", "acctitle", "class", "classdef", "end", "erdiagram", "many", "one", "style", "subgraph", "to",
+        ],
+        hyphens: true,
+        // A name's quotes may hold neither `%` nor `\`, and a row's lexer reads from one `~` to
+        // the last, in a comment too.
+        alwaysCoded: ["%", "\\", "~"],
+        allows: { _, word, reserved in
+            // A keyword ends at a hyphen, so `to-do` is `to` and then `-do`; `u-` is a cardinality.
+            // The accessibility keywords need a colon or a brace: `accTitle-log` is a name.
+            guard let hyphen = word.firstIndex(of: "-") else { return true }
+            let start = String(word[..<hyphen])
+            return start != "u" && (!reserved.contains(start) || start.hasPrefix("acc"))
+        })
 
     // MARK: Export
 
@@ -393,4 +407,11 @@ public enum MermaidER {
         }
         return nil
     }
+}
+
+extension MermaidFormat.Flavour {
+    /// Read as the entity relationship type, when it's loaded (OPN-139).
+    public static let er = MermaidFormat.Flavour(
+        "er", opens: { $0.hasPrefix("erdiagram") }, write: { MermaidER.export($0) },
+        read: { MermaidER.parse($0, title: $1, report: &$2) })
 }

@@ -34,6 +34,14 @@
   ],
   "summary": "The causes behind one effect",
   "thumbnail": "fishbone",
+  "thumbnailLines": [
+    "line 0 0.5 0.78 0.5",
+    "box 0.78 0.38 0.22 0.24",
+    "line 0.12 0.08 0.28 0.5",
+    "line 0.12 0.92 0.28 0.5",
+    "line 0.42 0.08 0.58 0.5",
+    "line 0.42 0.92 0.58 0.5"
+  ],
   "tint": "#0F9F9A",
   "version": "1.0.0"
 }

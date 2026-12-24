@@ -53,6 +53,14 @@
   ],
   "summary": "Ideas branching out from one central topic",
   "thumbnail": "mindmap",
+  "thumbnailLines": [
+    "ellipse 0.42 0.38 0.16 0.24",
+    "line 0 0.1 0.42 0.45",
+    "line 0 0.9 0.42 0.55",
+    "line 1 0.1 0.58 0.45",
+    "line 1 0.9 0.58 0.55",
+    "line 0.58 0.5 1 0.5"
+  ],
   "tint": "#0F9F9A",
   "version": "1.0.0"
 }

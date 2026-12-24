@@ -32,6 +32,16 @@
   ],
   "summary": "An indented hierarchy, like folders in a file tree",
   "thumbnail": "tree",
+  "thumbnailLines": [
+    "box 0 0 0.3 0.2",
+    "line 0.1 0.2 0.1 0.9",
+    "line 0.1 0.36 0.24 0.36",
+    "box 0.24 0.26 0.36 0.2",
+    "line 0.1 0.62 0.24 0.62",
+    "box 0.24 0.52 0.36 0.2",
+    "line 0.1 0.88 0.24 0.88",
+    "box 0.24 0.78 0.36 0.2"
+  ],
   "tint": "#0F9F9A",
   "version": "1.0.0"
 }

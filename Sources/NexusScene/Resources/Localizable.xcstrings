@@ -1,6 +1,266 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "ABSTRACT" : {
+      "comment" : "Caption over a node of this type (Class Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "API GATEWAY" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "ASSET" : {
+      "comment" : "Caption over a node of this type (Threat Model), in capitals",
+      "extractionState" : "migrated"
+    },
+    "ATTRIBUTE" : {
+      "comment" : "Caption over a node of this type (Class Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "AUTH" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "CACHE" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "CHOICE" : {
+      "comment" : "Caption over a node of this type (State Machine), in capitals",
+      "extractionState" : "migrated"
+    },
+    "CLASS" : {
+      "comment" : "Caption over a node of this type (Sequence), in capitals",
+      "extractionState" : "migrated"
+    },
+    "CLIENT" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "CLOUD" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "CLUSTER" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "COLUMN" : {
+      "comment" : "Caption over a node of this type (Entity Relationship), in capitals",
+      "extractionState" : "migrated"
+    },
+    "CONTAINER" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Class annotations other than interface, abstract and enumeration" : {
+      "comment" : "UI text (MermaidClass.swift)",
+      "extractionState" : "migrated"
+    },
+    "Class diagram statement" : {
+      "comment" : "UI text (DiagramText.swift)",
+      "extractionState" : "migrated"
+    },
+    "Crow’s foot" : {
+      "comment" : "UI text (FormatPanelElements.swift)",
+      "extractionState" : "migrated"
+    },
+    "DATABASE" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "DOCUMENT" : {
+      "comment" : "Caption over a node of this type (Flowchart), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Diamond" : {
+      "comment" : "UI text (FormatPanelElements.swift)",
+      "extractionState" : "migrated"
+    },
+    "END" : {
+      "comment" : "Caption over a node of this type (Flowchart), in capitals",
+      "extractionState" : "migrated"
+    },
+    "ENTITY" : {
+      "comment" : "Caption over a node of this type (Entity Relationship), in capitals",
+      "extractionState" : "migrated"
+    },
+    "ENUMERATION" : {
+      "comment" : "Caption over a node of this type (Class Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "EXT. SAAS" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Exactly one" : {
+      "comment" : "UI text (FormatPanelElements.swift)",
+      "extractionState" : "migrated"
+    },
+    "FIREWALL" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "FORK" : {
+      "comment" : "Caption over a node of this type (State Machine), in capitals",
+      "extractionState" : "migrated"
+    },
+    "FUNCTION" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Filled arrow" : {
+      "comment" : "UI text (FormatPanelElements.swift)",
+      "extractionState" : "migrated"
+    },
+    "Filled diamond" : {
+      "comment" : "UI text (FormatPanelElements.swift)",
+      "extractionState" : "migrated"
+    },
+    "I\/O" : {
+      "comment" : "Caption over a node of this type (Flowchart), in capitals",
+      "extractionState" : "migrated"
+    },
+    "INTERFACE" : {
+      "comment" : "Caption over a node of this type (Class Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "JOIN" : {
+      "comment" : "Caption over a node of this type (State Machine), in capitals",
+      "extractionState" : "migrated"
+    },
+    "KEY" : {
+      "comment" : "Caption over a node of this type (Entity Relationship), in capitals",
+      "extractionState" : "migrated"
+    },
+    "LOAD BALANCER" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Lollipop interfaces" : {
+      "comment" : "UI text (MermaidClass.swift)",
+      "extractionState" : "migrated"
+    },
+    "METHOD" : {
+      "comment" : "Caption over a node of this type (Class Diagram), in capitals",
+      "extractionState" : "migrated"
+    },
+    "MITIGATION" : {
+      "comment" : "Caption over a node of this type (Threat Model), in capitals",
+      "extractionState" : "migrated"
+    },
+    "MOBILE" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "MONITORING" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Mermaid class namespaces (their classes are kept)" : {
+      "comment" : "UI text (MermaidClass.swift)",
+      "extractionState" : "migrated"
+    },
+    "Mermaid icon" : {
+      "comment" : "UI text (DiagramText.swift)",
+      "extractionState" : "migrated"
+    },
+    "One or more" : {
+      "comment" : "UI text (FormatPanelElements.swift)",
+      "extractionState" : "migrated"
+    },
+    "Open dot" : {
+      "comment" : "UI text (FormatPanelElements.swift)",
+      "extractionState" : "migrated"
+    },
+    "PARTICIPANT" : {
+      "comment" : "Caption over a node of this type (Sequence), in capitals",
+      "extractionState" : "migrated"
+    },
+    "PROCESS" : {
+      "comment" : "Caption over a node of this type (Flowchart), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Plain links (kept as an association or a dependency)" : {
+      "comment" : "UI text (MermaidClass.swift)",
+      "extractionState" : "migrated"
+    },
+    "QUEUE" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "REGION" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "ROUTER" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "SECRET" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "SERVER" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "SERVICE" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "START" : {
+      "comment" : "Caption over a node of this type (Flowchart), in capitals",
+      "extractionState" : "migrated"
+    },
+    "STATE" : {
+      "comment" : "Caption over a node of this type (State Machine), in capitals",
+      "extractionState" : "migrated"
+    },
+    "STORAGE" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "STREAM" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "SWITCH" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Sequence blocks, notes and activations (%@)" : {
+      "comment" : "Text with values filled in (DiagramText.swift)",
+      "extractionState" : "migrated"
+    },
+    "THREAT" : {
+      "comment" : "Caption over a node of this type (Threat Model), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Triangle" : {
+      "comment" : "UI text (FormatPanelElements.swift)",
+      "extractionState" : "migrated"
+    },
+    "Two-way relationships and arrows a class diagram doesn’t have" : {
+      "comment" : "UI text (MermaidClass.swift)",
+      "extractionState" : "migrated"
+    },
+    "USER" : {
+      "comment" : "Caption over a node of this type (Architecture), in capitals",
+      "extractionState" : "migrated"
+    },
+    "Zero or more" : {
+      "comment" : "UI text (FormatPanelElements.swift)",
+      "extractionState" : "migrated"
+    },
+    "Zero or one" : {
+      "comment" : "UI text (FormatPanelElements.swift)",
+      "extractionState" : "migrated"
+    },
+    "er" : {
+      "comment" : "Settings option",
+      "extractionState" : "migrated"
+    },
     "ER diagram statement" : {
       "comment" : "UI text (ERDiagramReport.swift)",
       "extractionState" : "migrated"

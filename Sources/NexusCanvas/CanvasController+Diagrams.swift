@@ -446,6 +446,7 @@ extension CanvasController {
                 return (next, transition)
             })
         guard let (next, transition) = added else { return true }
+        sayRefusal(of: transition)
         beginEditingElement(.relationship(transition))
         edit?.then = next
         onEditChange?(edit)
@@ -838,7 +839,7 @@ extension CanvasController {
         var added = 0
         let c = canvas
         perform(Loc.t("Suggest STRIDE Threats")) { e in
-            for id in g.elements where [.process, .store, .entity].contains(g.types[id] ?? "") {
+            for id in g.elements where !Stride.applicable(to: g.types[id], in: c.type).isEmpty {
                 for (s, t, r) in Stride.suggestions(for: id, in: c) {
                     try e.addThreat(on: id, category: s, title: t, risk: r, suggested: true)
                     added += 1

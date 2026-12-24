@@ -341,7 +341,8 @@ import Testing
         }
     }
 
-    /// Every string in a type's data that reaches `Loc.t` (names, summaries, kind names, theme
+    /// Every string in a type's data that reaches `Loc.t` (names, summaries, kind names and
+    /// captions, theme
     /// row labels, key hint labels, refusal reasons) is among the strings the catalog is
     /// written from and in the catalog, so rewriting the catalog keeps them. Convert's words
     /// are matched against what the user typed and never shown; Home's cards and Convert's
@@ -352,7 +353,7 @@ import Testing
         for d in DiagramDescriptor.builtIn {
             var shown = [d.name, d.summary] + DiagramCatalog.nodeTypes(for: d.type).map(\.name)
             if let row = d.colorModeRow { shown.append(row.label) }
-            shown += (d.kit?.hints ?? []).map(\.label)
+            shown += (d.kit?.hints ?? []).map(\.label) + (d.kit?.nodeKinds ?? []).map(\.caption)
             shown += ((d.ruleSource ?? d.kit)?.connections ?? []).compactMap(\.why)
             for text in shown {
                 #expect(sources.contains(text), "\(d.type.rawValue): “\(text)” isn’t among the catalog’s sources")
@@ -406,13 +407,16 @@ import Testing
         return try DiagramKit.decode(manifest: JSONEncoder().encode(JSONValue.object(m)), files: [:], source: "erd")
     }
 
-    /// The fixture with the interface places it takes in these tests: Convert's ninth "more"
-    /// tile, Home's eighth card, its words. The fixture itself holds no place, so stage A's
+    /// The fixture with the interface places it takes in these tests: a "more" tile, a Home card
+    /// and a turn at Convert's words, each far past the built-ins' so a new type never needs
+    /// one of them, and its words. The fixture itself holds no place, so stage A's
     /// tests can copy it under another id.
     static func placedErd(_ change: (inout [String: JSONValue]) -> Void = { _ in }) throws -> DiagramTypePackage {
         try erd {
-            $0["convert"] = ["tile": "more", "order": 11, "words": ["erd", "entity relationship"], "wordOrder": 20]
-            $0["home"] = ["order": 8]
+            $0["convert"] = [
+                "tile": "more", "order": 90, "words": ["erd", "table schema", "entity relationship"], "wordOrder": 90,
+            ]
+            $0["home"] = ["order": 90]
             change(&$0)
         }
     }
@@ -444,8 +448,8 @@ import Testing
             $0["order"] = 91
         }
         let clashes = [
-            "its Convert tile more 11 is “testErd”’s", "its convert wordOrder 20 is “testErd”’s",
-            "its Home card 8 is “testErd”’s",
+            "its Convert tile more 90 is “testErd”’s", "its convert wordOrder 90 is “testErd”’s",
+            "its Home card 90 is “testErd”’s",
         ]
         #expect(Self.refused([p, twin]) == clashes)
         let ninth = try KitLookupTests.refusal { $0["convert"] = ["tile": "featured", "order": 9] }
@@ -526,9 +530,11 @@ import Testing
                 "Convert's search finds it")
             #expect(HomeView.newTypes.map(\.0) == home + [erd])
             #expect(HomeView.newTypes.last?.1 == "Entity Relationship")
-            #expect(CanvasController.conversionTarget("convert this into an ERD") == erd)
+            #expect(CanvasController.conversionTarget("convert this into a table schema") == erd)
             // The built-in entity relationship type (OPN-139) holds these words at an earlier
-            // word order; the fixture keeps "ERD".
+            // word order, "an ERD" since OPN-353.
+            #expect(
+                CanvasController.conversionTarget("convert this into an ERD") == DiagramType(rawValue: "erDiagram"))
             #expect(
                 CanvasController.conversionTarget("convert into an entity relationship diagram")
                     == DiagramType(rawValue: "erDiagram"))

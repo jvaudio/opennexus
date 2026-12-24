@@ -31,7 +31,9 @@
     "wordOrder": 13,
     "words": [
       "er diagram",
-      "entity relationship"
+      "entity relationship",
+      "an erd",
+      "to erd"
     ]
   },
   "edgeKinds": [
@@ -310,6 +312,19 @@
   "summary": "Entities with their columns and keys, and the cardinality between them",
   "technical": true,
   "thumbnail": "erDiagram",
+  "thumbnailLines": [
+    "box 0 0.16 0.36 0.64",
+    "line 0 0.32 0.36 0.32",
+    "line 0 0.48 0.36 0.48",
+    "box 0.64 0.16 0.36 0.64",
+    "line 0.64 0.32 1 0.32",
+    "line 0.64 0.48 1 0.48",
+    "line 0.36 0.56 0.64 0.56",
+    "line 0.41 0.49 0.41 0.63",
+    "line 0.45 0.49 0.45 0.63",
+    "line 0.56 0.56 0.64 0.49",
+    "line 0.56 0.56 0.64 0.63"
+  ],
   "tint": "#2B9A8C",
   "topicText": {
     "main": "Entity",

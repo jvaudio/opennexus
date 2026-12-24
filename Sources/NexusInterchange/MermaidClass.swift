@@ -27,7 +27,11 @@ public enum MermaidClass {
     }
 
     /// What a name and a text may be, as every flavour's are decided (OPN-351).
-    static let rule = MermaidNames.class
+    static let rule = MermaidNames(
+        reserved: [
+            "_blank", "_parent", "_self", "_top", "accDescr", "accTitle", "call", "callback", "class", "classDef",
+            "classDiagram", "click", "cssClass", "href", "link", "namespace", "note", "o", "style",
+        ], caseSensitive: true)
 
     // MARK: Export
 
@@ -158,7 +162,7 @@ public enum MermaidClass {
                 continue
             }
             if l.hasPrefix("namespace ") {
-                report.skip("Mermaid class namespaces (their classes are kept)")
+                report.skip(CoreText.t("Mermaid class namespaces (their classes are kept)"))
                 open.append(nil)
                 continue
             }
@@ -172,11 +176,11 @@ public enum MermaidClass {
                 let opens = l.hasSuffix("{")
                 if opens { l = String(l.dropLast()).trimmed }
                 if let css = l.range(of: ":::") {
-                    report.skip("Mermaid styling and click handlers")
+                    report.skip(CoreText.t("Mermaid styling and click handlers"))
                     l = String(l[..<css.lowerBound]).trimmed
                 }
                 guard let n = l.prefixMatch(of: name) else {
-                    report.skip("Class diagram statement")
+                    report.skip(CoreText.t("Class diagram statement"))
                     continue
                 }
                 let id = String(n.output)
@@ -208,11 +212,12 @@ public enum MermaidClass {
                 guard let read = readArrows.first(where: { $0.arrow == arrow }) else {
                     report.skip(
                         arrow.contains("()")
-                            ? "Lollipop interfaces" : "Two-way relationships and arrows a class diagram doesn’t have")
+                            ? CoreText.t("Lollipop interfaces")
+                            : CoreText.t("Two-way relationships and arrows a class diagram doesn’t have"))
                     continue
                 }
                 if arrow == "--" || arrow == ".." {
-                    report.approximate("Plain links (kept as an association or a dependency)")
+                    report.approximate(CoreText.t("Plain links (kept as an association or a dependency)"))
                 }
                 let (a, b) = (String(m.a), String(m.b))
                 declare(a)
@@ -246,10 +251,10 @@ public enum MermaidClass {
             }
             let word = l.split(separator: " ").first.map(String.init) ?? l
             if ["direction", "style", "classDef", "cssClass", "click", "link", "callback"].contains(word) {
-                report.skip("Mermaid styling and click handlers")
+                report.skip(CoreText.t("Mermaid styling and click handlers"))
                 continue
             }
-            report.skip("Class diagram statement")
+            report.skip(CoreText.t("Class diagram statement"))
         }
         var root = ITopic(title)
         if !rootNotes.isEmpty { root.note = rootNotes.joined(separator: "\n") }
@@ -273,7 +278,16 @@ public enum MermaidClass {
         if let k = annotations.first(where: { $0.annotation == a })?.kind ?? (a == "enum" ? "enum" : nil) {
             kinds[id] = k
         } else {
-            report.skip("Class annotations other than interface, abstract and enumeration")
+            report.skip(CoreText.t("Class annotations other than interface, abstract and enumeration"))
         }
     }
+}
+
+extension MermaidFormat.Flavour {
+    /// Read as the class diagram type, when it's loaded (OPN-138); as a map of classes before.
+    public static let `class` = MermaidFormat.Flavour(
+        "class", opens: { $0.hasPrefix("classdiagram") }, write: { MermaidFormat.classDiagram($0) },
+        read: {
+            MermaidClass.parse($0, title: $1, report: &$2) ?? MermaidFormat.classParse($0, title: $1, report: &$2)
+        })
 }

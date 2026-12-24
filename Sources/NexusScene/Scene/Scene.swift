@@ -238,6 +238,9 @@ public struct SceneRelationship: Equatable {
     public var opacity: Double = 1
     /// The present step's flow: drawn thicker in the accent colour.
     public var glow = false
+    /// How many relationships before it go from the same topic to itself: its loop is drawn
+    /// outside theirs (OPN-371).
+    public var loop = 0
 }
 
 public struct SceneBoundary: Equatable {
@@ -1177,6 +1180,7 @@ public struct SceneBuilder {
         }
         scene.boundaries.sort { $0.level > $1.level }
         var messageIndex = 0
+        var loops: [NodeID: Int] = [:]
         // Relationships between visible topics, zones, boundaries and summaries.
         let relationshipColor =
             canvas.style.elements.relationship.color.flatMap(RGBA.init(hexString:)) ?? env.theme.relationship
@@ -1189,6 +1193,10 @@ public struct SceneBuilder {
                 }
             var sr = SceneRelationship(relationship: r, color: color)
             sr.points = techResult?.messagePoints[r.id]
+            if let (from, to) = r.topics, from == to {
+                sr.loop = loops[from, default: 0]
+                loops[from] = sr.loop + 1
+            }
             if technical {
                 // Technical canvases draw relationships as flows: neutral arrows, quiet labels.
                 if r.color == "theme" { sr.color = env.theme.arrow }

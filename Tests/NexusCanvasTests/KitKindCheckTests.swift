@@ -102,16 +102,25 @@ import Testing
     // MARK: A drawing draws a type's flows only when the package says so
 
     static let edge = "a technical type needs an edge kind for its flows"
-    static let flowTypes = ["architecture", "flowchart", "swimlane", "threatModel"]
+    /// The built-in technical types with no edge kinds, lifelines aside: a type joins by its
+    /// package (OPN-353).
+    static let flowTypes = DiagramKit.builtIns.filter {
+        $0.technical && $0.edgeKinds.isEmpty && $0.layout.structure.family != DiagramDescriptor.lifelineFamily
+    }.map(\.id).sorted()
 
     /// The built-in types without edge kinds say their drawing draws their flows, and only
     /// they do; each still loads.
     @Test func theFlowTypesSayTheirDrawingDrawsTheirFlows() throws {
         let saying = DiagramKit.builtIns.filter(\.drawingDrawsFlows).map(\.id).sorted()
         #expect(saying == Self.flowTypes)
+        // The first four draw with the drawing of their own name; a later type may name any that
+        // draws flows.
+        let first = ["architecture", "flowchart", "swimlane", "threatModel"]
+        #expect(Set(first).isSubset(of: Self.flowTypes))
         for id in Self.flowTypes {
             let p = try #require(DiagramKit.package(id))
-            #expect(p.edgeKinds.isEmpty && p.drawing == id, "\(id)")
+            #expect(p.edgeKinds.isEmpty && p.drawing.map(DiagramKit.flowDrawingIDs.contains) == true, "\(id)")
+            if first.contains(id) { #expect(p.drawing == id, "\(id)") }
             #expect(try ArchitectureSequencePackageTests.problems(id) { _ in } == [], "\(id) as shipped")
         }
     }

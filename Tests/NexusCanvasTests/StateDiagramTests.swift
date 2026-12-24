@@ -275,4 +275,133 @@ import Testing
         #expect(options.map(\.value).contains("state"))
         #expect(MermaidFormat.Flavour(rawValue: "state") != nil)
     }
+
+    // MARK: Transitions to the same state, refusals and the panel (OPN-371)
+
+    /// Connect mode offers the state it starts from, last: typing its name makes a transition to
+    /// itself, which exports as one. Other types' Connect mode is as before.
+    @Test func connectMakesATransitionToItself() throws {
+        let h = CanvasHarness(model: .blank(type: Self.type, title: "Door"), width: 1200, height: 800)
+        h.press("tab")
+        h.type("Open")
+        h.press("tab")
+        h.press("return")
+        h.type("Closed")
+        h.press("return")
+        let closed = try node(h, "Closed")
+        h.press("shift+cmd+l")
+        let state = try #require(h.controller.connect)
+        #expect(state.candidates.last?.end == .topic(closed), "offered, after every other")
+        #expect(state.target?.end != .topic(closed))
+        h.type("closed")
+        #expect(h.controller.connect?.target?.end == .topic(closed))
+        h.press("return")
+        h.type("knock")
+        h.press("return")
+        h.press("esc")
+        #expect(
+            transitions(h.canvas).last
+                == "Closed -> Closed [knock] transition curved solid [\"none\", \"filled-arrow\"] 1.5 plain")
+        #expect(MermaidFormat.export(h.canvas).contains("    Closed --> Closed : knock\n"))
+        #expect(h.controller.toast == nil, "nothing refused")
+
+        // Not from the title, and not on a type whose relationships aren't transitions.
+        h.controller.select(h.canvas.root)
+        h.press("shift+cmd+l")
+        #expect(h.controller.connect?.candidates.contains { $0.end == .topic(h.canvas.root) } == false)
+        h.press("esc")
+        let map = CanvasHarness(model: launchPlanDocument())
+        let main = try node(map, "Pricing")
+        map.controller.select(main)
+        map.press("shift+cmd+l")
+        #expect(map.controller.connect?.candidates.contains { $0.end == .topic(main) } == false)
+    }
+
+    /// Several transitions from a state to itself are loops apart from each other: the first over
+    /// the state, drawn as one alone is, the second under it, their labels clear of each other,
+    /// and the third over the first.
+    @Test func transitionsToItselfDontLieOnEachOther() throws {
+        var c = Canvas(id: "c1", title: "S", type: Self.type)
+        var undo = UndoStack()
+        c.edit("Loops", undo: &undo) { e in
+            let idle = try! e.addChild(of: e.canvas.root, text: "Idle")
+            for label in ["tick", "retry", "wait"] { e.connect(idle, to: idle, label: label) }
+        }
+        let h = CanvasHarness(model: DocumentModel(canvases: [c]), width: 1200, height: 800)
+        let scene = h.controller.scene
+        let box = try #require(scene.nodes[try node(h, "Idle")]?.frame.rect)
+        let drawn = scene.relationships.map { scene.geometry(of: $0, from: box, to: box) }
+        #expect(drawn.count == 3)
+        let alone = RelationshipGeometry.make(scene.relationships[0].relationship, from: box, to: box)
+        #expect(drawn[0].path == alone.path)
+        let boxes = drawn.map(\.path.boundingBoxOfPath)
+        #expect(boxes[0].maxY < box.minY && boxes[1].minY > box.maxY && boxes[2].maxY < box.minY)
+        #expect(boxes[2].minY < boxes[0].minY - 20)
+        #expect(drawn[1].endAngle < 0, "the arrow under it points up, into the state")
+        let labels = zip(scene.relationships, drawn).map { r, g in
+            scene.labelRect(of: r, g, size: Scene.labelSize(r.relationship))
+        }
+        #expect(!labels[0].intersects(labels[1]) && !labels[0].intersects(box) && !labels[1].intersects(box))
+    }
+
+    /// Tab on an end, and Connect mode into a start or out of an end, draw a transition the type
+    /// refuses: its reason, the package's own words, is said as it is drawn.
+    @Test func aRefusedTransitionSaysWhy() throws {
+        let h = build()
+        h.controller.select(try node(h, "End"))
+        #expect(h.controller.toast == nil)
+        h.press("tab")
+        #expect(h.controller.toast?.text == "Nothing leads out of an end.")
+        #expect(h.controller.mode == .edit && h.controller.edit?.element != nil, "the transition is still added")
+        h.press("esc")
+
+        let other = build()
+        other.controller.select(try node(other, "Paid"))
+        other.press("tab")
+        #expect(other.controller.toast == nil, "an allowed one says nothing")
+        other.press("return")
+        other.type("Refunded")
+        other.press("return")
+        other.controller.select(try node(other, "Paid"))
+        other.press("shift+cmd+l")
+        other.type("start")
+        other.press("return")
+        #expect(other.controller.toast?.text == "Nothing leads into the start.")
+    }
+
+    /// The format panel's "Technical type" lists the type's own relationship kinds, once each, so
+    /// it shows what a class, ER or state relationship is, and choosing one draws it so.
+    @Test func thePanelListsTheTypesKinds() throws {
+        for id in ["classDiagram", "erDiagram", "stateDiagram"] {
+            let type = DiagramType(rawValue: id)
+            var c = Canvas(id: "c1", title: "", type: type)
+            var undo = UndoStack()
+            c.edit("Two", undo: &undo) { e in
+                let a = try! e.addChild(of: e.canvas.root, text: "A")
+                let b = try! e.addChild(of: e.canvas.root, text: "B")
+                e.connect(a, to: b)
+            }
+            let h = CanvasHarness(model: DocumentModel(canvases: [c]))
+            let kinds = try #require(DiagramDescriptor[type].kit?.edgeKinds)
+            func section() throws -> RelationshipSection {
+                RelationshipSection(controller: h.controller, rel: try #require(h.canvas.relationships.first))
+            }
+            let options = try section().kindOptions
+            #expect(Array(options.prefix(kinds.count).map(\.0)) == kinds.map(\.id), "\(id)")
+            #expect(options.prefix(kinds.count).map(\.1) == kinds.map { $0.name ?? "" }, "\(id)")
+            #expect(Set(options.map(\.0)).count == options.count, "\(id): each once")
+            #expect(options.contains { $0.0 == "relationship" } && options.contains { $0.0 == "dataflow" })
+            let last = try #require(kinds.last)
+            try section().choose(last.id)
+            let r = try #require(h.canvas.relationships.first)
+            #expect(r.kind == last.id && r.line == last.line && r.ends == last.ends, "\(id): drawn as its kind")
+            try section().choose("relationship")
+            #expect(h.canvas.relationships.first?.kind == nil)
+        }
+        // On any other type the menu is as it was.
+        let map = CanvasHarness(model: launchPlanDocument())
+        let rel = Relationship(id: "r1", from: .topic("n1"), to: .topic("n2"))
+        let plain = RelationshipSection(controller: map.controller, rel: rel).kindOptions
+        #expect(plain.map(\.0) == RelationshipSection.kinds.map(\.0))
+    }
 }
