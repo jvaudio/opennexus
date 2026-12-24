@@ -223,8 +223,8 @@ public final class CollabCenter {
             // Nothing says which of the files is the latest, so none is opened, and all stay.
             note = Loc.t(
                 "The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin.")
+            // The note says so already; the lock's control says what that means for AI.
             doubt(store, documentID, fileURL: fileURL)
-            addDoubtNote(store)
             return nil
         }
         guard networkOn, let record = record(documentID),
