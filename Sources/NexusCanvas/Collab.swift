@@ -198,7 +198,7 @@ public final class CollabCenter {
                     note = Loc.t("This document is open in another window, which is in the live session")
                 }
                 return nil
-            } else if store.fileSeal.forSession(at: fileURL).sealingKey == nil, wasSealed(documentID) {
+            } else if isUnanswered(documentID, store.fileSeal.forSession(at: fileURL)) {
                 // The encrypted document's window went away without closing it. What it had is
                 // written, sealed, and the document asks like any other below (D877).
                 suspend(documentID)
@@ -216,7 +216,9 @@ public final class CollabCenter {
         // An encrypted document's session files from before 0.5 are plain: sealed now, also
         // when the session can't be joined (D730).
         let seal = store.fileSeal.forSession(at: fileURL)
-        if seal.sealingKey != nil, isSessionsFile(fileURL, documentID) {
+        // It lost the password those files were sealed with, and the person hasn't said how (D877).
+        let unanswered = isUnanswered(documentID, seal)
+        if seal.sealingKey != nil, agreed || !unanswered, isSessionsFile(fileURL, documentID) {
             convertFiles(documentID, to: seal)
         }
         if networkOn, record(documentID) != nil, versions(documentID) == nil {
@@ -249,21 +251,24 @@ public final class CollabCenter {
                     "This may be a copy of the session’s document at %@ · edits here go to the session", path)
             }
         }
-        // It had a password when its session's files were written, and has none: the person says what
-        // that is before anything is read, sent or written (D877).
-        let hadPassword = seal.sealingKey == nil && wasSealed(documentID)
-        if hadPassword {
+        // The person says what became of the password before anything is read, sent or written (D877).
+        if unanswered {
             guard agreed else {
                 store.passwordGone = PasswordGone(
-                    documentID: documentID, fileURL: fileURL, unsent: !record.saved.outbox.isEmpty)
+                    documentID: documentID, fileURL: fileURL, unsent: !record.saved.outbox.isEmpty,
+                    hasNewPassword: seal.sealingKey != nil)
                 return nil
             }
-            // A plain file where a sealed one belongs was put there by someone else.
-            for ext in Self.contentFiles where versions(documentID)?.isBound(ext) == true {
-                guard let d = try? Data(contentsOf: file(documentID, ext)) else { continue }
-                setAside(documentID, ext, d, seal)
+            if seal.sealingKey == nil {
+                // A plain file where a sealed one belongs was put there by someone else.
+                for ext in Self.contentFiles where versions(documentID)?.isBound(ext) == true {
+                    guard let d = try? Data(contentsOf: file(documentID, ext)) else { continue }
+                    setAside(documentID, ext, d, seal)
+                }
+                passwordRemoved(documentID)
+            } else {
+                recordVersions(documentID, now: true) { $0.answered() }
             }
-            passwordRemoved(documentID)
         }
         var saved = record.saved
         let replica: Replica
@@ -275,7 +280,9 @@ public final class CollabCenter {
             // How far it had got isn't known, so it can't go on from there.
             setAside(documentID, "replica", d, seal, from: place(documentID, "replica", sealed: true))
         }
-        if trusted, saved.lastSeq > 0, let d = content(documentID, "replica", seal),
+        // Nothing on this disk is believed after the question: not even a replica the Keychain knows
+        // nothing of.
+        if !unanswered, trusted, saved.lastSeq > 0, let d = content(documentID, "replica", seal),
             let r = try? Replica(decoding: d)
         {
             replica = r
@@ -288,7 +295,7 @@ public final class CollabCenter {
             saved.lastSeq = 0
             saved.outbox = []
             lost = true
-            unsent = !trusted || hadPassword || !record.saved.outbox.isEmpty
+            unsent = !trusted || unanswered || !record.saved.outbox.isEmpty
         }
         let session = CollabSession(
             center: self, documentID: documentID, invite: invite, endSecret: secrets.end, isHost: record.host,
@@ -365,6 +372,8 @@ public final class CollabCenter {
     /// A document that carries a session's id but isn't its file: it gets an id of its own.
     static func separate(_ store: DocumentStore) {
         store.updateDocument { $0.manifestExtra["documentID"] = .string(UUID().uuidString) }
+        // Asked about the document it was (D880).
+        store.passwordGone = nil
     }
 
     /// Ends the session for everyone (host) and deletes what the server kept.
@@ -589,10 +598,13 @@ public final class CollabCenter {
         return Self.match(URL(fileURLWithPath: path), url) != .different
     }
 
-    /// Whether `url` is known to be that file: the one recorded is there, and this is it. A recorded
-    /// file that's gone may have been renamed, and `url` be a copy of it.
-    func isCertainlySessionsFile(_ url: URL?, _ documentID: String) -> Bool {
-        guard let path = record(documentID)?.file, FileManager.default.fileExists(atPath: path) else { return false }
+    /// Whether `url` is known to be that file, for a document whose password was `key`: the record is
+    /// sealed with it and unaltered, so the path in it is the app's own word (D880), and the file is
+    /// there, and is this one. One that's gone may have been renamed, and `url` be a copy of it.
+    func isCertainlySessionsFile(_ url: URL?, _ documentID: String, _ key: PackageCrypto.Key) -> Bool {
+        guard let record = record(documentID), record.seal != nil, trusts(record, .key(key)), let path = record.file,
+            FileManager.default.fileExists(atPath: path)
+        else { return false }
         return Self.match(URL(fileURLWithPath: path), url) == .same
     }
 

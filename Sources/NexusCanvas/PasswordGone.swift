@@ -64,8 +64,14 @@ extension SessionFile {
     public static func answer(_ answer: PasswordGone.Answer, _ controller: CanvasController) -> CollabSession? {
         let store = controller.store
         guard let asked = store.passwordGone else { return nil }
+        let id: String? = if case .string(let s)? = store.model.manifestExtra["documentID"] { s } else { nil }
         store.passwordGone = nil
         defer { controller.onRestoreFocus?() }
+        // The window is another file by now (Save As): the answer isn't about it. If there's something
+        // to ask about this one, it's asked (D880).
+        guard id == asked.documentID, samePlace(asked.fileURL, store.savedAt) else {
+            return opened(controller, documentID: id, fileURL: store.savedAt, center: controller.collabCenter)
+        }
         switch answer {
         case .later: return nil
         case .separate:
@@ -73,10 +79,18 @@ extension SessionFile {
             store.onNeedsSave?()
             return nil
         case .rejoin:
+            guard asked.canRejoin else { return nil }
             return opened(
                 controller, documentID: asked.documentID, fileURL: asked.fileURL, center: controller.collabCenter,
                 agreed: true)
         }
+    }
+
+    private static func samePlace(_ a: URL?, _ b: URL?) -> Bool {
+        func path(_ u: URL?) -> String? {
+            u?.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
+        }
+        return path(a) == path(b)
     }
 }
 

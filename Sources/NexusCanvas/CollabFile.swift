@@ -21,6 +21,7 @@ public enum SessionFile {
         agreed: Bool = false
     ) -> CollabSession? {
         guard let documentID else { return nil }
+        controller.store.savedAt = fileURL
         settle(controller.store, fileURL: fileURL)
         defer { sayKept(controller.store, center: center) }
         guard
@@ -91,6 +92,7 @@ public enum SessionFile {
         guard let ticket else { return }
         store.onWroteFile?(ticket, ok)
         guard ok else { return }
+        if let fileURL { store.savedAt = fileURL }
         switch store.fileSeal {
         case .removing(let old, let after) where ticket.number > after:
             store.fileSeal = .plain
@@ -121,6 +123,8 @@ public enum SessionFile {
     ) {
         let old = store.fileSeal.sealingKey
         if let key {
+            // Asked about the plain file this one takes the place of (D880).
+            store.passwordGone = nil
             store.fileSeal = .key(key)
             // A version from before the password was changed: what the session keeps follows.
             if let s = session(store), old?.info != key.info { s.center?.reseal(s, from: old) }
@@ -225,6 +229,7 @@ public enum SessionFile {
             store.fileSeal = .key(key)
             settleAfterChange(store, from: old, fileURL: nil, center: center)
         } else if let key {
+            markUnanswered(store, key, fileURL: fileURL, center: center ?? .shared)
             store.passwordGone = nil
             store.fileSeal = .changing(old: old, new: key, after: store.savesStarted)
         } else if let old {
@@ -234,6 +239,17 @@ public enum SessionFile {
             store.fileSeal = .plain
         }
         return true
+    }
+
+    /// A password set, or changed again, before the question about a lost one has its answer: it isn't
+    /// one, so the next opening asks (D880). Said before the save with it, which may be the last.
+    private static func markUnanswered(
+        _ store: DocumentStore, _ key: PackageCrypto.Key, fileURL: URL?, center: CollabCenter
+    ) {
+        guard session(store) == nil, let id = documentID(store), center.isUnanswered(id, store.fileSeal),
+            center.isSessionsFile(fileURL, id)
+        else { return }
+        center.recordVersions(id, now: true) { $0.passwordSetUnanswered(key.info.tag) }
     }
 
     private static func documentID(_ store: DocumentStore) -> String? {
@@ -380,10 +396,10 @@ public enum SessionFile {
             if store.fileSeal.sealingKey == nil {
                 // Removed outside the session: said in the Keychain, so nobody is asked (D877). Not for
                 // a file that may be a copy of the session's.
-                if old != nil, center.isCertainlySessionsFile(fileURL, id) { center.passwordRemoved(id) }
-            } else if old == nil, center.wasSealed(id) {
+                if let old, center.isCertainlySessionsFile(fileURL, id, old) { center.passwordRemoved(id) }
+            } else if center.isUnanswered(id, store.fileSeal) || old == nil && center.wasSealed(id) {
                 // A password set on a plain file that may have taken the encrypted one's place, and the
-                // person hasn't said so (D877): what's kept waits for the next opening.
+                // person hasn't said so (D877, D880): what's kept waits for the answer.
                 return
             } else if center.isSessionsFile(fileURL, id) {
                 center.convertFiles(id, to: store.fileSeal.forSession(at: fileURL), from: old)
@@ -613,6 +629,7 @@ open class FileBaseDocument: NSDocument {
         let isCopy =
             saveOperation == .saveAsOperation && before != nil && store.collab == nil && savesStoreModel
             && fileURL.map { CollabCenter.match($0, url) != .same } == true
+        let asked = store.passwordGone
         if isCopy { CollabCenter.separate(store) }
         // A live session learns what the document's own file holds (OPN-63): only saves that
         // write it count, not a copy saved or autosaved elsewhere.
@@ -628,8 +645,11 @@ open class FileBaseDocument: NSDocument {
                 self.currentSave = nil
                 self.currentOperation = nil
             }
-            // It wasn't written, so the window is still the file it was.
-            if isCopy, error != nil { self.store.updateDocument { $0.manifestExtra["documentID"] = before } }
+            // It wasn't written, so the window is still the file it was, and what was asked about it holds.
+            if isCopy, error != nil {
+                self.store.updateDocument { $0.manifestExtra["documentID"] = before }
+                self.store.passwordGone = asked
+            }
             self.fileBase.finished(save, ok: error == nil, store: self.store, url: url)
             completionHandler(error)
         }
@@ -647,8 +667,19 @@ open class FileBaseDocument: NSDocument {
     }
 
     nonisolated open override func read(from url: URL, ofType typeName: String) throws {
-        MainActor.assumeIsolated { if Self.duplicating { store.isNewCopy = true } }
-        try super.read(from: url, ofType: typeName)
+        try MainActor.assumeIsolated {
+            if Self.duplicating { store.isNewCopy = true }
+            // What a locked window held isn't the document any more, unless what's read is locked too,
+            // which says so itself. Kept, every save would write it over what's edited next (D880).
+            let locked = lockedFiles
+            lockedFiles = nil
+            do {
+                try super.read(from: url, ofType: typeName)
+            } catch {
+                lockedFiles = locked
+                throw error
+            }
+        }
     }
 
     /// Never written off the main thread: the base's bookkeeping in `write` needs the main actor.

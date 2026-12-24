@@ -72,6 +72,9 @@ public final class DocumentStore {
     /// The document is in a live session and has lost its password, and the person hasn't said how
     /// (D877). It isn't in the session meanwhile.
     public internal(set) var passwordGone: PasswordGone?
+    /// Where the document's file was when it was last opened or saved: an answer to `passwordGone` is
+    /// about that file only (D880).
+    @ObservationIgnored var savedAt: URL?
     /// It was just made as a copy of another document (Duplicate): it takes an id of its own once its
     /// content is read, and unlocked (D876).
     @ObservationIgnored var isNewCopy = false

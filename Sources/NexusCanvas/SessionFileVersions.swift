@@ -24,6 +24,9 @@ struct SessionFileVersions: Codable, Equatable {
     /// nothing has been sealed since: files still sealed on disk were left by that (D863), and there's
     /// nothing to ask (D877). Nil otherwise, as in a record from before this was kept.
     private(set) var plain: Bool?
+    /// The key (`Info.tag`) of a password set on a plain document while its question had no answer
+    /// (D880): a document that opens with it is asked about too, before anything rejoins.
+    private(set) var unanswered: String?
 
     /// A number later than any before it. It follows the clock, so it still is one if this
     /// record is lost.
@@ -71,7 +74,13 @@ struct SessionFileVersions: Codable, Equatable {
         floors = [:]
         confirmed = nil
         plain = true
+        unanswered = nil
     }
+
+    mutating func passwordSetUnanswered(_ tag: String) { unanswered = tag }
+
+    /// The person said to go on with that password.
+    mutating func answered() { unanswered = nil }
 
     /// `base-next` was renamed to `base`.
     mutating func confirm() {
@@ -132,19 +141,31 @@ extension CollabCenter {
             }
     }
 
+    /// Whether the person has yet to say what became of the password the session's files were sealed
+    /// with: the document has none, or one that was set before they did (D877, D880).
+    func isUnanswered(_ documentID: String, _ seal: FileSeal) -> Bool {
+        if seal.isWithheld { return false }
+        guard let key = seal.sealingKey else { return wasSealed(documentID) }
+        return versions(documentID)?.unanswered == key.info.tag
+    }
+
     /// Records that the document has no password any more, and that the person knows (D877).
     func passwordRemoved(_ documentID: String) {
         recordVersions(documentID, now: true) { $0.passwordRemoved() }
     }
 
-    /// The question for a plain document that would rejoin a session whose files were sealed, if
-    /// there is one (Collaborate…, which would start another session in its place).
+    /// The question before another session starts in the place of one whose files were sealed
+    /// (Collaborate…). Also when that session's record is gone: its secret and its sealed files would
+    /// be lost to the real file (D880).
     func passwordGone(_ store: DocumentStore, documentID: String, fileURL: URL?) -> PasswordGone? {
-        guard !store.fileSeal.isWithheld, store.fileSeal.forSession(at: fileURL).sealingKey == nil,
-            let record = record(documentID), share.secrets.secret(Self.account(documentID)) != nil,
-            isSessionsFile(fileURL, documentID), wasSealed(documentID)
+        let seal = store.fileSeal.forSession(at: fileURL)
+        guard share.secrets.secret(Self.account(documentID)) != nil, isSessionsFile(fileURL, documentID),
+            isUnanswered(documentID, seal)
         else { return nil }
-        return PasswordGone(documentID: documentID, fileURL: fileURL, unsent: !record.saved.outbox.isEmpty)
+        let record = record(documentID)
+        return PasswordGone(
+            documentID: documentID, fileURL: fileURL, unsent: record?.saved.outbox.isEmpty == false,
+            hasNewPassword: seal.sealingKey != nil, canRejoin: record != nil)
     }
 
     func forgetVersions(_ documentID: String) {
