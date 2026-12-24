@@ -2445,6 +2445,10 @@
       "comment" : "UI text (SyncViews.swift)",
       "extractionState" : "migrated"
     },
+    "A live session keeps a password-protected document in memory while it’s locked. What it keeps on this Mac’s disk is sealed with the document’s password." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
     "A merge driver that merges maps topic by topic, and diffs that read as outlines" : {
       "comment" : "Settings row detail",
       "extractionState" : "migrated"

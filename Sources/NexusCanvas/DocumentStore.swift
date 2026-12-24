@@ -38,6 +38,12 @@ public final class DocumentStore {
     @ObservationIgnored public var onChange: ((Patch, ChangeKind) -> Void)?
     /// The live session this document is in, if any (M46).
     @ObservationIgnored public weak var collab: (any CollabBinding)?
+    /// How what's kept on disk about this document outside its own file is written, with the
+    /// document's key while it has a password (D730). `SessionFile` sets it; the live session
+    /// follows it.
+    @ObservationIgnored public internal(set) var seal: FileSeal = .plain {
+        didSet { (collab as? CollabSession)?.seal = seal }
+    }
     /// The document's contents are being made for its own file (`SessionFile.willSave`), for
     /// the save with that ticket.
     @ObservationIgnored public var onWillSaveFile: ((SaveTicket) -> Void)?
