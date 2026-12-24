@@ -640,6 +640,8 @@ public final class CollabSession: CollabBinding {
     /// The "(changed on disk)" canvas the last clash with the file left for each canvas, as it
     /// was left (OPN-306), while the document is open.
     @ObservationIgnored var diskCopies: [CanvasID: (copy: CanvasID, canvas: Canvas)] = [:]
+    /// The clock that names when the file was read (tests set it).
+    @ObservationIgnored var now: () -> Date = { Date() }
     /// The canvas this window last said it's on (`setPresence`).
     @ObservationIgnored var myCanvas: CanvasID?
     /// The join page's read-only view: the document as a viewer bundle, sealed with the

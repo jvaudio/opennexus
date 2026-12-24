@@ -12,11 +12,20 @@ extension CollabFileTests {
             .filter { $0.title == "Launch plan (changed on disk)" }
     }
 
+    /// `m`'s document is closed, and `other` has heard that they left.
+    func leaves(_ m: CollabMac, alone other: CollabMac) async throws {
+        let s = try #require(other.session)
+        try m.closeFile()
+        await whenPresence(s) { s.people.isEmpty }
+    }
+
     /// Three clashes on one canvas while it's open: one "(changed on disk)" canvas, holding the
     /// file's latest side; the window keeps its own; the others get the same; the file too.
+    /// Ben's document is closed meanwhile: with someone else connected a copy isn't reused (D727).
     @Test func repeatedClashesWithTheFileReuseOneChangedOnDiskCanvas() async throws {
         let (a, b) = try await session()
         let pricing = try topic(a, "Pricing")
+        try await leaves(b, alone: a)
         for i in 1...3 {
             a.rename(pricing, "Pricing (Ana \(i))")
             try agentEdits(a, pricing, "Pricing (agent \(i))")
@@ -26,6 +35,7 @@ extension CollabFileTests {
         #expect(copies.count == 1, "\(copies.map(\.title))")
         #expect(copies.first?.nodes[pricing]?.text == "Pricing (agent 3)")
         #expect(a.text(pricing) == "Pricing (Ana 3)" && a.store.model.canvasOrder.count == 2)
+        try b.openFile()
         await whenChanged(b.store) {
             b.store.model.canvasOrder.count == 2 && b.text(pricing) == "Pricing (Ana 3)"
                 && self.changedOnDiskCopies(b).first?.nodes[pricing]?.text == "Pricing (agent 3)"
