@@ -484,12 +484,14 @@ public final class CanvasController {
         // that exists, preferring the one the change is about.
         // Someone else's edit in a live session (M46) never moves this person to its canvas.
         let remote = store.applyingRemote
+        if patch.isEmpty { hideOrShowTexts() }
         let ended = !committingOwnPatch && endEditingWithoutAPlace(patch)
         if patch.changesCanvasSet {
             // Nor does any change move a person who is typing (D882): one that comes from another
             // device through the file names the canvas to show too.
             if store.canvas(canvasID) == nil
-                || (patch.canvases[patch.canvasID]?.after != nil && !committingOwnPatch && !remote)
+                || (patch.canvases[patch.canvasID]?.after != nil && !committingOwnPatch && !remote && edit == nil
+                    && popoverDraft == nil)
             {
                 let target = store.canvas(patch.canvasID) != nil ? patch.canvasID : store.model.canvasOrder.first
                 if let target, target != canvasID {
@@ -505,7 +507,7 @@ public final class CanvasController {
             }
         }
         let aboutThis = patch.canvasID == canvasID
-        guard aboutThis || (remote && patch.canvases[canvasID] != nil), !committingOwnPatch
+        guard aboutThis || patch.canvases[canvasID] != nil, !committingOwnPatch
         else {
             if ended { onEditChange?(nil) }
             return
@@ -610,6 +612,7 @@ public final class CanvasController {
         if let marks { e.marks = marks }
         e.pendingInput = nil
         e.typed = true
+        typedCount += 1
         edit = e
         updateSlashFromEditor(text)
         rebuildScene()
@@ -720,6 +723,7 @@ public final class CanvasController {
             if chord.modifiers.contains(.command), let id = command(for: chord), perform(id) { return .handled }
             return handlePresentKey(chord, characters: characters) ? .handled : .ignored
         }
+        if !keptTexts.isEmpty { return handleKeptTextKey(chord) }
         if convert != nil { return handleConvertKey(chord, characters: characters) ? .handled : .ignored }
         if mapShot != nil { return handleMapShotKey(chord) ? .handled : .ignored }
         aiNotice = nil
