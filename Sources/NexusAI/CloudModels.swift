@@ -19,7 +19,9 @@ package enum CloudModel {
     /// that are kept but can't be read (nil), or no model to check, count as one: nothing then
     /// says the text stays here.
     package static func isCloud(_ model: String?, marks: () -> CloudMarks?) -> Bool {
-        false
+        guard let model else { return true }
+        if isNamed(model) { return true }
+        return marks()?.covers(model) ?? true
     }
 
     /// Whether `model`'s name says it runs in the cloud: it ends in `:cloud` or `-cloud`, in

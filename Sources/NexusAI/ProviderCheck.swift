@@ -84,7 +84,7 @@ public enum ProviderCheck {
         _ config: ProviderConfig, allowList: HostAllowList, network: ProviderNetwork,
         key: @escaping @Sendable () -> String?, timeout: Duration = .seconds(20)
     ) async -> CloudMarks? {
-        guard config.enabled, config.preset.marksCloudModels, config.locality == .remote else { return nil }
+        guard config.enabled, config.preset.marksCloudModels, config.locality == .loopback else { return nil }
         let secret = key()
         guard
             let provider = ProviderFactory.make(
