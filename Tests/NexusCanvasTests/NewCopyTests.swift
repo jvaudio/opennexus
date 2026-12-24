@@ -182,10 +182,11 @@ final class CopiedDocument: SavingDocument {
             let key = CollabMac.key()
             let doc = try original(key)
             CopiedDocument.remembered = nil
-            let before = kept()
             let copy = try #require(try doc.duplicate() as? CopiedDocument)
             defer { copy.close() }
             #expect(copy.lockedFiles != nil)
+            // Making the duplicate's contents sealed the original's own chats again.
+            let before = kept()
             try copy.unlock(key)
             #expect(copy.id != nil && copy.id != id)
             #expect(copy.store.model.chats == [chat])
@@ -272,10 +273,9 @@ final class CopiedDocument: SavingDocument {
         try fm.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.moveItem(at: renamed, to: moved)
         #expect(try resolved(mark) == moved.resolvingSymlinksInPath().path)
-        // Another file where the first was: which of the two the bookmark finds.
+        // With another file where the first was, that one is found: the place rule can't go by the
+        // bookmark alone.
         try CollabMac.write(launchPlanDocument(), to: url)
-        let found = try resolved(mark)
-        print("BOOKMARK with another file at the old path finds: \(URL(fileURLWithPath: found).lastPathComponent)")
-        #expect([url, moved].map { $0.resolvingSymlinksInPath().path }.contains(found))
+        #expect(try resolved(mark) == url.resolvingSymlinksInPath().path)
     }
 }
