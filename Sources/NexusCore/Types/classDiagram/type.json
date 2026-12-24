@@ -270,6 +270,20 @@
   "summary": "Classes with their attributes and methods, and how they relate",
   "technical": true,
   "thumbnail": "classDiagram",
+  "thumbnailLines": [
+    "box 0.3 0 0.4 0.4",
+    "line 0.3 0.13 0.7 0.13",
+    "line 0.3 0.27 0.7 0.27",
+    "box 0 0.62 0.36 0.34",
+    "line 0 0.74 0.36 0.74",
+    "box 0.64 0.62 0.36 0.34",
+    "line 0.64 0.74 1 0.74",
+    "line 0.18 0.62 0.18 0.52",
+    "line 0.18 0.52 0.82 0.52",
+    "line 0.82 0.52 0.82 0.62",
+    "line 0.5 0.52 0.5 0.47",
+    "loop 0.5 0.4 0.56 0.47 0.44 0.47"
+  ],
   "tint": "#1E8BE0",
   "topicText": {
     "main": "Class",

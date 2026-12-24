@@ -15,13 +15,11 @@ struct StrideTab: View {
         let threats = Stride.threats(c).filter { $0.element == id }
         let suggestions = Stride.suggestions(for: id, in: c)
         let applicable = Stride.applicable(to: type, in: c.type)
+        let caption = type.flatMap { DiagramCatalog.info($0, in: c.type) }.map { Loc.t($0.caption) }
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(
-                    ([type.flatMap { DiagramCatalog.info($0, in: c.type)?.caption }, number].compactMap { $0 })
-                        .joined(separator: " · ")
-                )
-                .font(.chrome(11, weight: .semibold)).foregroundStyle(.chromeSecondary)
+                Text([caption, number].compactMap { $0 }.joined(separator: " · "))
+                    .font(.chrome(11, weight: .semibold)).foregroundStyle(.chromeSecondary)
                 Text(c.nodes[id]?.text ?? "").font(.chrome(18, weight: .semibold))
             }
             if applicable.isEmpty {

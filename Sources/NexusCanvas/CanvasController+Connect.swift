@@ -38,9 +38,12 @@ extension CanvasController {
         // refers to (`int order_id FK` beside ORDER; OPN-139).
         let rows = Set(canvas.compartmentOwners().keys)
         func row(_ e: RelationshipEnd) -> Bool { e.topic.map(rows.contains) ?? false }
-        let ranked = measured.sorted { a, b in
+        var ranked = measured.sorted { a, b in
             row(a.end) != row(b.end) ? !row(a.end) : a.d == b.d ? before(a.end, b.end) : a.d < b.d
         }.map(\.end)
+        // A state can lead to itself (`Idle --> Idle`): offered after every other, so ↩ alone
+        // never picks it (OPN-371).
+        if diagramChrome.transitions, let state = source.topic, state != canvas.root { ranked.append(source) }
         let hints = ConnectState.hints(count: ranked.count)
         var state = ConnectState(
             source: source,
@@ -129,6 +132,7 @@ extension CanvasController {
             return (to, rid)
         }
         guard let (_, rid) = result else { return }
+        sayRefusal(of: rid)
         selection = Selection(primary)
         selectedElement = .relationship(rid)
         var session = EditSession(node: primary, text: "", selectAll: false)
@@ -137,6 +141,14 @@ extension CanvasController {
         mode = .edit
         onEditChange?(edit)
         onSceneChange?(true)
+    }
+
+    /// Says why the canvas's type refuses the relationship just drawn, in the package's words
+    /// (`connections`' `why`); nothing for one it allows. The flow is kept, red and dashed: a
+    /// kind changed at either end can make it right (OPN-371). The data flow rules say theirs on
+    /// the rule card.
+    func sayRefusal(of relationship: String) {
+        if let refusal = scene.refusals.first(where: { $0.flow == relationship }) { showToast(refusal.why) }
     }
 }
 

@@ -85,8 +85,9 @@ public enum DiagramKit {
     /// The featured Convert tiles, numbered and chosen by the digit keys 1–8.
     public static let maxFeaturedTiles = 8
 
-    /// The line drawings a package's `thumbnail` can name: NexusCanvas's `TypeGlyph.drawings`,
-    /// held to this list by a test.
+    /// The drawings a package's `thumbnail` can borrow by name: each is the `thumbnailLines` of
+    /// the built-in type that gives the name too (a test holds the two together). A type with a
+    /// drawing of its own needs no name, so it isn't added here (D776).
     public static let thumbnailIDs = [
         "architecture", "brace", "classDiagram", "dataFlow", "erDiagram", "fishbone", "flowchart", "logic", "matrix",
         "mindmap", "org", "sequence", "stateDiagram", "swimlane", "threatModel", "timeline", "tree", "treeTable",
@@ -703,6 +704,7 @@ public enum DiagramKit {
         return out
     }
 
-    /// The Mermaid flavours the exporter writes (`MermaidFormat.Flavour`).
+    /// The Mermaid flavours a package's `export.mermaid` can name: those registered in
+    /// NexusInterchange (`MermaidFormat.Flavour`), held to this list by a test.
     public static let mermaidFlavours = ["mindmap", "flowchart", "sequence", "class", "er", "state"]
 }

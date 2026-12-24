@@ -88,13 +88,37 @@ struct RelationshipSection: View {
         ("message", Loc.t("Message")), ("association", Loc.t("Association")), ("inheritance", Loc.t("Inheritance")),
     ]
 
-    /// The kinds "Technical type" offers.
-    var kindOptions: [(String, String)] { Self.kinds }
+    /// The kinds "Technical type" offers: the canvas's type's own (a class diagram's, an entity
+    /// relationship's cardinalities, a state machine's transition), then the general ones
+    /// (OPN-371).
+    var kindOptions: [(String, String)] {
+        let own = controller.drawnRelationshipKinds.map { ($0.id, Loc.t($0.name ?? $0.id)) }
+        let ids = Set(own.map(\.0))
+        return own + Self.kinds.filter { !ids.contains($0.0) }
+    }
 
-    /// Makes the relationship the kind chosen in "Technical type".
-    func choose(_ kind: String) { set { $0.kind = kind == "relationship" ? nil : kind } }
+    /// Makes the relationship the kind chosen in "Technical type". One of the type's own is drawn
+    /// as that kind, as when it is typed on the label.
+    func choose(_ kind: String) {
+        if let k = controller.drawnRelationshipKinds.first(where: { $0.id == kind }) {
+            controller.setRelationshipKind(rel.id, k, label: nil)
+        } else {
+            set { $0.kind = kind == "relationship" ? nil : kind }
+        }
+    }
 
-    static func capName(_ id: String) -> String { id.replacingOccurrences(of: "-", with: " ").capitalized }
+    /// An end cap's name, on its tooltip and to VoiceOver.
+    static func capName(_ id: String) -> String {
+        let names = [
+            "none": Loc.t("None"), "arrow": Loc.t("Arrow"), "filled-arrow": Loc.t("Filled arrow"),
+            "triangle": Loc.t("Triangle"), "diamond": Loc.t("Diamond"), "filled-diamond": Loc.t("Filled diamond"),
+            "dot": Loc.t("Dot"), "open-dot": Loc.t("Open dot"), "bar": Loc.t("Bar"),
+            "crows-foot": Loc.t("Crow’s foot"), "square": Loc.t("Square"), "exactly-one": Loc.t("Exactly one"),
+            "zero-or-one": Loc.t("Zero or one"), "one-or-more": Loc.t("One or more"),
+            "zero-or-more": Loc.t("Zero or more"),
+        ]
+        return names[id] ?? id
+    }
 
     var body: some View {
         PanelSection(
@@ -211,13 +235,14 @@ struct RelationshipSection: View {
 
     func capTiles(_ caps: [(String, String, Bool)], index: Int) -> some View {
         ForEach(caps, id: \.0) { id, d, filled in
+            let name = Self.capName(id)
             Tile(selected: rel.ends[index] == id, height: 24) {
                 set { $0.ends[index] = id }
             } content: {
                 PathIcon(d: d, lineWidth: 1.4, filled: filled)
             }
-            .help(Self.capName(id))
-            .accessibilityLabel(index == 0 ? Loc.f("Start cap %@", id) : Loc.f("End cap %@", id))
+            .help(name)
+            .accessibilityLabel(index == 0 ? Loc.f("Start cap %@", name) : Loc.f("End cap %@", name))
         }
     }
 }

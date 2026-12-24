@@ -5,7 +5,8 @@ example is the UML class diagram (`classDiagram`, OPN-138, PR #71). It was the f
 built on the kit rather than moved onto it. The entity relationship diagram (`erDiagram`,
 OPN-139, PR #82) came next, and shows what a second type can reuse.
 
-Everything here was checked against `next/0.6` at `b89c448`. Where the kit still needs an
+Everything here was checked against `next/0.6` at `fd82f490` and the change that made the
+card's drawing and the Mermaid flavours registrations (OPN-353). Where the kit still needs an
 edit outside the type's package, the step says so and the edit is listed under
 [Where the kit still needs hand edits](#where-the-kit-still-needs-hand-edits).
 
@@ -20,9 +21,10 @@ Background, if you want the reasons behind the format:
 A type is a folder of JSON. Anything the format can say goes in the folder. Anything it
 can't say is Swift, registered under an id, and the package names that id. Don't switch on
 your type's own id: the class diagram added no `case .classDiagram` and no `if type == …`.
-A little older code still does. `selectHints` in `Overlays.swift` has a case each for the
-architecture diagram and the sequence (step 3), and a few lines ask for the mind map, such
-as the one that applies the default structure to a new document.
+No `switch` in `Sources/` may have a case for a type, a Mermaid flavour or a card drawing:
+`TypeKitGateTests.noSwitchNamesAType` scans the sources and fails on one (D776). A few lines
+still ask for the mind map, such as the one that applies the default structure to a new
+document.
 
 | What the type needs | Data in the package | Code, named by id |
 | --- | --- | --- |
@@ -32,18 +34,18 @@ as the one that applies the default structure to a new document.
 | How flows draw | `edgeKinds` | `drawing` with `drawingDrawsFlows: true` |
 | Decorations on typed nodes (captions, kickers, boxes) | | `drawing` |
 | Panels, cards and keys that are this type's feature | | `chrome` |
-| Home and recents card drawing | | `thumbnail` |
+| Home and recents card drawing | `thumbnailLines`, or `thumbnail` to borrow a built-in type's | |
 | Refused connections | `connections` | `rules.provider` (only `dfd`) for richer checks |
 | Key hints, colour mode, Convert tile, Home card | `hints`, `colorMode`, `convert`, `home` | |
 | Starters and a guide | `starters/*.json`, `guide.json` | |
-| Mermaid export | `export.mermaid` names a flavour | each flavour is code in `MermaidFormat` |
+| Mermaid export | `export.mermaid` names a flavour | each flavour is code beside its exporter, registered in `MermaidFormat.Flavour.allCases` |
 
 If your type can be built from the right-hand column's existing ids, it needs no Swift at
-all, apart from the edits listed at the end. The class diagram needed new code for four
-ids: the `classes` inference provider, and the `classDiagram` drawing, chrome and thumbnail.
-It also needed one new format key, `compartments`. The ER diagram needed three: the
-`entities` provider, the `erDiagram` thumbnail and the `er` Mermaid flavour. It names the
-class diagram's chrome, and no drawing.
+all, apart from the edits listed at the end. The class diagram needed new code for three
+ids: the `classes` inference provider, and the `classDiagram` drawing and chrome.
+It also needed one new format key, `compartments`. The ER diagram needed two: the
+`entities` provider and the `er` Mermaid flavour. It names the class diagram's chrome, and no
+drawing. The state machine needed two: the `transitions` chrome and the `state` flavour.
 
 ## 1. The package and its manifest
 
@@ -110,15 +112,14 @@ diagram's identity and naming keys:
   on it: every type has it.
 - **`layout.structure`** picks a layout engine as `family.variant`. A graph layout gives
   `direction`, `rankGap` and `nodeGap` together. The loader checks only the pattern, so use a
-  structure a built-in already uses: `graph.right` (architecture, DFD, threat model, class
-  and ER diagrams), `flow.down`, `swimlane.rows`, `sequence.lifelines`, or one of the hierarchy
+  structure a built-in already uses: `graph.right` (architecture, DFD, threat model, class,
+  ER and state diagrams), `flow.down`, `swimlane.rows`, `sequence.lifelines`, or one of the hierarchy
   structures.
 - **`convert`** puts the type in Convert (⌥⌘T). The `featured` tiles 1–8 are all taken, so
   a new type takes the next `more` tile. The class diagram took `more` 8, the ER diagram 9
   and the state machine 10, so the next is 11. `words` are what the assistant converts by ("turn this into a class
   diagram"), in lower case. `wordOrder` is the type's turn among those words; take one no
-  type uses (1–14 are taken, so the next is 15). A test fixture also holds `more` 11: see
-  the [hand edits](#where-the-kit-still-needs-hand-edits).
+  type uses (1–14 are taken, so the next is 15).
 - **`home`** gives the type a card among Home's New cards. The class diagram has none:
   new types are reached through the starter picker, which lists every type (a proposed
   decision in `plans/0.6-uml-class.md`).
@@ -208,7 +209,7 @@ the list matches the folders in `Types/`.
 
 The interface shows the package's English text through the string catalog,
 `Sources/NexusScene/Resources/Localizable.xcstrings`. This includes the type's name and
-summary, kind names, edge kind names, hint labels, refusal reasons, the colour mode row's
+summary, kind names and captions, edge kind names, hint labels, refusal reasons, the colour mode row's
 label, the starters' names, summaries and kickers, and the guide's steps. Add the missing keys
 with:
 
@@ -219,6 +220,15 @@ NEXUS_WRITE_CATALOG=1 swift test --filter writeStringCatalog
 Since OPN-330 this only inserts missing keys and leaves every other line as it is.
 `LocalizationTests` and `DiagramKitPackageTests.hintsNameCommandsAndWordsAreLocalisable`
 fail on any key that's missing.
+
+An importer's report lines ("State diagram statement") are interface text too. Write them as
+`CoreText.t("…")`, or `CoreText.f("… %@", x)` with a value in them, as `StateDiagramReport` and
+`MermaidClass` do. The scan reads `Sources/NexusInterchange`, so a line written that way must be
+in the catalog; it doesn't see a plain `report.skip("…")`, which would stay English.
+
+Not in the catalog, because they aren't interface text: the root's and new topics' text
+("Entities", "string name") and an imported `[*]`'s ("Start", "End"), which are written into the
+document; and a kind's `category`, which only the icon library's own kinds show.
 
 ## 2. Node kinds and edge kinds
 
@@ -296,7 +306,11 @@ diagram has six:
 Each kind also has a `width` and a `labelStyle`. The optional `name` (added by OPN-138) is
 for lists that show the kinds. With the `classDiagram` chrome's `relationshipKinds`, Connect
 mode draws the first kind, the label editor that opens after it lists the names, and
-committing a name sets the kind. Committing Mermaid's notation works too, but that is code
+committing a name sets the kind. With the `transitions` chrome (the state machine's) Connect
+draws the first kind too, and also offers the state it starts from, last, for a transition to
+itself. Its label is always a label: nothing typed there names a kind. Tab on a state adds the
+next state and the transition to it, label first. With either chrome the format panel's
+"Technical type" menu lists the type's kinds. Committing Mermaid's notation works too, but that is code
 (`CanvasController.relationshipKind`): it knows the class diagram's arrows, by edge kind id,
 and the ER diagram's cardinalities (`||--o{`), by the kinds' `ends`.
 
@@ -353,8 +367,7 @@ Limits:
   Connect modes keep the bar every type has.
 - A hint must name a command. A key with no command can't be a package hint, such as the
   sequence's ⌥↩ "return message". That keeps the sequence's hints in `selectHints`
-  (`Overlays.swift`). The architecture's are there too, though all three name commands:
-  they haven't been moved yet.
+  (`Overlays.swift`), under the `messages` chrome flag.
 
 A hint only describes a key; it doesn't change what the key does. The class diagram's
 "Tab on a member adds the next member" is the `classDiagram` chrome's `members` flag
@@ -378,8 +391,7 @@ Be aware: on `next/0.6` the only code that reads a theme's colour modes is the t
 editor (`ThemeSheets.swift`). Nothing on the canvas draws from it yet, so `colorMode`
 changes what the theme stores, not how the canvas looks.
 
-Hand edit: `PackageColorModeTests.storedModes` is a literal of every type's stored mode. A
-type that names a `colorMode` must be added to it, as the class and ER diagrams were.
+`PackageColorModeTests.storedModes` reads the inventory (step 6), so it needs no edit.
 
 ## 5. Refused connections (OPN-320)
 
@@ -408,10 +420,10 @@ Things to know before you write the table:
   (OPN-327). With a `rules.provider` that reports refusals itself
   (`DiagramRuleProvider.refusalCheck`; only `dfd` does), the generic check leaves the type to
   that provider, so nothing is flagged twice.
-- **The reason is shown only by the rule card**, which is the `dataFlow` and `threatModel`
-  chrome's (`DiagramChrome.ruleCard`). On other types, the class diagram included, the
-  flow is flagged but its reason is on the scene, not on screen. Only the rule card offers
-  Ignore, and the severity is always error.
+- **The reason is said as the flow is drawn**, in a toast, when Connect mode or the `transitions`
+  chrome's Tab draws one the table refuses (`CanvasController.sayRefusal`). The flow is still
+  added. After that it is only flagged. The rule card, with its Ignore and fixes, is the
+  `dataFlow` and `threatModel` chrome's (`DiagramChrome.ruleCard`). The severity is always error.
 
 ## 6. Pinned counts: the inventory (OPN-330)
 
@@ -472,7 +484,7 @@ drawn by `DecorRenderer`. The class diagram added `SceneDecor.compartments`, the
 with its dividers. That needed `DecorRenderer` work for the canvas, and `SVGExporter` work
 for the box's gradient and shadow in SVG.
 
-Two more parts are code named by id:
+One more part is code named by id, and one is data:
 
 - **`chrome`**: the type's panels, cards and keys, `DiagramChrome.providers`
   (`Sources/NexusCanvas/DiagramChrome.swift`). An id names a behaviour, not a type:
@@ -482,18 +494,37 @@ Two more parts are code named by id:
   is read wherever the behaviour lives (`CanvasController`'s key handling, the label editor);
   the canvas asks `diagramChrome`, never the type. Register new chrome in
   `DiagramKit.chromeIDs` and, in the same order, the schema's `chrome` enum.
-- **`thumbnail`**: the line drawing on the type's cards, a `case` in `TypeGlyph`
-  (`Sources/NexusCanvas/HomeView.swift`). Register it in `TypeGlyph.drawings`,
-  `DiagramKit.thumbnailIDs` and the schema's `thumbnail` enum, all three in the same order.
-  It must draw lines no other thumbnail draws (the same test). Without one, the card draws a
-  mind map's hub.
+- **`thumbnailLines`**: the line drawing on the type's cards, one stroke a line. All numbers are
+  from 0 to 1: `x` and widths are fractions of the card's width, `y` and heights of its height.
+
+  ```json
+  "thumbnailLines": [
+    "box 0 0.16 0.36 0.64",
+    "line 0.36 0.56 0.64 0.56",
+    "box 0.64 0.16 0.36 0.64"
+  ]
+  ```
+
+  | Stroke | Draws |
+  | --- | --- |
+  | `line x y x y …` | from each point to the next |
+  | `loop x y x y x y …` | the same, closed |
+  | `box x y width height [corner]` | a rectangle; the corner's radius is a fraction of the height |
+  | `ellipse x y width height` | an ellipse in that box |
+  | `circle x top diameter [right]` | a circle centred on `x`, or `right` of it; `diameter` and `right` are fractions of the height |
+  | `curve x y`, then `x y x y` … | a quadratic: a control point and an end each |
+  | `cubic x y`, then `x y x y x y` … | a cubic: two control points and an end each |
+
+  It is registered nowhere else. `ThumbnailLineTests.everyTypeDrawsItsOwn` wants one from every
+  built-in type, unlike any other's. A pack may give `thumbnail` instead, the name of a drawing
+  a built-in lends (`DiagramKit.thumbnailIDs`). With neither, the card draws a mind map's hub.
 
 ## 8. Mermaid: Copy as Mermaid and Export (OPN-299)
 
 `export.mermaid` names the Mermaid flavour that suits the type: `mindmap`, `flowchart`,
 `sequence`, `class`, `er` or `state` (`MermaidFormat.Flavour`, `DiagramKit.mermaidFlavours`). Every type
 must name one. The class diagram says `"export": { "mermaid": "class" }`, the ER diagram
-`"er"`.
+`"er"`. Settings › Export and the export sheet list every registered flavour by themselves.
 
 `MermaidFormat.flavour(for:)` reads it, and every Mermaid path goes through it:
 
@@ -507,7 +538,8 @@ must name one. The class diagram says `"export": { "mermaid": "class" }`, the ER
 `CopyMermaidTests.copyMatchesExport` runs once for each built-in package with
 `export.mermaid`, so a new type is covered without a new test.
 
-How a flavour writes the type is code. `MermaidFormat.classDiagram` hands a type with
+How a flavour writes the type is code, registered as a `MermaidFormat.Flavour`
+(`Sources/NexusInterchange/MermaidFlavour.swift`). `MermaidFormat.classDiagram` hands a type with
 `compartments` to `MermaidClass.export` (`Sources/NexusInterchange/MermaidClass.swift`).
 That writes classes with their members, the kinds as annotations (`<<interface>>`) and each
 relationship kind's arrow (`--|>`, `..|>`, `*--`, …). Mermaid `classDiagram` text imports as
@@ -519,17 +551,30 @@ the type `MermaidClass.type` finds: the first type with compartments and the `cl
 A type that needs a flavour Mermaid has but the exporter doesn't (`requirementDiagram`, say) is
 code. The ER diagram's `er` is the example to copy:
 
-1. A `MermaidFormat.Flavour` case and its writer, called from `MermaidFormat.export`
-   (`Sources/NexusInterchange/DiagramText.swift`). The export sheet lists every case by
-   itself.
-2. `DiagramKit.mermaidFlavours` and the schema's `export.mermaid` enum.
-3. The `export.flavour` menu in `Sources/NexusCanvas/SettingsSchema.swift`, so it can be
-   chosen in Settings › Export. No test catches a missing one: `er` isn't there yet (OPN-353).
-4. To read it back, an importer, and a branch for its header line (`erdiagram`, lower-cased)
-   beside the others in the same file. Without one, the text is refused as unsupported.
+1. A new file, `Sources/NexusInterchange/Mermaid<Name>.swift`, with the writer, the reader and
+   the registration, which says which first line opens it:
 
-PlantUML (`PlantUMLFormat.export`) follows the type's flavour, but writes only sequences,
-flowcharts and mind maps. Class and ER diagrams export to PlantUML as mind maps.
+   ```swift
+   extension MermaidFormat.Flavour {
+       public static let er = MermaidFormat.Flavour(
+           "er", opens: { $0.hasPrefix("erdiagram") }, write: { MermaidER.export($0) },
+           read: { MermaidER.parse($0, title: $1, report: &$2) })
+   }
+   ```
+
+   A reader returns nil when its type isn't loaded, and the text is refused as unsupported. If
+   the flavour's diagrams have names, it says which words they may be with a `MermaidNames` of
+   its own (`MermaidER.rule`).
+2. Its entry in `MermaidFormat.Flavour.allCases` (`MermaidFlavour.swift`).
+3. Its name in `DiagramKit.mermaidFlavours` and the schema's `export.mermaid` enum, in the same
+   order. `TypeKitGateTests.theFlavourListsAgree` holds the three lists together.
+
+Nothing else lists flavours: the exporter, the importer, the export sheet and Settings read
+`allCases`. The catalog writer adds the name as a Settings option.
+
+PlantUML (`PlantUMLFormat.export`) follows the type's flavour: a flavour may register a
+`plantUML` writer. Only `sequence` and `flowchart` do. Class, ER and state diagrams export to
+PlantUML as mind maps.
 
 ## 9. Starters
 
@@ -644,7 +689,7 @@ beside the built-ins for that task only. The fixtures in `Tests/NexusCanvasTests
 Many tests cover a new type without new code, because they loop over every built-in
 package: schema and canonical form (`DiagramKitPackageTests`), hints and strings, Copy as
 Mermaid (`CopyMermaidTests`), the inventory pins, starter content rules and goldens, and the
-drawing, chrome and thumbnail registries. They run once you add the package.
+drawing and chrome registries, its card's drawing and the scan for switches. They run once you add the package.
 
 What a new type brings, modelled on the class diagram's
 `Tests/NexusCanvasTests/ClassDiagramTests.swift` and
@@ -687,7 +732,7 @@ fetches and builds swift-foundation, which takes a few minutes.
 ## Checklist
 
 1. `Sources/NexusCore/Types/<id>/type.json`, canonical, with the next `order`, a free
-   Convert `more` tile and `wordOrder`, and `export.mermaid`.
+   Convert `more` tile and `wordOrder`, `export.mermaid` and `thumbnailLines`.
 2. Node kinds with styles; edge kinds, or `drawingDrawsFlows: true` with a flow drawing,
    or a lifeline layout.
 3. `hints`, `colorMode` (and `colorModeRow` if it should be in the theme editor),
@@ -707,45 +752,50 @@ fetches and builds swift-foundation, which takes a few minutes.
 
 ## Where the kit still needs hand edits
 
-These are the places a new built-in type still needs an edit outside its package on
-`next/0.6`. Each was checked against the code or the class and ER diagrams' pull requests.
+### Every new built-in type
+
+These files, and no others, whatever the type is:
+
+| File | What changes |
+| --- | --- |
+| `Sources/NexusCore/Types/<id>/` | the package: `type.json`, and its starters and guide |
+| `Sources/NexusCore/DiagramKit.swift` | the id in `builtInIDs`. Without it `UnloadedTypeTests.theBuiltInIDsAreTheShippedFolders` fails, and in a release a failed load would open as a mind map |
+| `Sources/NexusScene/Resources/Localizable.xcstrings` | its strings, by the catalog writer |
+| `Tests/kit-inventory.json` | its entries, by `scripts/update-kit-inventory.sh` |
+| `Tests/NexusCanvasTests/StarterGoldens/<id>.png` | an image for each starter, drawn by the command in step 9 |
+| `Tests/NexusCanvasTests/<Name>Tests.swift` | the type's own tests (step 11) |
+
+### Only when it applies
 
 | Edit | When | What fails without it |
 | --- | --- | --- |
-| `DiagramKit.builtInIDs` (`Sources/NexusCore/DiagramKit.swift`) | every built-in type | `UnloadedTypeTests.theBuiltInIDsAreTheShippedFolders`; in a release, a failed load would open as a mind map |
-| `PackageColorModeTests.storedModes` | the type names a `colorMode` | `PackageColorModeTests.builtInColorModesAreUnchanged` (reading it from the inventory instead: OPN-353) |
-| `KitChromeTests.placedErd` (the `testErd` fixture holds Convert `more` 11, `wordOrder` 20 and Home card 8), and the message in `interfacePlacesCantBeTaken` that names the place | the type takes one of those places, as the next `more` tile does | `KitChromeTests`; #71 moved the fixture from `more` 8 to 9, #82 to 10, and the state machine to 11 |
-| `ThreatModelPackageTests.colourModeRowsAreAsBeforeInEveryCombination`, which lists every colour mode row and its types | the type has a `colorModeRow` | that test |
-| `KitKindCheckTests.flowTypes`; the test also expects the drawing to have the type's id | the type says `drawingDrawsFlows` | `KitKindCheckTests.theFlowTypesSayTheirDrawingDrawsTheirFlows` |
-| `ThreatModelPackageTests.dataFlowRulesSeeOnlyTheirKinds`, which lists the types with `dfd` rules | the type names the `dfd` rules | that test |
 | `StarterContentTests.stocked` (`stockedLater`) | the type has fewer than three starters | `StarterContentTests.everyTypeAndCollectionIsStocked` |
-| `ArchitectureSequencePackageTests` (the set of inference provider ids) | the type adds an inference provider | `ArchitectureSequencePackageTests.inferenceProvidersReturnOnlyTheirKinds` |
-| `KitKindCheckTests.texts` | the type adds an inference provider, and no sample canvas gets one of its kinds | `KitKindCheckTests.everyInferenceProviderReturnsExactlyItsKinds` |
-| `Tests/NexusCanvasTests/StarterGoldens/<id>.png`, drawn by the command in step 9 | each new starter | `StarterContentTests.everyStarterMatchesItsGolden` |
-| Drawing, chrome, thumbnail and inference provider registries: the code's list, `DiagramKit`'s and the schema enum, each by hand | the type adds code under a new id | `KitLookupTests.namedCodeMatchesItsLists`, `KitChromeTests`, and the loader |
-| Mermaid flavour: `MermaidFormat.Flavour`, `DiagramKit.mermaidFlavours` and the schema enum | the type adds a flavour | the loader, `CopyMermaidTests.copyMatchesExport` and `DiagramKitPackageTests.packagesMatchThePublishedSchemas`, once the type names it |
-| The `export.flavour` menu in `SettingsSchema.swift` | the type adds a flavour | nothing: the flavour can't be chosen in Settings (`er` today, OPN-353) |
+| A new inference provider: `DiagramInferenceProvider` (`Diagram.swift`), `DiagramKit.inferenceProviders`, the schema's `inference.provider` enum, the set in `ArchitectureSequencePackageTests`, and `KitKindCheckTests.texts` if no sample gets one of its kinds | no provider or `byText` fits | the loader, `KitLookupTests.namedCodeMatchesItsLists`, `ArchitectureSequencePackageTests.inferenceProvidersReturnOnlyTheirKinds`, `KitKindCheckTests.everyInferenceProviderReturnsExactlyItsKinds` |
+| A new drawing: `SceneBuilder.drawings` (`TechDrawing.swift`), `DiagramKit.drawingIDs` (and `flowDrawingIDs`), the schema's `drawing` enum (and its `drawingDrawsFlows` rule) | no drawing fits | the loader, `KitLookupTests.namedCodeMatchesItsLists`, `FlowPackageTests.onlyAFlowDrawingStandsInForAnEdgeKind` |
+| New chrome: `DiagramChrome.providers` and a flag where the behaviour lives, `DiagramKit.chromeIDs`, the schema's `chrome` enum | no chrome fits | the loader, `KitChromeTests.namedInterfaceMatchesItsLists` |
+| A new Mermaid flavour: `Mermaid<Name>.swift`, `MermaidFormat.Flavour.allCases`, `DiagramKit.mermaidFlavours`, the schema's `export.mermaid` enum | no flavour fits | the loader, `TypeKitGateTests.theFlavourListsAgree` |
+
+Each of those is an entry in a list. None is a `case` in a `switch`:
+`TypeKitGateTests.noSwitchNamesAType` fails on one.
 
 The "Adding a type" table in [`plans/0.6-type-kit.md`](plans/0.6-type-kit.md) lists three
 files (package, inventory, catalog). That holds for a type added with `withTypes`, which is
-what `KitInventoryTests` checks. A shipped built-in also needs `builtInIDs`, and the rows
-above that apply to it.
+what `KitInventoryTests` checks.
 
 The kit's limits, which aren't edits but which a new type runs into:
 
 - **Colour mode** reaches the theme's table and editor, but nothing on the canvas draws
   from it yet.
 - **Hints** apply only in Select mode, and only to keys with a command.
-- **Refusals** show their reason only through the `dataFlow` and `threatModel` rule card.
-  A connection *to* a kind under a top-level topic can't be refused without flagging tree
-  edges.
+- **Refusals** say their reason once, as the flow is drawn. A connection *to* a kind under a
+  top-level topic can't be refused without flagging tree edges.
 - **Mermaid** mapping is code. `MermaidClass` names the class diagram's kind ids
   (`interface`, `abstract`, `enum`) and edge kind ids in Swift, and `MermaidClass.type`
   takes the first type with compartments and the `class` flavour, so a second such type
-  wouldn't import as itself. `MermaidER.type` does the same with `er`. PlantUML has no class
-  or ER export. Some ER text doesn't yet survive the trip through Mermaid (OPN-351, OPN-352).
-- **`stride`** letters fill the STRIDE tab for the canvas's own type, but the suggested
-  threats read the threat model's kinds, whatever the type.
+  wouldn't import as itself. `MermaidER.type` and `MermaidState.type` do the same with `er` and
+  `state`. PlantUML has no class, ER or state export. Pasted text is recognised as Mermaid only
+  for mind maps, flowcharts, sequences and class diagrams (`Interchange.sniff`); any flavour
+  imports from a `.mmd` file.
 - **`layout.structure`** is checked only as `family.variant`, not against the layout
   engines.
 - **Package files** have no writer; canonical form is checked by a test.

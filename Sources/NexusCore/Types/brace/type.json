@@ -30,6 +30,13 @@
   ],
   "summary": "A whole and its parts, grouped by braces",
   "thumbnail": "brace",
+  "thumbnailLines": [
+    "box 0 0.4 0.22 0.2",
+    "curve 0.42 0.06 0.32 0.1 0.34 0.5 0.32 0.9 0.42 0.94",
+    "box 0.5 0.04 0.3 0.2",
+    "box 0.5 0.4 0.3 0.2",
+    "box 0.5 0.76 0.3 0.2"
+  ],
   "tint": "#0F9F9A",
   "version": "1.0.0"
 }

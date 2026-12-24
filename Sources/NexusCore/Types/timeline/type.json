@@ -40,6 +40,17 @@
   ],
   "summary": "Events in order along a line",
   "thumbnail": "timeline",
+  "thumbnailLines": [
+    "line 0 0.25 1 0.25",
+    "box 0.12 0.12 0.18 0.26",
+    "box 0.42 0.12 0.18 0.26",
+    "box 0.72 0.12 0.18 0.26",
+    "line 0.21 0.38 0.21 0.92",
+    "line 0.21 0.92 0.32 0.92",
+    "line 0.51 0.38 0.51 0.92",
+    "line 0.51 0.65 0.62 0.65",
+    "line 0.51 0.92 0.62 0.92"
+  ],
   "tint": "#E0A300",
   "topicText": {
     "main": "Event"

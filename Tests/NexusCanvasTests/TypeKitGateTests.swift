@@ -50,8 +50,6 @@ import Testing
         Unrelated(
             file: "NexusCanvas/PresentStrip.swift", subject: "id", names: ["timeline"], why: "a button of the strip"),
         Unrelated(
-            file: "NexusCanvas/ContextMenuViews.swift", subject: "e", names: ["state"], why: "a menu item's part"),
-        Unrelated(
             file: "NexusInterchange/MermaidState.swift", subject: "e", names: ["state"],
             why: "what a transition ends on: a state or a composite one"),
         Unrelated(

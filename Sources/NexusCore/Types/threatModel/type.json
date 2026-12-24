@@ -305,6 +305,13 @@
   "technical": true,
   "threats": true,
   "thumbnail": "threatModel",
+  "thumbnailLines": [
+    "loop 0.5 0 0.68 0.48 0.32 0.48",
+    "line 0.5 0.16 0.5 0.32",
+    "box 0.04 0.68 0.26 0.22",
+    "line 0.3 0.79 0.7 0.79",
+    "box 0.7 0.68 0.26 0.22"
+  ],
   "tint": "#D93A3F",
   "trustMarksRisk": true,
   "version": "1.0.0"

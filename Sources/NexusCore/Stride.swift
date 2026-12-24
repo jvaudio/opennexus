@@ -99,7 +99,7 @@ public enum Stride: String, Sendable, CaseIterable {
         let name = node.text
         let sensitive = NodeTypeSuggester.matches(
             name, ["payment", "payments", "card", "cards", "auth", "token", "tokens", "password", "secret", "pci"])
-        return applicable(to: type).filter { !covered.contains($0) }.map { s in
+        return applicable(to: type, in: canvas.type).filter { !covered.contains($0) }.map { s in
             let (text, risk): (String, String) =
                 switch (s, type) {
                 case (.spoofing, .entity?): ("Someone impersonates \(name)", "Med")

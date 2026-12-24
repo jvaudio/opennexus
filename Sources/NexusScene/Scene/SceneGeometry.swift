@@ -32,8 +32,11 @@ package enum RelationshipGeometry {
     }
 
     /// `obstacles` are other topics: a curve bows to whichever side crosses fewer of them.
-    package static func make(_ r: Relationship, from a: CGRect, to b: CGRect, obstacles: [CGRect] = []) -> Result {
-        if a == b { return loop(r, on: a) }
+    /// `place` is which of the topic's loops it is, when both ends are one topic.
+    package static func make(
+        _ r: Relationship, from a: CGRect, to b: CGRect, obstacles: [CGRect] = [], loop place: Int = 0
+    ) -> Result {
+        if a == b { return loop(r, on: a, place: place) }
         if b.contains(a) || a.contains(b) { return nested(r, from: a, to: b) }
         let ca = CGPoint(x: a.midX, y: a.midY)
         let cb = CGPoint(x: b.midX, y: b.midY)
@@ -166,11 +169,12 @@ package enum RelationshipGeometry {
 
     /// A topic's relationship with itself (a state machine's `Idle --> Idle : tick`, OPN-140): a
     /// loop over its top edge, bowed by any hand-dragged bend, its label at the top of the loop.
-    package static func loop(_ r: Relationship, on a: CGRect) -> Result {
+    /// Each further one (`place`) is taller, so its label clears the one under it.
+    package static func loop(_ r: Relationship, on a: CGRect, place: Int = 0) -> Result {
         let half = min(22, a.width / 4)
         let s = CGPoint(x: a.midX - half, y: a.minY - 4)
         let e = CGPoint(x: a.midX + half, y: a.minY - 6)
-        let top = CGPoint(x: a.midX + (r.bend?.x ?? 0), y: a.minY - 46 + (r.bend?.y ?? 0))
+        let top = CGPoint(x: a.midX + (r.bend?.x ?? 0), y: a.minY - 46 - 36 * CGFloat(place) + (r.bend?.y ?? 0))
         let c1 = CGPoint(x: top.x - half * 1.8, y: top.y)
         let c2 = CGPoint(x: top.x + half * 1.8, y: top.y)
         let p = CGMutablePath()
@@ -359,7 +363,7 @@ extension Scene {
     ) -> RelationshipGeometry.Result {
         if let pts = r.points { return RelationshipGeometry.polyline(pts) }
         let obstacles = (frames ?? topicFrames).filter { !$0.intersects(a) && !$0.intersects(b) }
-        return RelationshipGeometry.make(r.relationship, from: a, to: b, obstacles: obstacles)
+        return RelationshipGeometry.make(r.relationship, from: a, to: b, obstacles: obstacles, loop: r.loop)
     }
 
     /// How far along its line a label sits.

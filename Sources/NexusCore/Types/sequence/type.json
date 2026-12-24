@@ -180,6 +180,16 @@
   "summary": "Messages between participants, in order",
   "technical": true,
   "thumbnail": "sequence",
+  "thumbnailLines": [
+    "box 0.05 0 0.24 0.18",
+    "line 0.17 0.18 0.17 0.98",
+    "box 0.38 0 0.24 0.18",
+    "line 0.5 0.18 0.5 0.98",
+    "box 0.71 0 0.24 0.18",
+    "line 0.83 0.18 0.83 0.98",
+    "line 0.17 0.45 0.83 0.45",
+    "line 0.17 0.28 0.5 0.28"
+  ],
   "tint": "#0F9F9A",
   "version": "1.0.0"
 }

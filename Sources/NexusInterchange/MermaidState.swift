@@ -24,7 +24,14 @@ public enum MermaidState {
     static let stereotypes: Set<String> = ["choice", "fork", "join"]
 
     /// What a name and a text may be, as every flavour's are decided (OPN-351).
-    static let rule = MermaidNames.state
+    static let rule = MermaidNames(
+        // `root` is the name Mermaid's renderer gives the whole diagram.
+        reserved: [
+            "accdescr", "acctitle", "as", "class", "classdef", "click", "default", "href", "note", "root", "scale",
+            "state", "statediagram", "style",
+        ],
+        separator: "", readsLineBreaks: true, codes: { MermaidNames.codesInState($0, $1) },
+        allows: { name, _, _ in !name.hasSuffix("_start") && !name.hasSuffix("_end") && !name.hasPrefix("__") })
 
     // MARK: Export
 
@@ -525,4 +532,12 @@ public enum MermaidState {
             finish()
         }
     }
+}
+
+extension MermaidFormat.Flavour {
+    /// `stateDiagram-v2` and the older `stateDiagram` alike, read as the state machine type, when
+    /// it's loaded (OPN-140).
+    public static let state = MermaidFormat.Flavour(
+        "state", opens: { $0.hasPrefix("statediagram") }, write: { MermaidState.export($0) },
+        read: { MermaidState.parse($0, title: $1, report: &$2) })
 }

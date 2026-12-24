@@ -19,13 +19,9 @@ import Testing
         "fishbone": nil, "matrix": nil, "treeTable": nil, "flowchart": nil, "swimlane": nil, "sequence": nil,
         "dfd": "type", "architecture": "type", "threatModel": "risk", "whiteboard": nil,
     ]
-    /// What every built-in theme stored as its `colorModes` before OPN-321, and the class and
-    /// entity relationship diagrams' (OPN-138, OPN-139), which their packages name: a type
-    /// added since joins this list.
-    static let storedModes = [
-        "mindmap": "branch", "dfd": "type", "architecture": "type", "threatModel": "risk", "classDiagram": "type",
-        "erDiagram": "type",
-    ]
+    /// What every built-in theme stores as its `colorModes`: the kit inventory's, which a type
+    /// added since joins (OPN-353). The four from before OPN-321 are pinned by `builtInModes`.
+    static let storedModes = KitInventory.checkedIn.colorModes
 
     /// The fixture loads, fits and is canonical: a type that is only its package.
     @Test func theFixtureIsOnlyItsPackage() throws {

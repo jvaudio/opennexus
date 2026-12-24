@@ -35,6 +35,17 @@
   ],
   "summary": "Teams and who reports to whom, top down",
   "thumbnail": "org",
+  "thumbnailLines": [
+    "box 0.36 0 0.28 0.24",
+    "line 0.5 0.24 0.5 0.42",
+    "line 0.14 0.42 0.86 0.42",
+    "line 0.14 0.42 0.14 0.6",
+    "box 0.02 0.6 0.24 0.24",
+    "line 0.5 0.42 0.5 0.6",
+    "box 0.38 0.6 0.24 0.24",
+    "line 0.86 0.42 0.86 0.6",
+    "box 0.74 0.6 0.24 0.24"
+  ],
   "tint": "#0F9F9A",
   "topicText": {
     "main": "Lead",
