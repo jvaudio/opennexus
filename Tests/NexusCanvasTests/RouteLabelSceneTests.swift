@@ -188,12 +188,11 @@ import Testing
 
     /// 320 seeded diagrams of the four routed types. No label covers a topic, a label or a cap. Over
     /// another line one can still lie, never because a gap is at its widest; how often, and where,
-    /// is printed. The ceilings are what it was when they were written, with room for the few that
-    /// come and go with how wide a font sets the labels.
+    /// is printed. The ceilings are what the CI Mac measured when they were written (D881).
     @Test func labelsCoverNothingOnRandomDiagrams() {
         var state: UInt64 = 146
         let ceilings: [(DiagramType, Int)] = [
-            (RouteSamples.classType, 11), (RouteSamples.erType, 5), (RouteSamples.stateType, 19), ("c4Diagram", 49),
+            (RouteSamples.classType, 11), (RouteSamples.erType, 5), (RouteSamples.stateType, 19), ("c4Diagram", 48),
         ]
         for (type, most) in ceilings {
             var all = Covered()
