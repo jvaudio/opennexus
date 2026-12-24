@@ -203,7 +203,8 @@ struct DiskCopy {
             }
             if n.subCanvas == canvas.id { out.nodes[id]?.subCanvas = out.id }
         }
-        if out.diagram.parent?.canvas == canvas.id { out.diagram.parent?.canvas = out.id }
+        let new = out.id
+        if out.diagram.parent?.canvas == canvas.id { out.diagram.parent?.canvas = new }
         return out
     }
 
