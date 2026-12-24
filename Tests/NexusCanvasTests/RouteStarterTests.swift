@@ -114,7 +114,18 @@ import Testing
         let links = g.edges.filter { $0.0 != $0.1 }.enumerated()
             .map { RankRouter.Link(id: "\($0)", from: $1.0, to: $1.1) }
         let plain = GraphLayout.layout(nodes: g.sizes, order: g.order, edges: g.edges, options: g.options)
-        #expect(plain.frames == frames, "\(name): the graph is the one the scene laid out")
+        if DiagramDescriptor[model.canvases[model.canvasOrder[0]]!.type].relationships.router == nil {
+            #expect(plain.frames == frames, "\(name): the graph is the one the scene laid out")
+        } else {
+            // A routed type's gaps are as wide as its labels and loops need (OPN-146): the same
+            // topics, of the same sizes, in the same ranks and the same order in each.
+            #expect(plain.frames.mapValues(\.depth) == frames.mapValues(\.depth), "\(name): ranks")
+            #expect(plain.frames.mapValues(\.size) == frames.mapValues(\.size), "\(name): sizes")
+            func rows(_ f: [NodeID: NodeFrame]) -> [NodeID] {
+                g.order.sorted { (f[$0]!.depth, f[$0]!.center.y) < (f[$1]!.depth, f[$1]!.center.y) }
+            }
+            #expect(rows(plain.frames) == rows(frames), "\(name): orders")
+        }
 
         for feedback in [RankRouter.Feedback.direct, .loop] {
             g.options.feedback = feedback
