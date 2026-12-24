@@ -5,7 +5,7 @@ import Testing
 @testable import NexusFormat
 @testable import NexusInterchange
 
-/// OPN-351, OPN-352: any name or label a person can type exports to text Mermaid's parser
+/// OPN-351, OPN-352, OPN-370: any name or label a person can type exports to text Mermaid's parser
 /// accepts, and imports back the same, for the class, ER and state flavours alike. See
 /// `docs/plans/0.6-mermaid-names.md`. The texts pinned here were run through the parsers of
 /// Mermaid 11.17.2 and 13.0.0, and so was every text of `awkwardNames`, whose hashes are pinned.
@@ -388,17 +388,12 @@ import Testing
                 #expect(Boxes(back) == Boxes(e.canvas), "\(text)")
             }
         }
-        try check(type, texts)
+        check(type, texts)
     }
 
     /// The texts are the ones Mermaid's parsers accepted. When an export changes on purpose, run
     /// the new texts through them as the plan says ("How it was checked"), then change the hash.
-    func check(_ type: String, _ texts: [String]) throws {
-        if type == "classDiagram" {
-            for (i, t) in (texts + texts).enumerated() {
-                print("MMD", type, i % 50, Data(t.utf8).base64EncodedString(), "END")
-            }
-        }
+    func check(_ type: String, _ texts: [String]) {
         let accepted = [
             "classDiagram": "355352fab03895be", "erDiagram": "8714e713d79cc0a", "stateDiagram": "c3fb16e73ad89773",
         ]
