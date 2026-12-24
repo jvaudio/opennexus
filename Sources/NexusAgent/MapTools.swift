@@ -813,7 +813,7 @@ public struct MapTools {
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         } catch { throw ToolError("Couldn't write \(p): \(error)") }
         // Approval can take a while, and a file may arrive meanwhile: write beside the target,
-        // then move it in, which fails rather than replace what's there.
+        // then move it in, which fails rather than replace what's there (`NewFileMover`).
         let fm = FileManager.default
         guard !fm.fileExists(atPath: url.path) else { throw ToolError("\(p) already exists.") }
         let temp = url.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).\(url.pathExtension)")

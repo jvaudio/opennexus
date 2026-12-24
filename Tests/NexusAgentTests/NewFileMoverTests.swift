@@ -80,4 +80,57 @@ import Testing
         #expect(try Data(contentsOf: zones.appending(path: names[1])) == Self.theirs)
         #expect(try hidden(box.maps).isEmpty, "no temporary file is left")
     }
+
+    /// The rename itself: it moves a file and a folder into a free place, and refuses with
+    /// `EEXIST` when a file, a folder or an empty folder is there. It is the exclusive rename
+    /// that answers here, not the fallback.
+    @Test func theExclusiveRenameTakesFilesAndFolders() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let fm = FileManager.default
+        let file = box.root.appending(path: "file")
+        let folder = box.root.appending(path: "folder.nexus")
+        let empty = box.root.appending(path: "empty")
+        try Data("mine".utf8).write(to: file)
+        try fm.copyItem(at: box.plan, to: folder)
+        try fm.createDirectory(at: empty, withIntermediateDirectories: false)
+        for (from, to) in [(file, folder), (file, empty), (folder, file), (folder, empty), (folder, box.plan)] {
+            #expect(
+                NewFileMover.exclusiveRename(from, to) == EEXIST, "\(from.lastPathComponent) → \(to.lastPathComponent)")
+        }
+        #expect(try Data(contentsOf: file) == Data("mine".utf8))
+        #expect(fm.contentsEqual(atPath: folder.path, andPath: box.plan.path))
+        #expect(try fm.contentsOfDirectory(atPath: empty.path).isEmpty)
+        let (newFile, newFolder) = (box.root.appending(path: "file 2"), box.root.appending(path: "folder 2.nexus"))
+        #expect(NewFileMover.exclusiveRename(file, newFile) == 0)
+        #expect(NewFileMover.exclusiveRename(folder, newFolder) == 0)
+        #expect(!fm.fileExists(atPath: file.path) && !fm.fileExists(atPath: folder.path))
+        #expect(try Data(contentsOf: newFile) == Data("mine".utf8))
+        #expect(fm.contentsEqual(atPath: newFolder.path, andPath: box.plan.path))
+    }
+
+    /// D728: a volume without the exclusive rename still gets its files, by the check and then
+    /// a rename, and one already there is still refused. Any other failure isn't retried.
+    @Test(arguments: [ENOTSUP, EINVAL]) func aVolumeWithoutTheExclusiveRenameFallsBack(_ code: Int32) throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        var tools = MapTools(policy: box.policy())
+        tools.mover.rename = { _, _ in code }
+        for name in ["Free.nexus", "Free.nexusjson"] {
+            #expect(refusal(tools, "create_map", ["path": .string(name), "starter": "swot"]) == "")
+            #expect(try MapFiles.read(box.maps.appending(path: name)).orderedCanvases[0].title == "Free")
+        }
+        tools.mover.beforeRename = { try? Self.theirs.write(to: $0) }
+        #expect(
+            refusal(tools, "create_map", ["path": "Taken.nexusjson", "starter": "swot"])
+                == "Taken.nexusjson already exists.")
+        #expect(try Data(contentsOf: box.maps.appending(path: "Taken.nexusjson")) == Self.theirs)
+        tools.mover.beforeRename = { _ in }
+        tools.mover.rename = { _, _ in EACCES }
+        #expect(
+            refusal(tools, "create_map", ["path": "Denied.nexusjson", "starter": "swot"])
+                .hasPrefix("Couldn't write Denied.nexusjson"))
+        #expect(!FileManager.default.fileExists(atPath: box.maps.appending(path: "Denied.nexusjson").path))
+        #expect(try hidden(box.maps).isEmpty, "no temporary file is left")
+    }
 }
