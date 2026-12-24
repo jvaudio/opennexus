@@ -378,6 +378,22 @@ import Testing
         #expect(c.relationships.map(\.label) == ["has"] && report.notConverted == 0, "\(report.lines)")
     }
 
+    /// The export report has both what a column's relationship loses (D780) and a relationship to the
+    /// title (OPN-388), and a column joined to the title is only the second: it isn't written.
+    @Test func reportsColumnsAndTheTitle() throws {
+        var e = CanvasEditor(Canvas(id: "c1", title: "Shop", type: Self.type, rootText: "Shop"))
+        let a = try e.addChild(of: e.canvas.root, text: "A")
+        let b = try e.addChild(of: e.canvas.root, text: "B")
+        let id = try e.addChild(of: a, text: "int id")
+        e.connect(id, to: b, label: "x")
+        e.connect(id, to: e.canvas.root, label: "y")
+        #expect(MermaidFormat.export(e.canvas).components(separatedBy: " : ").count == 2, "one is written")
+        #expect(
+            MermaidFormat.report(e.canvas).lines == [
+                "Column a relationship ends on (it ends on the entity)", "Relationships to the diagram’s title",
+            ])
+    }
+
     /// Any canvas exports as `erDiagram` when asked: main topics as entities.
     @Test func otherTypesExportAsEntities() throws {
         var e = CanvasEditor(Canvas(id: "c1", title: "Map", type: .mindmap))

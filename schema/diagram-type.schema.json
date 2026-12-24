@@ -806,8 +806,17 @@
       "additionalProperties": false,
       "description": "How relationships (not flows) draw on the type.",
       "if": {
-        "required": [
-          "feedback"
+        "anyOf": [
+          {
+            "required": [
+              "feedback"
+            ]
+          },
+          {
+            "required": [
+              "ports"
+            ]
+          }
         ]
       },
       "properties": {
@@ -823,6 +832,12 @@
           "minLength": 1,
           "pattern": "^\\P{Cc}+$",
           "type": "string"
+        },
+        "ports": {
+          "description": "Where a routed line ends on a row of a box: rows, at that row's middle. Absent, on the box, spread along its side with the others. Only with a router, on a type with compartments.",
+          "enum": [
+            "rows"
+          ]
         },
         "routedLine": {
           "description": "The line elbow and curved relationships take instead.",

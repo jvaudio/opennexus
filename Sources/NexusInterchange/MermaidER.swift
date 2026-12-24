@@ -77,6 +77,12 @@ public enum MermaidER {
         return out
     }
 
+    /// What `export` leaves out: which column a relationship ends on, once for each such end
+    /// (D780). Mermaid's relationships join entities.
+    static func losses(_ c: Canvas, into report: inout ExportReport) {
+        for _ in MermaidFormat.endsOnRows(c) { report.skip(ERDiagramReport.columnEnd) }
+    }
+
     /// Whether a column's type or name is a word to Mermaid as it is. One of its keys isn't,
     /// alone or before anything but a letter, a digit or `_`.
     static func isWord(_ s: String) -> Bool {
@@ -413,5 +419,5 @@ extension MermaidFormat.Flavour {
     /// Read as the entity relationship type, when it's loaded (OPN-139).
     public static let er = MermaidFormat.Flavour(
         "er", headers: ["erDiagram"], opens: { $0.hasPrefix("erdiagram") }, write: { MermaidER.export($0) },
-        read: { MermaidER.parse($0, title: $1, report: &$2) })
+        read: { MermaidER.parse($0, title: $1, report: &$2) }, losses: { MermaidER.losses($0, into: &$1) })
 }

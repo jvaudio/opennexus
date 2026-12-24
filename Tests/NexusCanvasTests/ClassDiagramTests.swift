@@ -200,6 +200,21 @@ import Testing
         #expect(MermaidFormat.export(back) == text)
     }
 
+    /// A relationship that ends on a member (a file made elsewhere: the package refuses it) is
+    /// written to its class in Mermaid, and the report says so (D881).
+    @Test func aMembersEndIsReportedOnExport() throws {
+        var c = RouteSamples.classDiagram()
+        #expect(MermaidFormat.report(c).lines.isEmpty)
+        let film = RouteSceneTests.node(c, "+ minutes: int")
+        let loan = RouteSceneTests.node(c, "+ due: Date")
+        c = RouteSceneTests.edit(c) { e in e.connect(film, to: loan) }
+        #expect(MermaidFormat.export(c).contains("    Film --> Loan\n"))
+        #expect(MermaidFormat.report(c).lines == ["Member a relationship ends on (it ends on the class) ×2"])
+        // A mind map written as classes has no members to lose.
+        c.type = .mindmap
+        #expect(MermaidFormat.report(c, flavour: .class).lines.isEmpty)
+    }
+
     /// Tab while a member is being typed adds the next member to the class, as Tab does when
     /// the member is only selected; Tab while naming the class adds its first (review of #71).
     @Test func tabWhileTypingAMemberAddsTheNextMember() throws {

@@ -129,6 +129,77 @@ public enum ShapeLibrary {
         }
     }
 
+    /// A side of a shape's box.
+    public enum Edge: Sendable { case left, right, top, bottom }
+
+    /// How far inside its box a shape's outline is, straight in from `side` at `offset` along it
+    /// (from the top or the left): what a line that ends on the box there still has to run to
+    /// touch the shape (OPN-145). 0 for a shape with no outline, or where the line would miss it.
+    public static func inset(
+        for id: String, size: CGSize, radius: CGFloat, side: Edge, offset: CGFloat
+    ) -> CGFloat {
+        guard size.width > 0, size.height > 0, id != "rectangle", !openShapes.contains(id) else { return 0 }
+        let isSide = side == .left || side == .right
+        let length = isSide ? size.height : size.width
+        guard offset > 0, offset < length else { return 0 }
+        let near = min(offset, length - offset)
+        switch id {
+        case "rounded", "squircle", "double", "pill", "ring-pill":
+            let most = min(size.width, size.height) / 2
+            let r = id == "pill" || id == "ring-pill" ? most : min(max(radius, 0), most)
+            return near < r ? r - (r * r - (r - near) * (r - near)).squareRoot() : 0
+        case "ellipse", "circle":
+            let part = 1 - 2 * near / length
+            return (isSide ? size.width : size.height) / 2 * (1 - (1 - part * part).squareRoot())
+        default:
+            // The outline as straight pieces, and the first of them the line meets.
+            let path = path(id, in: CGRect(origin: .zero, size: size), radius: radius)
+            var best = CGFloat.infinity
+            var at = CGPoint.zero
+            var start = CGPoint.zero
+            func piece(to q: CGPoint) {
+                // Across and in from the side, for each end.
+                let (a, b) = isSide ? (at.y, q.y) : (at.x, q.x)
+                if a != b, offset >= min(a, b), offset <= max(a, b) {
+                    let f = (offset - a) / (b - a)
+                    let hit = isSide ? at.x + (q.x - at.x) * f : at.y + (q.y - at.y) * f
+                    let far = isSide ? size.width - hit : size.height - hit
+                    best = min(best, side == .left || side == .top ? hit : far)
+                }
+                at = q
+            }
+            func curve(_ b: CGPoint, _ c: CGPoint, _ d: CGPoint) {
+                let a = at
+                for i in 1...24 {
+                    let t = CGFloat(i) / 24
+                    let u = 1 - t
+                    let (w0, w1, w2, w3) = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
+                    let x = w0 * a.x + w1 * b.x
+                    let y = w0 * a.y + w1 * b.y
+                    piece(to: CGPoint(x: x + w2 * c.x + w3 * d.x, y: y + w2 * c.y + w3 * d.y))
+                }
+            }
+            path.applyWithBlock { e in
+                let q = e.pointee.points
+                switch e.pointee.type {
+                case .moveToPoint:
+                    at = q[0]
+                    start = q[0]
+                case .addLineToPoint: piece(to: q[0])
+                case .addQuadCurveToPoint:
+                    let (a, c, d) = (at, q[0], q[1])
+                    curve(
+                        CGPoint(x: (a.x + 2 * c.x) / 3, y: (a.y + 2 * c.y) / 3),
+                        CGPoint(x: (d.x + 2 * c.x) / 3, y: (d.y + 2 * c.y) / 3), d)
+                case .addCurveToPoint: curve(q[0], q[1], q[2])
+                case .closeSubpath: piece(to: start)
+                @unknown default: break
+                }
+            }
+            return best.isFinite ? max(best, 0) : 0
+        }
+    }
+
     /// A hand-drawn version of a path: points are nudged by a smooth, seeded wobble.
     public static func wobble(_ path: CGPath, seed: UInt64, amplitude: CGFloat) -> CGPath {
         var rng = seed

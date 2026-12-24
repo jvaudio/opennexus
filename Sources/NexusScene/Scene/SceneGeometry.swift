@@ -18,6 +18,9 @@ package enum RelationshipGeometry {
         /// The line itself, when it was routed: a label is placed along it, not along the
         /// quadratic the other lines are measured by.
         package var route: Route?
+        /// Where its label's centre is, on a line that says: a loop, and a routed line whose
+        /// label the router placed (OPN-146).
+        package var label: CGPoint?
 
         package func point(at t: CGFloat) -> CGPoint {
             if let route { return route.point(at: t).point }
@@ -176,7 +179,12 @@ package enum RelationshipGeometry {
     /// loop over its top edge, bowed by any hand-dragged bend, its label at the top of the loop.
     /// The topic's second loop (`place` 1) is the same under its bottom edge, and each pair after
     /// that is taller, so no two lie on each other.
-    package static func loop(_ r: Relationship, on a: CGRect, place: Int = 0) -> Result {
+    ///
+    /// `clearsCaps`: its label stands far enough out to clear its caps, as on a type with a router
+    /// (D881). On the others it is where it was, at its place along the quadratic.
+    package static func loop(
+        _ r: Relationship, on a: CGRect, place: Int = 0, clearsCaps: Bool = false
+    ) -> Result {
         let half = min(22, a.width / 4)
         let under = !place.isMultiple(of: 2)
         let edge = under ? a.maxY : a.minY
@@ -192,10 +200,25 @@ package enum RelationshipGeometry {
         p.addCurve(to: e, control1: c1, control2: c2)
         // `Result` places a label along a quadratic: the one through this curve's middle.
         let mid = CGPoint(x: (s.x + 3 * c1.x + 3 * c2.x + e.x) / 8, y: (s.y + 3 * c1.y + 3 * c2.y + e.y) / 8)
-        return Result(
+        var g = Result(
             path: p, start: s, end: e, startAngle: atan2(s.y - c1.y, s.x - c1.x),
             endAngle: atan2(e.y - c2.y, e.x - c2.x),
             control: CGPoint(x: 2 * mid.x - (s.x + e.x) / 2, y: 2 * mid.y - (s.y + e.y) / 2))
+        guard clearsCaps else { return g }
+        var at = g.point(at: Scene.labelAt(r))
+        if r.bend == nil {
+            // Start, middle and end are each at their own place across the loop, as far out as
+            // the caps make them: a crow's foot is long.
+            let caps = [
+                cap(r.ends.first ?? "none", at: s, angle: g.startAngle, width: CGFloat(r.width)).0,
+                cap(r.ends.last ?? "none", at: e, angle: g.endAngle, width: CGFloat(r.width)).0,
+            ].compactMap { $0?.boundingBoxOfPath }
+            let reached = caps.map { under ? $0.maxY - edge : edge - $0.minY }.max() ?? 0
+            let clear = reached + CGFloat(r.width) / 2 + 2 + Scene.labelHeight / 2
+            at.y = edge + out * max(out * (at.y - edge), clear)
+        }
+        g.label = at
+        return g
     }
 
     /// A topic and the zone around it: a short line from the topic to the zone's nearest
@@ -318,7 +341,8 @@ package enum RelationshipGeometry {
     static let startGap: CGFloat = 4
     static let endGap: CGFloat = 6
 
-    /// A route as it's drawn: its ends stop short of the edges they meet, as an elbow's do.
+    /// A route as it's drawn: its ends stop short of the edges they meet, as an elbow's do. The
+    /// edge is the shape's own outline, so a line into a diamond's slope runs on past its box.
     package static func routed(_ route: Route) -> Result {
         var line = route
         let last = line.points.count - 1
@@ -327,13 +351,14 @@ package enum RelationshipGeometry {
         func toward(_ p: CGPoint, _ q: CGPoint, _ gap: CGFloat) -> CGPoint {
             let length = abs(q.x - p.x) + abs(q.y - p.y)
             guard length > 0 else { return p }
-            let f = min(gap, length / 3) / length
+            let f = max(min(gap, length / 3), gap < 0 ? gap : 0) / length
             return CGPoint(x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f)
         }
-        line.points[0] = toward(route.points[0], route.points[1], startGap)
-        line.points[last] = toward(route.points[last], route.points[last - 1], endGap)
+        line.points[0] = toward(route.points[0], route.points[1], startGap - route.startInset)
+        line.points[last] = toward(route.points[last], route.points[last - 1], endGap - route.endInset)
         var out = polyline(line.points)
         out.route = line
+        out.label = line.label
         return out
     }
 
@@ -345,9 +370,13 @@ package enum RelationshipGeometry {
 
     /// The straight run a routed line keeps at each end: its longer cap, the space before the
     /// topic's edge, and a little line beyond.
-    static func stub(_ r: Relationship) -> CGFloat {
-        let caps = [r.ends.first ?? "none", r.ends.last ?? "none"].map { capLength($0, width: CGFloat(r.width)) }
-        return max(16, (caps.max() ?? 0) + endGap + 4)
+    static func stub(_ r: Relationship) -> CGFloat { max(16, longerCap(r) + endGap + 4) }
+
+    /// How far back the longer of a line's two caps reaches.
+    static func longerCap(_ r: Relationship) -> CGFloat {
+        max(
+            capLength(r.ends.first ?? "none", width: CGFloat(r.width)),
+            capLength(r.ends.last ?? "none", width: CGFloat(r.width)))
     }
 
     /// The caps filled with the canvas's colour, so the line doesn't show through them.
@@ -460,6 +489,14 @@ extension Scene {
                     end: Self.shift(of: route.endSide, from: to, to: b)))
         }
         if let pts = r.points { return RelationshipGeometry.polyline(pts) }
+        if let box = r.loopBox, let from = rect(of: r.relationship.from), let on = rect(of: .topic(box)) {
+            return RelationshipGeometry.loop(
+                r.relationship, on: on.offsetBy(dx: a.midX - from.midX, dy: a.midY - from.midY), place: r.loop,
+                clearsCaps: true)
+        }
+        if hasRouter, a == b {
+            return RelationshipGeometry.loop(r.relationship, on: a, place: r.loop, clearsCaps: true)
+        }
         let obstacles = (frames ?? topicFrames).filter { !$0.intersects(a) && !$0.intersects(b) }
         return RelationshipGeometry.make(r.relationship, from: a, to: b, obstacles: obstacles, loop: r.loop)
     }
@@ -478,6 +515,22 @@ extension Scene {
         return CGVector(dx: b.x - a.x, dy: b.y - a.y)
     }
 
+    /// How far inside its box topic `id`'s outline is where a line meets the box at `p`.
+    func outlineInset(_ id: NodeID, _ p: CGPoint?, _ side: Route.Side) -> CGFloat {
+        guard let p, let n = nodes[id] else { return 0 }
+        let box = n.frame.rect
+        let edge: ShapeLibrary.Edge =
+            switch side {
+            case .left: .left
+            case .right: .right
+            case .top: .top
+            case .bottom: .bottom
+            }
+        return ShapeLibrary.inset(
+            for: n.appearance.shape, size: box.size, radius: CGFloat(n.appearance.cornerRadius), side: edge,
+            offset: edge == .left || edge == .right ? p.y - box.minY : p.x - box.minX)
+    }
+
     /// How far along its line a label sits.
     package static func labelAt(_ r: Relationship) -> CGFloat {
         r.labelPosition == "start" ? 0.22 : r.labelPosition == "end" ? 0.78 : 0.5
@@ -490,13 +543,19 @@ extension Scene {
     }
 
     /// The label chip at its place along the line (above a sequence message), nudged
-    /// along the normal off any topic it would cover.
+    /// along the normal off any topic it would cover. The router's place is used as it is: it
+    /// is clear, and a label being typed grows round it.
     package func labelRect(
         of r: SceneRelationship, _ g: RelationshipGeometry.Result, size: CGSize, frames: [CGRect]? = nil
     ) -> CGRect {
         let rel = r.relationship
         let t = Self.labelAt(rel)
-        var center = g.point(at: t)
+        if g.route != nil, let at = g.label {
+            return CGRect(
+                x: at.x - size.width / 2 - (r.flagged ? Self.flagWidth / 2 : 0), y: at.y - size.height / 2,
+                width: size.width, height: size.height)
+        }
+        var center = g.label ?? g.point(at: t)
         // Sequence messages read like UML: the label sits above the arrow.
         if r.points != nil { center.y -= 13 }
         let tangent = CGPoint(
@@ -521,8 +580,12 @@ extension Scene {
 
     /// The chip for a label's text: the text in the label's font, plus its margins.
     package static func labelSize(_ r: Relationship) -> CGSize {
-        CGSize(width: ceil(r.label.width(in: labelFont(r))) + 18, height: 22)
+        CGSize(width: ceil(r.label.width(in: labelFont(r))) + 18, height: labelHeight)
     }
+
+    package static let labelHeight: CGFloat = 22
+    /// What a rule check's "!" adds to the right of a label.
+    package static let flagWidth: CGFloat = 18
 }
 
 extension NodeAppearance.BorderPattern {

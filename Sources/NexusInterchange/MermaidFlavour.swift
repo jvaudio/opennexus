@@ -34,6 +34,8 @@ extension MermaidFormat {
         let read: @Sendable (_ lines: [String], _ title: String, inout ImportReport) -> ICanvas?
         /// The PlantUML of a type that exports in this flavour; nil writes a mind map.
         let plantUML: (@Sendable (Canvas) -> String)?
+        /// Notes what `write` leaves out of a canvas; nil for a flavour that doesn't say.
+        let losses: (@Sendable (Canvas, inout ExportReport) -> Void)?
 
         init(
             _ rawValue: String, headers: [String], needsDirection: Bool = false,
@@ -42,7 +44,8 @@ extension MermaidFormat {
             note: String? = nil,
             write: @escaping @Sendable (Canvas) -> String,
             read: @escaping @Sendable ([String], String, inout ImportReport) -> ICanvas?,
-            plantUML: (@Sendable (Canvas) -> String)? = nil
+            plantUML: (@Sendable (Canvas) -> String)? = nil,
+            losses: (@Sendable (Canvas, inout ExportReport) -> Void)? = nil
         ) {
             self.rawValue = rawValue
             self.headers = headers
@@ -53,6 +56,7 @@ extension MermaidFormat {
             self.write = write
             self.read = read
             self.plantUML = plantUML
+            self.losses = losses
         }
 
         /// The registered flavour of that name.
@@ -101,16 +105,5 @@ extension MermaidFormat {
     static func flowchart(_ c: Canvas) -> String {
         let title = DiagramCatalog.hasTitle(c.type) ? c.nodes[c.root]?.text ?? "" : ""
         return (title.isEmpty ? "" : "---\ntitle: \(yamlScalar(title))\n---\n") + Mermaid.flowchart(c)
-    }
-
-    /// What a canvas's text in a flavour (the type's own unless one is given) leaves out that a
-    /// person would look for: a relationship to the title, which is no part of the diagram there.
-    public static func report(_ c: Canvas, flavour: Flavour? = nil) -> ExportReport {
-        var report = ExportReport(format: InterchangeFormat.mermaid.title)
-        // A mind map has no relationships at all.
-        guard DiagramCatalog.hasTitle(c.type), (flavour ?? self.flavour(for: c)) != .mindmap else { return report }
-        let n = c.relationships.count { $0.from == .topic(c.root) || $0.to == .topic(c.root) }
-        if n > 0 { report.skip(CoreText.t("Relationships to the diagram’s title"), n) }
-        return report
     }
 }

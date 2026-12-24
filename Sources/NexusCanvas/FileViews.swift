@@ -300,13 +300,13 @@ private struct ExportSheet: View {
             )
             .font(.chrome(13)).foregroundStyle(.chromeSecondary)
             .fixedSize(horizontal: false, vertical: true)
-            leftOut(r)
+            notCarriedOver(r)
         }
         .accessibilityElement(children: .combine)
     }
 
-    /// What an export doesn't carry over, a line each.
-    @ViewBuilder func leftOut(_ r: ExportReport) -> some View {
+    /// What an export leaves out, line by line; nothing when it leaves nothing out.
+    @ViewBuilder func notCarriedOver(_ r: ExportReport) -> some View {
         if !r.lines.isEmpty {
             Text("NOT CARRIED OVER").font(.chrome(11, weight: .semibold)).foregroundStyle(.chromeSecondary)
                 .padding(.top, 4)
@@ -399,7 +399,7 @@ private struct ExportSheet: View {
                     .fixedWidth(480)
                 }
                 Text("Round-trips: paste Mermaid back to rebuild").font(.chrome(13)).foregroundStyle(.chromeSecondary)
-                leftOut(controller.mermaidReport(state))
+                notCarriedOver(controller.mermaidReport(state))
             } else if state.format == .json {
                 HStack(spacing: 18) {
                     FileSegments(

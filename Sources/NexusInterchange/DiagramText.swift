@@ -15,6 +15,28 @@ public enum MermaidFormat {
         (flavour ?? self.flavour(for: c)).write(c)
     }
 
+    /// The ends of relationships on a topic inside a top-level one, once for each: a flavour that
+    /// joins only those writes such an end on the box around it.
+    static func endsOnRows(_ c: Canvas) -> [NodeID] {
+        let tops = Set((c.nodes[c.root]?.children ?? []) + c.floating)
+        // One to the central topic isn't written at all.
+        return c.relationships.compactMap(\.topics).filter { $0.0 != c.root && $0.1 != c.root }
+            .flatMap { [$0.0, $0.1] }.filter { !tops.contains($0) }
+    }
+
+    /// What `export` leaves out of the canvas: what the flavour says, and a relationship to the title,
+    /// which is no part of the diagram in any of them (OPN-388).
+    public static func report(_ c: Canvas, flavour: Flavour? = nil) -> ExportReport {
+        var out = ExportReport(format: "Mermaid")
+        let flavour = flavour ?? self.flavour(for: c)
+        flavour.losses?(c, &out)
+        // A mind map has no relationships at all.
+        guard DiagramCatalog.hasTitle(c.type), flavour != .mindmap else { return out }
+        let n = c.relationships.count { $0.from == .topic(c.root) || $0.to == .topic(c.root) }
+        if n > 0 { out.skip(CoreText.t("Relationships to the diagram’s title"), n) }
+        return out
+    }
+
     static func safe(_ s: String) -> Bool {
         !s.isEmpty && s.rangeOfCharacter(from: CharacterSet(charactersIn: "()[]{}\"`:;#<>")) == nil && !s.contains("\n")
     }

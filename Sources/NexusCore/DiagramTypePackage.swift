@@ -127,6 +127,9 @@ public final class DiagramTypePackage: Sendable {
         /// How a routed line against the flow is drawn, by id (`DiagramKit.feedbackIDs`, D781);
         /// nil is `direct`.
         public var feedback: String?
+        /// Where a routed line ends on a row of a box, by id (`DiagramKit.portIDs`, D780): `rows`
+        /// at that row; nil on the box, spread along its side with the others.
+        public var ports: String?
         /// The line a relationship with no style of its own takes: an elbow, which is routed, on
         /// a type with a router (D865); nil elsewhere, where it is curved.
         public var defaultLine: String? { router == nil ? nil : "elbow" }
@@ -488,6 +491,7 @@ public final class DiagramTypePackage: Sendable {
             relationships.routedLine = try rel.optionalString("routedLine")
             relationships.router = try rel.optionalString("router")
             relationships.feedback = try rel.optionalString("feedback")
+            relationships.ports = try rel.optionalString("ports")
             try rel.finish()
         }
 

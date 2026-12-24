@@ -15,6 +15,13 @@ public struct Route: Sendable, Equatable {
     public var endSide: Side
     /// The label's centre, when the router placed one.
     public var label: CGPoint?
+    /// The label is in a gap that would have to be wider than it may be to keep its labels apart
+    /// (D781), so it may cover another.
+    public var labelIsCrowded = false
+    /// How much farther than its ends the line runs to meet a shape narrower than its box there
+    /// (a diamond away from its corner). The scene sets them; the route itself ends on the box.
+    public var startInset: CGFloat = 0
+    public var endInset: CGFloat = 0
 
     public init(points: [CGPoint], startSide: Side, endSide: Side, label: CGPoint? = nil) {
         self.points = points
@@ -74,11 +81,35 @@ public struct Route: Sendable, Equatable {
             if endsAcross { p[last - 1].y = p[last].y } else { p[last - 1].x = p[last].x }
         }
         out.points = p
+        // The label stays on its line, as far along its segment and as far off it as it was.
         if let label {
-            let v = CGVector(dx: (start.dx + end.dx) / 2, dy: (start.dy + end.dy) / 2)
-            out.label = CGPoint(x: label.x + v.dx, y: label.y + v.dy)
+            let (i, f) = place(of: label)
+            func at(_ p: [CGPoint]) -> CGPoint {
+                CGPoint(x: p[i].x + (p[i + 1].x - p[i].x) * f, y: p[i].y + (p[i + 1].y - p[i].y) * f)
+            }
+            let was = at(points)
+            let now = p.count == points.count ? at(p) : out.point(at: f).point
+            out.label = CGPoint(x: now.x + label.x - was.x, y: now.y + label.y - was.y)
         }
         return out
+    }
+
+    /// The segment nearest `q`, and how far along it `q` is.
+    func place(of q: CGPoint) -> (segment: Int, fraction: CGFloat) {
+        var best = (segment: 0, fraction: CGFloat(0.5))
+        var nearest = CGFloat.infinity
+        for i in 0..<max(points.count - 1, 0) {
+            let (a, b) = (points[i], points[i + 1])
+            let x = min(max(q.x, min(a.x, b.x)), max(a.x, b.x))
+            let y = min(max(q.y, min(a.y, b.y)), max(a.y, b.y))
+            let d = abs(q.x - x) + abs(q.y - y)
+            if d < nearest {
+                nearest = d
+                let length = Self.length(a, b)
+                best = (i, length > 0 ? (abs(x - a.x) + abs(y - a.y)) / length : 0)
+            }
+        }
+        return best
     }
 
     static func isHorizontal(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.y - b.y) <= abs(a.x - b.x) }

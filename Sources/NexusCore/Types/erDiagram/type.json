@@ -13,18 +13,6 @@
     "key",
     "column"
   ],
-  "connections": [
-    {
-      "allowed": false,
-      "from": "key",
-      "why": "Relationships join entities, not their columns."
-    },
-    {
-      "allowed": false,
-      "from": "column",
-      "why": "Relationships join entities, not their columns."
-    }
-  ],
   "convert": {
     "order": 9,
     "tile": "more",
@@ -306,6 +294,7 @@
   ],
   "order": 18,
   "relationships": {
+    "ports": "rows",
     "router": "ranks"
   },
   "root": {

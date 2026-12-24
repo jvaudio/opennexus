@@ -747,7 +747,7 @@ extension CanvasController {
         guard let text = exportText(state) else { return }
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
-        showToast(withLeftOut(Loc.t("Copied as Mermaid"), mermaidReport(state)))
+        showToast(done(Loc.t("Copied as Mermaid"), mermaidReport(state)))
     }
 
     // MARK: DFD

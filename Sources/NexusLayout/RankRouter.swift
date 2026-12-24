@@ -50,8 +50,8 @@ public enum RankRouter {
         public var toPort: CGFloat?
         /// The straight run its caps need at each end.
         public var stub: CGFloat
-        /// The label's size, and how far along the line it wants to be. Not used yet: labels
-        /// get their room in a later slice (OPN-146).
+        /// The label's size, and how far along the line it wants to be (OPN-146). Its place is
+        /// the route's `label`.
         public var label: CGSize?
         public var labelAt: CGFloat
 
@@ -90,6 +90,8 @@ public enum RankRouter {
         public internal(set) var channelWidths: [CGFloat] = []
         /// Links left sharing a line because no order or port separates them.
         public internal(set) var unresolved = 0
+        /// Labels in a channel that would have to be wider than it may be to keep them apart.
+        public var crowdedLabels: Int { labels.count { $0.isCrowded } }
 
         var direction = GraphLayout.Direction.right
         var rankCount = 0
@@ -106,6 +108,15 @@ public enum RankRouter {
         /// means it goes straight through.
         var tracks: [Int] = []
         var clusters: [Int] = []
+        /// Where labels go, and the room kept for them (`RankRouter+Labels.swift`). Empty when no
+        /// link has one.
+        var labels: [Label] = []
+        var rooms: [LabelRoom] = []
+        /// By the place a step starts from, when labels sit on runs: how much farther its track is
+        /// from its cluster's first than tracks alone would put it, and how much longer its
+        /// cluster is.
+        var shifts: [Int] = []
+        var spreads: [Int] = []
     }
 
     struct Path: Sendable {
@@ -173,7 +184,7 @@ extension RankRouter {
 
     /// `ends`: each link's two nodes by their place in `nodes`, -1 for one that isn't there.
     static func plan(nodes: [Node], links: [Link], ends: [Int], options: Options) -> Plan {
-        let planner = Planner(nodes: nodes, links: links, ends: ends, options: options)
+        let planner = RankPlanner(nodes: nodes, links: links, ends: ends, options: options)
         planner.run()
         return planner.plan
     }
@@ -184,7 +195,7 @@ extension RankRouter {
 /// The router's inner loops read and write these through pointers. An unoptimised build, which
 /// is what the tests' budget is measured in (D777), calls a function for every array access and
 /// several for a loop over a range; a pointer's subscript and a `while` cost next to nothing.
-private final class Scratch {
+final class RankScratch {
     private var blocks: [UnsafeMutablePointer<Int>] = []
 
     /// `count` numbers, each `value`.
@@ -199,18 +210,28 @@ private final class Scratch {
         return p
     }
 
+    /// The numbers of `list`, or none.
+    func copy(_ list: [Int]) -> UnsafeMutablePointer<Int> {
+        let p = UnsafeMutablePointer<Int>.allocate(capacity: list.count + 1)
+        list.withUnsafeBufferPointer { b in
+            if let from = b.baseAddress { p.initialize(from: from, count: b.count) }
+        }
+        blocks.append(p)
+        return p
+    }
+
     deinit { for p in blocks { p.deallocate() } }
 }
 
-private typealias Ints = UnsafeMutablePointer<Int>
+typealias Ints = UnsafeMutablePointer<Int>
 
-private final class Planner {
+final class RankPlanner {
     var plan = RankRouter.Plan()
     let nodes: [RankRouter.Node]
     let links: [RankRouter.Link]
     let ends: [Int]
     let options: RankRouter.Options
-    let scratch = Scratch()
+    let scratch = RankScratch()
 
     // Nodes.
     let rank: Ints
@@ -227,6 +248,17 @@ private final class Planner {
     /// The place its source's end is fixed at, and its target's.
     let fixedSource: Ints
     let fixedTarget: Ints
+    /// By path, its label's size along the flow and across it, both 0 without one, and where
+    /// along the path it wants to be, in thousandths.
+    let labelAlong: Ints
+    let labelAcross: Ints
+    let labelWant: Ints
+    /// By path, the step whose run its label sits on; -1 for none.
+    let labelStep: Ints
+    @exclusivity(unchecked) var labelled = 0
+    /// By place: `Plan.shifts` and `Plan.spreads`.
+    @exclusivity(unchecked) var shift: Ints
+    @exclusivity(unchecked) var spread: Ints
     /// By place: where across the flow, the track of the step starting there, and its cluster's.
     @exclusivity(unchecked) var place: Ints
     @exclusivity(unchecked) var track: Ints
@@ -250,9 +282,15 @@ private final class Planner {
         way = scratch.take(links.count)
         fixedSource = scratch.take(links.count, Self.none)
         fixedTarget = scratch.take(links.count, Self.none)
+        labelAlong = scratch.take(links.count)
+        labelAcross = scratch.take(links.count)
+        labelWant = scratch.take(links.count)
+        labelStep = scratch.take(links.count, -1)
         place = scratch.take(0)
         track = place
         cluster = place
+        shift = place
+        spread = place
         blockStart = place
         blockCount = place
         blockLo = place
@@ -317,6 +355,7 @@ private final class Planner {
             places += steps[l] + 1
             if let p = reversed ? link.toPort : link.fromPort { fixedSource[l] = fixed(p, a) }
             if let p = reversed ? link.fromPort : link.toPort { fixedTarget[l] = fixed(p, b) }
+            if let size = link.label { readLabel(size, at: link.labelAt, l, reversed: reversed) }
             plan.paths.append(
                 RankRouter.Path(
                     link: i - 1, from: a, to: b, reversed: reversed, first: first[l], steps: steps[l],
@@ -326,6 +365,10 @@ private final class Planner {
         place = scratch.take(places)
         track = scratch.take(places)
         cluster = scratch.take(places)
+        if labelled > 0 && options.direction == .down {
+            shift = scratch.take(places)
+            spread = scratch.take(places)
+        }
     }
 
     /// A fixed port, kept on its node's edge.
@@ -416,7 +459,8 @@ private final class Planner {
     func spread(_ ends: Ints, _ n: Int, node: Int) {
         let length = hi[node] - lo[node]
         let twice = lo[node] + hi[node]
-        let roomy = RankRouter.portPitch * (n + 1) <= length
+        let pitch = labelled > 0 && options.direction == .down ? labelPitch(ends, n, length) : RankRouter.portPitch
+        let roomy = pitch * (n + 1) <= length
         var anyFixed = false
         var i = 0
         while i < n {
@@ -428,7 +472,7 @@ private final class Planner {
                 place[at] = set
                 anyFixed = true
             } else if roomy {
-                place[at] = (twice + (2 * i - n + 1) * RankRouter.portPitch) / 2
+                place[at] = (twice + (2 * i - n + 1) * pitch) / 2
             } else {
                 place[at] = lo[node] + length * (i + 1) / (n + 1)
             }
@@ -821,7 +865,7 @@ private final class Planner {
         while l < count {
             // The room its caps need where it leaves and arrives.
             let asked = links[plan.paths[l].link].stub
-            var stub = asked > 0 && asked < RankRouter.limit ? RankRouter.half(asked) : 0
+            var stub = asked > 0 && asked < RankRouter.limit ? Int((asked * 2).rounded(.up)) : 0
             if stub < RankRouter.minStub { stub = RankRouter.minStub }
             let a = channel[l]
             let b = a + way[l] * (steps[l] - 1)
@@ -833,12 +877,29 @@ private final class Planner {
         // A gap no canvas has is bad input, like such a coordinate.
         let gap = options.rankGap > 0 && options.rankGap < RankRouter.limit ? options.rankGap : 0
         let widest = options.maxChannel > 0 && options.maxChannel < RankRouter.limit ? options.maxChannel : gap
+        if labelled > 0 && options.direction == .down {
+            chooseGaps(stepPath, stepIndex, start, stubs, widest: RankRouter.half(widest))
+        }
         let work = Channel(most, scratch)
+        // How long each channel's longest cluster is, from its first track to its last.
+        let spans = scratch.take(channels)
         c = 0
         while c < channels {
             let n = start[c + 1] - start[c]
-            let tracks = n > 0 ? assignTracks(stepPath + start[c], stepIndex + start[c], n, work) : 0
-            let need = 2 * stubs[c] + max(tracks - 1, 0) * RankRouter.trackPitch
+            if n > 0 { spans[c] = assignTracks(stepPath + start[c], stepIndex + start[c], n, work) }
+            c += 1
+        }
+        if labelled > 0 {
+            if options.direction == .right {
+                placeLabels(stepPath, stepIndex, start, stubs, spans, widest: RankRouter.half(widest))
+            } else {
+                countCrowded(stubs, spans, widest: RankRouter.half(widest))
+            }
+        }
+        c = 0
+        while c < channels {
+            let room = plan.rooms.isEmpty ? 0 : plan.rooms[c].near + plan.rooms[c].far
+            let need = 2 * stubs[c] + spans[c] + room
             plan.channelWidths.append(max(gap, min(CGFloat(need) / 2, widest)))
             plan.channelStubs.append(stubs[c])
             c += 1
@@ -855,8 +916,17 @@ private final class Planner {
         /// Where runs meet the channel's near and far sides, and which run does.
         let near, nearRun, far, farRun: Ints
         let used, slots, state, stack, order, low, high, height, key, spare, spareKey: Ints
+        /// Where lines cross this channel's tracks, sorted, with which do (`listCrossings`).
+        let crossAt, crossBy: Ints
+        @exclusivity(unchecked) var crossings = 0
+        /// How many steps the channel has.
+        @exclusivity(unchecked) var steps = 0
+        /// The few of those near the label in hand.
+        let close: Ints
+        /// By track of the cluster in hand: 1 when a label sits on it, then how far along it is.
+        let flags: Ints
 
-        init(_ n: Int, _ scratch: Scratch) {
+        init(_ n: Int, _ scratch: RankScratch) {
             path = scratch.take(n)
             step = scratch.take(n)
             from = scratch.take(n)
@@ -878,10 +948,14 @@ private final class Planner {
             key = scratch.take(n * 2)
             spare = scratch.take(n * 2)
             spareKey = scratch.take(n * 2)
+            flags = scratch.take(n)
+            crossAt = scratch.take(n * 2)
+            crossBy = scratch.take(n * 2)
+            close = scratch.take(RankPlanner.closest * 2)
         }
     }
 
-    /// Gives one channel's `n` steps their tracks; how many tracks it has.
+    /// Gives one channel's `n` steps their tracks; how long its longest cluster is.
     func assignTracks(_ paths: Ints, _ stepIndex: Ints, _ n: Int, _ w: Channel) -> Int {
         // Held here rather than read from the objects at every step.
         let (first, steps, way, place) = (self.first, self.steps, self.way, self.place)
@@ -892,6 +966,9 @@ private final class Planner {
         var runs = 0
         var nears = 0
         var fars = 0
+        // Labels that sit on this channel's runs. A straight line's label takes a track too.
+        let labelStep = self.labelStep
+        var labels = 0
         var i = 0
         while i < n {
             let l = paths[i]
@@ -899,7 +976,20 @@ private final class Planner {
             let a = place[first[l] + k]
             i += 1
             let b = place[first[l] + k + 1]
-            if a == b { continue }
+            let hasLabel = labelStep[l] == k
+            if hasLabel { labels += 1 }
+            if a == b {
+                if hasLabel {
+                    runPath[runs] = l
+                    runStep[runs] = k
+                    from[runs] = a
+                    to[runs] = b
+                    before[runs * 2] = -1
+                    before[runs * 2 + 1] = -1
+                    runs += 1
+                }
+                continue
+            }
             runPath[runs] = l
             runStep[runs] = k
             from[runs] = a
@@ -929,9 +1019,9 @@ private final class Planner {
             runs += 1
         }
         guard runs > 0 else { return 0 }
-        guard runs > 1 else {
+        guard runs > 1 || labels > 0 else {
             cluster[first[runPath[0]] + runStep[0]] = 1
-            return 1
+            return 0
         }
 
         // Where one run leaves on the near side at the place another leaves on the far side,
@@ -962,7 +1052,7 @@ private final class Planner {
         var lower = 0
         i = 0
         while i < runs {
-            if to[i] < from[i] {
+            if to[i] <= from[i] {
                 key[lower] = from[i]
                 order[lower] = i
                 lower += 1
@@ -983,28 +1073,47 @@ private final class Planner {
         sort(key + lower, order + lower, runs - lower, spareKey, spare)
         if constrained { putBefore(runs, w) }
 
-        // One more than the highest track among earlier runs it touches.
-        var tracks = 0
+        // One more than the highest track among earlier runs it touches. Looked for from the
+        // highest down, through each track's runs, so a crowded channel soon has its answer.
+        let (lastOn, earlier) = (w.flags, w.state)
+        let (hold, gap) = (RankRouter.labelHold, RankRouter.labelGap / 2)
+        var highestTrack = 0
+        var span = 0
         i = 0
         while i < runs {
             let run = order[i]
             let a = from[run]
             let b = to[run]
-            let low = a < b ? a : b
-            let high = a < b ? b : a
-            var t = 0
-            j = 0
-            while j < i {
-                if heights[j] > t && lows[j] <= high && highs[j] >= low { t = heights[j] }
-                j += 1
+            var low = a < b ? a : b
+            var high = a < b ? b : a
+            // A label may stand past either end of its run.
+            if labels > 0 && labelStep[runPath[run]] == runStep[run] {
+                let across = labelAcross[runPath[run]]
+                let past = across - hold > across / 2 ? across - hold : across / 2
+                low -= past + gap
+                high += past + gap
             }
+            var t = highestTrack
+            while t > 0 {
+                j = lastOn[t - 1]
+                while j >= 0 && (lows[j] > high || highs[j] < low) { j = earlier[j] }
+                if j >= 0 { break }
+                t -= 1
+            }
+            if t == highestTrack {
+                highestTrack += 1
+                lastOn[t] = -1
+            }
+            earlier[i] = lastOn[t]
+            lastOn[t] = i
             lows[i] = low
             highs[i] = high
             heights[i] = t + 1
             track[first[runPath[run]] + runStep[run]] = t
-            if t + 1 > tracks { tracks = t + 1 }
             i += 1
         }
+
+        if labels > 0 { listCrossings(paths, stepIndex, n, runs, w) }
 
         // Clusters: runs that touch, directly or through others.
         i = 0
@@ -1024,13 +1133,18 @@ private final class Planner {
                 if heights[stack[j]] > highest { highest = heights[stack[j]] }
                 j += 1
             }
+            var length = (highest - 1) * RankRouter.trackPitch
+            if labels > 0 {
+                length += placeRunLabels(cluster: i, j, highest, w)
+            }
+            if length > span { span = length }
             while i < j {
                 let run = order[stack[i]]
                 cluster[first[runPath[run]] + runStep[run]] = highest
                 i += 1
             }
         }
-        return tracks
+        return span
     }
 
     /// Runs that must each come before the next, round in a circle, have no order. One of
@@ -1197,6 +1311,10 @@ private final class Planner {
         plan.places = Array(UnsafeBufferPointer(start: place, count: total))
         plan.tracks = Array(UnsafeBufferPointer(start: track, count: total))
         plan.clusters = Array(UnsafeBufferPointer(start: cluster, count: total))
+        if labelled > 0 && options.direction == .down {
+            plan.shifts = Array(UnsafeBufferPointer(start: shift, count: total))
+            plan.spreads = Array(UnsafeBufferPointer(start: spread, count: total))
+        }
     }
 
     // MARK: Sorting
@@ -1274,7 +1392,7 @@ extension RankRouter {
         _ plan: Plan, ranks: [ClosedRange<CGFloat>], along: [ClosedRange<CGFloat>]
     ) -> [String: Route] {
         guard ranks.count == plan.rankCount, along.count == plan.nodeCount, plan.rankCount > 0 else { return [:] }
-        let scratch = Scratch()
+        let scratch = RankScratch()
         // Each channel's near and far edges.
         let channels = plan.rankCount + 1
         let near = scratch.take(channels)
@@ -1300,6 +1418,17 @@ extension RankRouter {
             if plan.paths[i].steps > most { most = plan.paths[i].steps }
             i += 1
         }
+        // Each path's label, and where along the flow it is.
+        let labelOf = plan.labels.isEmpty ? nil : scratch.take(plan.paths.count, -1)
+        if let labelOf {
+            i = 0
+            while i < plan.labels.count {
+                labelOf[plan.labels[i].path] = i
+                i += 1
+            }
+        }
+        let tracks = PlacedTracks(plan, near: near, far: far, scratch)
+        let places = scratch.copy(plan.places)
         let us = scratch.take(2 * most + 6)
         let vs = scratch.take(2 * most + 6)
         let down = plan.direction == .down
@@ -1327,19 +1456,22 @@ extension RankRouter {
             }
 
             let u = half(start)
-            var v = plan.places[path.first]
+            let labelled = labelOf?[i - 1] ?? -1
+            let label = labelled >= 0 ? plan.labels[labelled] : nil
+            // The step its label sits on, where labels sit on runs, and how far along that is.
+            let labelStep = label.map { $0.side < 0 ? $0.at - path.first : -1 } ?? -1
+            var labelAt = 0
+            var v = places[path.first]
             add(u, v)
             var c = path.channel
             var k = 0
             var isRouted = true
             while k < path.steps {
-                let next = plan.places[path.first + k + 1]
+                let next = places[path.first + k + 1]
                 if usable[c] == 0 { isRouted = false }
-                let cluster = plan.clusters[path.first + k]
-                if cluster > 0 {
-                    let at = trackPosition(
-                        plan.tracks[path.first + k], of: cluster, near: near[c], far: far[c],
-                        stub: plan.channelStubs[c])
+                if tracks.clusters[path.first + k] > 0 {
+                    let at = tracks.position(path.first + k, channel: c)
+                    if k == labelStep { labelAt = at }
                     add(at, v)
                     add(at, next)
                 }
@@ -1368,22 +1500,72 @@ extension RankRouter {
             let behind: Route.Side = down ? .top : .left
             let id = plan.ids[path.link]
             if out[id] == nil {
-                out[id] = Route(
+                var route = Route(
                     points: line, startSide: path.reversed ? behind : ahead, endSide: path.reversed ? ahead : behind)
+                if let label {
+                    let at =
+                        labelStep >= 0 ? labelAt : labelPosition(plan, label, near[label.channel], far[label.channel])
+                    let along = CGFloat(at) / 2
+                    let across = CGFloat(label.across) / 2
+                    route.labelIsCrowded = label.isCrowded
+                    route.label = down ? CGPoint(x: across, y: along) : CGPoint(x: along, y: across)
+                }
+                out[id] = route
             }
         }
         return out
     }
+}
 
-    /// Where along the flow a track lies: its cluster in the middle of the channel, its tracks
-    /// a pitch apart, or closer in a channel too narrow for that.
-    static func trackPosition(_ track: Int, of count: Int, near: Int, far: Int, stub: Int) -> Int {
+/// A plan's tracks and the channels they are placed in, read through pointers as the planner's
+/// lists are.
+struct PlacedTracks {
+    let clusters, tracks, stubs, near, far: Ints
+    /// Nil when no label sits on a run.
+    let shifts, spreads: Ints?
+    /// Nil when no label has a column.
+    let rooms: [RankRouter.LabelRoom]?
+
+    init(_ plan: RankRouter.Plan, near: Ints, far: Ints, _ scratch: RankScratch) {
+        clusters = scratch.copy(plan.clusters)
+        tracks = scratch.copy(plan.tracks)
+        stubs = scratch.copy(plan.channelStubs)
+        shifts = plan.shifts.isEmpty ? nil : scratch.copy(plan.shifts)
+        spreads = plan.spreads.isEmpty ? nil : scratch.copy(plan.spreads)
+        rooms = plan.rooms.isEmpty ? nil : plan.rooms
+        self.near = near
+        self.far = far
+    }
+
+    /// Where along the flow the track of the step starting at `place` lies: its cluster in the
+    /// middle of the channel (of what labels leave of it), its tracks a pitch apart, or closer in
+    /// a channel too narrow for that.
+    func position(_ place: Int, channel c: Int) -> Int {
+        let count = clusters[place]
+        let track = tracks[place]
+        let stub = stubs[c]
+        let near = self.near[c]
+        let far = self.far[c]
+        let pitch = RankRouter.trackPitch
+        var span = (count - 1) * pitch
+        var at = track * pitch
+        if let shifts, let spreads {
+            span += spreads[place]
+            at += shifts[place]
+        }
+        if let rooms {
+            let room = rooms[c]
+            if room.near + room.far > 0 {
+                let z = RankRouter.zones(room, near: near, far: far, stub: stub)
+                let middle = z.tracks + (z.span - RankRouter.scaled(span, z.span, room.span)) / 2
+                return middle + RankRouter.scaled(at, z.span, room.span)
+            }
+        }
         let width = far - near
-        let span = (count - 1) * trackPitch
         // A rank's own rounding may take half a point off each side.
-        if span + 2 * stub <= width + 2 { return near + (width - span) / 2 + track * trackPitch }
+        if span + 2 * stub <= width + 2 { return near + (width - span) / 2 + at }
         let inner = width - 2 * stub
-        if inner >= (count - 1) * 2 { return near + stub + inner * track / (count - 1) }
+        if inner >= (count - 1) * 2 { return near + stub + inner * at / span }
         return near + width * (track + 1) / (count + 1)
     }
 }
