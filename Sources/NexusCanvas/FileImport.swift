@@ -28,7 +28,8 @@ public struct FileImport: Sendable {
 
     /// Reads and converts `url`; `done` gets what it holds, or why it couldn't be read, on the
     /// main actor. `onlyXmind` refuses anything but an .xmind file. The returned task ends
-    /// after `done`.
+    /// after `done`. Cancelling it answers with a `CancellationError` at once, also while a
+    /// Files provider is stuck; the access is still ended when the read lets go.
     @MainActor
     @discardableResult
     public func start(
@@ -38,19 +39,60 @@ public struct FileImport: Sendable {
         // been read, however long a Files provider takes over it.
         let scoped = begin(url)
         return Task { @MainActor in
-            let result = await Task.detached(priority: .userInitiated) {
-                defer { if scoped { end(url) } }
-                return found(url, onlyXmind: onlyXmind)
-            }.value
+            let answer = Answer()
+            let result = await withTaskCancellationHandler {
+                await withCheckedContinuation { c in
+                    answer.wait(c)
+                    // A queue rather than a task: a stuck read would hold one of the few threads
+                    // every task shares.
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        let found = self.found(url, onlyXmind: onlyXmind) { answer.isGiven }
+                        if scoped { self.end(url) }
+                        answer.give(found)
+                    }
+                }
+            } onCancel: {
+                answer.give(.failure(CancellationError()))
+            }
             done(result)
         }
     }
 
-    func found(_ url: URL, onlyXmind: Bool) -> Result<Found, any Error> {
+    /// The first answer: what was found, or that the import was cancelled.
+    private final class Answer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var answer: Result<Found, any Error>?
+        private var waiting: CheckedContinuation<Result<Found, any Error>, Never>?
+
+        var isGiven: Bool { lock.withLock { answer != nil } }
+
+        func wait(_ c: CheckedContinuation<Result<Found, any Error>, Never>) {
+            let given = lock.withLock {
+                if answer == nil { waiting = c }
+                return answer
+            }
+            if let given { c.resume(returning: given) }
+        }
+
+        func give(_ result: Result<Found, any Error>) {
+            let c = lock.withLock { () -> CheckedContinuation<Result<Found, any Error>, Never>? in
+                guard answer == nil else { return nil }
+                answer = result
+                defer { waiting = nil }
+                return waiting
+            }
+            c?.resume(returning: result)
+        }
+    }
+
+    /// `cancelled` is asked between the steps: nobody waits for the rest then.
+    private func found(_ url: URL, onlyXmind: Bool, cancelled: () -> Bool) -> Result<Found, any Error> {
         do {
             let name = url.lastPathComponent
             if onlyXmind, url.pathExtension.lowercased() != "xmind" { throw ImportError.unrecognised(name) }
+            if cancelled() { throw CancellationError() }
             let contents = try read(url)
+            if cancelled() { throw CancellationError() }
             if case .data(let data) = contents, InterchangeFormat.detect(name: name) == .image {
                 return .success(.image(data))
             }
@@ -90,5 +132,5 @@ public struct ShownDocument: Sendable {
     /// The window shows something else, or was asked to.
     public mutating func changed() { turn += 1 }
 
-    public func isStill(_ moment: Moment) -> Bool { true }
+    public func isStill(_ moment: Moment) -> Bool { moment == now }
 }

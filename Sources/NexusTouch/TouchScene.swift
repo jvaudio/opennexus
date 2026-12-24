@@ -30,8 +30,14 @@ public final class TouchScene: FileWindow {
     public var capture: QuickCaptureModel?
     public var error: String?
     /// Opening a document (iCloud may download it first), or reading a file to import.
-    public var busy: Bool { jobs > 0 }
+    public var busy: Bool { jobs > 0 || !imports.isEmpty }
     private var jobs = 0
+    /// Files being read to import. The window can be used meanwhile, and each can be cancelled.
+    public private(set) var imports: [RunningImport] = []
+    /// What the window shows, for an import that ends after that has changed (D784).
+    @ObservationIgnored private var shown = ShownDocument()
+    /// An import's document being made and shown, or kept for later (tests wait for it).
+    @ObservationIgnored private(set) var landing: Task<Void, Never>?
     /// Home's toast.
     public private(set) var notice: Notice?
 
@@ -41,8 +47,13 @@ public final class TouchScene: FileWindow {
     }
 
     /// The system's scene this window is in, once it's on screen.
-    @ObservationIgnored weak var windowScene: UIWindowScene? { didSet { if windowScene != nil { placed = true } } }
+    @ObservationIgnored weak var windowScene: UIWindowScene? {
+        didSet { if let windowScene, windowScene !== oldValue { entered(windowScene) } }
+    }
     @ObservationIgnored private var placed = false
+    /// The system closed the window, or reclaimed it: nothing opens in it any more.
+    @ObservationIgnored private var gone = false
+    @ObservationIgnored private var disconnection: (any NSObjectProtocol)?
     @ObservationIgnored private var openings: [Opening] = []
 
     public var heldFiles: [URL] { (document.map { [$0.document.fileURL] } ?? []) + openings.map(\.url) }
@@ -52,6 +63,40 @@ public final class TouchScene: FileWindow {
         guard placed else { return true }
         guard let windowScene else { return false }
         return UIApplication.shared.connectedScenes.contains(windowScene)
+    }
+
+    public func marks(of held: URL) -> Set<String> {
+        guard let document, document.document.fileURL == held else { return [] }
+        return document.document.marks
+    }
+
+    /// On screen, in one of the system's scenes. The observer keeps this window until that scene
+    /// disconnects, so its document is closed and saved then even if SwiftUI has let go of it.
+    private func entered(_ s: UIWindowScene) {
+        placed = true
+        gone = false
+        Self.windows.add(self)
+        if let disconnection { NotificationCenter.default.removeObserver(disconnection) }
+        disconnection = NotificationCenter.default.addObserver(
+            forName: UIScene.didDisconnectNotification, object: s, queue: .main
+        ) { _ in MainActor.assumeIsolated { self.left() } }
+    }
+
+    private func left() {
+        if let disconnection { NotificationCenter.default.removeObserver(disconnection) }
+        disconnection = nil
+        Self.windows.windowGone(self)
+    }
+
+    /// The window has gone (D784): its document is saved and closed, with time to finish if the
+    /// app is about to be suspended, and what was still on its way is dropped.
+    public func letGo() {
+        gone = true
+        for i in imports { i.cancel() }
+        importProgress?.cancel()
+        guard let document else { return }
+        let time = BackgroundTime()
+        document.close { time.end() }
     }
 
     /// Captures and Spotlight (the app's integrations) hear about documents here.
@@ -108,10 +153,15 @@ public final class TouchScene: FileWindow {
         _ model: DocumentModel, named name: String? = nil, fresh: Bool? = nil, guide: Bool = false,
         then: ((TouchDocumentModel) -> Void)? = nil
     ) {
+        shown.changed()
         let root = model.orderedCanvases.first.flatMap { $0.nodes[$0.root]?.text }
         let startInEdit = fresh ?? Preferences.shared.bool("editing.startInEdit")
         run {
             let doc = try await self.library.create(model, named: name ?? root ?? Loc.t("Untitled"), fresh: startInEdit)
+            if self.gone {
+                await doc.close()
+                return
+            }
             let m = self.show(doc)
             if guide { m.controller.guideVisible = true }
             then?(m)
@@ -124,11 +174,14 @@ public final class TouchScene: FileWindow {
     @discardableResult
     public func open(_ url: URL, then: ((TouchDocumentModel) -> Void)? = nil) -> Task<Void, Never>? {
         switch Self.windows.ask(url, from: self) {
+        case .here(sure: false):
+            say(Loc.f("“%@” looks like the file already open here, so it wasn’t opened again", Self.name(url)))
+            return nil
         case .here:
-            if let document, FileIdentity.isSame(document.document.fileURL, url) {
+            if let o = openings.first(where: { FileIdentity.isSame($0.url, url) }) {
+                if let then { o.then.append(then) }
+            } else if let document {
                 then?(document)
-            } else if let then, let o = openings.first(where: { FileIdentity.isSame($0.url, url) }) {
-                o.then.append(then)
             }
             return nil
         case .elsewhere(let other):
@@ -137,6 +190,7 @@ public final class TouchScene: FileWindow {
             return nil
         case .open: break
         }
+        shown.changed()
         let opening = Opening(url: url, then: then.map { [$0] } ?? [])
         openings.append(opening)
         home.downloading.insert(url)
@@ -146,6 +200,18 @@ public final class TouchScene: FileWindow {
                 self.openings.removeAll { $0 === opening }
             }
             let doc = try await self.library.open(url)
+            if self.gone {
+                await doc.close()
+                return
+            }
+            // Renamed while another window had it, and only now read (it was in iCloud): its own
+            // id says so (D784).
+            if let other = Self.windows.holder(of: url, marks: doc.marks, except: self) {
+                await doc.close()
+                for then in opening.then { other.open(other.document?.document.fileURL ?? url, then: then) }
+                self.bringForward(other, showing: url)
+                return
+            }
             let m = self.show(doc)
             m.resumeSession()
             m.findConflictCopies(offer: true)
@@ -170,15 +236,22 @@ public final class TouchScene: FileWindow {
 
     /// Activates the window that has the file; this one stays as it is and says why.
     private func bringForward(_ other: TouchScene, showing url: URL) {
+        let name = Self.name(url)
+        say(Loc.f("“%@” is already open in another window", name))
         if let session = other.windowScene?.session {
             let options = UIScene.ActivationRequestOptions()
             options.requestingScene = windowScene
             UIApplication.shared.activateSceneSession(
                 for: UISceneSessionActivationRequest(session: session, userActivity: nil, options: options),
-                errorHandler: nil)
+                errorHandler: { @Sendable [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.say(Loc.f("“%@” is open in another window that couldn’t be brought forward", name))
+                    }
+                })
         }
-        say(Loc.f("“%@” is already open in another window", url.deletingPathExtension().lastPathComponent))
     }
+
+    private static func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
 
     /// A toast: the document's when one is open, Home's otherwise.
     private func say(_ text: String) {
@@ -220,8 +293,9 @@ public final class TouchScene: FileWindow {
     }
 
     /// File › Import… and files from other apps: a new document from what they read as, on its
-    /// first canvas with its import report. The window shows it's busy while the file is read,
-    /// which happens off the main actor (OPN-350).
+    /// first canvas with its import report. The file is read off the main actor (OPN-350), and
+    /// the window shows it, with Cancel. The person may open something else meanwhile: then the
+    /// import doesn't replace that, but is saved as a map of its own, and a line says so (D784).
     @discardableResult
     public func importFile(_ url: URL) -> Task<Void, Never> { importFile(url, onlyXmind: false) }
 
@@ -231,21 +305,39 @@ public final class TouchScene: FileWindow {
     public func openXmind(_ url: URL) -> Task<Void, Never> { importFile(url, onlyXmind: true) }
 
     private func importFile(_ url: URL, onlyXmind: Bool) -> Task<Void, Never> {
-        jobs += 1
-        return library.importFile(
-            url, onlyXmind: onlyXmind, read: { self.jobs -= 1 },
+        let running = RunningImport(name: url.lastPathComponent)
+        let started = shown.now
+        imports.append(running)
+        let task = library.importFile(
+            url, onlyXmind: onlyXmind, read: { self.imports.removeAll { $0 === running } },
             progress: { [weak self] p in self?.importProgress = p }
         ) { [weak self] result in
             guard let self else { return }
             self.importProgress = nil
             switch result {
-            case .success(let imported):
-                self.newDocument(imported.document, named: imported.report.source, fresh: false) { m in
-                    m.controller.presentImport(imported)
-                }
+            case .success(let imported): self.landing = self.land(imported, since: started)
+            case .failure(is CancellationError): break
             case .failure(let error):
                 self.error = Loc.f("Couldn’t import “%@”", url.lastPathComponent) + "\n" + String(describing: error)
             }
+        }
+        running.task = task
+        return task
+    }
+
+    /// An import's document, on screen if the window still shows what it did when the import
+    /// began, looked at once the document is written. Otherwise it's only saved.
+    private func land(_ imported: Imported, since started: ShownDocument.Moment) -> Task<Void, Never> {
+        run {
+            let doc = try await self.library.create(imported.document, named: imported.report.source, fresh: false)
+            if !self.gone, self.shown.isStill(started) {
+                self.show(doc).controller.presentImport(imported)
+                return
+            }
+            let name = Self.name(doc.fileURL)
+            await doc.close()
+            self.reloadHome()
+            self.say(Loc.f("“%@” was imported and saved · open it from Home", name))
         }
     }
 
@@ -261,11 +353,13 @@ public final class TouchScene: FileWindow {
 
     @discardableResult
     func show(_ doc: TouchDocument) -> TouchDocumentModel {
+        shown.changed()
         document?.close()
         let m = TouchDocumentModel(document: doc)
         m.onClose = { [weak self, weak m] in
             guard let self, self.document === m else { return }
             self.document = nil
+            self.shown.changed()
             self.reloadHome()
         }
         m.onImport = { [weak self] in self?.importing = true }
@@ -387,7 +481,11 @@ public struct TouchSceneView: View {
             }
         }
         .overlay {
-            if scene.busy { ProgressView().controlSize(.large) }
+            if !scene.imports.isEmpty {
+                ImportsCard(scene: scene)
+            } else if scene.busy {
+                ProgressView().controlSize(.large)
+            }
         }
         .overlay(alignment: .top) {
             VStack {
@@ -428,6 +526,58 @@ public struct TouchSceneView: View {
         } message: {
             Text(verbatim: scene.error ?? "")
         }
+    }
+}
+
+/// A file being read to import, which can take as long as its Files provider does.
+@MainActor
+public final class RunningImport: Identifiable {
+    public let name: String
+    fileprivate var task: Task<Void, Never>?
+
+    fileprivate init(name: String) { self.name = name }
+
+    public func cancel() { task?.cancel() }
+}
+
+/// The files being read to import, each with its Cancel. The rest of the window stays in use.
+private struct ImportsCard: View {
+    let scene: TouchScene
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(scene.imports) { i in
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text(verbatim: Loc.f("Importing “%@”", i.name)).lineLimit(1).truncationMode(.middle)
+                    Button(Loc.t("Cancel")) { i.cancel() }
+                        .buttonStyle(.bordered)
+                        // In a document, Esc is the canvas's.
+                        .keyboardShortcut(scene.document == nil ? KeyboardShortcut.cancelAction : nil)
+                }
+            }
+        }
+        .padding(16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .padding()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("imports")
+    }
+}
+
+/// Time from the system to finish a save when the app is about to be suspended.
+@MainActor
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        id = UIApplication.shared.beginBackgroundTask(withName: "close-document") { [weak self] in self?.end() }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
 

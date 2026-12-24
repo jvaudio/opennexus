@@ -38,6 +38,13 @@ public final class TouchDocument: UIDocument {
     public static let packageType = UTType(exportedAs: "com.opennexus.document", conformingTo: .package)
     public static let jsonType = UTType(exportedAs: "com.opennexus.json-document", conformingTo: .json)
 
+    /// What tells this document from others if its file is renamed while it's open (D784).
+    var marks: Set<String> {
+        FileIdentity.marks(
+            manifest: store.model.manifestExtra,
+            encryption: cryptoKey?.info ?? lockedFiles.flatMap { PackageCrypto.info($0) })
+    }
+
     var isJSON: Bool { fileURL.pathExtension.lowercased() == "nexusjson" }
 
     /// Writes a new document at `url` (a starter's model, or the Settings default).
