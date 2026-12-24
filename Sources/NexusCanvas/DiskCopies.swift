@@ -1,6 +1,7 @@
 import Foundation
 import NexusCore
 import NexusFormat
+import NexusReplica
 import NexusScene
 
 /// Something the file held at one reading that the document would no longer hold once the

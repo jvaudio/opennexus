@@ -151,6 +151,28 @@ extension CollabFileTests {
         await whenChanged(b.store) { sharedCanonical(b.store.model) == sharedCanonical(a.store.model) }
     }
 
+    /// D727 alone. The file itself replaces its first value, so the first copy could be reused
+    /// and nothing would be lost; but Ben is connected, and may be typing in it.
+    @Test func aCopyIsntReusedWhileSomeoneIsConnected() async throws {
+        let (a, b) = try await session()
+        let pricing = try topic(a, "Pricing")
+        a.rename(pricing, "Pricing (Ana 1)")
+        try agentClashes(a) { $0.nodes[pricing]?.text = "Pricing (agent 1)" }
+        let first = try #require(changedOnDiskCopies(a).first)
+        a.rename(pricing, "Pricing (Ana 2)")
+        try agentClashes(a) { $0.nodes[pricing]?.text = "Pricing (agent 2)" }
+        #expect(a.store.model.canvases[first.id] == first, "removed while Ben is connected")
+        #expect(changedOnDiskCopies(a).count == 2)
+        await whenChanged(b.store) { self.changedOnDiskCopies(b).count == 2 }
+        // Alone, the next clash takes the place of both; the file replaced each value itself.
+        try await leaves(b, alone: a)
+        a.rename(pricing, "Pricing (Ana 3)")
+        try agentClashes(a) { $0.nodes[pricing]?.text = "Pricing (agent 3)" }
+        let last = try #require(changedOnDiskCopies(a).first)
+        #expect(changedOnDiskCopies(a).count == 1 && headings(last).isEmpty)
+        #expect(last.nodes[pricing]?.text == "Pricing (agent 3)")
+    }
+
     /// Alone, a copy this window has open stays as it is until it isn't open any more, and one
     /// someone has edited stays for good. A copy deleted by hand doesn't come back.
     @Test func aCopyOpenEditedOrDeletedIsLeftAlone() async throws {
