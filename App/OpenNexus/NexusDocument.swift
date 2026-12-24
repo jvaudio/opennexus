@@ -247,15 +247,12 @@ final class NexusDocument: FileBaseDocument {
         if PackageCrypto.isEncrypted(files), let info = PackageCrypto.info(files) {
             // Reverting an unlocked document whose password is the same: the key in memory opens
             // it, whatever Touch ID and the Keychain say.
-            let inMemory = MainActor.assumeIsolated { SessionFile.keyInMemory(store, for: info) }
-            if let inMemory, let opened = try? PackageCrypto.decrypt(files, with: inMemory) {
-                let doc = try NexusPackage.read(files: opened)
-                MainActor.assumeIsolated {
-                    SessionFile.read(store, doc, key: inMemory)
-                    diskBase = doc
-                }
-                return
+            let reread = try MainActor.assumeIsolated {
+                guard let doc = try SessionFile.readWithKeyInMemory(store, files) else { return false }
+                diskBase = doc
+                return true
             }
+            if reread { return }
             // The Keychain may already know the password (Touch ID first, if required).
             let touchRequired = UserDefaults.standard.bool(forKey: "files.touchID")
             if !touchRequired, UserDefaults.standard.object(forKey: "files.keychain") as? Bool ?? true,

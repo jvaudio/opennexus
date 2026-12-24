@@ -167,6 +167,13 @@ public enum NetworkActivity {
             ))
     }
 
+    /// What Open log… shows, as Markdown: the summary, then every request in the log.
+    public static func report(
+        _ prefs: Preferences, recent: [NetLogEntry], all: [NetLogEntry], on device: HostDevice
+    ) -> String {
+        [summary(prefs, log: recent, on: device), table(all)].joined(separator: "\n\n")
+    }
+
     /// The log as a Markdown table, newest first (Open log…).
     public static func table(_ log: [NetLogEntry]) -> String {
         guard !log.isEmpty else { return Loc.t("No requests in the last 30 days.") }

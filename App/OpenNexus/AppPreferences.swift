@@ -235,7 +235,7 @@ final class AppPreferences {
             let log = ShareCenter.shared.log
             showInfo(
                 Loc.t("Network activity"),
-                NetworkActivity.summary(prefs, log: log.recent()) + "\n\n" + NetworkActivity.table(log.entries))
+                NetworkActivity.report(prefs, recent: log.recent(), all: log.entries, on: .current))
         case "privacy.exportLog":
             let panel = NSSavePanel()
             panel.nameFieldStringValue = "OpenNexus network log.csv"
