@@ -4,9 +4,9 @@ import NexusFormat
 
 /// How what's kept on disk about a document, outside its own file, is written (D730): the
 /// live session's `replica`, `base` and `base-next`, "(edited while closed)" copies, and the AI
-/// chats kept on this device (`ChatStore`). The key is the document's own, in memory only, and everything is sealed and opened with
-/// `PackageCrypto`. A `DocumentStore` holds one, and it's the only place the key is kept
-/// while the document is unlocked.
+/// chats kept on this device (`ChatStore`). The key is the document's own, in memory only, and
+/// everything is sealed and opened with `PackageCrypto`. A `DocumentStore` holds one, and it's
+/// the only place the key is kept while the document is unlocked.
 public enum FileSeal: Sendable {
     /// The document has no password.
     case plain
