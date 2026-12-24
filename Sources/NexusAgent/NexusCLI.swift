@@ -53,6 +53,7 @@ public enum NexusCLI {
           export <file> --to <format>         Export a canvas. Text goes to stdout; files go beside
                  [--canvas <id|title>]        the map unless --out is given.
                  [--out <path>] [--scale <n>]
+                 [--force]                    Replace files that already exist (refused otherwise).
                  [--branch <topic>]           Only the branch from a topic (id, "A > B" or title):
                                               \(CLIFormat.names(\.exportsBranch)).
                  [--zone <id|title>]          Only one zone and its topics: \(CLIFormat.names(\.exportsZone)).
@@ -271,6 +272,7 @@ public enum NexusCLI {
         let noNotes = flag("--no-notes", &args)
         let noComments = flag("--no-comments", &args)
         let attachments = flag("--attachments", &args)
+        let force = flag("--force", &args)
         let layouts = try option("--layouts", &args)
         if format != .html, noNotes || noComments || attachments || layouts != nil {
             throw UsageError(message: "--no-notes, --no-comments, --attachments and --layouts are for --to html")
@@ -290,7 +292,9 @@ public enum NexusCLI {
         } catch {
             throw UsageError(message: "\(error)")
         }
-        if scope == .eachZone { return try exportZones(doc, cid, format, url: url, out: out, scale: scale, io, env) }
+        if scope == .eachZone {
+            return try exportZones(doc, cid, format, url: url, out: out, scale: scale, force: force, io, env)
+        }
         guard let data = format.export(doc, canvas: cid, scope: scope, scale: scale, html: html) else {
             io.err("nexus export: couldn't export \(format.rawValue)\n")
             return 1
@@ -308,16 +312,26 @@ public enum NexusCLI {
             : url.deletingLastPathComponent().appending(
                 path: url.deletingPathExtension().lastPathComponent + suffix + "." + format.fileExtension)
         let target = out.map { file($0, env) } ?? beside
+        guard force || refusals([target], io).isEmpty else { return 1 }
         try MapFiles.write(data, to: target)
         io.print(target.path)
         return 0
     }
 
+    /// The export's files that are already there, each named on stderr: without `--force`,
+    /// nothing is written over them (OPN-294, D729).
+    static func refusals(_ targets: [URL], _ io: IO) -> [URL] {
+        let taken = targets.filter { FileManager.default.fileExists(atPath: $0.path) }
+        for t in taken { io.err("nexus export: \(t.path) already exists (use --force to replace it)\n") }
+        return taken
+    }
+
     /// `--zones each`: a file per zone in the `--out` folder (made if needed), or in
-    /// "<map> – Zones" beside the map. Prints each file's path.
+    /// "<map> – Zones" beside the map. Prints each file's path. If any is already there,
+    /// none is written without `--force`.
     static func exportZones(
-        _ doc: DocumentModel, _ cid: CanvasID, _ format: CLIFormat, url: URL, out: String?, scale: Double?, _ io: IO,
-        _ env: Environment
+        _ doc: DocumentModel, _ cid: CanvasID, _ format: CLIFormat, url: URL, out: String?, scale: Double?, force: Bool,
+        _ io: IO, _ env: Environment
     ) throws -> Int32 {
         guard out != "-" else { throw UsageError(message: "--zones each writes a file per zone; give a folder") }
         let folder =
@@ -333,9 +347,10 @@ public enum NexusCLI {
             io.err("nexus export: couldn't export \(format.rawValue)\n")
             return 1
         }
+        let targets = files.map { folder.appending(path: $0.name) }
+        guard force || refusals(targets, io).isEmpty else { return 1 }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for f in files {
-            let target = folder.appending(path: f.name)
+        for (f, target) in zip(files, targets) {
             try MapFiles.write(f.data, to: target)
             io.print(target.path)
         }

@@ -69,6 +69,45 @@ public enum MapFiles {
     }
 }
 
+/// Moves a finished temporary file, or a `.nexus` package (a folder), to a target beside it,
+/// never replacing what's there (OPN-66, OPN-285). One rename does it, which fails if the
+/// target exists (`renamex_np` with `RENAME_EXCL`), so a file that appears at the last instant
+/// is kept (OPN-295). APFS and HFS+ have that rename. On a volume without it, the move is
+/// `FileManager.moveItem`'s check and then a rename, which is not atomic: a file that appears
+/// between the two is replaced (D728).
+struct NewFileMover {
+    /// Something is already at the target; it's untouched.
+    struct Exists: Error {}
+
+    /// Called with the target in the instant before the rename, so a test can put a file there.
+    var beforeRename: (URL) -> Void = { _ in }
+    /// Returns 0 or an errno. A test stands in for a volume without the exclusive rename.
+    var rename: (URL, URL) -> Int32 = NewFileMover.exclusiveRename
+
+    func move(_ temp: URL, to target: URL) throws {
+        beforeRename(target)
+        switch rename(temp, target) {
+        case 0: return
+        case EEXIST: throw Exists()
+        case ENOTSUP, EINVAL:
+            do { try FileManager.default.moveItem(at: temp, to: target) } catch CocoaError.fileWriteFileExists {
+                throw Exists()
+            }
+        case let code: throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+    }
+
+    /// Renames a file or a folder in one step that fails with `EEXIST` if `to` exists.
+    static func exclusiveRename(_ from: URL, _ to: URL) -> Int32 {
+        from.withUnsafeFileSystemRepresentation { old in
+            to.withUnsafeFileSystemRepresentation { new in
+                guard let old, let new else { return ENOENT }
+                return renamex_np(old, new, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+            }
+        }
+    }
+}
+
 /// The folders an agent may use (Settings › Integrations › Allowed folders). Paths are
 /// resolved (symlinks, `..`, `~`) before they're compared, component by component, so
 /// `/Maps-private` is not inside `/Maps` and a link out of a folder doesn't escape it.
