@@ -106,6 +106,8 @@ public struct ICanvas: Sendable, Equatable {
         public var dash: String?
         public var width: Double?
         public var shape: String?
+        /// What the boundary means (`Boundary.meaning`), when the source says.
+        public var meaning: String?
         public init(refs: [String], title: String = "", ref: String? = nil) {
             self.refs = refs
             self.title = title
@@ -435,6 +437,7 @@ public enum CanvasBuilder {
             if let v = g.dash { b.dash = v }
             if let v = g.width { b.width = v }
             if let v = g.shape { b.shape = v }
+            if let v = g.meaning { b.meaning = v }
             c.boundaries.append(b)
             if let ref = g.ref, elementRefs[ref] == nil { elementRefs[ref] = .boundary(bid) }
         }

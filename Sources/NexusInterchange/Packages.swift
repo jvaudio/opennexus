@@ -73,24 +73,31 @@ public enum DrawIOFormat {
             )
         }
         // Boundaries that relationships end on get a cell behind their branches too (D182).
+        // On a network they are the diagram's subnets and zones, so each has one (OPN-142).
+        let links = DiagramDescriptor[c.type].drawsLinks
+        if links { cells += linkBoundaries(c) { frames[$0] ?? fallback[$0] } }
         let ended = Set(c.relationships.flatMap { [$0.from.boundary, $0.to.boundary] }.compactMap(\.self))
-        for b in c.boundaries where ended.contains(b.id) {
+        for b in c.boundaries where !links && ended.contains(b.id) {
             let fs = b.nodes.flatMap { c.subtree($0) }.compactMap { frames[$0] ?? fallback[$0] }
             guard let x0 = fs.map(\.x).min(), let y0 = fs.map(\.y).min(), let x1 = fs.map({ $0.x + $0.width }).max(),
                 let y1 = fs.map({ $0.y + $0.height }).max()
             else { continue }
             let band = b.title.isEmpty ? 0.0 : 20
-            let style = [
-                "rounded=1", "arcSize=8", "whiteSpace=wrap", "html=1", "fillColor=none", "verticalAlign=top",
-                "align=left", "spacingLeft=8", "dashed=1", "strokeColor=\(b.color ?? "#5850EC")",
-            ]
             cells.append(
-                "    <mxCell id=\"\(c.textRef(.boundary(b.id)))\" value=\"\(XML.escape(b.title))\" style=\"\(style.joined(separator: ";"));\" vertex=\"1\" parent=\"1\">\n"
-                    + "      <mxGeometry x=\"\(fmt(x0 - 16))\" y=\"\(fmt(y0 - 16 - band))\" width=\"\(fmt(x1 - x0 + 32))\" height=\"\(fmt(y1 - y0 + 32 + band))\" as=\"geometry\"/>\n    </mxCell>"
-            )
+                boundaryCell(
+                    c.textRef(.boundary(b.id)), b,
+                    Frame(x: x0 - 16, y: y0 - 16 - band, width: x1 - x0 + 32, height: y1 - y0 + 32 + band)))
         }
         for id in ids {
             guard let n = c.nodes[id], let f = frames[id] ?? fallback[id] else { continue }
+            // A network's title is words over it, not a device.
+            if links, id == c.root, DiagramCatalog.rootIsTitle(c.type) {
+                cells.append(
+                    "    <mxCell id=\"\(id.rawValue)\" value=\"\(XML.escape(n.text))\" style=\"text;html=1;fontSize=20;fontStyle=1;align=left;verticalAlign=middle;\" vertex=\"1\" parent=\"1\">\n"
+                        + "      <mxGeometry x=\"\(fmt(f.x))\" y=\"\(fmt(f.y))\" width=\"\(fmt(f.width))\" height=\"\(fmt(f.height))\" as=\"geometry\"/>\n    </mxCell>"
+                )
+                continue
+            }
             var style = ["whiteSpace=wrap", "html=1"]
             let type = DiagramCatalog.effectiveType(id, in: c, parents: parents)
             switch f.shape ?? type?.rawValue {
@@ -112,13 +119,24 @@ public enum DrawIOFormat {
         var e = 0
         for id in ids {
             guard let p = parents[id], let n = c.nodes[id] else { continue }
+            if links, p == c.root, DiagramCatalog.rootIsTitle(c.type) { continue }
             e += 1
+            if links {
+                // A device under another is linked to it, as the type's first kind.
+                var r = Relationship(id: "e\(e)", from: p, to: id, label: n.edgeLabel ?? "")
+                DiagramDescriptor[c.type].kit?.edgeKinds.first?.apply(to: &r)
+                cells.append(link(r.id, p.rawValue, id.rawValue, r))
+                continue
+            }
             cells.append(
                 edge("e\(e)", p.rawValue, id.rawValue, n.edgeLabel ?? "", dashed: false, color: frames[id]?.stroke))
         }
         for r in c.relationships where c.has(r.from) && c.has(r.to) {
             e += 1
-            cells.append(edge("e\(e)", c.textRef(r.from), c.textRef(r.to), r.label, dashed: true, color: nil))
+            cells.append(
+                links
+                    ? link("e\(e)", c.textRef(r.from), c.textRef(r.to), r)
+                    : edge("e\(e)", c.textRef(r.from), c.textRef(r.to), r.label, dashed: true, color: nil))
         }
         let name = XML.escape(c.title.isEmpty ? "Page-1" : c.title)
         return """
@@ -137,6 +155,51 @@ public enum DrawIOFormat {
     }
 
     static func fmt(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v) }
+
+    static func boundaryCell(_ ref: String, _ b: Boundary, _ f: Frame) -> String {
+        let style = [
+            "rounded=1", "arcSize=8", "whiteSpace=wrap", "html=1", "fillColor=none", "verticalAlign=top",
+            "align=left", "spacingLeft=8", "dashed=1", "strokeColor=\(b.color ?? "#5850EC")",
+        ]
+        return
+            "    <mxCell id=\"\(ref)\" value=\"\(XML.escape(b.title))\" style=\"\(style.joined(separator: ";"));\" vertex=\"1\" parent=\"1\">\n"
+            + "      <mxGeometry x=\"\(fmt(f.x))\" y=\"\(fmt(f.y))\" width=\"\(fmt(f.width))\" height=\"\(fmt(f.height))\" as=\"geometry\"/>\n    </mxCell>"
+    }
+
+    /// A network's boundaries (OPN-142), the outer ones first so they sit behind: each around its
+    /// devices and around the boxes of the boundaries wholly inside it.
+    static func linkBoundaries(_ c: Canvas, frame: (NodeID) -> Frame?) -> [String] {
+        let members = c.boundaries.map { Set($0.nodes.flatMap { c.subtree($0) }) }
+        // Smallest first; of two around the same devices, the later is the inner one.
+        let inward = c.boundaries.indices.sorted { (members[$0].count, $1) < (members[$1].count, $0) }
+        var boxes: [(index: Int, box: Frame)] = []
+        for i in inward {
+            let inner = boxes.filter { members[$0.index].isSubset(of: members[i]) }.map(\.box)
+            let held = members[i].compactMap(frame) + inner
+            guard let x0 = held.map(\.x).min(), let y0 = held.map(\.y).min(),
+                let x1 = held.map({ $0.x + $0.width }).max(), let y1 = held.map({ $0.y + $0.height }).max()
+            else { continue }
+            let band = c.boundaries[i].title.isEmpty ? 0.0 : 20
+            boxes.append(
+                (i, Frame(x: x0 - 16, y: y0 - 16 - band, width: x1 - x0 + 32, height: y1 - y0 + 32 + band)))
+        }
+        return boxes.reversed().map { i, box in
+            boundaryCell(c.textRef(.boundary(c.boundaries[i].id)), c.boundaries[i], box)
+        }
+    }
+
+    /// A network's link (OPN-142): its dash, width and ends as drawn, straight unless it has
+    /// another line here.
+    static func link(_ id: String, _ a: String, _ b: String, _ r: Relationship) -> String {
+        func cap(_ i: Int) -> String { i < r.ends.count && r.ends[i] != "none" ? "classic" : "none" }
+        var style = ["html=1", "startArrow=\(cap(0))", "endArrow=\(cap(1))", "strokeWidth=\(fmt(r.width))"]
+        if r.line == "elbow" { style.append("edgeStyle=orthogonalEdgeStyle") }
+        if r.dash != "solid" { style.append("dashed=1") }
+        if r.dash == "dotted" { style.append("dashPattern=1 3") }
+        return
+            "    <mxCell id=\"\(id)\" value=\"\(XML.escape(r.label))\" style=\"\(style.joined(separator: ";"));\" edge=\"1\" parent=\"1\" source=\"\(XML.escape(a))\" target=\"\(XML.escape(b))\">\n"
+            + "      <mxGeometry relative=\"1\" as=\"geometry\"/>\n    </mxCell>"
+    }
 
     static func edge(_ id: String, _ a: String, _ b: String, _ label: String, dashed: Bool, color: String?) -> String {
         var style = ["edgeStyle=orthogonalEdgeStyle", "curved=1", "html=1", "endArrow=\(dashed ? "classic" : "none")"]

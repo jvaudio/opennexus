@@ -41,8 +41,14 @@ public struct DiagramChrome: Sendable, Equatable {
     public var relationshipKinds = false
     /// A relationship is a transition (OPN-140): Tab on a state adds the next one, with its
     /// transition's label open and then its name, and Connect mode draws the type's edge kind.
-    /// Whatever its label says is a label: unlike `relationshipKinds`, nothing typed names a kind.
+    /// Whatever its label says is a label, unless `relationshipKinds` is on too: then a kind's
+    /// name typed there sets the kind (a network's links, OPN-142).
     public var transitions = false
+    /// Connect mode offers the topic it starts from, for a transition to itself (OPN-371).
+    public var loops = false
+    /// `/subnet` and `/zone` wrap the selected topics in a boundary with that meaning and open
+    /// its title (OPN-142).
+    public var networkBoundaries = false
     public var recentDetail: RecentDetail?
 
     /// A type that names none.
@@ -56,7 +62,8 @@ public struct DiagramChrome: Sendable, Equatable {
         "dataFlow": DiagramChrome(levels: true, ruleCard: true, recentDetail: .dataFlowCanvases),
         "threatModel": DiagramChrome(ruleCard: true, stride: true, recentDetail: .openThreats),
         "classDiagram": DiagramChrome(members: true, relationshipKinds: true),
-        "transitions": DiagramChrome(transitions: true),
+        "transitions": DiagramChrome(transitions: true, loops: true),
+        "links": DiagramChrome(relationshipKinds: true, transitions: true, networkBoundaries: true),
     ]
 
     /// The chrome a type names, else none.
