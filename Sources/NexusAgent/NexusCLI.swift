@@ -467,6 +467,8 @@ public enum NexusCLI {
         io.print(
             "\(target.path)\n\(r.canvases) canvases · \(r.topics) topics\(extras) · \(r.notConverted) not converted")
         for item in r.lines { io.print("  · \(item)") }
+        // Converted, but not as it was: as the app's report says (D733).
+        for item in r.approximationLines { io.print("  ~ \(item)") }
         return 0
     }
 
