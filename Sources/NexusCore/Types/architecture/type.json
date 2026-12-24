@@ -33,6 +33,20 @@
   },
   "format": 1,
   "guide": "guide.json",
+  "hints": [
+    {
+      "command": "topic.addChild",
+      "label": "dependency"
+    },
+    {
+      "command": "topic.addSiblingAfter",
+      "label": "peer service"
+    },
+    {
+      "command": "element.boundary",
+      "label": "wrap in VPC/subnet"
+    }
+  ],
   "home": {
     "order": 4
   },
@@ -1052,6 +1066,16 @@
   "summary": "Services, data stores and networks, drawn as icons",
   "technical": true,
   "thumbnail": "architecture",
+  "thumbnailLines": [
+    "box 0 0.18 0.16 0.2",
+    "line 0.16 0.28 0.3 0.28",
+    "box 0.3 0 0.38 0.96",
+    "box 0.38 0.1 0.22 0.2",
+    "box 0.38 0.38 0.22 0.2",
+    "box 0.38 0.66 0.22 0.2",
+    "line 0.68 0.48 0.82 0.48",
+    "box 0.82 0.38 0.16 0.2"
+  ],
   "tint": "#1E8BE0",
   "version": "1.0.0"
 }

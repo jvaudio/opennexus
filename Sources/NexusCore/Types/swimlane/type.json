@@ -198,6 +198,14 @@
   "summary": "A process split into lanes by who does each step",
   "technical": true,
   "thumbnail": "swimlane",
+  "thumbnailLines": [
+    "box 0 0 1 0.48",
+    "box 0 0.5 1 0.48",
+    "box 0.14 0.12 0.22 0.24",
+    "line 0.36 0.24 0.5 0.24",
+    "line 0.5 0.24 0.5 0.62",
+    "box 0.5 0.62 0.22 0.24"
+  ],
   "tint": "#9B51E0",
   "topicText": {
     "main": "Step",

@@ -873,7 +873,7 @@
       "type": "boolean"
     },
     "thumbnail": {
-      "description": "The line drawing on the type's cards (Home, recents, the starter picker), by id. Absent draws a mind map's hub.",
+      "description": "The drawing on the type's cards (Home, recents, the starter picker), borrowed by name from the built-in type that draws it. A type with thumbnailLines doesn't need it. Absent, with no lines, draws a mind map's hub.",
       "enum": [
         "architecture",
         "brace",
@@ -895,6 +895,14 @@
         "treeTable",
         "whiteboard"
       ]
+    },
+    "thumbnailLines": {
+      "description": "The type's own drawing on its cards, one stroke each: a word and numbers from 0 to 1, x and widths as fractions of the card's width, y and heights of its height. line x y x y …; loop, a closed line; box x y width height [corner]; ellipse x y width height; circle x top diameter [right], its diameter and shift fractions of the height; curve x y, then a control point and an end each; cubic x y, then two control points and an end each.",
+      "items": {
+        "pattern": "^(line( (0|1|0\\.[0-9]+)){4}(( (0|1|0\\.[0-9]+)){2})*|loop( (0|1|0\\.[0-9]+)){6}(( (0|1|0\\.[0-9]+)){2})*|box( (0|1|0\\.[0-9]+)){4,5}|ellipse( (0|1|0\\.[0-9]+)){4}|circle( (0|1|0\\.[0-9]+)){3,4}|curve( (0|1|0\\.[0-9]+)){6}(( (0|1|0\\.[0-9]+)){4})*|cubic( (0|1|0\\.[0-9]+)){8}(( (0|1|0\\.[0-9]+)){6})*)$",
+        "type": "string"
+      },
+      "type": "array"
     },
     "tint": {
       "description": "The type's colour on cards, recents and tabs.",

@@ -3,59 +3,44 @@ import NexusCore
 
 /// One rule for every Mermaid flavour that has names (OPN-351): which words its text may use as
 /// a name, how any other text a person types is written, and how it reads back. The class, ER
-/// and state exporters and importers all go through it. Where the grammars differ the rule asks
-/// the flavour. See `docs/plans/0.6-mermaid-names.md`.
+/// and state exporters and importers all go through it. Where the grammars differ each
+/// flavour says how, beside its own code. See `docs/plans/0.6-mermaid-names.md`.
 ///
 /// Each list and each coded character was found by running texts through the parsers of Mermaid
 /// 11.17.2 and 13.0.0.
-enum MermaidNames: Sendable {
-    case `class`, er, state
+struct MermaidNames: Sendable {
+    // MARK: What a flavour says of itself, beside its exporter (`MermaidER.rule`)
+
+    /// Words the flavour's lexer takes as its own where a name goes: as they are when
+    /// `caseSensitive`, else in lower case and matching in any case.
+    var reserved: Set<String>
+    var caseSensitive = false
+    /// Whether a name may have a hyphen in it.
+    var hyphens = false
+    /// What goes between a name and the number that makes it unique.
+    var separator = "_"
+    /// Characters coded wherever they are.
+    var alwaysCoded: Set<Unicode.Scalar> = []
+    /// Whether `\n` in a text reads as a line break.
+    var readsLineBreaks = false
+    /// Which characters need a code, for a flavour whose lexer has rules of its own; nil for the
+    /// class and ER diagrams' (`needsCode`).
+    var codes: (@Sendable (_ text: [Unicode.Scalar], _ i: Int) -> Bool)?
+    /// Whether a word that is otherwise a name is one, from it as written, as matched and
+    /// `reserved`.
+    var allows: @Sendable (_ name: String, _ word: String, _ reserved: Set<String>) -> Bool = { _, _, _ in true }
 
     // MARK: Names
-
-    /// Words the flavour's lexer takes as its own where a name goes. A class diagram's are
-    /// case-sensitive; the others' are in lower case and match in any case.
-    private var reserved: Set<String> {
-        switch self {
-        case .class:
-            [
-                "_blank", "_parent", "_self", "_top", "accDescr", "accTitle", "call", "callback", "class", "classDef",
-                "classDiagram", "click", "cssClass", "href", "link", "namespace", "note", "o", "style",
-            ]
-        case .er:
-            [
-                "accdescr", "acctitle", "class", "classdef", "end", "erdiagram", "many", "one", "style", "subgraph",
-                "to",
-            ]
-        // `root` is the name Mermaid's renderer gives the whole diagram.
-        case .state:
-            [
-                "accdescr", "acctitle", "as", "class", "classdef", "click", "default", "href", "note", "root", "scale",
-                "state", "statediagram", "style",
-            ]
-        }
-    }
 
     /// Whether `s` can be a name as it is.
     func isName(_ s: String) -> Bool {
         let u = Array(s.unicodeScalars)
         guard let first = u.first, first == "_" || Self.isLetter(first) else { return false }
-        guard u.allSatisfy({ Self.isWord($0) || (self == .er && $0 == "-") }) else { return false }
-        let word = self == .class ? s : s.lowercased()
+        guard u.allSatisfy({ Self.isWord($0) || (hyphens && $0 == "-") }) else { return false }
+        let word = caseSensitive ? s : s.lowercased()
         // `direction` with `LR` on the next line is a statement, wherever it is in its line.
         guard !reserved.contains(word), !word.hasSuffix("direction") else { return false }
-        switch self {
-        case .class:
-            return true
-        case .er:
-            // A keyword ends at a hyphen, so `to-do` is `to` and then `-do`; `u-` is a cardinality.
-            // The accessibility keywords need a colon or a brace: `accTitle-log` is a name.
-            guard let hyphen = word.firstIndex(of: "-") else { return true }
-            let start = String(word[..<hyphen])
-            return start != "u" && (!reserved.contains(start) || start.hasPrefix("acc"))
-        case .state:
-            return !s.hasSuffix("_start") && !s.hasSuffix("_end") && !s.hasPrefix("__")
-        }
+        return allows(s, word, reserved)
     }
 
     /// A name for each item, no two the same: its `name` where it is one Mermaid reads and no
@@ -71,7 +56,7 @@ enum MermaidNames: Sendable {
             var name = item.base
             var n = 2
             while used.contains(name) || !isName(name) {
-                name = item.base + (self == .state ? "" : "_") + "\(n)"
+                name = item.base + separator + "\(n)"
                 n += 1
             }
             out[item.key] = name
@@ -126,10 +111,10 @@ enum MermaidNames: Sendable {
                 coded[i] = true
             } else if edge, u[i].properties.generalCategory == .format {
                 coded[i] = true
-            } else if self == .state {
-                coded[i] = Self.codesInState(u, i)
+            } else if let codes {
+                coded[i] = codes(u, i)
             } else {
-                coded[i] = codes(u, i, place, afterCode: i > 0 && (coded[i - 1] || u[i - 1] == "\n"))
+                coded[i] = needsCode(u, i, place, afterCode: i > 0 && (coded[i - 1] || u[i - 1] == "\n"))
             }
         }
         // `direction` at the end of a line, and `LR` on the next, are a statement.
@@ -162,7 +147,7 @@ enum MermaidNames: Sendable {
 
     /// Whether a class or ER diagram needs `u[i]` as a code: only where Mermaid, or the reader
     /// here, would take it for something else.
-    private func codes(_ u: [Unicode.Scalar], _ i: Int, _ place: Place, afterCode: Bool) -> Bool {
+    private func needsCode(_ u: [Unicode.Scalar], _ i: Int, _ place: Place, afterCode: Bool) -> Bool {
         let c = u[i]
         let before = i > 0 ? u[i - 1] : nil
         let after = i + 1 < u.count ? u[i + 1] : nil
@@ -171,6 +156,7 @@ enum MermaidNames: Sendable {
         guard c.isASCII else {
             return c.properties.isWhitespace || ((edge || afterCode) && Self.joins(c))
         }
+        if alwaysCoded.contains(c) { return true }
         switch c {
         case "\"": return place != .member || i == 0
         case "#": return Self.isReference(u, from: i + 1)
@@ -179,11 +165,11 @@ enum MermaidNames: Sendable {
         case "<":
             if place == .member { return i == 0 && after == "<" }
             return after.map { Self.isLetter($0) || $0 == "/" || $0 == "!" || $0 == "?" } ?? false
-        // An ER name's quotes may hold neither; elsewhere `%%` is a comment and `\n` a line break.
-        case "%": return self == .er || i == 0 || before == "%" || after == "%"
-        case "\\": return self == .er || after == "n"
-        // Generics: an ER row's lexer reads from one `~` to the last, in a comment too.
-        case "~": return self == .er || (place == .member && i > 0)
+        // `%%` is a comment and `\n` a line break.
+        case "%": return i == 0 || before == "%" || after == "%"
+        case "\\": return after == "n"
+        // Generics.
+        case "~": return place == .member && i > 0
         // Markdown and formulas.
         case "`": return place == .word || i == 0
         case "$": return before == "$"
@@ -198,7 +184,7 @@ enum MermaidNames: Sendable {
 
     /// Whether a state diagram needs `u[i]` as a code. Its lexer reads much of what follows a
     /// colon as its own, so only letters, digits and harmless punctuation stay.
-    private static func codesInState(_ u: [Unicode.Scalar], _ i: Int) -> Bool {
+    static func codesInState(_ u: [Unicode.Scalar], _ i: Int) -> Bool {
         let c = u[i]
         guard c.isASCII else {
             return c.properties.isWhitespace || c.properties.generalCategory == .control || joins(c)
@@ -253,7 +239,7 @@ enum MermaidNames: Sendable {
         if s == "#32;" { return "" }
         let entities: [String: Unicode.Scalar] = ["quot": "\"", "lt": "<", "gt": ">", "amp": "&"]
         var text = s.replacing(/(?i)<br\s*\/?>/) { _ in "\n" }
-        if self == .state { text = text.replacingOccurrences(of: "\\n", with: "\n") }
+        if readsLineBreaks { text = text.replacingOccurrences(of: "\\n", with: "\n") }
         var rest = Array(text.unicodeScalars)[...]
         var out = String.UnicodeScalarView()
         while let u = rest.popFirst() {

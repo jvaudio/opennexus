@@ -97,7 +97,8 @@ public struct DiagramDescriptor: Sendable {
 
     /// Its panels, cards and keys: NexusCanvas's `DiagramChrome` by id (`chrome`).
     public var chrome: String?
-    /// The line drawing on its cards, by id (`thumbnail`); nil draws a mind map's hub.
+    /// The name of the drawing on its cards (`thumbnail`), where it borrows or lends one; its
+    /// own is its package's `thumbnailLines`. Nil with no lines draws a mind map's hub.
     public var thumbnail: String?
     /// Its tile in Convert, and the words the assistant converts to it by (`convert`).
     public var convert = DiagramTypePackage.Convert()

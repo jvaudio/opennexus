@@ -5,11 +5,6 @@ import NexusFormat
 // MARK: Mermaid
 
 public enum MermaidFormat {
-    public enum Flavour: String, CaseIterable, Sendable {
-        case mindmap, flowchart, sequence, `class`, er, state
-        public var title: String { rawValue }
-    }
-
     /// The flavour that suits the canvas type (artboard 30, "auto-chosen from type"): its
     /// descriptor's (a package's `export.mermaid`), else a mind map.
     public static func flavour(for c: Canvas) -> Flavour {
@@ -17,14 +12,7 @@ public enum MermaidFormat {
     }
 
     public static func export(_ c: Canvas, flavour: Flavour? = nil) -> String {
-        switch flavour ?? self.flavour(for: c) {
-        case .sequence: Mermaid.sequence(c)
-        case .flowchart: Mermaid.flowchart(c)
-        case .mindmap: mindmap(c)
-        case .class: classDiagram(c)
-        case .er: MermaidER.export(c)
-        case .state: MermaidState.export(c)
-        }
+        (flavour ?? self.flavour(for: c)).write(c)
     }
 
     static func safe(_ s: String) -> Bool {
@@ -198,29 +186,9 @@ public enum MermaidFormat {
         let body = lines.filter { !$0.trimmed.isEmpty && !$0.trimmed.hasPrefix("%%") }
         guard let head = body.first?.trimmed.lowercased() else { throw ImportError.empty(title) }
         report.sheets = 1
-        if head == "mindmap" { return mindmapParse(Array(body.dropFirst()), title: title, report: &report) }
-        if head.hasPrefix("flowchart") || head.hasPrefix("graph") {
-            return flowParse(Array(body.dropFirst()), title: title, report: &report)
-        }
-        if head.hasPrefix("sequencediagram") {
-            return sequenceParse(Array(body.dropFirst()), title: title, report: &report)
-        }
-        if head.hasPrefix("classdiagram") {
-            // As the class diagram type, when it's loaded (OPN-138); as a map of classes before.
-            return MermaidClass.parse(Array(body.dropFirst()), title: title, report: &report)
-                ?? classParse(Array(body.dropFirst()), title: title, report: &report)
-        }
-        // As the entity relationship type, when it's loaded (OPN-139).
-        if head.hasPrefix("erdiagram"), let er = MermaidER.parse(Array(body.dropFirst()), title: title, report: &report)
-        {
-            return er
-        }
-        // `stateDiagram-v2` and the older `stateDiagram` alike, as the state machine type, when
-        // it's loaded (OPN-140).
-        if head.hasPrefix("statediagram"),
-            let states = MermaidState.parse(Array(body.dropFirst()), title: title, report: &report)
-        {
-            return states
+        // A flavour whose type isn't loaded reads nothing, and is reported as unsupported.
+        for flavour in Flavour.allCases where flavour.opens(head) {
+            if let canvas = flavour.read(Array(body.dropFirst()), title, &report) { return canvas }
         }
         throw ImportError.invalid(title, "Mermaid \(head.split(separator: " ").first ?? "") diagrams aren’t supported")
     }
@@ -264,7 +232,7 @@ public enum MermaidFormat {
         for l in lines {
             let t = l.trimmed
             if t.hasPrefix("::icon") {
-                report.skip("Mermaid icon")
+                report.skip(CoreText.t("Mermaid icon"))
                 continue
             }
             let indent = l.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
@@ -313,7 +281,7 @@ public enum MermaidFormat {
             if l.hasPrefix("classDef") || l.hasPrefix("class ") || l.hasPrefix("style") || l.hasPrefix("linkStyle")
                 || l.hasPrefix("click") || l.hasPrefix("direction")
             {
-                report.skip("Mermaid styling and click handlers")
+                report.skip(CoreText.t("Mermaid styling and click handlers"))
                 continue
             }
             // Split a chain `A --> B -->|x| C` into nodes and edges.
@@ -448,7 +416,7 @@ public enum MermaidFormat {
                 "activate", "deactivate", "autonumber",
             ]
             where l.hasPrefix(k) {
-                report.skip("Sequence blocks, notes and activations (\(k))")
+                report.skip(CoreText.f("Sequence blocks, notes and activations (%@)", k))
                 break
             }
         }
@@ -508,7 +476,7 @@ public enum MermaidFormat {
                     l[l.index(after: colon)...].trimmingCharacters(in: CharacterSet(charactersIn: "+-#~ ")))
                 continue
             }
-            report.skip("Class diagram statement")
+            report.skip(CoreText.t("Class diagram statement"))
         }
         var root = ITopic(title)
         root.children = order.map { id in
@@ -528,11 +496,7 @@ public enum PlantUMLFormat {
     /// Mind-map types as `@startmindmap`, sequences as sequence diagrams, flows as activity
     /// diagrams, and technical graphs as component diagrams.
     public static func export(_ c: Canvas) -> String {
-        switch MermaidFormat.flavour(for: c) {
-        case .sequence: return sequence(c)
-        case .flowchart: return graph(c)
-        default: return mindmap(c)
-        }
+        MermaidFormat.flavour(for: c).plantUML?(c) ?? mindmap(c)
     }
 
     static func clean(_ s: String) -> String { s.replacingOccurrences(of: "\n", with: " ") }

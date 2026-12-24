@@ -81,12 +81,15 @@ import Testing
     }
 
     /// The other strings in a type's data that the interface passes through `Loc.t` (OPN-136):
-    /// its theme row's label, its package's key hint labels and the reasons it refuses a
+    /// its theme row's label, its kinds' captions, its package's key hint labels and the reasons it refuses a
     /// connection (the threat model's, borrowed from the data flow package, are the same).
     static func dataStrings() -> [(String, String)] {
         var out: [(String, String)] = []
         for d in DiagramDescriptor.all {
             if let row = d.colorModeRow { out.append((row.label, "Theme editor: a row of colour modes by type")) }
+            for k in d.kit?.nodeKinds ?? [] {
+                out.append((k.caption, "Caption over a node of this type (\(d.name)), in capitals"))
+            }
             for h in d.kit?.hints ?? [] { out.append((h.label, "Key hint (\(d.name)), after the key it explains")) }
             for c in (d.ruleSource ?? d.kit)?.connections ?? [] {
                 if let why = c.why { out.append((why, "Why a flow isn’t allowed (\(d.name))")) }
@@ -144,8 +147,8 @@ import Testing
             .deletingLastPathComponent()
         var out: [(String, String)] = []
         for dir in [
-            "Sources/NexusCanvas", "Sources/NexusScene", "Sources/NexusCore", "Sources/NexusTouch", "App/OpenNexus",
-            "App/iOS/OpenNexus", "App/iOS/Extensions",
+            "Sources/NexusCanvas", "Sources/NexusScene", "Sources/NexusCore", "Sources/NexusInterchange",
+            "Sources/NexusTouch", "App/OpenNexus", "App/iOS/OpenNexus", "App/iOS/Extensions",
         ] {
             let urls =
                 FileManager.default.enumerator(at: repo.appending(path: dir), includingPropertiesForKeys: nil)?

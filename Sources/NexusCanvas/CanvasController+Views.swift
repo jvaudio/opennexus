@@ -444,7 +444,8 @@ extension CanvasController {
                     .joined(separator: " › ")
                 let t = DiagramCatalog.effectiveType(id, in: c, parents: parents)
                 let badge =
-                    t.flatMap { DiagramCatalog.info($0, in: c.type)?.caption.components(separatedBy: " ").last }
+                    t.flatMap { DiagramCatalog.info($0, in: c.type) }
+                    .flatMap { Loc.t($0.caption).components(separatedBy: " ").last }
                     ?? (id == c.root ? "ROOT" : "TOPIC")
                 let main = c.mainBranch(of: id, parents: parents)
                 let color =

@@ -1,4 +1,5 @@
 import Foundation
+import NexusInterchange
 import NexusScene
 
 /// Settings as data (README §10: "Generate the panes from a declarative schema … so the
@@ -671,10 +672,8 @@ public enum SettingsSchema {
                     T("export.markdownMermaid", "Add a Mermaid block", false),
                     M(
                         "export.flavour", "Mermaid / PlantUML flavour",
-                        [
-                            ("auto", "Auto from type"), ("mindmap", "mindmap"), ("flowchart", "flowchart"),
-                            ("sequence", "sequence"), ("class", "class"), ("state", "state"),
-                        ], "auto"),
+                        [("auto", "Auto from type")] + MermaidFormat.Flavour.allCases.map { ($0.rawValue, $0.title) },
+                        "auto"),
                     S("export.json", "JSON", [("pretty", "Pretty"), ("compact", "Compact")], "pretty"),
                 ]),
             sec(

@@ -39,6 +39,16 @@
   ],
   "summary": "A hierarchy laid out as the rows of a table",
   "thumbnail": "treeTable",
+  "thumbnailLines": [
+    "box 0 0 1 0.96",
+    "line 0 0.24 1 0.24",
+    "line 0 0.48 1 0.48",
+    "line 0 0.72 1 0.72",
+    "line 0.34 0 0.34 0.96",
+    "line 0.08 0.36 0.2 0.36",
+    "line 0.14 0.6 0.26 0.6",
+    "line 0.14 0.84 0.26 0.84"
+  ],
   "tint": "#E0A300",
   "version": "1.0.0"
 }

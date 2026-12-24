@@ -196,6 +196,17 @@
   "summary": "Steps and decisions from start to finish",
   "technical": true,
   "thumbnail": "flowchart",
+  "thumbnailLines": [
+    "box 0.36 0 0.28 0.2 0.1",
+    "line 0.5 0.2 0.5 0.32",
+    "loop 0.5 0.32 0.62 0.48 0.5 0.64 0.38 0.48",
+    "line 0.38 0.48 0.12 0.48",
+    "line 0.12 0.48 0.12 0.72",
+    "box 0.02 0.72 0.2 0.26",
+    "line 0.62 0.48 0.88 0.48",
+    "line 0.88 0.48 0.88 0.72",
+    "box 0.78 0.72 0.2 0.26"
+  ],
   "tint": "#9B51E0",
   "topicText": {
     "main": "Step",

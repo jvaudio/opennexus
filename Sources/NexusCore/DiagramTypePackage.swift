@@ -72,9 +72,13 @@ public final class DiagramTypePackage: Sendable {
     /// The interface code the type turns on (its panels, cards and keys): an id from
     /// `DiagramKit.chromeIDs`, run by NexusCanvas's `DiagramChrome.providers` (OPN-136).
     public let chrome: String?
-    /// The line drawing on the type's cards (Home, recents, the starter picker): an id from
-    /// `DiagramKit.thumbnailIDs`. Nil draws a mind map's hub.
+    /// The name of the drawing on the type's cards, from `DiagramKit.thumbnailIDs`: another
+    /// type's, or the name the type lends its own `thumbnailLines` under. Nil with no lines
+    /// draws a mind map's hub.
     public let thumbnail: String?
+    /// The type's own drawing on its cards (Home, recents, the starter picker), as data
+    /// (OPN-353, D776). Empty for a type that borrows one by name, or draws the hub.
+    public let thumbnailLines: [ThumbnailLine]
     /// Its tile in Convert and the words the assistant converts by.
     public let convert: Convert
     /// Its card among Home's New cards; nil keeps it to the starter picker.
@@ -490,6 +494,14 @@ public final class DiagramTypePackage: Sendable {
         let colorMode = try r.optionalString("colorMode")
         let chrome = try r.optionalString("chrome")
         let thumbnail = try r.optionalString("thumbnail")
+        let thumbnailLines = try r.strings("thumbnailLines").enumerated().map { i, text in
+            guard let line = ThumbnailLine(text) else {
+                throw ModelDecodingError(
+                    path: "type.json.thumbnailLines[\(i)]",
+                    "“\(text)” isn’t a stroke (such as “line 0 0.5 1 0.5”, each number from 0 to 1)")
+            }
+            return line
+        }
 
         var convert = Convert()
         if var cv = try r.optionalPart("convert") {
@@ -576,6 +588,7 @@ public final class DiagramTypePackage: Sendable {
         self.trustMarksRisk = trustMarksRisk
         self.chrome = chrome
         self.thumbnail = thumbnail
+        self.thumbnailLines = thumbnailLines
         self.convert = convert
         self.home = home
         self.colorModeRow = colorModeRow
