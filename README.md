@@ -201,7 +201,9 @@ can be restored for 30 days. Like sharing, sync is off until you turn it on in P
 Data › Network, and only OpenNexusNet makes its requests.
 
 Folders that iCloud Drive, Dropbox, Google Drive, OneDrive or Syncthing sync work too: when
-those apps leave a conflicting copy, opening the document offers to merge it in.
+those apps leave a conflicting copy, opening the document offers to merge it in. Where both
+changed the same topic you choose a side; closing the sheet without choosing keeps both, the
+copy's on a canvas of its own.
 
 For maps kept in Git, run this once in the repository so Git merges them topic by topic and
 shows diffs as outlines:
