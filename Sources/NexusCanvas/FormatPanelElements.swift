@@ -86,7 +86,7 @@ struct RelationshipSection: View {
     /// rows of one box, which is a loop whatever its shape says (D865).
     var shownShape: String? {
         let r = controller.scene.relationships.first { $0.relationship.id == rel.id }
-        return r?.points == [] && (rel.from == rel.to || r?.loopBox != nil) ? nil : rel.line
+        return r?.points == nil && (rel.from == rel.to || r?.loopBox != nil) ? nil : rel.line
     }
 
     /// What the panel says in place of the shapes there.

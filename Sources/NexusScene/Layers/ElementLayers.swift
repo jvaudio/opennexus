@@ -837,7 +837,7 @@ package final class ElementRenderer {
             let titleBar = CGRect(x: b.rect.minX, y: b.rect.minY, width: b.rect.width, height: 26)
             if !inner.contains(p) || titleBar.contains(p) { return .boundary(b.boundary.id) }
         }
-        if slop < 0, let l = line(at: p, slop: slop) { return l }
+        if slop > 0, let l = line(at: p, slop: slop) { return l }
         for z in scene.zones.reversed() where z.rect.contains(p) { return .zone(z.zone.id) }
         return nil
     }

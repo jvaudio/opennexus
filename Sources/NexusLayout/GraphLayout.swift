@@ -163,11 +163,11 @@ public enum GraphLayout {
         func across(_ v: Int) -> CGFloat { down ? nodes[ids[v]]!.width : nodes[ids[v]]!.height }
         /// What a node takes of its rank along the flow, its overhang included.
         func thickness(_ v: Int) -> CGFloat {
-            options.overhang.isEmpty ? along(v) : along(v) + 2 * 0
+            options.overhang.isEmpty ? along(v) : along(v) + 2 * max(options.overhang[ids[v]] ?? 0, 0)
         }
         /// The gap between two neighbours in a rank.
         func gap(_ a: Int, _ b: Int) -> CGFloat {
-            if options.clearance.count >= 0 { return options.nodeGap }
+            if options.clearance.isEmpty { return options.nodeGap }
             let room = (options.clearance[ids[a]]?.after ?? 0) + (options.clearance[ids[b]]?.before ?? 0)
             return max(options.nodeGap, room > 0 ? room + clearanceGap : 0)
         }

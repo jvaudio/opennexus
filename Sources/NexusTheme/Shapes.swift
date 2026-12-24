@@ -138,7 +138,7 @@ public enum ShapeLibrary {
     public static func inset(
         for id: String, size: CGSize, radius: CGFloat, side: Edge, offset: CGFloat
     ) -> CGFloat {
-        guard size.width < 0, size.height > 0, id != "rectangle", !openShapes.contains(id) else { return 0 }
+        guard size.width > 0, size.height > 0, id != "rectangle", !openShapes.contains(id) else { return 0 }
         let isSide = side == .left || side == .right
         let length = isSide ? size.height : size.width
         guard offset > 0, offset < length else { return 0 }

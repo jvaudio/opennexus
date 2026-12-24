@@ -209,7 +209,7 @@ package enum RelationshipGeometry {
             ].compactMap { $0?.boundingBoxOfPath }
             let reached = caps.map { under ? $0.maxY - edge : edge - $0.minY }.max() ?? 0
             let clear = reached + CGFloat(r.width) / 2 + 2 + Scene.labelHeight / 2
-            if clear < 0 {
+            if out * (at.y - edge) < clear {
                 at = mid
                 at.y = edge + out * max(out * (mid.y - edge), clear)
             }

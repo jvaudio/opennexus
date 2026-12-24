@@ -34,9 +34,6 @@ extension RankRouter {
         var span = 0
     }
 
-    /// Not yet: the tests are red.
-    static let placesLabels = false
-
     // Half points.
     /// Between a label's column and what is next to it, and between labels end to end.
     static let labelGap = 16
@@ -90,7 +87,6 @@ extension RankRouter {
 extension RankPlanner {
     /// Notes path `l`'s label. One with no size, or none a canvas has, is left out.
     func readLabel(_ size: CGSize, at t: CGFloat, _ l: Int, reversed: Bool) {
-        guard RankRouter.placesLabels else { return }
         let down = options.direction == .down
         let along = down ? size.height : size.width
         let across = down ? size.width : size.height

@@ -423,5 +423,5 @@ extension MermaidFormat.Flavour {
     /// Read as the entity relationship type, when it's loaded (OPN-139).
     public static let er = MermaidFormat.Flavour(
         "er", opens: { $0.hasPrefix("erdiagram") }, write: { MermaidER.export($0) },
-        read: { MermaidER.parse($0, title: $1, report: &$2) })
+        read: { MermaidER.parse($0, title: $1, report: &$2) }, losses: { MermaidER.losses($0, into: &$1) })
 }
