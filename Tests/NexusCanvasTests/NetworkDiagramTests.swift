@@ -1,0 +1,421 @@
+import AppKit
+import Foundation
+import NexusTheme
+import Testing
+
+@testable import NexusCanvas
+@testable import NexusCore
+@testable import NexusInterchange
+@testable import NexusKeys
+@testable import NexusScene
+
+/// OPN-142: the network diagram, built with keys only. As the class, entity relationship and
+/// state machine tests, this drives the canvas through the key handling the app's window uses
+/// (`CanvasHarness`: real key events into the canvas view and its editor), which stands in for
+/// an XCUITest (D749).
+@MainActor
+@Suite(.serialized) struct NetworkDiagramTests {
+    static let type = DiagramType(rawValue: "networkDiagram")
+
+    /// "text (kind)" for each device, in order.
+    func devices(_ c: Canvas) -> [String] {
+        let parents = c.parentMap()
+        return c.subtree(c.root).filter { $0 != c.root }.map { id in
+            "\(c.nodes[id]?.text ?? "") (\(DiagramCatalog.effectiveType(id, in: c, parents: parents)?.rawValue ?? "-"))"
+        }
+    }
+
+    /// Each link, with its kind and how it is drawn.
+    func links(_ c: Canvas) -> [String] {
+        c.relationships.map { r in
+            let ends = [r.from, r.to].map { $0.topic.flatMap { c.nodes[$0]?.text } ?? "-" }
+            return "\(ends[0]) - \(ends[1]) [\(r.label)] \(r.kind ?? "-") \(r.line) \(r.dash) \(r.width)"
+        }
+    }
+
+    func node(_ h: CanvasHarness, _ text: String) throws -> NodeID {
+        try #require(h.canvas.nodes.first { $0.value.text == text }?.key, "no topic \(text)")
+    }
+
+    /// The type's answers, from its package.
+    @Test func theTypeAnswersAsItsPackageSays() {
+        let t = Self.type
+        #expect(DiagramKit.failure(t) == nil)
+        #expect(t.defaultStructure == .flowDown)
+        #expect(t.displayName == "Network Diagram")
+        #expect(DiagramDescriptor[t].rootText == "Network")
+        #expect(defaultTopicText(type: t, depth: 1) == "Device" && defaultTopicText(type: t, depth: 2) == "Device")
+        #expect(DiagramCatalog.isTechnical(t) && !DiagramCatalog.asksForNodeTypes(t) && DiagramCatalog.rootIsTitle(t))
+        #expect(
+            DiagramCatalog.nodeTypes(for: t).map(\.slug) == [
+                "device", "router", "switch", "firewall", "lb", "host", "storage", "client", "mobile", "cloud",
+            ])
+        let kinds = DiagramDescriptor[t].kit?.edgeKinds ?? []
+        #expect(kinds.map(\.id) == ["link", "trunk", "wireless", "vpn"])
+        #expect(kinds.allSatisfy { $0.ends == ["none", "none"] }, "a link has no direction")
+        #expect(DiagramDescriptor[t].relationships.router == nil, "links are straight, not routed (D778)")
+        for request in ["convert into a network diagram", "turn this into a network topology"] {
+            #expect(CanvasController.conversionTarget(request) == t, "“\(request)”")
+        }
+    }
+
+    /// A device's kind is read from its name; every icon named is one the app draws.
+    @Test func devicesAreKnownByTheirNames() throws {
+        var e = CanvasEditor(Canvas(id: "c1", title: "N", type: Self.type))
+        let names = [
+            "Internet": "cloud", "Edge firewall": "firewall", "FW-1": "firewall", "Core switch": "switch",
+            "SW-2": "switch", "VPN gateway": "router", "Branch router": "router", "Load balancer": "lb",
+            "Mail server": "host", "NAS": "storage", "Laptop": "client", "Phone": "mobile", "Camera": "device",
+        ]
+        for (name, kind) in names {
+            let id = try e.addChild(of: e.canvas.root, text: name)
+            #expect(DiagramCatalog.effectiveType(id, in: e.canvas)?.rawValue == kind, "\(name)")
+        }
+        for info in DiagramCatalog.nodeTypes(for: Self.type) where info.id != "device" {
+            let icon = try #require(info.icon, "\(info.id)")
+            #expect(TechIcons.path(icon, in: CGRect(x: 0, y: 0, width: 24, height: 24)) != nil, "\(icon)")
+        }
+    }
+
+    /// Tab, Return, `/` and Connect mode: an office's network, its links of every kind, a zone and
+    /// a subnet.
+    func build() -> CanvasHarness {
+        let h = CanvasHarness(model: .blank(type: Self.type, title: "Office"), width: 1400, height: 1000)
+        #expect(h.canvas.type == Self.type)
+        h.controller.beginEditing(replacingWith: "")
+        h.type("Office")
+        h.press("return")
+
+        // Tab on the title: a device. Tab on a device: its link's label, then the next device.
+        h.press("tab")
+        h.type("Internet")
+        h.press("return")
+        h.press("tab")
+        #expect(h.controller.mode == .edit && h.controller.edit?.element != nil, "the link first")
+        h.type("WAN 203.0.113.0/30")
+        h.press("return")
+        #expect(h.controller.mode == .edit && h.controller.edit?.element == nil, "then the name")
+        h.type("Edge firewall")
+        h.press("return")
+        h.press("tab")
+        h.press("return")
+        h.type("Core switch")
+        h.press("return")
+        // A kind's name typed on a new link sets its kind.
+        h.press("tab")
+        h.type("trunk")
+        h.press("return")
+        h.type("Access switch")
+        h.press("return")
+        #expect(h.text(h.controller.selection.primary) == "Access switch")
+        // Connect mode to a name nothing has: a new device, linked.
+        h.press("shift+cmd+l")
+        h.type("Laptop")
+        h.press("return")
+        h.type("wireless")
+        h.press("return")
+        h.press("esc")
+        #expect(h.text(h.controller.selection.primary) == "Access switch")
+        h.press("tab")
+        h.press("return")
+        h.type("File server")
+        h.press("return")
+
+        // The switch and the server, in a subnet: `/subnet`, then its title.
+        h.press("shift+up")
+        h.press("/")
+        h.type("subnet")
+        h.press("return")
+        #expect(h.controller.mode == .edit && h.controller.edit?.element != nil, "the subnet's title")
+        h.type("10.0.20.0/24")
+        h.press("return")
+        h.press("esc")
+        // The firewall and the core switch, in a zone.
+        h.press("up")
+        h.press("shift+up")
+        h.press("/")
+        h.type("zone")
+        h.press("return")
+        h.type("Secure")
+        h.press("return")
+        h.press("esc")
+
+        // Return: a device with no link, its kind given with `/`, linked with Connect mode.
+        h.press("return")
+        h.type("Branch")
+        h.press("return")
+        h.press("/")
+        h.type("router")
+        h.press("return")
+        h.press("shift+cmd+l")
+        h.type("edge firewall")
+        h.press("return")
+        h.type("vpn")
+        h.press("return")
+        h.press("esc")
+        return h
+    }
+
+    @Test func buildsANetworkWithKeysOnly() throws {
+        let h = build()
+        let c = h.canvas
+        #expect(c.nodes[c.root]?.text == "Office")
+        #expect(
+            Set(devices(c)) == [
+                "Internet (cloud)", "Edge firewall (firewall)", "Core switch (switch)", "Access switch (switch)",
+                "Laptop (client)", "File server (host)", "Branch (router)",
+            ])
+        #expect(c.nodes[c.root]?.children.count == 7, "every device is under the title, none under another")
+        #expect(
+            links(c) == [
+                "Internet - Edge firewall [WAN 203.0.113.0/30] link straight solid 1.5",
+                "Edge firewall - Core switch [] link straight solid 1.5",
+                "Core switch - Access switch [] trunk straight solid 3.0",
+                "Access switch - Laptop [] wireless straight dotted 1.5",
+                "Access switch - File server [] link straight solid 1.5",
+                "Branch - Edge firewall [] vpn straight dashed 1.5",
+            ])
+        #expect(c.relationships.allSatisfy { $0.ends == ["none", "none"] })
+        let boundaries = c.boundaries.map { b in
+            "\(b.meaning) \(b.title): \(b.nodes.compactMap { c.nodes[$0]?.text }.sorted())"
+        }
+        #expect(
+            boundaries == [
+                "subnet 10.0.20.0/24: [\"Access switch\", \"File server\"]",
+                "zone Secure: [\"Core switch\", \"Edge firewall\"]",
+            ])
+        #expect(c.validate().isEmpty && c.zones.isEmpty)
+
+        // Laid out from the Internet down, nothing on top of anything else.
+        let scene = h.controller.scene
+        #expect(scene.refusals.isEmpty)
+        #expect(scene.relationships.count == 6 && scene.relationships.allSatisfy { $0.route == nil })
+        let order = try ["Internet", "Edge firewall", "Core switch", "Access switch", "File server"].map {
+            try #require(scene.nodes[try node(h, $0)]?.frame.rect)
+        }
+        for (a, b) in zip(order, order.dropFirst()) { #expect(a.maxY < b.minY) }
+        let boxes = try c.subtree(c.root).map { try #require(scene.nodes[$0]?.frame.rect) }
+        for (i, a) in boxes.enumerated() { for b in boxes.dropFirst(i + 1) { #expect(!a.intersects(b)) } }
+        for b in scene.boundaries {
+            for id in b.boundary.nodes {
+                let device = try #require(scene.nodes[id]?.frame.rect)
+                #expect(b.rect.contains(device), "\(b.boundary.title)")
+            }
+        }
+
+        // The offscreen render, nothing selected.
+        h.press("esc")
+        h.press("shift+cmd+0")
+        let rep = try #require(h.renderOffscreen(scale: 2))
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        let out =
+            ProcessInfo.processInfo.environment["OPENNEXUS_NETWORK_RENDER"].map(URL.init(fileURLWithPath:))
+            ?? FileManager.default.temporaryDirectory.appending(path: "opn-142-network-diagram.png")
+        try png.write(to: out)
+    }
+
+    /// Undo takes back a subnet's title and then the subnet, as two steps; the free-standing Zone
+    /// keeps its own command.
+    @Test func aSubnetIsOneStepToUndo() throws {
+        let h = CanvasHarness(model: .blank(type: Self.type, title: "Lab"), width: 1200, height: 800)
+        h.press("tab")
+        h.type("Router")
+        h.press("return")
+        #expect(h.controller.slashItems().filter { $0.slug == "zone" }.count == 1)
+        h.press("/")
+        h.type("subnet")
+        h.press("return")
+        h.type("Lab LAN")
+        h.press("return")
+        #expect(h.canvas.boundaries.map(\.title) == ["Lab LAN"] && h.canvas.boundaries.first?.meaning == "subnet")
+        h.press("esc")
+        h.undo.undo(h.store)
+        #expect(h.canvas.boundaries.map(\.title) == [""])
+        h.undo.undo(h.store)
+        #expect(h.canvas.boundaries.isEmpty)
+
+        // Elsewhere the slash menu is as it was.
+        let state = CanvasHarness(model: .blank(type: DiagramType(rawValue: "stateDiagram"), title: "S"))
+        let slugs = state.controller.slashItems().map(\.slug)
+        #expect(!slugs.contains("subnet") && slugs.filter { $0 == "zone" }.count == 1)
+    }
+
+    /// Text that names no kind is the link's label; Connect mode doesn't offer the device it
+    /// starts from; Reset Style keeps a link's kind.
+    @Test func aLinksLabelAndKind() throws {
+        let h = build()
+        let id = try #require(h.canvas.relationships.first { $0.kind == "trunk" }?.id)
+        func r() throws -> Relationship { try #require(h.canvas.relationships.first { $0.id == id }) }
+        h.controller.beginEditingElement(.relationship(id))
+        #expect(h.controller.protocolSuggestions == ["Link", "Trunk", "Wireless", "VPN tunnel"].map { Loc.t($0) })
+        h.controller.commitEdit()
+        h.controller.commitElementText(.relationship(id), "Gi1/0/1 · VLAN 20")
+        #expect(try r().label == "Gi1/0/1 · VLAN 20" && r().kind == "trunk")
+        h.controller.commitElementText(.relationship(id), "VPN tunnel")
+        #expect(try r().label == "Gi1/0/1 · VLAN 20" && r().kind == "vpn" && r().dash == "dashed")
+        h.controller.perform("Style") { $0.updateRelationship(id) { $0.dash = "dotted" } }
+        h.controller.resetElementStyle(.relationship(id))
+        #expect(try r().kind == "vpn" && r().dash == "dashed" && r().ends == ["none", "none"])
+
+        let core = try node(h, "Core switch")
+        h.controller.select(core)
+        h.press("shift+cmd+l")
+        #expect(h.controller.connect?.candidates.contains { $0.end == .topic(core) } == false)
+        h.press("esc")
+    }
+
+    /// The built network exports to Mermaid, imports back as the same devices, links, subnet and
+    /// zone, drawn the same, and exports again to the same text (D864).
+    @Test func roundTripsThroughMermaid() throws {
+        let h = build()
+        let text = MermaidFormat.export(h.canvas)
+        #expect(
+            text == """
+                ---
+                title: Office
+                ---
+                flowchart TD
+                    classDef openNexusNetwork stroke-width:1px
+                    Internet((("Internet"))):::openNexus-cloud
+                    subgraph Secure["Secure"]
+                        EdgeFirewall{{"Edge firewall"}}:::openNexus-firewall
+                        CoreSwitch[["Core switch"]]:::openNexus-switch
+                    end
+                    class Secure openNexus-zone
+                    Branch(("Branch")):::openNexus-router
+                    subgraph Group10020024["10.0.20.0/24"]
+                        AccessSwitch[["Access switch"]]:::openNexus-switch
+                        FileServer["File server"]:::openNexus-host
+                    end
+                    class Group10020024 openNexus-subnet
+                    Laptop(["Laptop"]):::openNexus-client
+                    Internet ---|"WAN 203.0.113.0/30"| EdgeFirewall
+                    EdgeFirewall --- CoreSwitch
+                    CoreSwitch === AccessSwitch
+                    AccessSwitch -.- Laptop
+                    AccessSwitch --- FileServer
+                    Branch o-.-o EdgeFirewall
+
+                """)
+        let imported = try Interchange.importFile(name: "n.mmd", data: Data(text.utf8))
+        let back = try #require(imported.canvases.first)
+        #expect(back.type == Self.type && back.nodes[back.root]?.text == "Office")
+        #expect(Set(devices(back)) == Set(devices(h.canvas)))
+        #expect(links(back) == links(h.canvas))
+        func boundaries(_ c: Canvas) -> Set<String> {
+            Set(
+                c.boundaries.map { b in
+                    "\(b.meaning) \(b.title) \(b.nodes.compactMap { c.nodes[$0]?.text }.sorted())"
+                })
+        }
+        #expect(boundaries(back) == boundaries(h.canvas))
+        #expect(imported.report.notConverted == 0 && imported.report.approximations == 0)
+        #expect(MermaidFormat.export(back) == text)
+    }
+
+    /// Copy as Mermaid on one network and paste on the title of another: its devices with their
+    /// kinds, and not its title. Not checked: links and boundaries between them. The canvas's
+    /// paste adds each top-level topic on its own and drops what joins two (the plan's Known gaps).
+    @Test func aCopiedNetworkPastes() throws {
+        let from = build()
+        let pasteboard = MemoryPasteboard()
+        from.controller.pasteboard = pasteboard
+        #expect(from.controller.perform(.copyMermaid))
+        let h = CanvasHarness(model: .blank(type: Self.type, title: "Branch"), width: 1200, height: 800)
+        h.controller.pasteboard = pasteboard
+        let title = h.text(h.canvas.root)
+        h.controller.paste()
+        #expect(Set(devices(h.canvas)) == Set(devices(from.canvas)))
+        #expect(h.text(h.canvas.root) == title)
+    }
+
+    /// draw.io gets the network as drawn: a cell a device, each link once with its label and look
+    /// and no arrow, every subnet and zone behind its devices, and the title joined to nothing.
+    @Test func exportsToDrawIO() throws {
+        let h = build()
+        let c = h.canvas
+        let text = DrawIOFormat.export(c, frames: h.controller.drawioFrames())
+        let doc = try XMLDocument(data: Data(text.utf8))
+        func cells(_ path: String) throws -> [XMLElement] {
+            try doc.nodes(forXPath: "//mxCell[\(path)]").compactMap { $0 as? XMLElement }
+        }
+        func value(_ e: XMLElement, _ name: String) -> String { e.attribute(forName: name)?.stringValue ?? "" }
+        func name(_ id: String) -> String { c.nodes[NodeID(id)]?.text ?? id }
+
+        let edges = try cells("@edge='1'")
+        #expect(
+            edges.map { "\(name(value($0, "source"))) - \(name(value($0, "target"))) [\(value($0, "value"))]" } == [
+                "Internet - Edge firewall [WAN 203.0.113.0/30]", "Edge firewall - Core switch []",
+                "Core switch - Access switch []", "Access switch - Laptop []", "Access switch - File server []",
+                "Branch - Edge firewall []",
+            ])
+        let plain = "html=1;startArrow=none;endArrow=none;"
+        #expect(
+            edges.map { value($0, "style") } == [
+                plain + "strokeWidth=1.5;", plain + "strokeWidth=1.5;", plain + "strokeWidth=3;",
+                plain + "strokeWidth=1.5;dashed=1;dashPattern=1 3;", plain + "strokeWidth=1.5;",
+                plain + "strokeWidth=1.5;dashed=1;",
+            ])
+        let title = try #require(try cells("@id='\(c.root.rawValue)'").first)
+        #expect(value(title, "value") == "Office" && value(title, "style").hasPrefix("text;"))
+        for id in c.nodes.keys { #expect(try cells("@id='\(id.rawValue)'").count == 1) }
+
+        func box(_ id: String) throws -> CGRect {
+            let g = try #require(try cells("@id='\(id)'").first?.elements(forName: "mxGeometry").first)
+            func n(_ k: String) -> CGFloat { CGFloat(Double(value(g, k)) ?? .nan) }
+            return CGRect(x: n("x"), y: n("y"), width: n("width"), height: n("height"))
+        }
+        let order = try cells("@vertex='1'").map { value($0, "id") }
+        for b in c.boundaries {
+            let id = "boundary_\(b.id)"
+            #expect(try cells("@id='\(id)' and @value='\(b.title)'").count == 1)
+            let outline = try box(id)
+            let place = try #require(order.firstIndex(of: id))
+            for n in b.nodes {
+                let device = try box(n.rawValue)
+                #expect(outline.contains(device), "\(b.title) holds \(name(n.rawValue))")
+                let front = try #require(order.firstIndex(of: n.rawValue))
+                #expect(place < front, "drawn behind it")
+            }
+        }
+        _ = try Interchange.importFile(name: "n.drawio", data: Data(text.utf8))
+    }
+
+    /// A subnet inside a zone: the zone's box is around the subnet's, and behind it. A link that
+    /// ends on a subnet ends on its box, and a device under another is linked to it.
+    @Test func nestedSubnetsNestInDrawIO() throws {
+        var c = Canvas(id: "c1", title: "N", type: Self.type)
+        var undo = UndoStack()
+        var (subnet, zone) = ("", "")
+        try c.edit("Setup", undo: &undo) { e in
+            let web = try e.addChild(of: e.canvas.root, text: "Web server")
+            let db = try e.addChild(of: e.canvas.root, text: "Data server")
+            let edge = try e.addChild(of: e.canvas.root, text: "Router")
+            _ = try e.addChild(of: edge, text: "Laptop")
+            zone = try e.addBoundary(around: [web, db], title: "Zone")
+            subnet = try e.addBoundary(around: [web, db], title: "Subnet")
+            e.connect(.topic(edge), to: .boundary(subnet), label: "10.0.1.0/24")
+        }
+        let doc = try XMLDocument(data: Data(DrawIOFormat.export(c).utf8))
+        func box(_ id: String) throws -> CGRect {
+            let g = try #require(
+                try doc.nodes(forXPath: "//mxCell[@id='boundary_\(id)']/mxGeometry").first as? XMLElement)
+            func n(_ k: String) -> CGFloat {
+                CGFloat(Double(g.attribute(forName: k)?.stringValue ?? "") ?? .nan)
+            }
+            return CGRect(x: n("x"), y: n("y"), width: n("width"), height: n("height"))
+        }
+        let outer = try box(zone)
+        let inner = try box(subnet)
+        #expect(outer.minX < inner.minX && outer.maxX > inner.maxX)
+        #expect(outer.minY < inner.minY && outer.maxY > inner.maxY)
+        let ids = try doc.nodes(forXPath: "//mxCell/@id").compactMap(\.stringValue)
+        let behind = try #require(ids.firstIndex(of: "boundary_\(zone)"))
+        let front = try #require(ids.firstIndex(of: "boundary_\(subnet)"))
+        #expect(behind < front)
+        #expect(
+            try doc.nodes(forXPath: "//mxCell[@target='boundary_\(subnet)' and @value='10.0.1.0/24']").count == 1)
+        let styles = try doc.nodes(forXPath: "//mxCell[@edge='1']/@style").compactMap(\.stringValue)
+        #expect(styles.count == 2 && styles.first == "html=1;startArrow=none;endArrow=none;strokeWidth=1.5;")
+    }
+}
