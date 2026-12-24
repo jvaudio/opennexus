@@ -1,11 +1,12 @@
-import NexusCanvas
 import NexusCore
 import NexusKeys
 import NexusScene
 import NexusTouch
+import SwiftUI
 import Testing
 import UIKit
 
+@testable import NexusCanvas
 @testable import OpenNexus
 
 extension HostedTests {
@@ -34,6 +35,31 @@ extension HostedTests {
             let listed = commands.filter { !$0.attributes.contains(.hidden) }
             #expect(Set(listed.compactMap(\.title)).count > 100)
             #expect(commands.allSatisfy { $0.wantsPriorityOverSystemBehavior })
+        }
+
+        /// D877: the question about a lost password. Return and Escape on a hardware keyboard are both
+        /// Decide Later: the document isn't in its session, keeps its id, and the map behind the
+        /// sheet isn't edited. The sheet fits the iPad and the iPhone.
+        @Test(arguments: ["return", "escape"]) func theLostPasswordSheetsDefaultIsDecideLater(_ key: String) {
+            var m = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            m.manifestExtra["documentID"] = .string("doc")
+            let h = TouchHarness(model: m)
+            h.controller.select(h.canvas.root)
+            var toSave = 0
+            h.store.onNeedsSave = { toSave += 1 }
+            h.store.passwordGone = PasswordGone(documentID: "doc", fileURL: nil, unsent: true)
+            for (width, compact) in [(1032.0, false), (390.0, true)] {
+                let sheet = UIHostingController(
+                    rootView: PasswordGoneView(controller: h.controller)
+                        .environment(\.horizontalSizeClass, compact ? .compact : .regular))
+                let size = sheet.sizeThatFits(in: CGSize(width: width, height: 1000))
+                #expect(size.width > 300 && size.width <= width && size.height > 200, "\(size) in \(width)")
+            }
+            let before = h.store.model
+            #expect(h.key(key))
+            #expect(h.store.passwordGone == nil && h.store.collab == nil)
+            #expect(h.store.model == before && toSave == 0)
+            #expect(h.controller.mode != .edit)
         }
 
         @Test func chordsBuildAThreeLevelMap() {

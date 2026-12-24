@@ -52,6 +52,14 @@ extension CanvasController {
             collabNotice = .networkOff
             return
         }
+        // A session of this document's waits for an answer: another one would take its place (D877).
+        if collabSession == nil, let id = documentIDProvider?(),
+            let asked = collabCenter.passwordGone(
+                store, documentID: id, fileURL: documentPath.map { URL(fileURLWithPath: $0) })
+        {
+            store.passwordGone = asked
+            return
+        }
         if collabSession == nil, collabCenter.servers.isEmpty {
             collabNotice = .noServer
             return

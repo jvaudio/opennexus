@@ -101,6 +101,7 @@ public struct CanvasOverlayStack: View {
         JoinSheetView(controller: controller).named(Loc.t("Join Session"))
         CollabNoticeView(controller: controller).named(Loc.t("Collaborate"))
         KeptTextView(controller: controller).named(Loc.t("Your text was kept"))
+        PasswordGoneView(controller: controller).named(Loc.t("Password"))
     }
 }
 

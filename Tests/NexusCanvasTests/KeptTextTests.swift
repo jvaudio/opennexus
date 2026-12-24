@@ -249,8 +249,12 @@ import Testing
     }
 
     /// A lock that nothing prepared (the file was read again and has another password): no text shows
-    /// on the locked window, none goes into what's written, and it's there to copy once unlocked.
+    /// on the locked window, none goes into what's written, and it's there to copy once a password
+    /// opens it. A plain file read in its place meanwhile (D877) doesn't get it.
     @Test func nothingTypedShowsWhileLocked() throws {
+        let key = PackageCrypto.derive(
+            password: "correct horse", info: .init(salt: PackageCrypto.newInfo(hint: nil).salt, iterations: 1000))
+        h.store.fileSeal = .key(key)
         let (pricing, channels) = (node("Pricing"), node("Channels"))
         type("Pricing in detail", in: pricing)
         try remotely { try $0.delete([pricing]) }
@@ -263,8 +267,28 @@ import Testing
         #expect(h.controller.keptTexts.isEmpty && h.controller.edit == nil && closed == 1)
         TypedText.keep(h.controller, undoManager: nil) {}
         #expect(h.store.model.canvases == Self.placeholder.canvases)
-        SessionFile.unlocked(h.store, held)
+        SessionFile.unlocked(h.store, Self.placeholder)
+        #expect(h.controller.keptTexts.isEmpty, "a plain document")
+        TypedText.keep(h.controller, undoManager: nil) {}
+        #expect(h.store.model.canvases == Self.placeholder.canvases)
+        SessionFile.unlocked(h.store, held, key: key)
         #expect(Set(h.controller.keptTexts) == ["Pricing in detail", "Why this price", "Launch pl"])
+    }
+
+    /// The same without a lock between: the card of an encrypted document isn't put into a plain one
+    /// that takes its place.
+    @Test func anEncryptedDocumentsCardStaysOutOfAPlainOne() throws {
+        let key = PackageCrypto.derive(
+            password: "correct horse", info: .init(salt: PackageCrypto.newInfo(hint: nil).salt, iterations: 1000))
+        h.store.fileSeal = .key(key)
+        let pricing = node("Pricing")
+        type("Pricing in detail", in: pricing)
+        try remotely { try $0.delete([pricing]) }
+        #expect(h.controller.keptTexts == ["Pricing in detail"])
+        h.store.fileSeal = .plain
+        h.store.replace(with: launchPlanDocument())
+        TypedText.keep(h.controller, undoManager: nil) {}
+        #expect(h.controller.keptTexts.isEmpty && h.store.model.canvases == launchPlanDocument().canvases)
     }
 
     /// Typing that isn't an edit yet keeps an idle document from locking.

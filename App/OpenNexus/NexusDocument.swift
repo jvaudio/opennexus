@@ -19,8 +19,6 @@ final class NexusDocument: FileBaseDocument {
     /// only, by the store, so its live session's files are sealed with it too: D730). It changes
     /// through `SessionFile`: read, unlocked, locked, passwordChanged.
     var cryptoKey: PackageCrypto.Key? { store.fileSeal.key }
-    /// An encrypted package waiting for its password (the window shows the unlock prompt).
-    nonisolated(unsafe) var lockedFiles: [String: Data]?
     private var snapshotTimer: Timer?
     private var lastSnapshotRevision = -1
     /// What's on disk as far as this document knows (last read or written): the base for
@@ -61,6 +59,7 @@ final class NexusDocument: FileBaseDocument {
             store.updateDocument { $0.repairs = [] }
         }
         store.onNotice = { [weak wc] in wc?.controller.showToast($0) }
+        store.onNeedsSave = { [weak self] in self?.updateChangeCount(.changeDone) }
         // Copies other apps' sync left beside it (M45).
         wc.findConflictCopies(offer: true)
         // A document in a live session reconnects (M46).
@@ -116,9 +115,6 @@ final class NexusDocument: FileBaseDocument {
             completionHandler(error)
         }
     }
-
-    /// A locked document is written back exactly as it was read: its base stays.
-    override var savesStoreModel: Bool { lockedFiles == nil }
 
     // MARK: Handoff
 

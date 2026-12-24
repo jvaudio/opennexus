@@ -69,6 +69,18 @@ public final class DocumentStore {
     /// The window's chats are to be kept on this device in the clear, once a removed password's save
     /// has landed (`SessionFile.wrote`).
     @ObservationIgnored var chatsWait = false
+    /// The document is in a live session and has lost its password, and the person hasn't said how
+    /// (D877). It isn't in the session meanwhile.
+    public internal(set) var passwordGone: PasswordGone?
+    /// Where the document's file was when it was last opened or saved: an answer to `passwordGone` is
+    /// about that file only (D880).
+    @ObservationIgnored var savedAt: URL?
+    /// It was just made as a copy of another document (Duplicate): it takes an id of its own once its
+    /// content is read, and unlocked (D876).
+    @ObservationIgnored var isNewCopy = false
+    /// Something changed that isn't an undoable edit, and the person asked for it: the document is
+    /// to be saved.
+    @ObservationIgnored public var onNeedsSave: (() -> Void)?
     /// Conflict copies merged into this document, until a save has written their merge
     /// (OPN-325). One per document, whichever window merges (OPN-338), and it lives as long as
     /// the store, so a save that ends after the window went away still counts (round 3, i2).
