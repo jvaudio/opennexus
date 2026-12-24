@@ -107,8 +107,8 @@ func ganttDocument() -> DocumentModel {
         let L = GanttLayout(canvas: c, today: d("2026-03-01"))
         let ms = (SuspendingClock.now - t0) / .milliseconds(1)
         #expect(L.rows.count == 1000)
-        let note = timed("1,000-task Gantt layout", ms, under: 50)
-        #expect(ms < 50, "\(note)")
+        let note = timed("1,000-task Gantt layout", ms, under: 0.001)
+        #expect(ms < 0.001, "\(note)")
     }
 
     // MARK: Keyboard
