@@ -59,6 +59,11 @@ jobs:
         # is needed; the first run takes a few minutes for it and swift-syntax.
         run: scripts/build-essentials.sh
 
+      - name: Scene builder without CoreText
+        # NexusScene's builder takes fonts and text measurement from a TextEngine, so it
+        # builds without CoreText and lays a map out with the browser's engine (OPN-152).
+        run: scripts/build-scene-portable.sh
+
       - name: Test packages
         # Everything but the timing tests, in parallel.
         run: swift test --skip "$TIMED"

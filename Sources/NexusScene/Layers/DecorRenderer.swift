@@ -177,15 +177,6 @@ package final class DecorRenderer {
         s.opacity = Float(p.opacity)
     }
 
-    /// The dash pattern a topic's border draws with (as `NodeLayer` strokes it): nil when solid.
-    package static func dash(_ border: NodeAppearance.BorderPattern, width: CGFloat) -> [CGFloat]? {
-        switch border {
-        case .dashed: [width * 3, width * 2]
-        case .dotted: [0.01, width * 2.2]
-        default: nil
-        }
-    }
-
     /// How a piece of decor is painted (the SVG export draws it the same way).
     package struct Paint {
         package var fill: RGBA?

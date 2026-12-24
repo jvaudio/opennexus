@@ -97,7 +97,7 @@ extension SceneBuilder {
         if traits.drawsLifelines {
             let ps = (canvas.nodes[canvas.root]?.children ?? []).filter { set.contains($0) }
             let msgs = canvas.relationships.filter { $0.connects(within: Set(ps)) }
-            let font = Fonts.mono(12.5)
+            let font = SceneFont.mono(12.5)
             var numbered = 0
             let messages = msgs.enumerated().map { i, r -> SequenceLayout.Message in
                 let isReturn = r.kind == "return"
