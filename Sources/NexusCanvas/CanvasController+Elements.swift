@@ -469,7 +469,7 @@ extension CanvasController {
         let defaults = canvas.style.elements
         switch ref {
         case .relationship(let id):
-            let kinds = relationshipKinds
+            let kinds = drawnRelationshipKinds
             updateRelationship(id) { r in
                 var fresh = Relationship(id: r.id, from: r.from, to: r.to, label: r.label)
                 fresh.adopt(defaults.relationship)

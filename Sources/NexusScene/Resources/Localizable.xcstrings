@@ -5,6 +5,78 @@
       "comment" : "Text with values filled in (ProviderSettings.swift)",
       "extractionState" : "migrated"
     },
+    "Choice" : {
+      "comment" : "Node type (State Machine)",
+      "extractionState" : "migrated"
+    },
+    "Fork" : {
+      "comment" : "Node type (State Machine)",
+      "extractionState" : "migrated"
+    },
+    "Mermaid accessibility title and description" : {
+      "comment" : "UI text (StateDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
+    "Mermaid styling and click handlers" : {
+      "comment" : "UI text (StateDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
+    "Mermaid styling and direction" : {
+      "comment" : "UI text (StateDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
+    "Note on a composite state" : {
+      "comment" : "UI text (StateDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
+    "Nothing leads into the start." : {
+      "comment" : "Why a flow isn’t allowed (State Machine)",
+      "extractionState" : "migrated"
+    },
+    "Nothing leads out of an end." : {
+      "comment" : "Why a flow isn’t allowed (State Machine)",
+      "extractionState" : "migrated"
+    },
+    "State" : {
+      "comment" : "Node type (State Machine)",
+      "extractionState" : "migrated"
+    },
+    "State Machine" : {
+      "comment" : "Diagram type",
+      "extractionState" : "migrated"
+    },
+    "State diagram concurrent regions" : {
+      "comment" : "UI text (StateDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
+    "State diagram statement" : {
+      "comment" : "UI text (StateDiagramReport.swift)",
+      "extractionState" : "migrated"
+    },
+    "States, and the events and guards that move between them" : {
+      "comment" : "Diagram type summary (starter picker)",
+      "extractionState" : "migrated"
+    },
+    "another state" : {
+      "comment" : "Key hint (State Machine), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "next state" : {
+      "comment" : "Key hint (State Machine), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "start, end or choice" : {
+      "comment" : "Key hint (State Machine), after the key it explains",
+      "extractionState" : "migrated"
+    },
+    "state" : {
+      "comment" : "Settings option",
+      "extractionState" : "migrated"
+    },
+    "transition to a state" : {
+      "comment" : "Key hint (State Machine), after the key it explains",
+      "extractionState" : "migrated"
+    },
     "Column" : {
       "comment" : "Node type (Entity Relationship)",
       "extractionState" : "migrated"

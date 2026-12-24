@@ -103,8 +103,8 @@ diagram's identity and naming keys:
   package for a newer format is refused before anything else in it is read.
 - **`version`** is the package's own `major.minor.patch`.
 - **`order`** is the type's place in every list of types. It must not repeat another type's
-  order. Take the next number after the last type's: the ER diagram is 18, so the next
-  type is 19.
+  order. Take the next number after the last type's: the state machine is 19, so the next
+  type is 20.
 - **`technical: true`** gives the type node kinds, and draws its tree edges as flows.
   Hierarchy types (mind map, org chart, tree, …) leave it out. Connect mode doesn't depend
   on it: every type has it.
@@ -114,10 +114,10 @@ diagram's identity and naming keys:
   and ER diagrams), `flow.down`, `swimlane.rows`, `sequence.lifelines`, or one of the hierarchy
   structures.
 - **`convert`** puts the type in Convert (⌥⌘T). The `featured` tiles 1–8 are all taken, so
-  a new type takes the next `more` tile. The class diagram took `more` 8 and the ER diagram
-  9, so the next is 10. `words` are what the assistant converts by ("turn this into a class
+  a new type takes the next `more` tile. The class diagram took `more` 8, the ER diagram 9
+  and the state machine 10, so the next is 11. `words` are what the assistant converts by ("turn this into a class
   diagram"), in lower case. `wordOrder` is the type's turn among those words; take one no
-  type uses (1–13 are taken, so the next is 14). A test fixture also holds `more` 10: see
+  type uses (1–14 are taken, so the next is 15). A test fixture also holds `more` 11: see
   the [hand edits](#where-the-kit-still-needs-hand-edits).
 - **`home`** gives the type a card among Home's New cards. The class diagram has none:
   new types are reached through the starter picker, which lists every type (a proposed
@@ -491,7 +491,7 @@ Two more parts are code named by id:
 ## 8. Mermaid: Copy as Mermaid and Export (OPN-299)
 
 `export.mermaid` names the Mermaid flavour that suits the type: `mindmap`, `flowchart`,
-`sequence`, `class` or `er` (`MermaidFormat.Flavour`, `DiagramKit.mermaidFlavours`). Every type
+`sequence`, `class`, `er` or `state` (`MermaidFormat.Flavour`, `DiagramKit.mermaidFlavours`). Every type
 must name one. The class diagram says `"export": { "mermaid": "class" }`, the ER diagram
 `"er"`.
 
@@ -514,7 +514,9 @@ relationship kind's arrow (`--|>`, `..|>`, `*--`, …). Mermaid `classDiagram` t
 the type `MermaidClass.type` finds: the first type with compartments and the `class` flavour.
 `MermaidER` (`MermaidER.swift`, beside it) does the same for the ER diagram and `er`.
 
-A type that needs a flavour Mermaid has but the exporter doesn't (`stateDiagram-v2`, say) is
+`MermaidState` does it for the state machine and `state` (`stateDiagram-v2`).
+
+A type that needs a flavour Mermaid has but the exporter doesn't (`requirementDiagram`, say) is
 code. The ER diagram's `er` is the example to copy:
 
 1. A `MermaidFormat.Flavour` case and its writer, called from `MermaidFormat.export`
@@ -593,8 +595,8 @@ diagrams have until OPN-143.
   (`git restore Tests/NexusCanvasTests/StarterGoldens` leaves untracked files alone).
 - **Three or more per type.** `StarterContentTests.everyTypeAndCollectionIsStocked` wants
   at least three templates for every type. A type with fewer needs an exemption by name in
-  `StarterContentTests.stocked` (`stockedLater`, which holds `classDiagram` and `erDiagram`
-  today).
+  `StarterContentTests.stocked` (`stockedLater`, which holds `classDiagram`, `erDiagram` and
+  `stateDiagram` today).
 - **A guide** is `guide.json` (`schema/guide.schema.json`), named by `guide`. Its steps may
   name only the type's kinds, and a `rules` step only the type's rule provider. A tip's
   `{command.id}` must be a real command, and the Blank starter must not already meet the
@@ -712,7 +714,7 @@ These are the places a new built-in type still needs an edit outside its package
 | --- | --- | --- |
 | `DiagramKit.builtInIDs` (`Sources/NexusCore/DiagramKit.swift`) | every built-in type | `UnloadedTypeTests.theBuiltInIDsAreTheShippedFolders`; in a release, a failed load would open as a mind map |
 | `PackageColorModeTests.storedModes` | the type names a `colorMode` | `PackageColorModeTests.builtInColorModesAreUnchanged` (reading it from the inventory instead: OPN-353) |
-| `KitChromeTests.placedErd` (the `testErd` fixture holds Convert `more` 10, `wordOrder` 20 and Home card 8), and the message in `interfacePlacesCantBeTaken` that names the place | the type takes one of those places, as the next `more` tile does | `KitChromeTests`; #71 moved the fixture from `more` 8 to 9, and #82 to 10 |
+| `KitChromeTests.placedErd` (the `testErd` fixture holds Convert `more` 11, `wordOrder` 20 and Home card 8), and the message in `interfacePlacesCantBeTaken` that names the place | the type takes one of those places, as the next `more` tile does | `KitChromeTests`; #71 moved the fixture from `more` 8 to 9, #82 to 10, and the state machine to 11 |
 | `ThreatModelPackageTests.colourModeRowsAreAsBeforeInEveryCombination`, which lists every colour mode row and its types | the type has a `colorModeRow` | that test |
 | `KitKindCheckTests.flowTypes`; the test also expects the drawing to have the type's id | the type says `drawingDrawsFlows` | `KitKindCheckTests.theFlowTypesSayTheirDrawingDrawsTheirFlows` |
 | `ThreatModelPackageTests.dataFlowRulesSeeOnlyTheirKinds`, which lists the types with `dfd` rules | the type names the `dfd` rules | that test |

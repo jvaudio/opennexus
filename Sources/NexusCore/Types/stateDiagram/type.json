@@ -1,0 +1,210 @@
+{
+  "aliases": [
+    "state machine",
+    "state diagram",
+    "statechart",
+    "fsm",
+    "transitions"
+  ],
+  "category": "software",
+  "chrome": "transitions",
+  "connections": [
+    {
+      "allowed": false,
+      "to": "start",
+      "why": "Nothing leads into the start."
+    },
+    {
+      "allowed": false,
+      "from": "end",
+      "why": "Nothing leads out of an end."
+    }
+  ],
+  "convert": {
+    "order": 10,
+    "tile": "more",
+    "wordOrder": 14,
+    "words": [
+      "state machine",
+      "state diagram"
+    ]
+  },
+  "edgeKinds": [
+    {
+      "dash": "solid",
+      "ends": [
+        "none",
+        "filled-arrow"
+      ],
+      "id": "transition",
+      "labelStyle": "plain",
+      "line": "curved",
+      "name": "Transition",
+      "width": 1.5
+    }
+  ],
+  "export": {
+    "mermaid": "state"
+  },
+  "format": 1,
+  "hints": [
+    {
+      "command": "topic.addChild",
+      "label": "next state"
+    },
+    {
+      "command": "topic.addSiblingAfter",
+      "label": "another state"
+    },
+    {
+      "command": "insert.slash",
+      "label": "start, end or choice"
+    },
+    {
+      "command": "element.connect",
+      "label": "transition to a state"
+    }
+  ],
+  "id": "stateDiagram",
+  "inference": {
+    "otherwise": "state"
+  },
+  "layout": {
+    "direction": "right",
+    "nodeGap": 64,
+    "rankGap": 130,
+    "structure": "graph.right"
+  },
+  "name": "State Machine",
+  "nodeKinds": [
+    {
+      "caption": "STATE",
+      "category": "State",
+      "id": "state",
+      "look": "step",
+      "name": "State",
+      "shape": "rounded",
+      "slug": "state",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 1.5,
+        "cornerRadius": 10,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "medium",
+        "shadow": "none",
+        "shape": "rounded",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "START",
+      "category": "Pseudo-state",
+      "id": "start",
+      "look": "terminal",
+      "name": "Start",
+      "shape": "pill",
+      "slug": "start",
+      "style": {
+        "border": "none",
+        "borderWidth": 1.5,
+        "fill": "solid",
+        "fillColor": "ink",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "pill",
+        "textColor": "canvas"
+      }
+    },
+    {
+      "caption": "END",
+      "category": "Pseudo-state",
+      "id": "end",
+      "look": "terminal",
+      "name": "End",
+      "shape": "ring-pill",
+      "slug": "end",
+      "style": {
+        "border": "solid",
+        "borderColor": "ink",
+        "borderWidth": 2,
+        "fill": "solid",
+        "fillColor": "canvas",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "ring-pill",
+        "textColor": "ink"
+      }
+    },
+    {
+      "caption": "CHOICE",
+      "category": "Pseudo-state",
+      "id": "choice",
+      "look": "decision",
+      "name": "Choice",
+      "shape": "diamond",
+      "slug": "choice",
+      "style": {
+        "border": "none",
+        "borderWidth": 1.5,
+        "fill": "solid",
+        "fillColor": "decision",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "diamond",
+        "width": 130
+      }
+    },
+    {
+      "caption": "FORK",
+      "category": "Pseudo-state",
+      "id": "fork",
+      "look": "step",
+      "name": "Fork",
+      "shape": "rectangle",
+      "slug": "fork",
+      "style": {
+        "border": "none",
+        "fill": "solid",
+        "fillColor": "ink",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "canvas"
+      }
+    },
+    {
+      "caption": "JOIN",
+      "category": "Pseudo-state",
+      "id": "join",
+      "look": "step",
+      "name": "Join",
+      "shape": "rectangle",
+      "slug": "join",
+      "style": {
+        "border": "none",
+        "fill": "solid",
+        "fillColor": "ink",
+        "fontWeight": "semibold",
+        "shadow": "none",
+        "shape": "rectangle",
+        "textColor": "canvas"
+      }
+    }
+  ],
+  "order": 19,
+  "root": {
+    "isTitle": true,
+    "text": "States"
+  },
+  "summary": "States, and the events and guards that move between them",
+  "technical": true,
+  "thumbnail": "stateDiagram",
+  "tint": "#D9822B",
+  "topicText": {
+    "main": "State",
+    "sub": "State"
+  },
+  "version": "1.0.0"
+}

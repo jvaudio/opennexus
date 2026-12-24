@@ -78,7 +78,9 @@ public enum DiagramKit {
     /// The interface code a package's `chrome` can name: panels, cards and keys that are one
     /// kind of diagram's feature (OPN-136). The code is NexusCanvas's (`DiagramChrome.providers`,
     /// held to this list by a test), as the drawings are NexusScene's.
-    public static let chromeIDs = ["architecture", "classDiagram", "dataFlow", "flow", "sequence", "threatModel"]
+    public static let chromeIDs = [
+        "architecture", "classDiagram", "dataFlow", "flow", "sequence", "threatModel", "transitions",
+    ]
 
     /// The featured Convert tiles, numbered and chosen by the digit keys 1–8.
     public static let maxFeaturedTiles = 8
@@ -87,7 +89,8 @@ public enum DiagramKit {
     /// held to this list by a test.
     public static let thumbnailIDs = [
         "architecture", "brace", "classDiagram", "dataFlow", "erDiagram", "fishbone", "flowchart", "logic", "matrix",
-        "mindmap", "org", "sequence", "swimlane", "threatModel", "timeline", "tree", "treeTable", "whiteboard",
+        "mindmap", "org", "sequence", "stateDiagram", "swimlane", "threatModel", "timeline", "tree", "treeTable",
+        "whiteboard",
     ]
 
     // MARK: Types added for a call
@@ -182,6 +185,7 @@ public enum DiagramKit {
         .dfd, .threatModel, .architecture, .sequence, .whiteboard,
         DiagramType(rawValue: "classDiagram"),  // OPN-138: a package with no code-era case
         DiagramType(rawValue: "erDiagram"),  // OPN-139
+        DiagramType(rawValue: "stateDiagram"),  // OPN-140
     ]
 
     /// An error for each of `expecting` that neither loaded nor failed with an error of its
@@ -700,5 +704,5 @@ public enum DiagramKit {
     }
 
     /// The Mermaid flavours the exporter writes (`MermaidFormat.Flavour`).
-    public static let mermaidFlavours = ["mindmap", "flowchart", "sequence", "class", "er"]
+    public static let mermaidFlavours = ["mindmap", "flowchart", "sequence", "class", "er", "state"]
 }

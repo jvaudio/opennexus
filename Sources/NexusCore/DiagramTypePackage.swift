@@ -226,7 +226,7 @@ public final class DiagramTypePackage: Sendable {
     }
 
     public struct Export: Sendable, Equatable {
-        /// The Mermaid flavour that suits the type (`mindmap`, `flowchart`, `sequence`, `class`).
+        /// The Mermaid flavour that suits the type (`DiagramKit.mermaidFlavours`).
         public var mermaid: String?
         /// The PlantUML element a node declares as when its kind names none (`rectangle`).
         public var plantuml: String?
