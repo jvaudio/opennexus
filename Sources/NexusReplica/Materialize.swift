@@ -97,7 +97,9 @@ extension Replica {
     /// The canvas's settings and elements, without topics.
     func buildMeta(_ c: CanvasID, _ cs: CanvasState) -> Canvas? {
         var o: [String: JSONValue] = [:]
-        for (k, r) in cs.meta where !Self.structural.contains(k) { if let v = r.value { o[k] = v } }
+        for (k, r) in cs.meta where !Self.structural.contains(k) && k != Self.foldedKey {
+            if let v = r.value { o[k] = v }
+        }
         for (p, regs) in cs.parts {
             var sub: [String: JSONValue] = [:]
             for (k, r) in regs { if let v = r.value { sub[k] = v } }
