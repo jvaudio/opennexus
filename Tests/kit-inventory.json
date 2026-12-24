@@ -54,7 +54,8 @@
     "classDiagram",
     "erDiagram",
     "stateDiagram",
-    "networkDiagram"
+    "networkDiagram",
+    "c4Diagram"
   ],
   "guides": [
     "architecture",
@@ -73,6 +74,7 @@
     "whiteboard"
   ],
   "routers": {
+    "c4Diagram": "ranks",
     "classDiagram": "ranks",
     "erDiagram": "ranks",
     "stateDiagram": "ranks"
@@ -199,6 +201,7 @@
     "classDiagram",
     "erDiagram",
     "stateDiagram",
-    "networkDiagram"
+    "networkDiagram",
+    "c4Diagram"
   ]
 }

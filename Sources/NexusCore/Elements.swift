@@ -16,7 +16,7 @@ public struct Boundary: Hashable, Sendable, JSONRepresentable {
     public var title: String
     /// rounded, rectangle, stadium, ellipse, wave, scallop, polygon, dashed, corners
     public var shape: String = "rounded"
-    /// group, zone, region, vpc, subnet, trust
+    /// group, zone, region, vpc, subnet, trust; on a C4 diagram, enterprise, system, container
     public var meaning: String = "group"
     /// high, medium, low (trust boundaries)
     public var trust: String?
@@ -77,12 +77,12 @@ public struct Boundary: Hashable, Sendable, JSONRepresentable {
 
     /// The line as drawn: the boundary's own dash, else its meaning's. A region is solid, a
     /// VPC dashed and a subnet finely dashed (`fine`), so the nesting reads without colour;
-    /// trust boundaries and zones are dashed (artboards 20–22).
+    /// trust boundaries and zones are dashed (artboards 20–22), as C4's boundaries are.
     public var drawnDash: String {
         if let dash { return dash }
         switch meaning {
         case "subnet": return "fine"
-        case "vpc", "trust", "zone": return "dashed"
+        case "vpc", "trust", "zone", "enterprise", "system", "container": return "dashed"
         case "region": return "solid"
         default: return shape == "dashed" ? "dashed" : "solid"
         }

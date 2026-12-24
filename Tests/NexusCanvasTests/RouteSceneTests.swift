@@ -235,7 +235,7 @@ import Testing
     /// No other type's lines change: none has a route, whatever its lines are.
     @Test func onlyATypeWithARouterIsRouted() {
         let routed = DiagramDescriptor.all.filter { $0.relationships.router != nil }.map(\.type)
-        #expect(routed == [RouteSamples.classType, RouteSamples.erType, RouteSamples.stateType])
+        #expect(routed == [RouteSamples.classType, RouteSamples.erType, RouteSamples.stateType, "c4Diagram"])
         let others = [
             TechSamples.flowchart(), TechSamples.swimlane(), TechSamples.dfd(), TechSamples.threatModel(),
             TechSamples.architecture(), TechSamples.sequence(),

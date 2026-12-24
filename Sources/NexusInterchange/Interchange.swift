@@ -313,17 +313,18 @@ public enum Interchange {
             return nil
         }
         if t.hasPrefix("{"), t.contains("\"manifest\"") { return .json }
-        if ["mindmap", "sequencediagram", "classdiagram"].contains(first) || first.hasPrefix("flowchart ")
+        let headers = ["mindmap", "sequencediagram", "classdiagram", "c4context", "c4container", "c4component"]
+        if headers.contains(first) || first.hasPrefix("flowchart ")
             || first.hasPrefix("graph ")
         {
             return .mermaid
         }
         // Mermaid's front matter, which our own exports begin with when the diagram has a title.
-        if let m = t.prefixMatch(of: /---[ \t]*\r?\n(?s:.*?)\n---[ \t]*\r?\n\s*([^\r\n]+)/),
-            m.1.trimmed.lowercased().wholeMatch(
-                of: /(?:flowchart|graph)\s+(?:tb|td|bt|lr|rl)|mindmap|sequencediagram|classdiagram/) != nil
-        {
-            return .mermaid
+        if let m = t.prefixMatch(of: /---[ \t]*\r?\n(?s:.*?)\n---[ \t]*\r?\n\s*([^\r\n]+)/) {
+            let header = m.1.trimmed.lowercased()
+            if headers.contains(header) || header.wholeMatch(of: /(?:flowchart|graph)\s+(?:tb|td|bt|lr|rl)/) != nil {
+                return .mermaid
+            }
         }
         if first.hasPrefix("@startmindmap") || first.hasPrefix("@startuml") || first.hasPrefix("@startwbs") {
             return .plantuml
