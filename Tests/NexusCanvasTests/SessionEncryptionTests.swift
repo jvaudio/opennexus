@@ -182,7 +182,7 @@ extension CollabFileTests {
         await whenChanged(a.store) { a.text(channels) == Self.secretText + " (Ben)" }
         s.saveNow()
         #expect(try leaks(a).isEmpty, "edits")
-        try a.save {
+        try a.save { () throws in
             #expect(try PackageCrypto.open(try a.sessionFile("base-next"), with: key).isEmpty == false)
             #expect(try leaks(a).isEmpty, "a save under way")
         }
