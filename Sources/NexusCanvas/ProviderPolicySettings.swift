@@ -1,5 +1,6 @@
 import Foundation
 import NexusAI
+import Synchronization
 
 // What a guarded provider reads from settings at each request (OPN-125, routing R3): the same
 // preferences Settings › AI and Settings › Privacy & Data write, read from any thread when a
@@ -9,14 +10,14 @@ import NexusAI
 extension ProviderPolicy {
     /// Provider `id`'s policy as Settings keeps it in `prefs`: on or off (Settings › AI,
     /// `ai.providerConfigs`), the person's consent (`ai.consent.<id>`), Data masking (Settings ›
-    /// Privacy & Data) and the models its server marks as cloud (`ai.cloudModels.<id>`), each
-    /// read at each request.
+    /// Privacy & Data), each read at each request, and the models its server marks as cloud, as
+    /// read in this launch (`CloudListings`).
     @MainActor package static func settings(for id: ProviderID, prefs: Preferences) -> ProviderPolicy {
         let defaults = prefs.defaults
         return ProviderPolicy(
             isOn: ProviderSettings.onReader(id, defaults: defaults),
             consent: ProviderConsent.reader(id, defaults: defaults),
-            masking: MaskingSettings.reader(defaults), cloudMarks: CloudMarks.reader(id, defaults: defaults))
+            masking: MaskingSettings.reader(defaults), cloudListing: prefs.cloudListings[id])
     }
 }
 
@@ -63,6 +64,21 @@ public enum MaskingSettings {
     }
 }
 
+/// Each provider's listing of its cloud models (D753), one for everything that uses the same
+/// `Preferences`: the app has one, for the life of the process.
+final class CloudListings: Sendable {
+    private let all = Mutex<[ProviderID: CloudListing]>([:])
+
+    subscript(id: ProviderID) -> CloudListing {
+        all.withLock { a in
+            if let l = a[id] { return l }
+            let new = CloudListing()
+            a[id] = new
+            return new
+        }
+    }
+}
+
 extension ProviderSettings {
     /// Whether provider `id` is on in Settings › AI as `defaults` holds it now, at each call,
     /// from any thread. Off when it isn't saved or can't be read. The saved settings are
@@ -84,10 +100,12 @@ extension ProviderSettings {
     }
 
     /// Whether provider `c`'s requests leave the device: its address is off it, or its model is
-    /// one a server on this device marks as a cloud model (D742).
+    /// one a server on this device marks as a cloud model, or might (D742, D753). With no model
+    /// chosen, a server on this device has nothing to send.
     func leavesDevice(_ c: ProviderConfig) -> Bool {
-        let marks = CloudMarks.reader(c.id, defaults: prefs.defaults)
-        return c.locality.leavesDevice || CloudModel.isCloud(c.model, marks: marks)
+        if c.locality.leavesDevice { return true }
+        return !c.model.isEmpty
+            && CloudModel.mark(c.model, on: c.preset, listing: prefs.cloudListings[c.id]) != .unmarked
     }
 
     /// The consent kept for provider `id`, if any (`ProviderConsent`).
@@ -98,7 +116,7 @@ extension ProviderSettings {
     /// Records that the person agreed to send AI requests to provider `id`, at the host its
     /// address names now, under today's consent text (`ProviderConsent.textVersion`). For
     /// R4's consent sheet, which shows that text: nothing calls this yet. A provider on this
-    /// device needs no consent unless its model is a cloud model, and one without a valid
+    /// device needs no consent unless its model is, or might be, a cloud model, and one without a valid
     /// address can't have one. Whether it was recorded.
     @discardableResult
     package func recordConsent(for id: ProviderID) -> Bool {

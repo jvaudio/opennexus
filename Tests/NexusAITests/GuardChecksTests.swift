@@ -30,8 +30,8 @@ struct Guarded {
     let consent: Setting<ProviderConsent?>
     /// Settings' masking as a fresh install has it: emails, phone numbers, keys; not names.
     let masking = Setting(Guarded.settingsMasking)
-    /// What the server's own listing marks as cloud models (D742).
-    let marks = Setting<CloudMarks?>(CloudMarks.unmarked)
+    /// The server's own listing of its cloud models (D742): read, and marking nothing.
+    let listing = CloudListing(.unmarked)
     let transport: RecordedTransport
     let router: AIRouter
     let provider: GuardedProvider
@@ -58,11 +58,10 @@ struct Guarded {
         var hosts = HostAllowList()
         if allow, let url = config.url { hosts.allow(url, for: config) }
         let (isOn, net, agreed, mask) = (self.on, self.network, self.consent, self.masking)
-        let marked = self.marks
         let stored = defaults.map { ProviderConsent.reader(id, defaults: $0) }
         let policy = ProviderPolicy(
             isOn: { isOn.value }, consent: { stored?() ?? agreed.value }, masking: { mask.value },
-            cloudMarks: { marked.value })
+            cloudListing: listing)
         router = AIRouter(lock: lock, onDevice: GuardChecksTests.scripted)
         provider = router.choose(
             config, allowList: hosts, network: ProviderNetwork(gating: t) { net.value }, key: { "sk-test" },
@@ -249,7 +248,8 @@ private func texts(_ s: AsyncThrowingStream<String, any Error>) async -> ([Strin
         let sends = OpenAICompatibleProvider(config, allowList: HostAllowList(), transport: own, key: { "sk-test" })
         let network = ProviderNetwork(gating: RecordedTransport([])) { true }
         let noConsent = ProviderPolicy(
-            isOn: { true }, consent: { nil }, masking: { Guarded.settingsMasking }, cloudMarks: { .unmarked })
+            isOn: { true }, consent: { nil }, masking: { Guarded.settingsMasking },
+            cloudListing: CloudListing(.unmarked))
         let lock = DocumentLock(false)
         let router = AIRouter(lock: lock, onDevice: Self.scripted)
         let adopted = try router.choose(external: sends, network: network, policy: noConsent)

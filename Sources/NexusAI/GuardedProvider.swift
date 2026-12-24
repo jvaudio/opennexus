@@ -19,28 +19,28 @@ public struct ProviderPolicy: Sendable {
     package let consent: @Sendable () -> ProviderConsent?
     /// Settings › Privacy & Data › Data masking.
     package let masking: @Sendable () -> Masker.Options
-    /// The models the provider's own listing marks as cloud models (`CloudMarks`): asked only
-    /// for a server on this device. Nil when they can't be read, which counts as marked.
-    package let cloudMarks: @Sendable () -> CloudMarks?
+    /// The provider's own listing of its cloud models, as read in this launch (D753): used only
+    /// for a server on this device. Not read, every model counts as one.
+    package let cloudListing: CloudListing
     /// The consent text's version a request needs (`ProviderConsent.textVersion`).
     package let consentVersion: Int
 
     package init(
         isOn: @escaping @Sendable () -> Bool, consent: @escaping @Sendable () -> ProviderConsent?,
-        masking: @escaping @Sendable () -> Masker.Options, cloudMarks: @escaping @Sendable () -> CloudMarks?,
+        masking: @escaping @Sendable () -> Masker.Options, cloudListing: CloudListing,
         consentVersion: Int = ProviderConsent.textVersion
     ) {
         self.isOn = isOn
         self.consent = consent
         self.masking = masking
-        self.cloudMarks = cloudMarks
+        self.cloudListing = cloudListing
         self.consentVersion = consentVersion
     }
 
     /// For a provider that never streams (Test connection lists models and checks the key):
     /// off, with no consent, so any request it were asked for would be refused.
     package static let noRequests = ProviderPolicy(
-        isOn: { false }, consent: { nil }, masking: { Masker.Options() }, cloudMarks: { nil })
+        isOn: { false }, consent: { nil }, masking: { Masker.Options() }, cloudListing: CloudListing())
 }
 
 /// The one place every request to a provider other than Apple's passes (OPN-120, OPN-126,
@@ -53,9 +53,9 @@ public struct ProviderPolicy: Sendable {
 /// 1. the provider is still on in Settings › AI (`ProviderError.providerOff`);
 /// 2. off this device only: the network and its AI switch are on (`ProviderError.networkOff`),
 ///    the document's lock reads unlocked, unreadable counting as locked
-///    (`ProviderError.localOnly`, or `.localOnlyCloudModel` for a cloud model reached through a
-///    server on this device), and the person's consent covers this host under today's
-///    consent text (`ProviderError.noConsent`).
+///    (`ProviderError.localOnly`; for a server on this device, `.localOnlyCloudModel`, or
+///    `.localOnlyUncheckedModel` when its listing couldn't be read), and the person's
+///    consent covers this host under today's consent text (`ProviderError.noConsent`).
 ///
 /// Then, off this device, every text the request carries (the system prompt, each turn,
 /// tool-call arguments, tool results) is masked with one `MaskSession`, using the masking
@@ -71,8 +71,10 @@ public struct ProviderPolicy: Sendable {
 /// neither locked out, asked for consent, nor masked, because the request goes no further
 /// than the device; the same preset at any other address is treated like any provider off the
 /// device. So is a model that server marks as a cloud model (D742, `CloudModel`): the
-/// request goes to `localhost`, and the server sends it on. A server that forwards without
-/// saying so can't be told apart from one that doesn't.
+/// request goes to `localhost`, and the server sends it on. For a server that can mark them
+/// (Ollama), the listing is read first, once a launch (`readListing`); until it has been,
+/// its models count as cloud models (D753). A server that forwards without saying so can't be
+/// told apart from one that doesn't.
 public struct GuardedProvider: ModelProvider {
     let inner: any ModelProvider
     /// The host requests go to: for a provider the factory made, its configuration's address;
@@ -87,6 +89,8 @@ public struct GuardedProvider: ModelProvider {
     /// The model a preset's requests name, fixed with the adapter that sends it. Nil when it
     /// isn't known, which on a server on this device counts as a cloud model.
     let model: String?
+    /// The preset it was made from: whether that server can mark its cloud models.
+    let preset: ProviderPreset?
     /// The lock of the one document this provider serves.
     let lock: DocumentLock
     /// The network's switches (D550), as the gate reads them.
@@ -94,13 +98,15 @@ public struct GuardedProvider: ModelProvider {
     let policy: ProviderPolicy
 
     init(
-        _ inner: any ModelProvider, host: String?, fromPreset: Bool, model: String? = nil, lock: DocumentLock,
-        remoteAllowed: @escaping @Sendable () -> Bool, policy: ProviderPolicy
+        _ inner: any ModelProvider, host: String?, fromPreset: Bool, model: String? = nil,
+        preset: ProviderPreset? = nil, lock: DocumentLock, remoteAllowed: @escaping @Sendable () -> Bool,
+        policy: ProviderPolicy
     ) {
         self.inner = inner
         self.host = host.map { $0.lowercased() }
         self.fromPreset = fromPreset
         self.model = model
+        self.preset = preset
         self.lock = lock
         self.remoteAllowed = remoteAllowed
         self.policy = policy
@@ -115,14 +121,17 @@ public struct GuardedProvider: ModelProvider {
     /// by its type (`AppleEngine` is final, so nothing outside NexusAI can be one). A provider
     /// the factory made from a preset is on this device when its configuration's address is
     /// loopback (`localhost`, `127.0.0.1`, `::1`) and its model isn't one that server runs in
-    /// the cloud (D742). Everything else is off the device: nothing a
+    /// the cloud (D742), or might (D753). Everything else is off the device: nothing a
     /// caller passes and nothing a provider says of itself makes it local (review of PR 48,
     /// and its security review's F1).
     public var locality: ProviderLocality {
         if inner is AppleEngine { return .onDevice }
         guard onLoopback else { return .remote }
-        return CloudModel.isCloud(model, marks: policy.cloudMarks) ? .remote : .loopback
+        return mark == .unmarked ? .loopback : .remote
     }
+
+    /// What is known now of where the model runs, on a server on this device.
+    private var mark: CloudModel.Mark { CloudModel.mark(model, on: preset, listing: policy.cloudListing) }
 
     /// Whether requests go to a server on this device, whatever it does with them.
     private var onLoopback: Bool { fromPreset && host.map(HostAllowList.loopbackHosts.contains) == true }
@@ -136,6 +145,21 @@ public struct GuardedProvider: ModelProvider {
         guard let lister = inner as? any ModelLister else { return [] }
         try mayList()
         return try await lister.listModels()
+    }
+
+    /// Whether the next request has to wait for the server's listing (D753): a provider that's
+    /// on, on this device, that can mark cloud models, with a model its name doesn't mark, and
+    /// a listing not read in this launch.
+    var needsListing: Bool { onLoopback && mark == .unknown && preset?.marksCloudModels == true && policy.isOn() }
+
+    /// Reads the server's listing if the next request needs it. This is a request of its own,
+    /// to the same server on this device: it passes the on-off check, the provider's host list
+    /// and the network's gate (which lets loopback through), it's in the network log, and it
+    /// carries no document content, so it asks neither the lock nor consent. A read that fails
+    /// leaves the model unknown, and the next request tries again.
+    func readListing() async {
+        guard needsListing else { return }
+        await policy.cloudListing.read { [self] in try? await cloudMarks() }
     }
 
     /// The models the server's own listing marks as cloud models (D742), or nil when its
@@ -163,12 +187,19 @@ public struct GuardedProvider: ModelProvider {
     /// setting now, on the task starting the request (`DocumentLock`'s threading contract).
     /// The masking options to use, or nil when the request stays on this device.
     func admit() throws -> Masker.Options? {
-        let destination = locality
-        if destination == .onDevice { return nil }
+        if inner is AppleEngine { return nil }
         guard policy.isOn() else { throw ProviderError.providerOff }
-        guard destination.leavesDevice else { return nil }
+        // One reading of the mark decides where it goes and what a refusal says.
+        let local = onLoopback ? mark : nil
+        if local == .unmarked { return nil }
         guard remoteAllowed() else { throw ProviderError.networkOff }
-        guard lock.read() == false else { throw onLoopback ? ProviderError.localOnlyCloudModel : .localOnly }
+        guard lock.read() == false else {
+            switch local {
+            case .unknown: throw ProviderError.localOnlyUncheckedModel
+            case .marked: throw ProviderError.localOnlyCloudModel
+            default: throw ProviderError.localOnly
+            }
+        }
         guard policy.consent()?.covers(host: host, version: policy.consentVersion) == true else {
             throw ProviderError.noConsent
         }
@@ -176,6 +207,24 @@ public struct GuardedProvider: ModelProvider {
     }
 
     public func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
+        guard needsListing else { return checked(request) }
+        return AsyncThrowingStream { c in
+            let task = Task {
+                await readListing()
+                do {
+                    try Task.checkCancellation()
+                    for try await e in checked(request) { c.yield(e) }
+                    c.finish()
+                } catch {
+                    c.finish(throwing: error)
+                }
+            }
+            c.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// `request` through the checks (`admit`), then masked if it leaves the device, and sent.
+    private func checked(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
         let masking: Masker.Options
         do {
             guard let options = try admit() else { return inner.stream(request) }

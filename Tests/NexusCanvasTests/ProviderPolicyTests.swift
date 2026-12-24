@@ -17,7 +17,7 @@ extension ProviderPolicy {
     static func consented(to config: ProviderConfig?) -> ProviderPolicy {
         let consent = config?.host.map { ProviderConsent(version: ProviderConsent.textVersion, host: $0) }
         return ProviderPolicy(
-            isOn: { true }, consent: { consent }, masking: { Masker.Options() }, cloudMarks: { .unmarked })
+            isOn: { true }, consent: { consent }, masking: { Masker.Options() }, cloudListing: CloudListing(.unmarked))
     }
 }
 
@@ -231,7 +231,7 @@ extension ProviderSettingsTests {
             return try? JSONDecoder().decode([ProviderConfig].self, from: data)
         }
         let policy = ProviderPolicy(
-            isOn: isOn, consent: { nil }, masking: { Masker.Options() }, cloudMarks: { .unmarked })
+            isOn: isOn, consent: { nil }, masking: { Masker.Options() }, cloudListing: CloudListing(.unmarked))
         let router = AIRouter(lock: DocumentLock(false), onDevice: ScriptedEngine(defaultIdeas: []))
         router.choose(
             settings.config("openai"), allowList: HostAllowList(),
@@ -247,18 +247,26 @@ extension ProviderSettingsTests {
         #expect(!isOn())
     }
 
-    /// OPN-343 (D742) with the app's own settings: Test Connection keeps which models Ollama's
-    /// listing marks as cloud models; the guard then refuses one under the lock, and it can
-    /// have consent, which an ordinary local model can't. A listing that can't be read
-    /// leaves what was kept, and kept marks that can't be read count as marking every model.
-    @Test func ollamasMarksAreKeptAndReadByTheGuard() async throws {
+    /// OPN-343 (D742, D753) with the app's own settings: with nothing read since launch, a model
+    /// on Ollama might be a cloud model; Test Connection reads which are, and the guard goes by
+    /// it. A test that can't read the listing says so in the row, and nothing counts as local
+    /// again until it's read; choosing another model asks again too.
+    @Test func ollamasListingIsReadForTheGuard() async throws {
         let tags =
             #"{"models":[{"name":"helper:latest","remote_model":"gpt-oss:120b","#
             + #""remote_host":"https://ollama.com:443"},{"name":"plain:latest"}]}"#
-        FakeProviders.reset { r in
-            if r.url.path() == "/v1/chat/completions" { return .reply(200, hello) }
-            return .reply(200, r.url.path() == "/api/tags" ? tags : #"{"data":[{"id":"helper:latest"}]}"#)
+        let models = #"{"data":[{"id":"helper:latest"},{"id":"plain:latest"}]}"#
+        func answer(tags: String?) {
+            FakeProviders.reset { r in
+                switch r.url.path() {
+                case "/v1/chat/completions": return .reply(200, hello)
+                case "/api/tags": return tags == nil ? .reply(500, "") : .reply(200, tags ?? "")
+                default: return .reply(200, models)
+                }
+            }
         }
+        func paths() -> [String] { FakeProviders.requests.map { $0.url.path() } }
+        answer(tags: tags)
         let prefs = Preferences.isolated()
         let (settings, transport) = Self.make(prefs)
         settings.setEnabled(true, for: "ollama")
@@ -272,10 +280,10 @@ extension ProviderSettingsTests {
                 lock: lock, policy: .settings(for: "ollama", prefs: prefs))
             return try #require(made)
         }
-        let helper = try provider("helper")
-        #expect(helper.locality == .loopback && !settings.recordConsent(for: "ollama"))
-        #expect(await settings.test("ollama") == .works(models: ["helper:latest"]))
-        #expect(FakeProviders.requests.map { $0.url.path() } == ["/v1/models", "/api/tags"])
+        let helper = try provider("helper:latest")
+        #expect(helper.locality == .remote, "not read since launch")
+        #expect(await settings.test("ollama") == .works(models: ["helper:latest", "plain:latest"]))
+        #expect(paths() == ["/v1/models", "/api/tags"] && settings.modelMessage("ollama") == nil)
         // The same provider, with nothing rebuilt, refused in the guard's order (D699): the
         // switches (off on a fresh install), the lock, consent.
         #expect(await Self.refusal(helper) == .networkOff)
@@ -283,21 +291,33 @@ extension ProviderSettingsTests {
         #expect(await Self.refusal(helper) == .localOnlyCloudModel)
         lock.set(false)
         #expect(await Self.refusal(helper) == .noConsent)
-        #expect(FakeProviders.requests.count == 2 && transport.entries.count == 2)
+        #expect(paths().count == 2 && transport.entries.count == 2)
         #expect(settings.recordConsent(for: "ollama") && settings.consent(for: "ollama")?.host == "localhost")
-        #expect(await Self.refusal(helper) == nil && FakeProviders.requests.count == 3)
+        #expect(await Self.refusal(helper) == nil)
+        #expect(paths().last == "/v1/chat/completions")
 
+        // Another model: asked again before its first request, which is local and needs nothing.
+        settings.withdrawConsent(for: "ollama")
         lock.set(true)
-        FakeProviders.reset { r in
-            r.url.path() == "/api/tags" ? .reply(500, "") : .reply(200, #"{"data":[{"id":"helper:latest"}]}"#)
-        }
+        answer(tags: tags)
+        let plain = try provider("plain:latest")
+        #expect(plain.locality == .remote, "the model changed, so nothing is known")
+        #expect(await Self.refusal(plain) == nil)
+        #expect(paths() == ["/api/tags", "/v1/chat/completions"])
+        #expect(plain.locality == .loopback && !settings.recordConsent(for: "ollama"))
+
+        // The listing can't be read: the server still answered the test, and the row says what
+        // the rest means; the model is refused again.
+        answer(tags: nil)
         #expect(await settings.test("ollama")?.succeeded == true)
-        #expect(await Self.refusal(helper) == .localOnlyCloudModel)
-        let plain = try provider("plain")
-        #expect(plain.locality == .loopback)
-        prefs.setData(CloudMarks.key("ollama"), Data("not json".utf8))
-        #expect(plain.locality == .remote)
-        #expect(await Self.refusal(plain) == .localOnlyCloudModel)
+        let line =
+            "OpenNexus couldn’t check which Ollama models run in the cloud, so it treats them all as cloud models."
+        #expect(settings.modelMessage("ollama") == line)
+        #expect(await Self.refusal(plain) == .localOnlyUncheckedModel)
+        #expect(!paths().contains("/v1/chat/completions"))
+        answer(tags: tags)
+        #expect(await settings.test("ollama")?.succeeded == true)
+        #expect(settings.modelMessage("ollama") == nil && plain.locality == .loopback)
     }
 
     /// No code in the app records a consent, or makes a policy, outside the two places R3

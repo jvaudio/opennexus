@@ -86,7 +86,7 @@ public enum ProviderPreset: String, Codable, Sendable, CaseIterable {
     /// `GET /api/tags` documents `remote_model` and `remote_host`. LM Studio's listings
     /// document no such mark. Checked Dec 23, 2026: https://docs.ollama.com/api/tags and
     /// https://lmstudio.ai/docs/developer/rest/list
-    var marksCloudModels: Bool { self == .ollama }
+    package var marksCloudModels: Bool { self == .ollama }
 
     public var forcing: Forcing {
         switch self {
@@ -227,7 +227,7 @@ package enum ProviderFactory {
             case .messages: AnthropicProvider(config, allowList: allowList, transport: transport, key: key)
             }
         return GuardedProvider(
-            adapter, host: config.host, fromPreset: true, model: config.model, lock: lock,
+            adapter, host: config.host, fromPreset: true, model: config.model, preset: config.preset, lock: lock,
             remoteAllowed: network.remoteAllowed, policy: policy)
     }
 }

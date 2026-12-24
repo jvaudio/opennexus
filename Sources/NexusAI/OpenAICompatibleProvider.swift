@@ -92,14 +92,18 @@ struct OpenAICompatibleProvider: ModelProvider, ModelLister {
 
     /// The models Ollama runs in the cloud (`GET /api/tags`, beside the `/v1` its Chat
     /// Completions are under): those listed with a `remote_model` or `remote_host` (D742).
-    /// Asked only of a server on this device; nil for one that documents no mark.
+    /// Asked only of a server on this device; nil for one that documents no mark. A request may
+    /// be waiting for the answer, so the server gets seconds, not a stream's minute.
     func cloudMarks() async throws -> CloudMarks? {
         guard config.preset.marksCloudModels, config.locality == .loopback, var base = config.url?.absoluteString
         else { return nil }
         if base.hasSuffix("/v1") { base = String(base.dropLast(3)) }
         var root = config
         root.baseURL = base
-        let secret = self.key()
+        var limits = timeouts
+        limits.idle = min(limits.idle, .seconds(5))
+        limits.total = min(limits.total, .seconds(10))
+        let (quick, secret) = (limits, self.key())
         return try await ProviderHTTP.redacting(secret) {
             let (url, host) = try ProviderHTTP.checked(root, path: "/api/tags", allowList: allowList, key: secret)
             var h = headers(secret)
@@ -107,7 +111,7 @@ struct OpenAICompatibleProvider: ModelProvider, ModelLister {
             let r = try await ProviderHTTP.data(
                 transport,
                 ProviderHTTPRequest("GET", url, headers: h, allowedHosts: [host], purpose: "AI: \(config.name)"),
-                timeouts: timeouts)
+                timeouts: quick)
             guard (200..<300).contains(r.status) else {
                 throw Self.failure(status: r.status, headers: r.headers, body: r.body)
             }

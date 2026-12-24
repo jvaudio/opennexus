@@ -1,6 +1,10 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "OpenNexus couldn’t check which %@ models run in the cloud, so it treats them all as cloud models." : {
+      "comment" : "Text with values filled in (ProviderSettings.swift)",
+      "extractionState" : "migrated"
+    },
     " · skipped" : {
       "comment" : "UI text (PresentViews.swift)",
       "extractionState" : "migrated"

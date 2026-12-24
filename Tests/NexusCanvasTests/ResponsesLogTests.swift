@@ -57,7 +57,7 @@ extension ProviderSettingsTests {
         let policy = ProviderPolicy(
             isOn: { true },
             consent: { ProviderConsent(version: ProviderConsent.textVersion, host: "api.openai.com") },
-            masking: { Masker.Options() }, cloudMarks: { .unmarked })
+            masking: { Masker.Options() }, cloudListing: CloudListing(.unmarked))
         let hi = ModelRequest(system: "", messages: [.user("Hi")])
         func adopt(_ p: any ModelProvider) throws -> GuardedProvider {
             try AIRouter(lock: DocumentLock(false)).choose(external: p, network: network, policy: policy)

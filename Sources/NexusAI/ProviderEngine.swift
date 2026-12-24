@@ -364,6 +364,9 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
             ProviderFactory.make($0, allowList: allowList, network: network, key: key, lock: lock, policy: policy)
         }
         chosenLock.withLock { chosen = made }
+        // A server that marks its cloud models is asked now, so the first request, and what the
+        // interface says of it, needn't wait (D753). Every request makes sure again.
+        if let made, made.needsListing { Task { await made.readListing() } }
         return made
     }
 
@@ -451,7 +454,40 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
     public var availability: AIAvailability { route().availability }
     public var capabilities: AICapabilities { route().capabilities }
     public func prewarm() { route().prewarm() }
-    public func ideas(_ request: AIRequest) -> AsyncThrowingStream<GhostIdea, any Error> { route().ideas(request) }
-    public func draft(_ request: AIRequest) async throws -> PlanDraft { try await route().draft(request) }
-    public func text(_ request: AIRequest) -> AsyncThrowingStream<String, any Error> { route().text(request) }
+    public func ideas(_ request: AIRequest) -> AsyncThrowingStream<GhostIdea, any Error> {
+        onceListed { $0.ideas(request) }
+    }
+    public func draft(_ request: AIRequest) async throws -> PlanDraft {
+        await readListing()
+        return try await route().draft(request)
+    }
+    public func text(_ request: AIRequest) -> AsyncThrowingStream<String, any Error> {
+        onceListed { $0.text(request) }
+    }
+
+    /// Reads the chosen provider's listing of its cloud models if it hasn't been read (D753).
+    /// Await it before `routed()`: until the listing is read, a locked document's request is
+    /// routed to the on-device model, and an unlocked one's is said to leave the device.
+    package func readListing() async { await provider?.readListing() }
+
+    /// `start` with the engine for the next request, chosen once the listing it depends on has
+    /// been read: at once when it already has.
+    private func onceListed<T: Sendable>(
+        _ start: @escaping @Sendable (any AIEngine) -> AsyncThrowingStream<T, any Error>
+    ) -> AsyncThrowingStream<T, any Error> {
+        guard provider?.needsListing == true else { return start(route()) }
+        return AsyncThrowingStream { c in
+            let task = Task {
+                await self.readListing()
+                do {
+                    try Task.checkCancellation()
+                    for try await v in start(self.route()) { c.yield(v) }
+                    c.finish()
+                } catch {
+                    c.finish(throwing: error)
+                }
+            }
+            c.onTermination = { _ in task.cancel() }
+        }
+    }
 }
