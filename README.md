@@ -220,6 +220,10 @@ shows diffs as outlines:
 nexus git setup
 ```
 
+A second worktree or clone of a repository on the same Mac holds files with the ids of the first. The
+first time you save one there, OpenNexus gives it an id of its own, which changes one line of its
+`manifest.json`. The two then keep their own AI chats and recovery snapshots on this Mac.
+
 ### Live sessions (Labs)
 
 File › Collaborate… (⌃⌘L) lets several people edit a document at the same time, each on

@@ -293,6 +293,10 @@
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
+    "Couldn’t copy this document’s AI chats and recovery snapshots · the next save tries again" : {
+      "comment" : "UI text (CollabFile.swift)",
+      "extractionState" : "migrated"
+    },
     "Decide Later" : {
       "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
@@ -334,6 +338,10 @@
       "extractionState" : "migrated"
     },
     "It was in a live session, but this Mac has no record of it to rejoin with. To start another session, make this a separate document. If you didn’t remove the password, someone may have replaced the file." : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "Its file has been saved as another document since, on another device or by another app. If you rejoin, it goes back into the session." : {
       "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
@@ -434,6 +442,10 @@
       "extractionState" : "migrated"
     },
     "This document lost its password, and has a new one" : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document was in a live session here" : {
       "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
