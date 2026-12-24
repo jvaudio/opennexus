@@ -4,6 +4,7 @@ import Foundation
 import ImageIO
 import Testing
 import Vision
+import VisionProbe
 
 @testable import NexusCanvas
 @testable import NexusCore
@@ -77,9 +78,10 @@ import Vision
 
     /// M19: the merge sheet reads a picture off the main thread. Its row shows progress at
     /// once, Merge waits for it, and removing the row stops the reading. Real Vision, so in
-    /// ci.yml's serial step (D656): CI run 51468934530 failed here in the parallel one, its row
-    /// gone after the reading.
-    @Test func mergeSheetReadsPicturesInTheBackground() async throws {
+    /// ci.yml's "Vision tests" step (D752): CI run 51468934530 failed here in the parallel one, its
+    /// row gone after the reading.
+    @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)))
+    func mergeSheetReadsPicturesInTheBackground() async throws {
         let h = harness(launchPlanDocument())
         var o = ImageExporter.Options()
         o.scale = 2
@@ -434,11 +436,12 @@ import Vision
 
     /// M29: the real path, the app's reader with Vision on the three-page PDF: every page is
     /// read, in order, with its progress. When Vision fails it says how, and what Vision
-    /// says now. In ci.yml's serial step (OPN-296): late in the parallel run on the CI Mac,
+    /// says now. In ci.yml's "Vision tests" step (OPN-296, D752): late in the parallel run on the CI Mac,
     /// Vision's text recognition stopped working for the rest of the test process
     /// (TextRecognition.CRImageReaderError 1 on every request), and this test, the last to
     /// use it, was the one that met it; alone it passed 201 times out of 201.
-    @Test func fileImportReadsAPDFWithVision() async throws {
+    @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)))
+    func fileImportReadsAPDFWithVision() async throws {
         let data = try Self.deck()
         let got = await Self.run(ImageImportProgress(name: "deck.pdf"), data)
         #expect(got.totals == [3], "the window is asked for before the first page is read")
@@ -469,7 +472,7 @@ import Vision
 }
 
 /// Round trip: a map OpenNexus draws, read back from its PNG with real Vision. In ci.yml's
-/// serial step (D656).
+/// "Vision tests" step, while Vision's accurate recogniser works (D752).
 @MainActor
 @Suite struct ImageRoundTripTests {
     func outline(_ c: Canvas, _ id: NodeID, _ depth: Int = 0) -> String {
@@ -477,17 +480,21 @@ import Vision
             + (c.nodes[id]?.children ?? []).map { outline(c, $0, depth + 1) }.joined()
     }
 
-    @Test(arguments: [
-        LayoutStructure.mindmapBalanced, .mindmapRight, .mindmapLeft, .logicRight, .logicLeft, .orgDown, .treeIndented,
-        .treeDown, .timelineHorizontal, .braceRight,
-    ])
+    @Test(
+        .enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)),
+        arguments: [
+            LayoutStructure.mindmapBalanced, .mindmapRight, .mindmapLeft, .logicRight, .logicLeft, .orgDown,
+            .treeIndented, .treeDown, .timelineHorizontal, .braceRight,
+        ])
     func exportedMapReadsBack(_ structure: LayoutStructure) throws {
         for doc in [launchPlanDocument(), offsiteDocument()] { try roundTrip(doc, structure) }
     }
 
     /// M19: a fishbone (Ishikawa) diagram reads back as one, head on either side: the
     /// categories at the ends of the bones, nearest the head first, with their causes.
-    @Test(arguments: [LayoutStructure.fishboneLeft, .fishboneRight])
+    @Test(
+        .enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)),
+        arguments: [LayoutStructure.fishboneLeft, .fishboneRight])
     func exportedFishboneReadsBack(_ structure: LayoutStructure) throws {
         let template = try #require(StarterLibrary.starter("fishbone")).document()
         for doc in [launchPlanDocument(), template] {
@@ -500,7 +507,9 @@ import Vision
 
     /// M30: OpenNexus's own fishbone with sub-causes (one with a sub-cause of its own) on
     /// upper and lower bones reads back exact, now that the layout makes room for them.
-    @Test(arguments: [LayoutStructure.fishboneLeft, .fishboneRight])
+    @Test(
+        .enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)),
+        arguments: [LayoutStructure.fishboneLeft, .fishboneRight])
     func exportedFishboneWithSubCausesReadsBack(_ structure: LayoutStructure) throws {
         let c = try roundTrip(fishboneSubCausesDocument(), structure)
         #expect(c.type == .fishbone && c.layout.structure == structure, "\(structure.rawValue)")
@@ -508,7 +517,9 @@ import Vision
 
     /// M36: a sub-cause that wraps onto a second line starting with a capital reads back
     /// as one sub-cause, on an upper bone and a lower one.
-    @Test(arguments: [LayoutStructure.fishboneLeft, .fishboneRight])
+    @Test(
+        .enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)),
+        arguments: [LayoutStructure.fishboneLeft, .fishboneRight])
     func exportedFishboneWithWrappedSubCausesReadsBack(_ structure: LayoutStructure) throws {
         let c = try roundTrip(fishboneSubCausesDocument(wrapped: true), structure)
         #expect(c.type == .fishbone && c.layout.structure == structure, "\(structure.rawValue)")

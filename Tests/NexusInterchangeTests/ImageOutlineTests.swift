@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import VisionProbe
 
 @testable import NexusCore
 @testable import NexusInterchange
@@ -781,7 +782,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
 }
 
 /// Real Vision on a picture drawn here: an indented list with a large title. In ci.yml's
-/// serial step (D656).
+/// "Vision tests" step, while Vision's accurate recogniser works (D752).
 @Suite struct ImageVisionTests {
     static func render(_ lines: [(String, CGFloat, CGFloat)], size: CGSize) -> Data {
         let image = NSImage(size: size, flipped: true) { rect in
@@ -809,7 +810,8 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
 
     /// A curved map drawn here, with connector lines: read with real Vision, "Flowers"
     /// follows its line to "Garden" (M19).
-    @Test func curvedMapFollowsItsConnectors() throws {
+    @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)))
+    func curvedMapFollowsItsConnectors() throws {
         let size = CGSize(width: 900, height: 560)
         let topics: [(String, CGFloat, CGFloat, CGFloat, Int?)] = [
             ("Garden", 380, 270, 30, nil), ("Vegetables", 560, 150, 20, 0), ("Tomatoes", 700, 100, 18, 1),
@@ -942,7 +944,8 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
 
     /// M29: real Vision on the drawn fishbone, head on either side: sub-causes come back
     /// as children of their causes, in order, and the causes stay on their bones.
-    @Test(arguments: [true, false]) func fishboneSubCausesReadBack(headRight: Bool) throws {
+    @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)), arguments: [true, false])
+    func fishboneSubCausesReadBack(headRight: Bool) throws {
         let png = Self.fishboneWithSubCauses(headRight: headRight)
         let im = try Interchange.importFile(name: "fishbone.png", data: png)
         #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
@@ -978,7 +981,8 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         #expect(c.type == .fishbone && c.layout.structure == (headRight ? .fishboneLeft : .fishboneRight))
     }
 
-    @Test func recognisesARenderedList() throws {
+    @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)))
+    func recognisesARenderedList() throws {
         let png = Self.render(
             [
                 ("Weekend Trip", 0, 44), ("Packing", 0, 26), ("Tent", 48, 26), ("Stove", 48, 26), ("Food", 0, 26),
@@ -1000,7 +1004,8 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         #expect(c.nodes[food]?.children.compactMap { c.nodes[$0]?.text } == ["Pasta"])
     }
 
-    @Test func readsEveryPDFPage() throws {
+    @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)))
+    func readsEveryPDFPage() throws {
         let data = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 500, height: 300)
         let pdf = try #require(CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil))

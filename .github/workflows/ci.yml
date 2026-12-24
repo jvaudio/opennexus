@@ -21,10 +21,13 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, ARM64, xcode27, gui]
     env:
-      # The tests that time themselves, and those that read with the real Vision:
-      # `Test packages` skips them, `Timing tests` runs them.
+      # The tests that time themselves: `Test packages` skips them, `Timing tests` runs them.
       TIMED: >-
-        \.(PerformanceTests|ScalePerformanceTests|MathPerformanceTests)/|GuideTests/matchingBudgets|StarterGalleryTests/pickerAndCreateAreFast|CollabTests/keyToCaretWithTwoPeopleTyping|CollabTests/theBrowserViewStaysWithinSecondsWhileSomeoneTypes|VoiceOverTreeTests/largeMapsCostNothingUntilRead|SyncTests/typingStaysFastWhileALibrarySyncs|PresentMotionTests/flyToFrameTimes|SceneBoundsTests/boundsCostLessThanLayingOutTheRelationships|MathCorpusTests/warmRenderIsFast|GanttTests/thousandTasksLayOutQuickly|HTMLExportTests/aThousandTopicsExportInUnderASecond|AppleEngineTests/firstGhostUnderOneAndAHalfSeconds|SavePathTests/anAutosaveOverlappedByASaveToMovesTheBaseToWhatItWrote|SavePathTests/anInPlaceSaveOverlappedByASaveToMovesTheBaseToWhatItWrote|SavePathTests/aWriteOfAnotherKindDuringASaveDoesntMoveTheBaseAheadOfTheFile|SavePathTests/aMergeWhoseSave|CollabFileTests/aChangedOnDiskCanvasSomeoneHasOpenIsntReplaced|ImageToMapTests/(fileImportReadsAPDFWithVision|mergeSheetReadsPicturesInTheBackground)|\.(ImageRoundTripTests|ImageVisionTests)/
+        \.(PerformanceTests|ScalePerformanceTests|MathPerformanceTests)/|GuideTests/matchingBudgets|StarterGalleryTests/pickerAndCreateAreFast|CollabTests/keyToCaretWithTwoPeopleTyping|CollabTests/theBrowserViewStaysWithinSecondsWhileSomeoneTypes|VoiceOverTreeTests/largeMapsCostNothingUntilRead|SyncTests/typingStaysFastWhileALibrarySyncs|PresentMotionTests/flyToFrameTimes|SceneBoundsTests/boundsCostLessThanLayingOutTheRelationships|MathCorpusTests/warmRenderIsFast|GanttTests/thousandTasksLayOutQuickly|HTMLExportTests/aThousandTopicsExportInUnderASecond|AppleEngineTests/firstGhostUnderOneAndAHalfSeconds|SavePathTests/anAutosaveOverlappedByASaveToMovesTheBaseToWhatItWrote|SavePathTests/anInPlaceSaveOverlappedByASaveToMovesTheBaseToWhatItWrote|SavePathTests/aWriteOfAnotherKindDuringASaveDoesntMoveTheBaseAheadOfTheFile|SavePathTests/aMergeWhoseSave|CollabFileTests/aChangedOnDiskCanvasSomeoneHasOpenIsntReplaced
+      # The tests that need Vision's accurate recogniser: `Test packages` skips them, `Vision
+      # tests` runs them. No test may match both lists.
+      VISION: >-
+        ImageToMapTests/(fileImportReadsAPDFWithVision|mergeSheetReadsPicturesInTheBackground)|\.(ImageRoundTripTests|ImageVisionTests)/
     steps:
       - name: Keep the Mac awake for this job
         # The runner is a laptop set to sleep after a minute idle. With nobody at it, it slept
@@ -55,23 +58,29 @@ jobs:
         run: swift build
 
       - name: Test packages
-        # Everything but `TIMED`, in parallel.
-        run: swift test --skip "$TIMED"
+        id: packages
+        # Everything but `TIMED` and `VISION`, in parallel. Once this passes, each step below runs
+        # whatever the others did, so one run says everything that's wrong; any red step still
+        # leaves the run red (D734).
+        run: swift test --skip "$TIMED|$VISION"
+
+      - name: Vision tests
+        # One at a time and in processes of their own: late in the parallel run Vision's accurate
+        # recogniser can stop working for the rest of the process (OPN-296, OPN-331). It also
+        # fails in fresh ones at times, so each process asks it once first. When that fails, its
+        # tests are skipped with a warning on the run; when it passes, they block (D752).
+        run: scripts/test-vision.sh "$VISION"
 
       - name: Timing tests
-        id: timing
         # The frame and load budgets (README §12, A4, D297), one test at a time once the
         # rest are done: under the parallel run the 5,000-topic zoom took 13.5 ms against 8.3
-        # (D493). Also every test that reads a picture with the real Vision: late in the parallel
-        # run its text recognition can stop working for the rest of the process (OPN-296,
-        # OPN-331). A failure here ends the run red, but the steps below still run, so one slow
-        # frame doesn't hide what's behind it (D734).
+        # (D493).
+        if: ${{ !cancelled() && steps.packages.conclusion == 'success' }}
         run: swift test --no-parallel --filter "$TIMED"
 
       - name: Test the server
-        # The OpenNexus Server (M44): its own package, with its own dependencies. This and the
-        # steps after it still run when only the timing step failed; the job fails either way.
-        if: ${{ !cancelled() && (success() || steps.timing.conclusion == 'failure') }}
+        # The OpenNexus Server (M44): its own package, with its own dependencies.
+        if: ${{ !cancelled() && steps.packages.conclusion == 'success' }}
         working-directory: server
         run: swift test
 
@@ -79,7 +88,7 @@ jobs:
         # One Node for the web tools whichever Mac runs the job: they need 22.22.2, 24.15
         # or 26 (web/package.json), and on an older Node npm quietly skips rolldown's
         # native binding, so Vitest can't start.
-        if: ${{ !cancelled() && (success() || steps.timing.conclusion == 'failure') }}
+        if: ${{ !cancelled() && steps.packages.conclusion == 'success' }}
         with:
           node-version: 26
 
@@ -87,7 +96,7 @@ jobs:
         id: web
         # Typecheck, ESLint, Vitest, and Playwright in Chromium and WebKit (M43); Firefox
         # where it starts, not on macOS 27 (D326, playwright.config.ts).
-        if: ${{ !cancelled() && (success() || steps.timing.conclusion == 'failure') }}
+        if: ${{ !cancelled() && steps.packages.conclusion == 'success' }}
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
@@ -108,10 +117,7 @@ jobs:
           retention-days: 14
 
       - name: Build app
-        # Still runs when only the timing or the web step failed: neither may hide whether
-        # the app builds. The job fails either way.
-        if: >-
-          ${{ !cancelled() && (success() || steps.timing.conclusion == 'failure' || steps.web.conclusion == 'failure') }}
+        if: ${{ !cancelled() && steps.packages.conclusion == 'success' }}
         run: |
           xcodebuild -project App/OpenNexus.xcodeproj -scheme OpenNexus -configuration Debug \
             -derivedDataPath .build/xcode CODE_SIGNING_ALLOWED=NO build

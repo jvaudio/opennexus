@@ -116,6 +116,9 @@ let package = Package(
             swiftSettings: strict
         ),
 
+        // Whether Vision's accurate recogniser works on this Mac, for the tests that need it
+        // (D752). No product has it.
+        .target(name: "VisionProbe", path: "Tests/VisionProbe", swiftSettings: strict),
         .testTarget(name: "NexusCoreTests", dependencies: ["NexusCore"]),
         .testTarget(name: "NexusLayoutTests", dependencies: ["NexusLayout"]),
         .testTarget(
@@ -135,6 +138,7 @@ let package = Package(
             name: "NexusCanvasTests",
             dependencies: [
                 "NexusCanvas", "NexusScene", "NexusFormat", "NexusWidgetsUI", "NexusNet", "NexusSync", "NexusReplica",
+                "VisionProbe",
             ]),
         .testTarget(
             name: "NexusNetTests", dependencies: ["NexusNet", "NexusFormat", "NexusCore"],
@@ -148,7 +152,7 @@ let package = Package(
             dependencies: ["NexusAgent", "NexusCanvas", "NexusScene", "NexusFormat", "NexusCore"]),
         .testTarget(
             name: "NexusInterchangeTests",
-            dependencies: ["NexusInterchange", "NexusFormat", "NexusCore", "NexusTheme"],
+            dependencies: ["NexusInterchange", "NexusFormat", "NexusCore", "NexusTheme", "VisionProbe"],
             exclude: ["Fixtures", "Goldens"]
         ),
     ]
