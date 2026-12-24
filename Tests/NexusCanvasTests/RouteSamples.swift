@@ -42,21 +42,26 @@ enum RouteSamples {
     }
 
     /// `boxes` classes in a random tree of associations, with more between any two of them,
-    /// `lines` in all, one in three with a label. Seeded.
-    static func large(boxes: Int, lines: Int) -> Canvas {
+    /// `lines` in all, one in three with a label. Seeded. Of another type its boxes are that
+    /// type's, each with `rows` rows, and its lines are of the kinds named.
+    static func large(
+        boxes: Int, lines: Int, _ type: DiagramType = classType, tree: String = "association",
+        more: String = "dependency", rows: Int = 0
+    ) -> Canvas {
         var state: UInt64 = 204
         func random(_ n: Int) -> Int {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Int((state >> 33) % UInt64(n))
         }
         var links: [(String, String, String, String)] = []
-        for i in 1..<boxes { links.append(("Class \(random(i))", "Class \(i)", "association", "")) }
+        for i in 1..<boxes { links.append(("Class \(random(i))", "Class \(i)", tree, "")) }
         while links.count < lines {
             let (a, b) = (random(boxes), random(boxes))
-            if a != b { links.append(("Class \(a)", "Class \(b)", "dependency", "")) }
+            if a != b { links.append(("Class \(a)", "Class \(b)", more, "")) }
         }
         for i in links.indices where i % 3 == 0 { links[i].3 = "uses \(i)" }
-        return build("Large", classType, (0..<boxes).map { ("Class \($0)", []) }, links)
+        let members = (0..<rows).map { "int column_\($0)" }
+        return build("Large", type, (0..<boxes).map { ("Class \($0)", members) }, links)
     }
 
     static func classDiagram() -> Canvas {

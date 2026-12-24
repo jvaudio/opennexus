@@ -99,26 +99,83 @@ func ms(_ d: Duration) -> Double {
         #expect(ms(m) < 50, "\(note)")
     }
 
-    /// The same for a class diagram of 1,000 classes and 1,200 routed relationships (OPN-204):
-    /// one class renamed, and the scene alone built from the canvas. Reported only: OPN-147 sets
-    /// its budget.
-    @Test func reflow1000ClassDiagramIsReported() {
-        let c = RouteSamples.large(boxes: 1_000, lines: 1_200)
-        let h = CanvasHarness(model: DocumentModel(canvases: [c]))
-        #expect(h.controller.scene.relationships.filter { $0.route != nil }.count == 1_200)
-        let clock = SuspendingClock()
+    /// The same for a technical canvas whose lines are routed (OPN-147): 1,000 classes, entities
+    /// or states, 1,200 relationships, 400 of them labelled, and one topic renamed.
+    @Test func reflow1000ClassesUnder50ms() { reflowTechnical("classes", Self.classes) }
+    @Test func reflow1000EntitiesUnder50ms() { reflowTechnical("entities", Self.entities()) }
+    @Test func reflow1000StatesUnder50ms() { reflowTechnical("states", Self.states) }
+
+    static var classes: Canvas { RouteSamples.large(boxes: 1_000, lines: 1_200) }
+    static func entities(columns: Int = 0) -> Canvas {
+        RouteSamples.large(
+            boxes: 1_000, lines: 1_200, RouteSamples.erType, tree: "exactlyOneToZeroOrMore",
+            more: "zeroOrOneToZeroOrMore", rows: columns)
+    }
+    static var states: Canvas {
+        RouteSamples.large(
+            boxes: 1_000, lines: 1_200, RouteSamples.stateType, tree: "transition", more: "transition")
+    }
+
+    func reflowTechnical(_ what: String, _ c: Canvas) {
+        let controller = CanvasController(store: DocumentStore(model: DocumentModel(canvases: [c])))
+        #expect(controller.scene.nodes.count == 1_001)
+        // Every line but a topic's own loops, which these have none of, is routed.
+        #expect(controller.scene.relationships.filter { $0.route != nil }.count == 1_200)
         let target = c.nodes[c.root]!.children[3]
-        var edits: [Duration] = []
-        var builds: [Duration] = []
-        let builder = SceneBuilder(measurer: NodeMeasurer())
-        for i in 0..<5 {
-            h.controller.select(target)
-            edits.append(clock.measure { h.controller.perform("Typing") { $0.setText(target, "Renamed \(i)") } })
-            let canvas = h.controller.canvas
-            let env = StyleEnvironment(theme: .classic, canvasStyle: canvas.style)
-            builds.append(clock.measure { _ = builder.build(canvas, env: env) })
+        let clock = SuspendingClock()
+        var samples: [Duration] = []
+        for i in 0..<20 {
+            controller.select(target)
+            samples.append(
+                clock.measure { controller.perform("Typing") { $0.setText(target, "Renamed \(i)") } })
         }
-        print("1k class diagram reflow median \(ms(median(edits))) ms, its scene \(ms(median(builds))) ms")
+        let m = ms(median(samples))
+        print("1k \(what) reflow median \(m) ms")
+        let note = timed("1k \(what) reflow median", m, under: 50)
+        #expect(m < 50, "\(note)")
+    }
+
+    /// Where that time goes, for each and for entities with four columns (5,001 topics), and with
+    /// the canvas's view drawing it. Printed only.
+    @Test func technicalReflowIsBrokenDown() {
+        for (what, c) in [
+            ("classes", Self.classes), ("entities", Self.entities()), ("states", Self.states),
+            ("entities of 4 columns", Self.entities(columns: 4)),
+        ] {
+            let clock = SuspendingClock()
+            func time(_ body: () -> Void) -> Double {
+                body()
+                return ms(median((0..<7).map { _ in clock.measure(body) }))
+            }
+            let h = CanvasHarness(model: DocumentModel(canvases: [c]))
+            let bare = CanvasController(store: DocumentStore(model: DocumentModel(canvases: [c])))
+            let target = c.nodes[c.root]!.children[3]
+            var i = 0
+            func rename(_ controller: CanvasController) {
+                i += 1
+                controller.perform("Typing") { $0.setText(target, "Renamed \(i)") }
+            }
+            bare.select(target)
+            h.controller.select(target)
+            let reflow = time { rename(bare) }
+            let drawn = time { rename(h.controller) }
+            let builder = SceneBuilder(measurer: NodeMeasurer())
+            let env = StyleEnvironment(theme: .classic, canvasStyle: c.style)
+            let scene = time { _ = builder.build(c, env: env) }
+            // What is laid out, and its lines, as the scene hands them over.
+            let (g, _) = RouteStarterTests.graph(DocumentModel(canvases: [c]))
+            let links = g.edges.enumerated().map { RankRouter.Link(id: "\($0)", from: $1.0, to: $1.1) }
+            let layout = time {
+                _ = GraphLayout.layout(nodes: g.sizes, order: g.order, edges: g.edges, options: g.options)
+            }
+            let routed = time {
+                _ = GraphLayout.layout(
+                    nodes: g.sizes, order: g.order, edges: g.edges, links: links, options: g.options)
+            }
+            print(
+                "breakdown, 1k \(what): with its view \(drawn) ms; reflow \(reflow); of it the scene \(scene); of "
+                    + "that the layout \(layout) and routing \(routed - layout)")
+        }
     }
 
     /// Pure layout cost for 1,000 and 5,000 nodes (reported, and bounded).
