@@ -48,6 +48,8 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
     var snapshotAfter = 200
     /// Refuses connections, as if the network were down.
     var offline = false
+    /// Loses every batch it's sent, saying nothing, as a connection about to drop does.
+    var losing = false
     /// Says that a room is gone, as the server does, rather than being unreachable.
     var saysGone = false
     /// The version the relay speaks (`RoomProtocol`). One of version 1 lets any client in.
@@ -125,6 +127,7 @@ final class MemoryRelay: RoomConnector, @unchecked Sendable {
             for o in room.members.values { out(o, .joined(m)) }
             room.members[m] = c
         case .ops(let id, let data):
+            if losing { return }
             guard c.role == .edit, let m = c.member else {
                 return out(c, .error(code: "read-only", message: "You can view this session but not edit it."))
             }

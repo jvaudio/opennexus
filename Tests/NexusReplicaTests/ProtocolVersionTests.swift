@@ -61,4 +61,55 @@ final class ScriptedRelay: RoomConnector, RoomSocket, @unchecked Sendable {
         let op = try #require(Op(json: json), "a build that can't read the entry can't read its batch")
         #expect(op.json == json)
     }
+
+    // MARK: What a relay may have lost (D878, the review's B5)
+
+    /// `welcome` as the relay sends it, with `seqs` as the batches after what the client has.
+    func hello(_ seqs: [Int], seq: Int) throws -> SocketEvent {
+        let ops = try seqs.map { n in
+            RelayFrame.Sequenced(
+                seq: n, member: "m1",
+                data: try RoomSeal.sealOps(
+                    [Op(Stamp(time: Int64(n), count: 0, replica: "peer1a"), .set(.canvas("c1", "title"), "Plan"))],
+                    replica: "peer1a", seq: n, key: invite.symmetricKey))
+        }
+        return .text(
+            RelayFrame.welcome(.init(role: .edit, member: "m2", members: [], snapshot: nil, ops: ops, seq: seq)).text)
+    }
+
+    func upToDate() throws -> RoomClient {
+        let c = RoomClient(invite: invite, replica: Replica(id: "join01"), connector: relay)
+        c.start()
+        c.handle(.opened)
+        c.handle(try hello([1, 2, 3], seq: 3))
+        #expect(c.isCurrent && c.saved.lastSeq == 3)
+        return c
+    }
+
+    enum Loss: CaseIterable { case wentBack, gap, gapInWelcome, unreadable, unreadableInWelcome, refused }
+
+    /// Each leaves the client not up to date, at once.
+    @Test(arguments: Loss.allCases) func aRelayThatLostSomethingIsntUpToDate(_ loss: Loss) throws {
+        let c = try upToDate()
+        switch loss {
+        case .wentBack:
+            c.handle(.closed(nil))
+            c.handle(try hello([], seq: 2))
+        case .gap:
+            let data = try RoomSeal.sealOps([], replica: "peer1a", seq: 5, key: invite.symmetricKey)
+            c.handle(.text(RelayFrame.ops(.init(seq: 5, member: "m1", data: data)).text))
+        case .gapInWelcome:
+            c.handle(.closed(nil))
+            c.handle(try hello([5], seq: 5))
+        case .unreadable: c.handle(.text(#"{"t":"ops","seq":4,"member":"m1","data":7}"#))
+        case .unreadableInWelcome:
+            c.handle(.closed(nil))
+            c.handle(
+                .text(
+                    #"{"t":"welcome","v":2,"role":"edit","member":"m2","members":[],"seq":4,"ops":[{"seq":4,"member":"m1"}]}"#
+                ))
+        case .refused: c.handle(.text(RelayFrame.error(code: "version", message: "Update").text))
+        }
+        #expect(!c.isCurrent)
+    }
 }
