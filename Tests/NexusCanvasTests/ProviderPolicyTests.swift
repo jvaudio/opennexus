@@ -326,7 +326,9 @@ extension ProviderSettingsTests {
         let sheet = "CanvasController+AI.swift"
         let allowed: [String: Set<String>] = [
             "recordConsent(": ["ProviderPolicySettings.swift", sheet],
-            "agreeToSend(": [sheet, "AIViews.swift"],
+            "agreeToSend(": [sheet, "AIViews.swift", "AIConsentHost.swift"],
+            "aiConsent = AIConsentAsk": [],
+            "AIConsentView(controller:": ["AIConsentHost.swift"],
             "ProviderConsent(version:": ["ProviderPolicySettings.swift"],
             "ProviderConsent.key(": ["ProviderPolicySettings.swift", "ProviderConsent.swift"],
             "ai.consent.": ["ProviderConsent.swift", "ProviderPolicySettings.swift"],
@@ -340,9 +342,12 @@ extension ProviderSettingsTests {
                 }
                 guard f.lastPathComponent == sheet else { continue }
                 #expect(text.components(separatedBy: "recordConsent(").count == 2, "one call")
-                let agree = try #require(text.range(of: "public func agreeToSend() {"))
+                let agree = try #require(text.range(of: "    func agreeToSend() {"))
                 let end = try #require(text[agree.upperBound...].range(of: "\n    }\n"))
                 #expect(text[agree.upperBound..<end.lowerBound].contains("recordConsent("), "in the Send button's")
+                // Only for a sheet on the screen, checked before anything else is done.
+                let first = text[agree.upperBound...].split(separator: "\n").first ?? ""
+                #expect(first.contains("consentShowing != nil else { return }"), "\(first)")
             }
         }
     }

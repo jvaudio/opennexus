@@ -261,11 +261,6 @@ struct AIPanelView: View {
                     .onChange(of: chat?.messages.count) { _, _ in proxy.scrollTo("end") }
                 }
                 Divider()
-                // Here rather than over the canvas: on the iPhone the panel is a sheet of its own.
-                if let ask = controller.aiConsent, let prefs = controller.store.ai.followedPrefs {
-                    AIConsentView(controller: controller, ask: ask, prefs: prefs).padding(16)
-                    Divider()
-                }
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Ask, or type @ to reference a node…", text: $draft, axis: .vertical)
                         .textFieldStyle(.plain)
@@ -482,7 +477,7 @@ struct AIPanelView: View {
 
 /// The first request to a cloud provider waits for this (OPN-171, D739): what is sent and to
 /// whom, and Data masking to set before anything goes (OPN-172), the same settings as Settings ›
-/// Privacy & Data. Sending is ⌘↩, never ↩ alone.
+/// Privacy & Data. Sending is ⌘↩, never ↩ alone. Its keys are `AIConsentHost`'s, which shows it.
 struct AIConsentView: View {
     var controller: CanvasController
     var ask: AIConsentAsk
@@ -509,9 +504,7 @@ struct AIConsentView: View {
             HStack {
                 Spacer()
                 Button(Loc.t("Cancel")) { controller.declineToSend() }
-                    .keyboardShortcut(.cancelAction)
                 Button(AIConsentText.send(ask.name)) { controller.agreeToSend() }
-                    .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)
                 Keycap(text: "⌘↩")
             }
@@ -528,25 +521,8 @@ struct AIConsentView: View {
 struct AISheetView: View {
     var controller: CanvasController
 
-    /// The panel shows the consent sheet itself while it's open.
-    var consent: (AIConsentAsk, Preferences)? {
-        let panel = controller.aiPanelVisible && !controller.zen && controller.present == nil
-        guard !panel, let ask = controller.aiConsent, let prefs = controller.store.ai.followedPrefs else {
-            return nil
-        }
-        return (ask, prefs)
-    }
-
     var body: some View {
-        if let (ask, prefs) = consent {
-            AIConsentView(controller: controller, ask: ask, prefs: prefs)
-                .padding(22)
-                .fixedWidth(460)
-                .background(.background, in: RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(.separator))
-                .shadow(color: .black.opacity(0.2), radius: 24, y: 10)
-                .onEscape { controller.declineToSend() }
-        } else if let sheet = controller.aiSheet {
+        if let sheet = controller.aiSheet {
             Group {
                 switch sheet {
                 case .translate: TranslateSheet(controller: controller)

@@ -107,36 +107,33 @@ extension CanvasController {
         else { return false }
         // One waits at a time: a question asked while the sheet is up takes the first one's place.
         aiHeld?.refused(self)
-        aiHeld = AIHeldRequest(canvas: canvas, again: again, refused: refused)
-        aiConsent = AIConsentAsk(provider: provider.id, name: provider.name, host: host)
-        onSceneChange?(true)
+        let ask = AIConsentAsk(provider: provider.id, name: provider.name, host: host)
+        // Where the sheet can't be seen nothing is asked, recorded or sent, and that's said.
+        if !raiseConsent(ask, for: AIHeldRequest(canvas: canvas, again: again, refused: refused)) { refused(self) }
         return true
     }
 
-    /// The consent sheet's Send button, and the only place a consent is recorded: for the
-    /// provider and the host the sheet named, under the text it showed. The request waiting then
-    /// starts again from the beginning; if another provider was chosen meanwhile, that one is
-    /// asked about in turn.
-    public func agreeToSend() {
+    /// The consent sheet's Send button or its ⌘↩, and the only place a consent is recorded: for
+    /// the provider and the host the sheet named, under the text it showed, and only while that
+    /// sheet is on the screen (`AIConsentHost.isShowing`); otherwise nothing happens. The request
+    /// waiting then starts again from the beginning; if another provider was chosen meanwhile,
+    /// that one is asked about in turn.
+    func agreeToSend() {
         guard let ask = aiConsent else { return }
         let held = aiHeld
-        aiConsent = nil
-        aiHeld = nil
+        endConsent()
         if let settings = store.ai.settings, settings.config(ask.provider)?.host == ask.host {
             settings.recordConsent(for: ask.provider)
         }
-        onRestoreFocus?()
         onSceneChange?(true)
         if let held, held.canvas == canvasID { held.again(self) }
     }
 
     /// The consent sheet's Cancel button (Esc): nothing is recorded or sent.
-    public func declineToSend() {
+    func declineToSend() {
         guard aiConsent != nil else { return }
         let held = aiHeld
-        aiConsent = nil
-        aiHeld = nil
-        onRestoreFocus?()
+        endConsent()
         onSceneChange?(true)
         held?.refused(self)
     }
@@ -145,19 +142,7 @@ extension CanvasController {
     /// question in it, so neither button can put it in what's shown now (D730).
     func dropHeldAI() {
         guard aiConsent != nil || aiHeld != nil else { return }
-        aiConsent = nil
-        aiHeld = nil
-    }
-
-    /// Esc cancels and ⌘↩ sends. ↩ alone does nothing, so the ↩ that asked can't also agree, and
-    /// no other key reaches the map under the sheet.
-    func handleConsentKey(_ chord: KeyChord) -> Bool {
-        switch (chord.key, chord.modifiers) {
-        case (.escape, []): declineToSend()
-        case (.return, [.command]): agreeToSend()
-        default: return !chord.modifiers.contains(.command)
-        }
-        return true
+        endConsent()
     }
 
     /// Says, once each time the chosen provider is found turned off, that Apple's model answers
@@ -179,9 +164,12 @@ extension CanvasController {
     {
         let c = canvas
         let n = c.nodes[anchor]
+        let masking = maskOptions
         return AIRequest(
             action: action, prompt: prompt,
-            outline: MapContext.outline(c, depth: depth, notes: prefs.bool("privacy.aiReadNotes")),
+            outline: MapContext.outline(
+                c, depth: depth, notes: prefs.bool("privacy.aiReadNotes"),
+                cut: { Masker.cut($0, to: $1, options: masking) }),
             anchorPath: MapContext.path(c, to: anchor), anchorText: n?.text ?? "",
             existingChildren: (n?.children ?? []).compactMap { c.nodes[$0]?.text }, depth: depth)
     }

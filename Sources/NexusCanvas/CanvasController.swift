@@ -140,6 +140,10 @@ public final class CanvasController {
     public internal(set) var aiConsent: AIConsentAsk?
     /// The request waiting for it. In memory only, and gone with the sheet.
     @ObservationIgnored var aiHeld: AIHeldRequest?
+    /// Where this window can show the sheet (`AIConsentHost`).
+    @ObservationIgnored var consentHosts: [WeakConsentHost] = []
+    /// A place for the sheet came, went or shows it now (tests wait for it).
+    @ObservationIgnored var onConsentPlace: (() -> Void)?
     /// Where the request the panel is waiting for goes.
     var aiGoing: AIDestination?
     /// Time from ⌥Space to the first ghost, for the performance budget.

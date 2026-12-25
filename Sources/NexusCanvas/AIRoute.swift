@@ -77,7 +77,7 @@ extension AIVia {
     }
 }
 
-/// The consent sheet's text (D739, D887), version `ProviderConsent.textVersion`. **Any change to these
+/// The consent sheet's text (D739, D887, D905), version `ProviderConsent.textVersion`. **Any change to these
 /// words raises that version**, which asks everyone again (D697); a test pins the two together.
 enum AIConsentText {
     static func title(_ provider: String) -> String { Loc.f("Send AI requests to %@?", provider) }

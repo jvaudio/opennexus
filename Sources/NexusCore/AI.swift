@@ -59,10 +59,12 @@ public enum MapContext {
     ///     - Growth 2027
     ///       - Onboarding
     ///         - Welcome email
-    /// `notes: false` keeps notes out (Settings › Privacy & Data › Let AI read notes).
-    public static func outline(_ c: Canvas, from top: NodeID? = nil, depth: Depth = .balanced, notes: Bool = true)
-        -> String
-    {
+    /// `notes: false` keeps notes out (Settings › Privacy & Data › Let AI read notes). `cut`
+    /// shortens a long note: for a request, `Masker.cut`, since the request is masked only later
+    /// and half an address isn't recognised as one.
+    public static func outline(_ c: Canvas, from top: NodeID? = nil, depth: Depth = .balanced, notes: Bool = true,
+        cut: (String, Int) -> String = { String($0.prefix($1)) }
+    ) -> String {
         var lines: [String] = []
         var count = 0
         func walk(_ id: NodeID, _ d: Int) {
@@ -73,7 +75,7 @@ public enum MapContext {
             lines.append(line)
             count += line.count
             if notes, depth.includeNotes, let note = n.note?.text, !note.isEmpty {
-                let short = note.prefix(240).replacingOccurrences(of: "\n", with: " ")
+                let short = cut(note.replacingOccurrences(of: "\n", with: " "), 240)
                 lines.append(String(repeating: "  ", count: d + 1) + "note: " + short)
                 count += short.count
             }

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import NexusAI
 import NexusKeys
 import Testing
@@ -13,8 +13,9 @@ import Testing
 // providers' settings in preferences and recorded answers; every key is fake. Each test waits
 // for the request's own task, never on the clock.
 
-/// A document's window whose AI follows Settings › AI, with the providers' requests recorded and
-/// a stand-in for Apple's model.
+/// A document's window as the app builds it (the canvas, the Outline, and the consent sheet's
+/// host over both), whose AI follows Settings › AI, with the providers' requests recorded and a
+/// stand-in for Apple's model.
 @MainActor
 final class RoutedCanvas {
     static let email = "dana.ruiz@example.com"
@@ -24,6 +25,9 @@ final class RoutedCanvas {
     let prefs = Preferences.isolated()
     let settings: ProviderSettings
     let transport: RecordedTransport
+    let outline: OutlineView
+    /// Where the window shows the consent sheet.
+    let sheet: AIConsentHost
     var c: CanvasController { h.controller }
 
     /// The network and its AI switch on, and `chosen`, if any, set up, on and chosen: no consent.
@@ -38,6 +42,16 @@ final class RoutedCanvas {
         h = CanvasHarness(
             model: document,
             onDevice: ScriptedEngine(availability: apple, defaultIdeas: [GhostIdea(text: "On device")]))
+        let content = NSView(frame: h.host.frame)
+        h.window.contentView = content
+        h.host.frame = content.bounds
+        content.addSubview(h.host)
+        outline = OutlineView(controller: h.controller)
+        outline.frame = content.bounds
+        outline.isHidden = true
+        content.addSubview(outline)
+        sheet = AIConsentHost.install(for: h.controller, over: content)
+        h.window.makeFirstResponder(h.host.canvasView)
         let t = RecordedTransport(responses ?? Array(repeating: .init(text: DocumentAITests.reply), count: 8))
         transport = t
         prefs.set("appearance.followSystem", false)
@@ -54,6 +68,17 @@ final class RoutedCanvas {
         }
         let s = settings
         h.store.ai.follow(prefs) { s }
+        // As `DocumentWindowController.applyViewMode` does.
+        h.controller.onViewMode = { [host = h.host, outline] mode in
+            outline.isHidden = mode == .canvas || mode == .gantt
+            host.isHidden = mode == .outline
+            host.showGantt(mode == .gantt)
+            switch mode {
+            case .canvas: host.window?.makeFirstResponder(host.canvasView)
+            case .gantt: host.ganttView.focus()
+            default: outline.focus()
+            }
+        }
         h.controller.select(h.canvas.nodes.first { $0.value.text == "Risks" }!.key)
     }
 
@@ -246,15 +271,91 @@ final class RoutedCanvas {
         r.h.press("tab")
         r.h.type("x")
         #expect(r.c.aiConsent != nil && r.h.canvas == before && r.c.edit == nil)
+        #expect(r.settings.consent(for: "openai") == nil && r.transport.requests.isEmpty)
         r.h.press("esc")
         #expect(r.c.aiConsent == nil && r.settings.consent(for: "openai") == nil)
         r.h.press("opt+space")
-        #expect(r.c.handleKey(KeyChord([.command], .return), characters: "\r") == .handled)
+        r.h.press("cmd+return")
         await r.finish()
         #expect(r.settings.consent(for: "openai") != nil && r.transport.requests.count == 1)
     }
 
-    /// The sheet's words are version 2 (D739, D887). If this fails because the text changed, raise
+    struct Place: Sendable, CustomTestStringConvertible {
+        var mode: CanvasViewMode
+        var panel: Bool
+        var testDescription: String { "\(mode.rawValue), panel \(panel ? "open" : "closed")" }
+    }
+    nonisolated static let places = [CanvasViewMode.canvas, .outline, .split, .gantt].flatMap { m in
+        [Place(mode: m, panel: false), Place(mode: m, panel: true)]
+    }
+
+    /// In every view, with the AI panel open and closed, the sheet is on the screen and has the
+    /// focus before anything can agree to it. ⌘↩ sent to the view under it agrees to nothing.
+    @Test(arguments: places) func theSheetIsSeenInEveryView(_ place: Place) async {
+        let r = RoutedCanvas()
+        r.c.viewMode = place.mode
+        r.c.aiPanelVisible = place.panel
+        r.h.window.layoutIfNeeded()
+        r.c.requestGhosts()
+        #expect(r.c.aiConsent != nil && r.sheet.isShowing(r.c.aiConsent) && r.sheet.holdsFocus)
+        #expect(!r.sheet.isHiddenOrHasHiddenAncestor)
+        // Something else takes the focus: the first ⌘↩ only brings it back.
+        r.h.window.makeFirstResponder(place.mode == .outline ? r.outline.document : r.h.host.canvasView)
+        #expect(r.c.handleKey(KeyChord([.command], .return), characters: "\r") == .handled)
+        #expect(r.settings.consent(for: "openai") == nil && r.c.aiConsent != nil && r.sheet.holdsFocus)
+        r.h.press("cmd+return")
+        await r.finish()
+        #expect(r.settings.consent(for: "openai") != nil && r.transport.requests.count == 1)
+        #expect(!r.sheet.holdsFocus && r.sheet.shown == nil)
+    }
+
+    /// Where the sheet can't be seen, nothing is asked, recorded or sent, and the person is told:
+    /// ideas in a toast, a question in its chat.
+    @Test func withoutASheetNothingIsAskedOrSent() async {
+        let r = RoutedCanvas()
+        r.sheet.isHidden = true
+        r.c.requestGhosts()
+        #expect(r.c.aiConsent == nil && r.c.aiHeld == nil && r.c.ghosts == nil)
+        #expect(r.c.toast?.text == "You haven’t agreed to send AI requests to this provider yet.")
+        await r.ask()
+        #expect(r.c.aiConsent == nil && r.answers.map(\.text) == [Self.refusal])
+        r.c.agreeToSend()
+        _ = r.c.handleKey(KeyChord([.command], .return), characters: "\r")
+        await r.finish()
+        #expect(r.settings.consent(for: "openai") == nil && r.transport.requests.isEmpty)
+    }
+
+    /// The sheet goes out of sight while it waits: neither the button's action nor ⌘↩ agrees, and
+    /// the request counts as cancelled.
+    @Test func aSheetOutOfSightAgreesToNothing() async {
+        let r = RoutedCanvas()
+        await r.ask()
+        #expect(r.c.aiConsent != nil)
+        r.sheet.superview?.isHidden = true
+        r.c.agreeToSend()
+        #expect(r.settings.consent(for: "openai") == nil && r.transport.requests.isEmpty)
+        _ = r.c.handleKey(KeyChord([.command], .return), characters: "\r")
+        await r.finish()
+        #expect(r.c.aiConsent == nil && r.answers.map(\.text) == [Self.refusal])
+        #expect(r.settings.consent(for: "openai") == nil && r.transport.requests.isEmpty)
+    }
+
+    /// The app's windows show the sheet over all their content, last, and nothing else shows it:
+    /// in the canvas's own overlays it isn't seen in the Outline.
+    @Test func everyWindowHasAPlaceForTheSheet() throws {
+        func text(_ path: String) throws -> String {
+            try String(contentsOf: NetworkPrivacyTests.repo.appending(path: path), encoding: .utf8)
+        }
+        let mac = try text("App/OpenNexus/DocumentWindowController.swift")
+        let install = try #require(mac.range(of: "AIConsentHost.install(for: controller, over: content)"))
+        #expect(!mac[install.upperBound...].contains("content.addSubview("), "it's on top")
+        let touch = try text("Sources/NexusTouch/TouchDocumentScreen.swift")
+        #expect(touch.components(separatedBy: ".overlay { AIConsentLayer(controller: controller) }").count == 3)
+        let views = try text("Sources/NexusCanvas/AIViews.swift")
+        #expect(!views.contains("AIConsentView(controller:"))
+    }
+
+    /// The sheet's words are version 2 (D739, D887, D905). If this fails because the text changed, raise
     /// `ProviderConsent.textVersion`, which asks everyone again, and pin the new text here.
     @Test func theConsentTextAndItsVersionGoTogether() {
         #expect(ProviderConsent.textVersion == 2)
@@ -263,7 +364,7 @@ final class RoutedCanvas {
         #expect(AIConsentText.title("OpenAI") == "Send AI requests to OpenAI?")
         #expect(
             AIConsentText.body("OpenAI", masking: o, on: .mac)
-                == "For documents not locked to this Mac, OpenNexus sends OpenAI the map’s titles, labels, to-do states, notes (if Let AI read notes is on), your question and the chat’s earlier messages. OpenNexus masks what it finds of these first: email addresses. OpenAI’s terms apply."
+                == "For documents not locked to this Mac, OpenNexus sends OpenAI the map’s titles, labels, to-do states, notes (if Let AI read notes is on), your question and any text you paste with it, and the chat’s earlier messages. OpenNexus masks what it finds of these first: email addresses. OpenAI’s terms apply."
         )
         #expect(AIConsentText.body("Kimi", masking: o, on: .iPad).hasPrefix("For documents not locked to this iPad,"))
         #expect(AIConsentText.send("OpenAI") == "Send to OpenAI")
@@ -298,6 +399,12 @@ final class RoutedCanvas {
         #expect(r.transport.requests.count == 3)
         guard r.transport.requests.count == 3 else { return }
         #expect(r.body(2).contains("ThirdQuestion") && !r.body(2).contains("NoteMarker"))
+        // Text pasted for Import to map is sent too, and named (D905).
+        r.c.ask("PastedMarker", action: .importToMap)
+        await r.finish()
+        #expect(r.transport.requests.count == 4)
+        guard r.transport.requests.count == 4 else { return }
+        #expect(r.body(3).contains("PastedMarker"))
     }
 
     // MARK: Masking (OPN-172)
@@ -328,6 +435,22 @@ final class RoutedCanvas {
         guard r.transport.requests.count == 2 else { return }
         #expect(r.body(1).contains(RoutedCanvas.email))
         #expect(r.answers.last?.via == AIVia(name: "OpenAI", place: .cloud, masked: 0))
+    }
+
+    /// A note is cut short for the request: an address across the cut goes whole, not as a piece
+    /// no pattern recognises.
+    @Test func anAddressAcrossANotesCutIsntSent() async {
+        let r = RoutedCanvas()
+        r.settings.recordConsent(for: "openai")
+        r.h.store.updateDocument { d in
+            let id = d.canvases["c1"]!.nodes.first { $0.value.text == "Risks" }!.key
+            let filler = String(repeating: "word ", count: 45)
+            d.canvases["c1"]!.nodes[id]!.note = Note(text: filler + "maria.lopez@acme.example knows")
+        }
+        await r.ask()
+        #expect(r.transport.requests.count == 1)
+        guard r.transport.requests.count == 1 else { return }
+        #expect(r.body(0).contains("note: word word") && !r.body(0).contains("maria"))
     }
 
     // MARK: The lock
@@ -419,6 +542,22 @@ final class RoutedCanvas {
         #expect(r.transport.requests.allSatisfy { $0.url.path() == "/api/tags" })
     }
 
+    /// Locked while a local server's listing is being read, one that marks the model as a cloud
+    /// model or can't be read: the request goes to Apple's model, though consent was given.
+    @Test(arguments: [true, false]) func aDocumentLockedDuringTheListingIsntSent(_ readable: Bool) async {
+        let r = RoutedCanvas(
+            "ollama", model: "far:latest",
+            responses: Array(repeating: readable ? Self.tags : .init(status: 500, text: ""), count: 8))
+        #expect(r.settings.recordConsent(for: "ollama"))
+        r.prefs.cloudListings["ollama"].forget()
+        r.c.ask("Summarize", action: .summarize)
+        #expect(r.c.chats.isEmpty, "waiting for the listing")
+        r.h.store.setAILocalOnly(true)
+        await r.finish()
+        #expect(r.answers.last?.via == Self.apple && r.c.aiConsent == nil)
+        #expect(r.transport.requests.allSatisfy { $0.url.path() == "/api/tags" })
+    }
+
     // MARK: Turned off after it was chosen (OPN-345, item 2)
 
     /// Apple's model answers and the person is told: a toast once, the panel's line for as long
@@ -473,6 +612,39 @@ final class RoutedCanvas {
         await r.ask()
         #expect(r.answers.last?.text == "Couldn’t answer: Add an API key for this provider in Settings › AI.")
         #expect(r.transport.requests.isEmpty)
+    }
+
+    enum Failure: CaseIterable, Sendable {
+        case wrongKey, network
+        var response: RecordedTransport.Response {
+            switch self {
+            case .wrongKey: .init(status: 401, text: #"{"error":{"message":"Incorrect API key provided"}}"#)
+            case .network: .init(chunks: [], failure: .unreachable("offline"))
+            }
+        }
+        var line: String {
+            switch self {
+            case .wrongKey: "The provider didn’t accept the API key. Check it in Settings › AI."
+            case .network: "Couldn’t reach the provider: offline"
+            }
+        }
+    }
+
+    /// A key the provider doesn't take, or a network that fails, is said, under the name of the
+    /// provider that was asked: neither Apple's model nor another provider that is on and agreed
+    /// to answers in its place (D736, D739).
+    @Test(arguments: Failure.allCases) func aFailedRequestIsSaidNotMoved(_ failure: Failure) async {
+        let r = RoutedCanvas(responses: Array(repeating: failure.response, count: 4))
+        r.setUp("deepseek")
+        for id in ["openai", "deepseek"] as [ProviderID] { r.settings.recordConsent(for: id) }
+        await r.ask()
+        #expect(r.hosts == ["api.openai.com"])
+        #expect(r.answers.map(\.text) == ["Couldn’t answer: " + failure.line])
+        #expect(r.answers.last?.via?.name == "OpenAI")
+        r.c.requestGhosts()
+        await r.finish()
+        #expect(r.hosts == ["api.openai.com", "api.openai.com"])
+        #expect(r.c.ghosts == nil && r.c.toast?.text == failure.line)
     }
 
     // MARK: The badge (OPN-170)

@@ -108,6 +108,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         ]
         NSLayoutConstraint.activate(modeConstraints[.canvas]!)
         window.contentView = content
+        // Over the canvas, the Outline and the panel alike, so it's seen in every view (OPN-171).
+        AIConsentHost.install(for: controller, over: content)
 
         let toolbar = NSToolbar(identifier: "DocumentToolbar")
         toolbar.delegate = self
