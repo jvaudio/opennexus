@@ -476,15 +476,22 @@ extension NewCopyTests {
             defer { doc.close() }
             let c = CanvasController(store: doc.store)
             c.prefs = CopiedDocument.prefs
-            doc.store.onNeedsSave = { [weak doc] in doc?.updateChangeCount(.changeDone) }
+            // Whether it's edited is looked at as each change is made: AppKit may autosave it, which is the
+            // point, while the test waits its turn among the others (run 51834854580).
+            var edited: [Bool] = []
+            doc.store.onNeedsSave = { [weak doc] in
+                doc?.updateChangeCount(.changeDone)
+                edited.append(doc?.isDocumentEdited == true)
+            }
             #expect(!doc.isDocumentEdited)
             let engine = WaitingEngine()
             c.ai = engine
             c.newChat()
             c.ask("Q?")
+            #expect(doc.isDocumentEdited && edited == [true], "the question")
             engine.arrive("A.")
             await c.aiTask?.value
-            #expect(doc.isDocumentEdited && doc.undoManager?.canUndo != true)
+            #expect(edited == [true, true] && doc.undoManager?.canUndo != true, "and its answer")
             let failed: (any Error)? = await withCheckedContinuation { done in
                 doc.autosave(withImplicitCancellability: false) { done.resume(returning: $0) }
             }
