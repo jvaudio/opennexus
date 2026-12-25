@@ -82,6 +82,8 @@ public final class DocumentStore {
     /// The chats its file held when it was read, and those the window showed with the ones kept on this
     /// device (OPN-407).
     @ObservationIgnored var shownChats: ShownChats?
+    /// The chats the window shows that stay on this device, by id (D896).
+    public internal(set) var heldChats: [String: HeldChat] = [:]
     /// Its live session has recorded another file, which isn't found, and nothing says this is that one
     /// (D876): the person says whether it goes on in the session.
     @ObservationIgnored var missingSession: Places.Missing?

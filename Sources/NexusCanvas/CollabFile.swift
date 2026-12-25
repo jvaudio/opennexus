@@ -612,6 +612,12 @@ struct ShownChats {
     var shown: [AIChat]
 }
 
+/// A chat kept on this device that the window shows, and that isn't written into the file (D896).
+public struct HeldChat: Equatable, Sendable {
+    /// What the file has of it: an earlier part, or nothing.
+    var inFile: AIChat?
+}
+
 /// One save of a document's own file, from its contents being made to its end.
 public struct SaveTicket: Hashable, Sendable {
     let number: Int

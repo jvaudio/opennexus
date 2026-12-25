@@ -59,6 +59,8 @@ public final class CollabCenter {
     @ObservationIgnored public var connector: (any RoomConnector)?
     /// Where the sync library that holds a file knows the document with that id to be (D876).
     @ObservationIgnored var libraryPlace: (_ documentID: String, _ near: URL) -> URL? = { _, _ in nil }
+    /// Whether two places are in one sync library's folder.
+    @ObservationIgnored var inSameLibrary: (URL, URL) -> Bool = { _, _ in false }
     /// How long a session waits between saves of its replica.
     @ObservationIgnored public var saveDelay = Duration.seconds(1)
     /// Where a view-only copy's edits made while it was closed are kept when the folder

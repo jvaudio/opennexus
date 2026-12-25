@@ -296,6 +296,9 @@ extension CanvasController {
         }
     }
 
+    /// The chats kept on this device go into the document, with its next save (D896).
+    public func addKeptChatsToDocument() {}
+
     @discardableResult
     public func newChat(title: String = "New chat") -> String {
         let id = store.model.makeChatID()
