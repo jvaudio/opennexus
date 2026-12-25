@@ -310,6 +310,68 @@ extension SecondFileTests {
         #expect(said(keptHere(mac)) == [["B?", "B."], ["Private A?", "A."]])
     }
 
+    // MARK: Kept chats that can't be read (the review's F1)
+
+    /// The chats kept on this Mac can't be read as the window opens. A question, or a save, doesn't write over
+    /// them: the window says that nothing could be kept, and a save is asked for. Once they can be read again
+    /// the next save keeps them all, and the window shows them.
+    @Test(arguments: [false, true], [false, true])
+    func keptChatsThatCantBeReadArentWrittenOver(_ password: Bool, _ asks: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let key = password ? CollabMac.key() : nil
+        let url = try file([], key)
+        let earlier = [Self.asked("chat1", "Earlier?", "E."), Self.asked("chat2", "Later?", "L.")]
+        mac.use { _ = ChatStore.save(earlier, documentID: id, seal: key.map(FileSeal.key) ?? .plain) }
+        let place = mac.use { ChatStore.url(id, key) }
+        let before = try Data(contentsOf: place)
+        func setReadable(_ on: Bool) throws {
+            try FileManager.default.setAttributes([.posixPermissions: on ? 0o644 : 0o000], ofItemAtPath: place.path)
+        }
+        try setReadable(false)
+        let (w, asked) = try window(mac, url, key)
+        #expect(texts(w).isEmpty)
+        if asks {
+            try await inFolders(mac) { await ask(w, "Mine?", "Mine.") }
+            #expect(asked.toSave > 0 && w.said == [Self.notKept])
+        } else {
+            w.store.updateDocument { $0.chats = [Self.asked("chat1", "Mine?", "Mine.")] }
+        }
+        w.said = []
+        try w.save()
+        #expect(w.said == [Self.notKept])
+        try setReadable(true)
+        #expect(try Data(contentsOf: place) == before, "as they were")
+        w.said = []
+        try w.save()
+        let all: Set<[String]> = [["Earlier?", "E."], ["Later?", "L."], ["Mine?", "Mine."]]
+        #expect(Set(said(keptHere(mac, key))) == all && keptHere(mac, key).count == 3)
+        #expect(Set(texts(w)) == all && w.said.isEmpty)
+    }
+
+    /// The same for a second file, which takes a copy of what's kept for the original with its first save. It
+    /// keeps the id it has, and its own chats, until that can be read.
+    @Test func aSecondFileWaitsForKeptChatsThatCantBeRead() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try original(mac)
+        let duplicate = try copy(url, to: "Plan copy.nexus")
+        try rewrite(duplicate) { $0 = [Self.asked("chat1", "B?", "B.")] }
+        let place = mac.use { ChatStore.url(id) }
+        let before = try Data(contentsOf: place)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: place.path)
+        let w = try open(mac, duplicate)
+        try w.save()
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: place.path)
+        #expect(w.said.contains { $0.hasPrefix("Couldn’t copy this document’s AI chats") })
+        #expect(try Self.read(duplicate, nil).manifestExtra["documentID"] == .string(id))
+        #expect(said(try Self.read(duplicate, nil).chats) == [["B?", "B."]])
+        try w.save()
+        let again = try open(mac, duplicate)
+        #expect(again.id != id && Set(again.chats) == ["New chat", "One", "Two"])
+        #expect(try Data(contentsOf: place) == before)
+    }
+
     // MARK: A chat that's gone from the file (D904)
 
     /// Another device saves the file without a chat that it held: it never had it, or keeps its chats elsewhere.
