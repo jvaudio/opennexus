@@ -25,11 +25,15 @@ import Testing
     }
 
     @Test func anEditedCanvasIsAsIfBuiltAfresh() throws {
-        let samples: [(String, NexusCore.Canvas)] =
-            RouteLabelSceneTests.samples.map { ($0.name, $0.canvas) } + [
-                ("c4Diagram", RouteSamples.c4()), ("architecture", TechSamples.architecture()),
-                ("flowchart", TechSamples.flowchart()),
-            ]
+        // Rows and what they are folded into, a routed type's loops, and a type with no router.
+        var map = RouteSamples.classDiagram()
+        map.type = .mindmap
+        map = RouteSceneTests.edit(map) { e in
+            _ = try! e.addBoundary(around: [RouteSceneTests.node(e.canvas, "Loan")], title: "Desk")
+        }
+        let samples = [
+            ("erColumns", RouteSamples.erColumns()), ("stateDiagram", RouteSamples.stateDiagram()), ("mindmap", map),
+        ]
         for (name, c) in samples {
             let h = CanvasHarness(model: DocumentModel(canvases: [c]))
             Self.expectFresh(h, "\(name) opened")
@@ -37,7 +41,7 @@ import Testing
             // The topic with the most under it, but the root.
             let topic = try #require(
                 c.nodes.keys.filter { $0 != c.root }.sorted().max { c.subtree($0).count < c.subtree($1).count })
-            let line = try #require((c.relationships.first { !$0.label.isEmpty } ?? c.relationships.first)?.id)
+            let line = try #require(c.relationships.first { !$0.label.isEmpty }?.id)
 
             h.controller.perform("Rename") { $0.setText(topic, "A name a good deal longer than it was before") }
             Self.expectFresh(h, "\(name) renamed")
