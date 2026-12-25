@@ -73,8 +73,9 @@ enum MermaidFlow {
         /// A summary's own topic stands for its bracket.
         func end(_ e: RelationshipEnd) -> String? {
             guard c.has(e) else { return nil }
+            // By what it is, since a topic's id may be a zone's name in the text (`zone_z1`).
             let ref = c.textRef(e)
-            return names[.group(ref)] ?? names[.topic(NodeID(ref))]
+            return e.zone == nil && e.boundary == nil ? names[.topic(NodeID(ref))] : names[.group(ref)]
         }
         for r in c.relationships {
             guard let from = end(r.from), let to = end(r.to) else { continue }
@@ -105,10 +106,11 @@ enum MermaidFlow {
         "[/": "parallelogram", "[\\": "parallelogram",
     ]
 
-    /// Reads a flowchart's text (its header line already read).
-    static func parse(_ lines: [String], title: String, report: inout ImportReport) -> ICanvas {
-        let clicks = StateDiagramReport.clicks
-        let reader = MermaidFlowReader(lines, .init(statement: statement, styling: clicks), report: report)
+    /// Reads a flowchart's text (its header line already read). Throws on one too large to be a diagram.
+    static func parse(_ lines: [String], title: String, report: inout ImportReport) throws -> ICanvas {
+        let words = MermaidFlowReader.Dialect(
+            statement: statement, namesStatements: true, styling: StateDiagramReport.clicks)
+        let reader = try MermaidFlowReader(lines, words, title: title, report: report)
         report = reader.report
         var g = MermaidFormat.Graph()
         // A name that is a subgraph's is never a node, wherever it was first read.
@@ -118,21 +120,18 @@ enum MermaidFlow {
         g.edges = reader.links.map { ($0.from, $0.to, $0.label, ["wireless", "vpn"].contains($0.kind)) }
         g.subgraphs = Set(reader.subgraphs.keys)
         var canvas = MermaidFormat.graphCanvas(g, title: title, type: .flowchart)
-        /// Whether `parent` is the subgraph `outer` or is somewhere in it.
-        func isIn(_ parent: String?, _ outer: String) -> Bool {
-            var at = parent
-            var seen = Set<String>()
-            while let here = at, seen.insert(here).inserted {
-                if here == outer { return true }
+        // Each node is in its subgraph and in every one around that, `maxDepth` at the most.
+        var held: [String: [String]] = [:]
+        for (ref, v) in nodes {
+            var at = v.parent
+            while let here = at {
+                held[here, default: []].append(ref)
                 at = reader.subgraphs[here]?.parent
             }
-            return false
         }
         canvas.groups = reader.subgraphs.sorted { $0.value.place < $1.value.place }.map { ref, s in
             // A subgraph with no title is written with a blank one.
-            ICanvas.Group(
-                refs: nodes.filter { isIn($0.value.parent, ref) }.map(\.key), title: s.title == " " ? "" : s.title,
-                ref: ref)
+            ICanvas.Group(refs: held[ref] ?? [], title: s.title == " " ? "" : s.title, ref: ref)
         }
         return canvas
     }
@@ -152,8 +151,21 @@ extension Mermaid {
 }
 
 /// Reads a flowchart's statements one after another, for every kind of diagram that is one to Mermaid.
-/// Text in quotes is read whole, so a `;` or a bracket in it ends nothing.
+/// Text in quotes is read whole, so a `;` or a bracket in it ends nothing. A statement that can't be
+/// read is left out by itself: what shares its line is kept (D907).
+///
+/// The text may be anybody's, so the time it takes grows with its length and no faster: nothing here
+/// looks through the rest of the text, or of a line, once for each statement.
 struct MermaidFlowReader {
+    /// The most subgraphs one inside another. Each needs room for its title and edge around the last,
+    /// so nobody can read a diagram anywhere near this deep, and a boundary lists every topic in it.
+    static let maxDepth = 100
+    /// The most lines. `A & B --> C & D` is four, so a short text can ask for billions; Mermaid itself
+    /// stops at 500 unless told otherwise.
+    static let maxLinks = 50_000
+    /// How many statements that can't be read are named in the report; the rest are counted.
+    static let maxNamed = 20
+
     /// What a kind of diagram makes of a flowchart's style classes, and what it calls the rest.
     struct Dialect {
         /// What a style class that says a node's kind or a subgraph's meaning begins with; nil where
@@ -163,6 +175,8 @@ struct MermaidFlowReader {
         var mark: String?
         /// The report's lines for a statement that can't be read, and for styling.
         var statement: String
+        /// Whether the report has such a statement's own text.
+        var namesStatements = false
         var styling: String
     }
 
@@ -180,6 +194,8 @@ struct MermaidFlowReader {
         var title: String
         var place: Int
         var parent: String?
+        /// How many it is in, and itself.
+        var depth: Int
     }
 
     struct Link {
@@ -203,13 +219,24 @@ struct MermaidFlowReader {
     /// The subgraphs open here, outermost first.
     private var open: [String] = []
     private var place = 0
+    private let patterns = Patterns()
+    /// Where the statement being read begins.
+    private var start: Substring.Index
+    private var refused = 0
+    /// Why the text can't be a diagram, once that is known.
+    private var tooLarge: String?
+    /// Where a search for the end of something found none, by what it looked for: another that starts
+    /// there needn't look.
+    private var missed: [String: Range<Substring.Index>] = [:]
 
     /// Reads all of `lines`, those after the header.
-    init(_ lines: [String], _ dialect: Dialect, report: ImportReport) {
+    init(_ lines: [String], _ dialect: Dialect, title: String, report: ImportReport) throws {
         rest = lines.joined(separator: "\n")[...]
+        start = rest.startIndex
         self.report = report
         self.dialect = dialect
         read()
+        if let tooLarge { throw ImportError.invalid(title, tooLarge) }
     }
 
     /// A node as one statement names it.
@@ -232,18 +259,97 @@ struct MermaidFlowReader {
         return true
     }
 
+    /// Leaves out the statement being read, up to its end, and reports it.
     private mutating func refuse() {
-        report.skip(dialect.statement)
-        rest = rest.drop { $0 != "\n" }
+        skipStatement()
+        refused += 1
+        guard dialect.namesStatements, refused <= Self.maxNamed else { return report.skip(dialect.statement) }
+        let text = rest.base[start..<rest.startIndex].trimmed
+        report.skip(CoreText.f("Flowchart statement: %@", text.count > 60 ? text.prefix(60) + "…" : text))
+    }
+
+    /// The grammar's pieces. Made once for a text: a pattern is compiled where it is written.
+    private struct Patterns {
+        let comment = /%%[^\n]*/
+        let end = /end(?=[ \t]*(?:\n|;|%%|$))/
+        let direction = /direction[ \t]+(?:TB|TD|BT|LR|RL)\b[^\n;]*/
+        let classDef = /classDef[ \t]+([^\s;]+)/
+        let classes = /class[ \t]+([^\s,;]+(?:[ \t]*,[ \t]*[^\s,;]+)*)[ \t]+([\w\-]+)[^\n;]*/
+        let styling = /(style|linkStyle|click)[ \t]+/
+        let accessibility = /acc(?:Title|Descr)[ \t]*:[^\n]*/
+        let description = /accDescr[ \t]*\{[^}]*\}?/
+        let subgraph = /subgraph(?![\w\-])[ \t]*/
+        let quoted = /"([^"]*)"/
+        let title = /[^\n;]+/
+        let titled = /([^\s\[\];"]+)[ \t]*\[/
+        let quotedTitle = /[ \t]*"([^"]*)"[ \t]*\]/
+        let hidden = /[ \t]*~{3,}/
+        let and = /[ \t]*&/
+        let name = /[ \t]*((?:[\p{L}\p{N}\p{M}_.\/!#$'*+,?`\\]|-(?![\-.])|&(?=[^\s&])|:(?!::)|%(?!%))+)/
+        let label = /label[ \t]*:[ \t]*"([^"]*)"/
+        let classOf = /:::([\w\-]+)/
+        let quotedText = /[ \t]*"([^"]*)"[ \t]*/
+        let edgeName = /[ \t]*\w+@(?=[<ox]?[\-=])/
+        let line = /[ \t]*([<ox]?)(?:-{2,}|(={2,})|(-\.+-))([>ox]?)/
+        let thinEnd = /-{2,}([>ox]?)/
+        let thickEnd = /={2,}([>ox]?)/
+        let dotted = /[ \t]*([<ox]?)-\./
+        let dottedEnd = /\.+-([>ox]?)/
+        let quotedLabel = /[ \t]*\|[ \t]*"([^"]*)"[ \t]*\|/
+        let bar = /[ \t]*\|/
+    }
+
+    /// Goes to the end of a statement: its line's, or a `;` that isn't in quotes. `hasCodes`: nor one
+    /// that ends a character code (`#35;`), which a style's `#f00;` isn't.
+    private mutating func skipStatement(hasCodes: Bool = true) {
+        var i = rest.startIndex
+        var quotesClose = true
+        /// Whether the characters before this one are a code's.
+        var inCode = false
+        while i < rest.endIndex, rest[i] != "\n" {
+            let c = rest[i]
+            if c == ";", !(hasCodes && inCode && rest[rest.index(before: i)] != "#") { break }
+            inCode = c == "#" || (inCode && (c == "_" || c.isLetter || c.isNumber))
+            i = rest.index(after: i)
+            if c == "\"", quotesClose {
+                let end = rest[i...].firstIndex { $0 == "\"" || $0 == "\n" } ?? rest.endIndex
+                quotesClose = end < rest.endIndex && rest[end] == "\""
+                if quotesClose { i = rest.index(after: end) }
+            }
+        }
+        rest = rest[i...]
+    }
+
+    /// Takes the text up to the first of `ends` on this line, and it; nil, with nothing taken, when there
+    /// is none, or a quote comes first where text can't have one.
+    private mutating func take(upTo ends: [String], quotes: Bool = true) -> (text: Substring, end: String)? {
+        let key = ends.joined(separator: " ") + (quotes ? "" : " \"")
+        if missed[key]?.contains(rest.startIndex) == true { return nil }
+        let firsts = ends.compactMap(\.first)
+        var i = rest.startIndex
+        while i < rest.endIndex, rest[i] != "\n", quotes || rest[i] != "\"" {
+            if firsts.contains(rest[i]), let end = ends.first(where: { rest[i...].hasPrefix($0) }) {
+                let text = rest[..<i]
+                rest = rest[i...].dropFirst(end.count)
+                return (text, end)
+            }
+            i = rest.index(after: i)
+        }
+        missed[key] = rest.startIndex..<i
+        return nil
     }
 
     /// Whether a whole statement ends here: at a line's end, a semicolon or a comment.
-    private var isAtEnd: Bool { rest.prefixMatch(of: /[ \t]*(?:\n|;|%%|$)/) != nil }
+    private var isAtEnd: Bool {
+        let next = rest.drop { $0 == " " || $0 == "\t" }
+        return next.first.map { $0 == "\n" || $0 == ";" } ?? true || next.hasPrefix("%%")
+    }
 
     private mutating func read() {
-        while true {
+        while tooLarge == nil {
             rest = rest.drop { $0.isWhitespace || $0 == ";" }
             if rest.isEmpty { return }
+            start = rest.startIndex
             if !keyword(), !subgraph() { chain() }
         }
     }
@@ -251,20 +357,23 @@ struct MermaidFlowReader {
     /// A statement that isn't about a node or a link: reported, but for a subgraph's end,
     /// comments and our own classes.
     private mutating func keyword() -> Bool {
-        if take(/%%[^\n]*/) != nil { return true }
-        if take(/end(?=[ \t]*(?:\n|;|%%|$))/) != nil {
-            if open.popLast() == nil { report.skip(dialect.statement) }
+        // The letters they begin with: most statements are none of these.
+        guard let first = rest.first, "%edcsla".contains(first) else { return false }
+        if take(patterns.comment) != nil { return true }
+        if take(patterns.end) != nil {
+            if open.popLast() == nil { refuse() }
             return true
         }
-        if take(/direction[ \t]+(?:TB|TD|BT|LR|RL)\b[^\n;]*/) != nil {
+        if take(patterns.direction) != nil {
             report.skip(dialect.styling)
             return true
         }
-        if let m = take(/classDef[ \t]+([^\s]+)[^\n]*/) {
+        if let m = take(patterns.classDef) {
+            skipStatement(hasCodes: false)
             if String(m.1) != dialect.mark { report.skip(dialect.styling) }
             return true
         }
-        if let m = take(/class[ \t]+([^\s,;]+(?:[ \t]*,[ \t]*[^\s,;]+)*)[ \t]+([\w\-]+)[^\n;]*/) {
+        if let m = take(patterns.classes) {
             // One line for a statement, however many it styles, where no class is ours.
             if dialect.classPrefix == nil {
                 report.skip(dialect.styling)
@@ -273,11 +382,12 @@ struct MermaidFlowReader {
             }
             return true
         }
-        if take(/(?:style|linkStyle|click)[ \t]+[^\n]*/) != nil {
+        if let m = take(patterns.styling) {
+            skipStatement(hasCodes: m.1 == "click")
             report.skip(StateDiagramReport.clicks)
             return true
         }
-        if take(/acc(?:Title|Descr)[ \t]*:[^\n]*/) != nil || take(/accDescr[ \t]*\{[^}]*\}?/) != nil {
+        if take(patterns.accessibility) != nil || take(patterns.description) != nil {
             report.skip(StateDiagramReport.accessibility)
             return true
         }
@@ -296,26 +406,41 @@ struct MermaidFlowReader {
     /// `subgraph name["Title"]`, `subgraph name [Title]`, `subgraph "Title"` or
     /// `subgraph Title`.
     private mutating func subgraph() -> Bool {
-        guard take(/subgraph(?![\w\-])[ \t]*/) != nil else { return false }
+        guard take(patterns.subgraph) != nil else { return false }
         place += 1
         // Never a name Mermaid reads: it has a space.
         var ref = "subgraph \(place)"
         var title = ""
-        if let m = take(/([^\s\[\];"]+)[ \t]*\[[ \t]*(?:"([^"]*)"|([^\]\n]*))[ \t]*\]/) {
-            ref = String(m.1)
-            title = m.2.map(MermaidFlow.quoted) ?? MermaidFlow.decoded((m.3 ?? "").trimmed[...])
-        } else if let m = take(/"([^"]*)"/) {
+        if let (name, text) = titled() {
+            ref = name
+            title = text
+        } else if let m = take(patterns.quoted) {
             title = MermaidFlow.quoted(m.1)
-        } else if let m = take(/[^\n;]+/) {
+        } else if let m = take(patterns.title) {
             title = MermaidFlow.decoded(m.trimmed[...])
             if !m.trimmed.contains(where: \.isWhitespace) { ref = m.trimmed }
         }
         if subgraphs[ref] == nil {
-            subgraphs[ref] = Subgraph(title: title, place: place, parent: open.last)
+            let depth = 1 + (open.last.flatMap { subgraphs[$0]?.depth } ?? 0)
+            guard depth <= Self.maxDepth else {
+                tooLarge = "its subgraphs are more than \(Self.maxDepth) deep"
+                return true
+            }
+            subgraphs[ref] = Subgraph(title: title, place: place, parent: open.last, depth: depth)
         }
         open.append(ref)
         if !isAtEnd { refuse() }
         return true
+    }
+
+    /// A subgraph's `name["Title"]` or `name [Title]`.
+    private mutating func titled() -> (name: String, title: String)? {
+        let start = rest
+        guard let name = take(patterns.titled) else { return nil }
+        if let m = take(patterns.quotedTitle) { return (String(name.1), MermaidFlow.quoted(m.1)) }
+        if let text = take(upTo: ["]"])?.text { return (String(name.1), MermaidFlow.decoded(text.trimmed[...])) }
+        rest = start
+        return nil
     }
 
     /// `A["Text"]:::class --- B & C ---|label| D`. A line that isn't one is reported before
@@ -328,13 +453,17 @@ struct MermaidFlowReader {
         var bent = 0
         var hidden = false
         while !isAtEnd {
-            let isHidden = take(/[ \t]*~{3,}/) != nil
+            let isHidden = take(patterns.hidden) != nil
             let line = isHidden ? nil : self.line()
             guard isHidden || line != nil, let to = nodes() else {
                 classes.removeSubrange(known...)
                 return refuse()
             }
             if let line {
+                guard links.count + made.count + from.count * to.count <= Self.maxLinks else {
+                    tooLarge = "it has more than \(Self.maxLinks) lines"
+                    return
+                }
                 for a in from {
                     for b in to {
                         made.append(Link(from: a.ref, to: b.ref, label: line.label, kind: line.kind))
@@ -363,7 +492,7 @@ struct MermaidFlowReader {
     private mutating func nodes() -> [Named]? {
         guard let first = node() else { return nil }
         var out = [first]
-        while take(/[ \t]*&/) != nil {
+        while take(patterns.and) != nil {
             guard let next = node() else { return nil }
             out.append(next)
         }
@@ -377,20 +506,41 @@ struct MermaidFlowReader {
     private mutating func node() -> Named? {
         guard
             let m = take(
-                /[ \t]*((?:[\p{L}\p{N}\p{M}_.\/!#$'*+,?`\\]|-(?![\-.])|&(?=[^\s&])|:(?!::)|%(?!%))+)/)
+                patterns.name)
         else { return nil }
         var out = Named(ref: String(m.1))
-        if let m = take(/@\{((?:"[^"]*"|[^"}])*)\}/) {
-            if let label = m.1.firstMatch(of: /label[ \t]*:[ \t]*"([^"]*)"/) {
+        if let data = shapeData() {
+            if let label = data.firstMatch(of: patterns.label) {
                 out.text = MermaidFlow.quoted(label.1)
             }
         } else {
             (out.text, out.shape) = shape() ?? (nil, nil)
         }
-        while let m = take(/:::([\w\-]+)/) {
+        while let m = take(patterns.classOf) {
             if dialect.classPrefix != nil { style(out.ref, String(m.1)) }
         }
         return out
+    }
+
+    /// What is in a node's `@{ shape: rect, label: "Text" }`, which may be on several lines.
+    private mutating func shapeData() -> Substring? {
+        guard rest.hasPrefix("@{"), missed["@{"]?.contains(rest.startIndex) != true else { return nil }
+        let inside = rest.dropFirst(2)
+        var i = inside.startIndex
+        while i < inside.endIndex, inside[i] != "}" {
+            let isQuote = inside[i] == "\""
+            i = inside.index(after: i)
+            if isQuote {
+                guard let end = inside[i...].firstIndex(of: "\"") else { break }
+                i = inside.index(after: end)
+            }
+        }
+        guard i < inside.endIndex, inside[i] == "}" else {
+            missed["@{"] = rest.startIndex..<i
+            return nil
+        }
+        rest = inside[inside.index(after: i)...]
+        return inside[..<i]
     }
 
     /// Mermaid's shapes, the longer openings first.
@@ -405,20 +555,12 @@ struct MermaidFlowReader {
         let start = rest
         for b in Self.brackets where rest.hasPrefix(b.open) {
             _ = take(b.open)
-            if let m = take(/[ \t]*"([^"]*)"[ \t]*/) {
+            if let m = take(patterns.quotedText) {
                 for close in b.close where take(close) {
                     return (MermaidFlow.quoted(m.1), Self.name(b.open, close))
                 }
-            } else {
-                let line = rest.prefix { $0 != "\n" }
-                let ends = b.close.compactMap { line.range(of: $0) }
-                if let end = ends.min(by: { $0.lowerBound < $1.lowerBound }) {
-                    rest = rest[end.upperBound...]
-                    return (
-                        MermaidFlow.decoded(String(line[..<end.lowerBound]).trimmed[...]),
-                        Self.name(b.open, String(line[end]))
-                    )
-                }
+            } else if let (text, close) = take(upTo: b.close) {
+                return (MermaidFlow.decoded(text.trimmed[...]), Self.name(b.open, close))
             }
             rest = start
         }
@@ -436,31 +578,47 @@ struct MermaidFlowReader {
         var ends: [Substring] = []
         var label: String?
         // An edge's own name (`A e1@--- B`).
-        _ = take(/[ \t]*\w+@(?=[<ox]?[\-=])/)
-        if let m = take(/[ \t]*([<ox]?)(?:-{2,}|(={2,})|(-\.+-))([>ox]?)/) {
+        _ = take(patterns.edgeName)
+        if let m = take(patterns.line) {
             kind = m.2 != nil ? "trunk" : m.3 != nil ? "wireless" : "link"
             ends = [m.1, m.4]
             let drawn = m.0.trimmed
             if m.4.isEmpty, drawn.hasSuffix("--"), !drawn.hasSuffix("---"), m.3 == nil {
-                guard let m = take(/[ \t]*(?:"([^"]*)"|((?:(?!--)[^\n"])+))[ \t]*-{2,}([>ox]?)/) else { return nil }
-                label = m.1.map(MermaidFlow.quoted) ?? MermaidFlow.decoded((m.2 ?? "").trimmed[...])
-                ends[1] = m.3
+                guard let (text, end) = middle("--", patterns.thinEnd) else { return nil }
+                label = text
+                ends[1] = end
             } else if m.4.isEmpty, drawn.hasSuffix("=="), !drawn.hasSuffix("===") {
-                guard let m = take(/[ \t]*(?:"([^"]*)"|((?:(?!==)[^\n"])+))[ \t]*={2,}([>ox]?)/) else { return nil }
-                label = m.1.map(MermaidFlow.quoted) ?? MermaidFlow.decoded((m.2 ?? "").trimmed[...])
-                ends[1] = m.3
+                guard let (text, end) = middle("==", patterns.thickEnd) else { return nil }
+                label = text
+                ends[1] = end
             }
-        } else if let m = take(/[ \t]*([<ox]?)-\.[ \t]*(?:"([^"]*)"|((?:(?!\.-)[^\n"])+))[ \t]*\.+-([>ox]?)/) {
+        } else if let m = take(patterns.dotted), let (text, end) = middle(".-", patterns.dottedEnd) {
             kind = "wireless"
-            ends = [m.1, m.4]
-            label = m.2.map(MermaidFlow.quoted) ?? MermaidFlow.decoded((m.3 ?? "").trimmed[...])
+            ends = [m.1, end]
+            label = text
         } else {
             return nil
         }
-        if label == nil, let m = take(/[ \t]*\|[ \t]*(?:"([^"]*)"|([^|\n]*))[ \t]*\|/) {
-            label = m.1.map(MermaidFlow.quoted) ?? MermaidFlow.decoded((m.2 ?? "").trimmed[...])
+        if label == nil, let m = take(patterns.quotedLabel) {
+            label = MermaidFlow.quoted(m.1)
+        } else if label == nil {
+            let start = rest
+            if take(patterns.bar) != nil, let text = take(upTo: ["|"])?.text {
+                label = MermaidFlow.decoded(text.trimmed[...])
+            } else {
+                rest = start
+            }
         }
         if kind == "wireless", ends == ["o", "o"] { return ("vpn", false, label ?? "") }
         return (kind, ends.contains { !$0.isEmpty }, label ?? "")
+    }
+    /// The label in a line's middle, `-- label ---`, and the line's far end.
+    private mutating func middle(_ rejoins: String, _ far: Regex<(Substring, Substring)>) -> (String, Substring)? {
+        if let m = take(patterns.quotedText) { return take(far).map { (MermaidFlow.quoted(m.1), $0.1) } }
+        let start = rest
+        guard let text = take(upTo: [rejoins], quotes: false)?.text, !text.isEmpty else { return nil }
+        // What the text came up to begins the rest of the line.
+        rest = start[text.endIndex...]
+        return take(far).map { (MermaidFlow.decoded(text.trimmed[...]), $0.1) }
     }
 }

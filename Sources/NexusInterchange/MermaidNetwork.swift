@@ -121,11 +121,11 @@ public enum MermaidNetwork {
 
     /// Reads a network's flowchart text (its header line already read). Nil when no such type is
     /// loaded: it is then a flowchart.
-    static func parse(_ lines: [String], title: String, report: inout ImportReport) -> ICanvas? {
+    static func parse(_ lines: [String], title: String, report: inout ImportReport) throws -> ICanvas? {
         guard let type = self.type else { return nil }
         let words = MermaidFlowReader.Dialect(
             classPrefix: classPrefix, mark: mark, statement: statement, styling: StateDiagramReport.styling)
-        let reader = MermaidFlowReader(lines, words, report: report)
+        let reader = try MermaidFlowReader(lines, words, title: title, report: report)
         report = reader.report
         if reader.arrows > 0 { report.approximate(arrows, reader.arrows) }
 
@@ -143,39 +143,48 @@ public enum MermaidNetwork {
                 report.skip(StateDiagramReport.styling)
             }
         }
+        // What is in each subgraph, and under "" what is in none, as placed.
+        var held: [String: [(place: Int, ref: String, isGroup: Bool)]] = [:]
+        for (ref, d) in devices { held[d.parent ?? "", default: []].append((d.place, ref, false)) }
+        for (ref, s) in reader.subgraphs { held[s.parent ?? "", default: []].append((s.place, ref, true)) }
         var groups: [ICanvas.Group] = []
-        /// The topics in `parent`, as placed, those of each subgraph where that is; its own
-        /// group comes before the ones in it.
-        func topics(in parent: String?) -> [ITopic] {
-            var here: [(place: Int, ref: String, isGroup: Bool)] = []
-            for (ref, d) in devices where d.parent == parent { here.append((d.place, ref, false)) }
-            for (ref, s) in reader.subgraphs where s.parent == parent { here.append((s.place, ref, true)) }
-            var out: [ITopic] = []
-            for item in here.sorted(by: { $0.place < $1.place }) {
-                if let s = reader.subgraphs[item.ref], item.isGroup {
-                    let at = groups.count
-                    var g = ICanvas.Group(refs: [], title: s.title, ref: item.ref)
-                    g.meaning = meaning[item.ref]
-                    groups.append(g)
-                    let inside = topics(in: item.ref)
-                    if inside.isEmpty {
-                        // A boundary is around something; the ones in this one were empty too.
-                        groups.removeSubrange(at...)
-                        report.skip(emptyGroup)
-                    } else {
-                        groups[at].refs = inside.compactMap(\.ref)
-                        out += inside
-                    }
-                } else if let d = devices[item.ref] {
-                    var t = ITopic(d.text ?? item.ref, ref: item.ref)
-                    t.nodeType = kinds[item.ref]
-                    out.append(t)
+        var topics: [ITopic] = []
+        // The topics as placed, those of each subgraph where that is; its own group comes before the
+        // ones in it. A list of what is still to do, not a function that calls itself: a hundred
+        // subgraphs deep, that ran out of a background thread's stack.
+        enum Step {
+            case enter(ref: String, isGroup: Bool)
+            /// The end of a subgraph, whose group and first topic are these.
+            case leave(group: Int, first: Int)
+        }
+        func steps(in parent: String) -> [Step] {
+            (held[parent] ?? []).sorted { $0.place > $1.place }.map { .enter(ref: $0.ref, isGroup: $0.isGroup) }
+        }
+        var todo = steps(in: "")
+        while let step = todo.popLast() {
+            switch step {
+            case .enter(let ref, isGroup: true):
+                var g = ICanvas.Group(refs: [], title: reader.subgraphs[ref]?.title ?? "", ref: ref)
+                g.meaning = meaning[ref]
+                todo.append(.leave(group: groups.count, first: topics.count))
+                todo += steps(in: ref)
+                groups.append(g)
+            case .enter(let ref, isGroup: false):
+                var t = ITopic(devices[ref]?.text ?? ref, ref: ref)
+                t.nodeType = kinds[ref]
+                topics.append(t)
+            case .leave(let group, let first):
+                if first == topics.count {
+                    // A boundary is around something; the ones in this one were empty too.
+                    groups.removeSubrange(group...)
+                    report.skip(emptyGroup)
+                } else {
+                    groups[group].refs = topics[first...].compactMap(\.ref)
                 }
             }
-            return out
         }
         var root = ITopic(title)
-        root.children = topics(in: nil)
+        root.children = topics
         var ic = ICanvas(title: title, root: root)
         // The title isn't a device: pasting leaves it out.
         ic.synthesizedRoot = true
@@ -206,5 +215,5 @@ extension MermaidFormat.Flavour {
         opens: { $0.hasPrefix("flowchart") || $0.hasPrefix("graph") },
         claims: { MermaidNetwork.claims($0) },
         write: { MermaidNetwork.export($0) },
-        read: { MermaidNetwork.parse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.graph($0) })
+        read: { try MermaidNetwork.parse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.graph($0) })
 }

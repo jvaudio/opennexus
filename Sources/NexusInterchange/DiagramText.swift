@@ -203,7 +203,8 @@ public enum MermaidFormat {
 
     public static func parse(_ text: String, title: String, report: inout ImportReport) throws -> ICanvas {
         var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        // Front matter (`---` … `---` before the diagram): its title names the canvas.
+        // Front matter (`---` … `---` before the diagram): its title names the canvas, not the file.
+        let name = title
         var title = title
         if let first = lines.firstIndex(where: { !$0.trimmed.isEmpty }), lines[first].trimmed == "---",
             let end = lines[(first + 1)...].firstIndex(where: { $0.trimmed == "---" })
@@ -218,7 +219,7 @@ public enum MermaidFormat {
         guard let head = body.first?.trimmed.lowercased() else { throw ImportError.empty(title) }
         report.sheets = 1
         // A flavour whose type isn't loaded reads nothing, and is reported as unsupported.
-        let rest = Array(body.dropFirst())
+        var rest = Array(body.dropFirst())
         /// The lines after the header, with the comments we wrote for a flavour that reads them.
         func statements(for flavour: Flavour) -> [String] {
             guard let note = flavour.note, let start = lines.firstIndex(where: { $0.trimmed.lowercased() == head })
@@ -228,8 +229,17 @@ public enum MermaidFormat {
             }
         }
         let opened = Flavour.allCases.filter { $0.opens(head) }
+        // `graph TD; A --> B`: a flowchart's statements may begin on its header's line.
+        if opened.contains(where: \.needsDirection), let first = body.first, let end = first.firstIndex(of: ";") {
+            let more = first[first.index(after: end)...].trimmed
+            if !more.isEmpty { rest.insert(more, at: 0) }
+        }
         for flavour in opened.filter({ $0.claims?(rest) == true }) + opened.filter({ $0.claims == nil }) {
-            if let canvas = flavour.read(statements(for: flavour), title, &report) { return canvas }
+            do {
+                if let canvas = try flavour.read(statements(for: flavour), title, &report) { return canvas }
+            } catch ImportError.invalid(_, let why) {
+                throw ImportError.invalid(name, why)
+            }
         }
         throw ImportError.invalid(title, "Mermaid \(head.split(separator: " ").first ?? "") diagrams aren’t supported")
     }
@@ -302,9 +312,10 @@ public enum MermaidFormat {
         var subgraphs: Set<String>?
 
         mutating func node(_ ref: String, _ text: String? = nil, _ shape: String? = nil) {
+            // Every node has a text from the first time it is named.
+            if self.text[ref] == nil { order.append(ref) }
             if text != nil || self.text[ref] == nil { self.text[ref] = text ?? self.text[ref] ?? ref }
             if let shape { self.shape[ref] = shape }
-            if !order.contains(ref) { order.append(ref) }
         }
     }
 
@@ -321,22 +332,34 @@ public enum MermaidFormat {
         var queue = sources
         var treeEdge = Set<Int>()
         // A dotted line, or one to a subgraph, is never a branch.
-        let branches = g.edges.enumerated().filter { !$0.element.3 && !subgraphs.contains($0.element.1) }
-        while !queue.isEmpty {
-            let a = queue.removeFirst()
-            for (i, e) in branches where e.0 == a && !seen.contains(e.1) {
+        var branches: [String: [Int]] = [:]
+        for (i, e) in g.edges.enumerated() where !e.3 && !subgraphs.contains(e.1) {
+            branches[e.0, default: []].append(i)
+        }
+        var next = 0
+        var unreached = g.order[...]
+        while next < queue.count {
+            let a = queue[next]
+            next += 1
+            for i in branches[a] ?? [] where !seen.contains(g.edges[i].1) {
+                let e = g.edges[i]
                 seen.insert(e.1)
                 parent[e.1] = (a, e.2)
                 treeEdge.insert(i)
                 queue.append(e.1)
             }
             // Unreached nodes join as extra sources.
-            if queue.isEmpty, let next = g.order.first(where: { !seen.contains($0) }) {
-                seen.insert(next)
-                sources.append(next)
-                queue.append(next)
+            if next == queue.count {
+                unreached = unreached.drop { seen.contains($0) }
+                if let source = unreached.first {
+                    seen.insert(source)
+                    sources.append(source)
+                    queue.append(source)
+                }
             }
         }
+        var children: [String: [String]] = [:]
+        for ref in g.order { if let p = parent[ref] { children[p.0, default: []].append(ref) } }
         func topic(_ ref: String) -> ITopic {
             var t = ITopic(g.text[ref] ?? ref, ref: ref)
             switch g.shape[ref] {
@@ -347,7 +370,7 @@ public enum MermaidFormat {
             default: t.nodeType = DiagramDescriptor[type].importKind
             }
             t.edgeLabel = parent[ref].flatMap { $0.1.isEmpty ? nil : $0.1 }
-            t.children = g.order.filter { parent[$0]?.0 == ref }.map(topic)
+            t.children = (children[ref] ?? []).map(topic)
             return t
         }
         var root: ITopic

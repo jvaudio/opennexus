@@ -30,8 +30,9 @@ extension MermaidFormat {
         let note: String?
         /// The canvas as this kind of diagram.
         let write: @Sendable (Canvas) -> String
-        /// Reads the lines after the header. Nil when the type it reads as isn't loaded.
-        let read: @Sendable (_ lines: [String], _ title: String, inout ImportReport) -> ICanvas?
+        /// Reads the lines after the header. Nil when the type it reads as isn't loaded; throws on text it
+        /// won't read at all.
+        let read: @Sendable (_ lines: [String], _ title: String, inout ImportReport) throws -> ICanvas?
         /// The PlantUML of a type that exports in this flavour; nil writes a mind map.
         let plantUML: (@Sendable (Canvas) -> String)?
         /// Notes what `write` leaves out of a canvas; nil for a flavour that doesn't say.
@@ -43,7 +44,7 @@ extension MermaidFormat {
             claims: (@Sendable ([String]) -> Bool)? = nil,
             note: String? = nil,
             write: @escaping @Sendable (Canvas) -> String,
-            read: @escaping @Sendable ([String], String, inout ImportReport) -> ICanvas?,
+            read: @escaping @Sendable ([String], String, inout ImportReport) throws -> ICanvas?,
             plantUML: (@Sendable (Canvas) -> String)? = nil,
             losses: (@Sendable (Canvas, inout ExportReport) -> Void)? = nil
         ) {
@@ -89,7 +90,7 @@ extension MermaidFormat.Flavour {
     public static let flowchart = MermaidFormat.Flavour(
         "flowchart", headers: MermaidFormat.flowHeaders, needsDirection: true,
         opens: { $0.hasPrefix("flowchart") || $0.hasPrefix("graph") }, write: { MermaidFormat.flowchart($0) },
-        read: { MermaidFlow.parse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.graph($0) })
+        read: { try MermaidFlow.parse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.graph($0) })
 
     public static let sequence = MermaidFormat.Flavour(
         "sequence", headers: ["sequenceDiagram"], opens: { $0.hasPrefix("sequencediagram") },
