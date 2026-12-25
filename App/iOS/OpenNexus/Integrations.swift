@@ -81,6 +81,8 @@ final class Integrations {
                 WidgetCenter.shared.reloadAllTimelines()
             }
             removeSealedItems()
+            // Now, not in a moment: a picture under a name it had before goes with this.
+            refreshWidgets()
         }
         scheduleWidgetRefresh()
     }
@@ -188,12 +190,10 @@ final class Integrations {
     /// The inbox's newest items and the recent maps with their Quick Look previews.
     func refreshWidgets() {
         guard let group = AppGroup.container else { return }
-        let inboxModel =
-            openDocument(TouchLibrary.inboxURL)?.document.store.model
-            ?? (try? NexusPackage.read(from: TouchLibrary.inboxURL))
-        let inboxCanvas = inboxModel?.orderedCanvases.first
-        let inbox =
-            inboxCanvas.map { c in c.nodes[c.root]?.children.reversed().compactMap { c.nodes[$0]?.text } ?? [] } ?? []
+        let openInbox = openDocument(TouchLibrary.inboxURL)?.document
+        let inbox = WidgetSnapshot.inbox(
+            of: openInbox?.store.model ?? (try? NexusPackage.read(from: TouchLibrary.inboxURL)),
+            sealed: openInbox.map(Self.isSealed) == true)
         let dir = WidgetSnapshot.directory(in: group)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var recents: [WidgetSnapshot.Map] = []
@@ -216,10 +216,7 @@ final class Integrations {
                 ))
         }
         let snap = WidgetSnapshot(inbox: Array(inbox.prefix(6)), inboxCount: inbox.count, recents: recents)
-        if !snap.showsTheSame(as: WidgetSnapshot.read(from: group)) {
-            try? snap.write(to: group)
-            WidgetCenter.shared.reloadAllTimelines()
-        }
+        if snap.publish(to: group) { WidgetCenter.shared.reloadAllTimelines() }
     }
 
     // MARK: Captures (Share, Shortcuts)

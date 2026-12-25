@@ -211,14 +211,18 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         return inbox == other.inbox && inboxCount == other.inboxCount && recents == other.recents
     }
 
-    /// The Inbox's topics as the widgets show them, newest first.
+    /// The Inbox's topics as the widgets show them, newest first. None when it's open and has a password
+    /// (`sealed`): what the widgets read isn't encrypted (OPN-380).
     public static func inbox(of model: DocumentModel?, sealed: Bool) -> [String] {
-        guard let c = model?.orderedCanvases.first else { return [] }
+        guard !sealed, let c = model?.orderedCanvases.first else { return [] }
         return c.nodes[c.root]?.children.reversed().compactMap { c.nodes[$0]?.text } ?? []
     }
 
     /// A refresh: written when the widgets would show something else. True when they're to be reloaded.
+    /// Pictures of any other map go each time, whatever is written: one may be under a name the map had
+    /// before, and have a password by now (OPN-380).
     public func publish(to container: URL) -> Bool {
+        defer { removeOtherThumbnails(in: container) }
         guard !showsTheSame(as: Self.read(from: container)) else { return false }
         try? write(to: container)
         return true
@@ -231,7 +235,12 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         enc.dateEncodingStrategy = .iso8601
         enc.outputFormatting = [.sortedKeys]
         try enc.encode(self).write(to: dir.appending(path: "snapshot.json"), options: .atomic)
-        // The thumbnails of maps that are no longer recent.
+        removeOtherThumbnails(in: container)
+    }
+
+    /// Removes the thumbnails of maps that are no longer recent.
+    private func removeOtherThumbnails(in container: URL) {
+        let dir = Self.directory(in: container)
         let kept = Set(recents.compactMap(\.thumbnail))
         for u in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         where u.pathExtension == "png" && !kept.contains(u.lastPathComponent) {

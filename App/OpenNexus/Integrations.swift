@@ -78,6 +78,8 @@ final class Integrations: NSObject {
                 WidgetCenter.shared.reloadAllTimelines()
             }
             removeSealedItems()
+            // Now, not in a moment: a picture under a name it had before goes with this.
+            refreshWidgets()
         }
         scheduleWidgetRefresh()
     }
@@ -220,9 +222,9 @@ final class Integrations: NSObject {
     /// The inbox's newest items and the recent maps with their Quick Look previews.
     func refreshWidgets() {
         guard let group = AppGroup.container else { return }
-        let inboxCanvas = (try? NexusPackage.read(from: Inbox.url))?.orderedCanvases.first
-        let inbox =
-            inboxCanvas.map { c in c.nodes[c.root]?.children.reversed().compactMap { c.nodes[$0]?.text } ?? [] } ?? []
+        let openInbox = NSDocumentController.shared.document(for: Inbox.url) as? NexusDocument
+        let inbox = WidgetSnapshot.inbox(
+            of: try? NexusPackage.read(from: Inbox.url), sealed: openInbox?.isSealed == true)
         var tokens = UserDefaults.standard.dictionary(forKey: "widgets.tokens") as? [String: String] ?? [:]
         let dir = WidgetSnapshot.directory(in: group)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -245,10 +247,7 @@ final class Integrations: NSObject {
         }
         UserDefaults.standard.set(tokens, forKey: "widgets.tokens")
         let snap = WidgetSnapshot(inbox: Array(inbox.prefix(6)), inboxCount: inbox.count, recents: recents)
-        if !snap.showsTheSame(as: WidgetSnapshot.read(from: group)) {
-            try? snap.write(to: group)
-            WidgetCenter.shared.reloadAllTimelines()
-        }
+        if snap.publish(to: group) { WidgetCenter.shared.reloadAllTimelines() }
     }
 
     /// An opaque, stable token for a map (links carry this, never a path).
