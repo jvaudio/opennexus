@@ -799,9 +799,12 @@ extension CollabFileTests {
         }
     }
 
-    /// The same with the old file in the Trash: that one is gone, as far as the person is concerned, so
-    /// the file in its place is the session's, and what was edited elsewhere is merged in (OPN-63).
-    @Test func aSessionsFileReplacedWithTheOldOneInTheTrashIsStillIt() async throws {
+    enum OldFile: CaseIterable { case inTheTrash, deleted }
+
+    /// The same with the old file in the Trash, or deleted: there's no second live copy, so nothing is asked
+    /// (D889). The file in its place is the session's, and what was edited elsewhere is merged in (OPN-63).
+    @Test(arguments: OldFile.allCases)
+    func aSessionsFileReplacedWithTheOldOneInTheTrashIsStillIt(_ old: OldFile) async throws {
         let (a, b) = try await session()
         let id = try #require(a.currentID)
         let pricing = try topic(a, "Pricing")
@@ -809,9 +812,13 @@ extension CollabFileTests {
         try a.closeFile()
         let url = try #require(a.fileURL)
         let edited = editedFile(try a.readFile(), pricing, "Pricing (iPad)")
-        let trash = root.appending(path: ".Trash")
-        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: url, to: trash.appending(path: url.lastPathComponent))
+        switch old {
+        case .inTheTrash:
+            let trash = root.appending(path: ".Trash")
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: url, to: trash.appending(path: url.lastPathComponent))
+        case .deleted: try FileManager.default.removeItem(at: url)
+        }
         try CollabMac.write(edited, to: url)
         let s = try #require(try a.openFile())
         #expect(a.currentID == id && a.store.collab === s && a.store.passwordGone == nil)
@@ -831,9 +838,11 @@ extension CollabFileTests {
         func here<T>(_ body: () throws -> T) rethrows -> T {
             try ChatStore.$testDirectory.withValue(side.appending(path: "Chats")) { try body() }
         }
+        /// The file says that id. As the app writes it with chats kept on this Mac, it holds none.
         func changeID(_ new: String) throws {
             var m = try a.readFile()
             m.manifestExtra["documentID"] = .string(new)
+            #expect(m.chats.isEmpty)
             try CollabMac.write(m, to: try #require(a.fileURL))
         }
         let (first, second) = (SecondFileTests.chat("First"), SecondFileTests.chat("Second"))
@@ -844,8 +853,11 @@ extension CollabFileTests {
             SessionFile.answer(.separate, a.controller)
             #expect(a.store.model.chats == [first])
             a.store.updateDocument { $0.chats = [second] }
-            _ = SessionFile.modelForSaving(a.store, documentID: "\(id)-new", fileURL: a.fileURL, prefs: a.prefs)
+            let written = SessionFile.modelForSaving(
+                a.store, documentID: "\(id)-new", fileURL: a.fileURL, prefs: a.prefs)
             try a.closeFile()
+            // `closeFile` writes the window's model, chats and all; the app writes this one.
+            try CollabMac.write(written, to: try #require(a.fileURL))
         }
         try changeID(id)
         try here {
