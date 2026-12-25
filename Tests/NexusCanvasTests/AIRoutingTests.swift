@@ -405,8 +405,12 @@ final class RoutedCanvas {
 
     /// The same while a local server's listing is being read: the question isn't asked again.
     @Test func aDocumentSealedDuringTheListingDropsTheQuestion() async {
-        let r = RoutedCanvas("ollama", model: "plain:latest", responses: [Self.tags])
+        let r = RoutedCanvas(
+            "ollama", model: "plain:latest", responses: Array(repeating: Self.tags, count: 4))
+        // Choosing the provider asked for its listing too, which may have been read by now.
+        r.prefs.cloudListings["ollama"].forget()
         r.c.ask("Summarize", action: .summarize)
+        #expect(r.c.aiTask != nil && r.c.chats.isEmpty, "waiting for the listing")
         r.h.store.seal(showing: .blank())
         await r.finish()
         #expect(r.c.chats.isEmpty && r.c.aiConsent == nil)
