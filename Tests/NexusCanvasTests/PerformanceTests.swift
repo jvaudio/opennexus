@@ -127,6 +127,13 @@ func ms(_ d: Duration) -> Double {
             boxes: 1_000, lines: 1_200, RouteSamples.stateType, tree: "transition", more: "transition")
     }
 
+    /// The same with 40 boundaries to keep apart (OPN-400), some inside others.
+    @Test func reflow1000WithBoundariesUnder50ms() {
+        let c = RouteSamples.largeWithBoundaries()
+        #expect(c.boundaries.count == 40)
+        reflowTechnical("containers in 40 boundaries", c)
+    }
+
     func reflowTechnical(_ what: String, _ c: Canvas, lines: Int = 1_200, test: String = #function) {
         let controller = CanvasController(store: DocumentStore(model: DocumentModel(canvases: [c])))
         #expect(controller.scene.nodes.count == 1_001)
