@@ -16,24 +16,49 @@ public struct PasswordGone: Equatable, Sendable {
     /// There's a record of the session to rejoin with. Without one (deleted, say) it's still asked
     /// before another session starts in its place (D880).
     public var canRejoin: Bool
+    /// The file's id now, when it was changed elsewhere: `documentID` is the one it had here, whose
+    /// session it was in (D876).
+    public var otherID: String?
+    /// False when only the id changed, and there's no password to ask about.
+    public var lostPassword: Bool
+    /// What to say when only the file is in doubt.
+    public var why: Why
+
+    /// Why it isn't known whether the file goes on in the session.
+    public enum Why: String, Codable, Sendable {
+        /// Its id was changed on another device or by another app.
+        case changedElsewhere
+        /// Another file was at this place when it was in the session, and is still on this device.
+        case replaced
+        /// The same, and it was saved here with an id of its own before the question had an answer.
+        case savedSince
+        /// The session's file isn't found, and this one is somewhere else.
+        case notFound
+    }
 
     public init(
-        documentID: String, fileURL: URL?, unsent: Bool, hasNewPassword: Bool = false, canRejoin: Bool = true
+        documentID: String, fileURL: URL?, unsent: Bool, hasNewPassword: Bool = false, canRejoin: Bool = true,
+        otherID: String? = nil, lostPassword: Bool = true, why: Why = .changedElsewhere
     ) {
         self.documentID = documentID
         self.fileURL = fileURL
         self.unsent = unsent
         self.hasNewPassword = hasNewPassword
         self.canRejoin = canRejoin
+        self.otherID = otherID
+        self.lostPassword = lostPassword
+        self.why = why
     }
 
     var title: String {
-        hasNewPassword
+        if !lostPassword { return Loc.t("This document was in a live session here") }
+        return hasNewPassword
             ? Loc.t("This document lost its password, and has a new one")
             : Loc.t("This document had a password, and now it doesn’t")
     }
 
     var explanation: String {
+        if !lostPassword { return doubt }
         if !canRejoin {
             return Loc.t(
                 "It was in a live session, but this Mac has no record of it to rejoin with. To start another session, make this a separate document. If you didn’t remove the password, someone may have replaced the file."
@@ -46,6 +71,27 @@ public struct PasswordGone: Equatable, Sendable {
             : Loc.t(
                 "It’s in a live session. If you rejoin, the session’s content is kept on this Mac without a password. If you didn’t remove the password, someone may have replaced the file."
             )
+    }
+
+    private var doubt: String {
+        switch why {
+        case .changedElsewhere:
+            Loc.t(
+                "Its file has been saved as another document since, on another device or by another app. If you rejoin, it goes back into the session."
+            )
+        case .replaced:
+            Loc.t(
+                "The file that was in the session is still on this Mac, and this one is in its place. If you rejoin, this file goes into the session instead. If it’s a copy, make it a separate document."
+            )
+        case .savedSince:
+            Loc.t(
+                "This file took the place of the one that was in the session, and has been saved here since. If you rejoin, this file goes into the session instead. If it’s a copy, make it a separate document."
+            )
+        case .notFound:
+            Loc.t(
+                "The file that was in the session can’t be found on this Mac, and this one may be a copy of it. If you rejoin, this file goes into the session instead. If it’s a copy, make it a separate document."
+            )
+        }
     }
 
     public enum Answer: CaseIterable, Sendable {
@@ -69,17 +115,26 @@ extension SessionFile {
         defer { controller.onRestoreFocus?() }
         // The window is another file by now (Save As): the answer isn't about it. If there's something
         // to ask about this one, it's asked (D880).
-        guard id == asked.documentID, samePlace(asked.fileURL, store.savedAt) else {
+        guard id == asked.otherID ?? asked.documentID, samePlace(asked.fileURL, store.savedAt) else {
             return opened(controller, documentID: id, fileURL: store.savedAt, center: controller.collabCenter)
         }
         switch answer {
         case .later: return nil
         case .separate:
-            CollabCenter.separate(store)
+            if let own = asked.otherID {
+                // It has one of its own already.
+                store.staysSeparate = true
+                controller.collabCenter.places.forgetWas(own)
+            } else {
+                // One that may be a copy of the session's file takes along what it may keep (D876); a plain
+                // one in an encrypted one's place gets nothing (D877).
+                CollabCenter.separate(store, from: asked.lostPassword ? nil : asked.documentID)
+            }
             store.onNeedsSave?()
             return nil
         case .rejoin:
             guard asked.canRejoin else { return nil }
+            if asked.otherID != nil { takeBack(store, asked.documentID) }
             return opened(
                 controller, documentID: asked.documentID, fileURL: asked.fileURL, center: controller.collabCenter,
                 agreed: true)
@@ -148,7 +203,7 @@ public struct PasswordGoneView: View {
 
     @ViewBuilder private func buttons(_ asked: PasswordGone) -> some View {
         if asked.canRejoin {
-            Button(asked.hasNewPassword ? Loc.t("Rejoin") : Loc.t("Rejoin Without a Password")) {
+            Button(asked.hasNewPassword || !asked.lostPassword ? Loc.t("Rejoin") : Loc.t("Rejoin Without a Password")) {
                 SessionFile.answer(.rejoin, controller)
             }
             .buttonStyle(FileButtonStyle())

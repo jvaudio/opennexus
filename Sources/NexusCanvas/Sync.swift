@@ -180,6 +180,19 @@ public final class SyncCenter {
         return libraries.first { p.hasPrefix($0.folderURL.standardizedFileURL.path(percentEncoded: false)) }
     }
 
+    /// Where the library that holds `url` last synced the document with that id (D876).
+    func place(of id: String, near url: URL) -> URL? {
+        struct State: Decodable {
+            struct Doc: Decodable { var head: HeadRecord }
+            var docs: [String: Doc]
+        }
+        guard let lib = library(containing: url), let directory,
+            let data = try? Data(contentsOf: directory.appending(path: lib.id).appending(path: "state.json")),
+            let head = (try? ShareStore.decoder.decode(State.self, from: data))?.docs[id]?.head
+        else { return nil }
+        return lib.folderURL.appending(path: head.path)
+    }
+
     func relativePath(_ url: URL, in lib: SyncLibrary) -> String {
         let root = lib.folderURL.standardizedFileURL.path(percentEncoded: false)
         var p = url.standardizedFileURL.path(percentEncoded: false)

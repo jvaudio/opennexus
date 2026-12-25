@@ -297,6 +297,10 @@
       "comment" : "UI text (CanvasController+TypedText.swift)",
       "extractionState" : "migrated"
     },
+    "Couldn’t copy this document’s AI chats and recovery snapshots · the next save tries again" : {
+      "comment" : "UI text (CollabFile.swift)",
+      "extractionState" : "migrated"
+    },
     "Decide Later" : {
       "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
@@ -338,6 +342,10 @@
       "extractionState" : "migrated"
     },
     "It was in a live session, but this Mac has no record of it to rejoin with. To start another session, make this a separate document. If you didn’t remove the password, someone may have replaced the file." : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "Its file has been saved as another document since, on another device or by another app. If you rejoin, it goes back into the session." : {
       "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
@@ -389,12 +397,28 @@
       "comment" : "UI text (XmindSwitch.swift)",
       "extractionState" : "migrated"
     },
+    "Some chats are kept on this Mac, not in the document." : {
+      "comment" : "UI text (AIViews.swift)",
+      "extractionState" : "migrated"
+    },
     "Some of your edits were never sent to the session. They stay sealed with the old password, and rejoining doesn’t send them." : {
       "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
     "Swimlane (columns)" : {
       "comment" : "UI text (CanvasController+Commands.swift)",
+      "extractionState" : "migrated"
+    },
+    "The file that was in the session can’t be found on this Mac, and this one may be a copy of it. If you rejoin, this file goes into the session instead. If it’s a copy, make it a separate document." : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "The file that was in the session is still on this Mac, and this one is in its place. If you rejoin, this file goes into the session instead. If it’s a copy, make it a separate document." : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "The Keychain can’t be read, so a live session can’t start. Try again once it’s unlocked." : {
+      "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
     "The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin." : {
@@ -442,6 +466,10 @@
       "extractionState" : "migrated"
     },
     "This document lost its password, and has a new one" : {
+      "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document was in a live session here" : {
       "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
@@ -2867,6 +2895,10 @@
     },
     "Add three or more main topics" : {
       "comment" : "Guide step (Guide mode, mindmap)",
+      "extractionState" : "migrated"
+    },
+    "Add to Document" : {
+      "comment" : "UI text (AIViews.swift)",
       "extractionState" : "migrated"
     },
     "Add to Selection" : {
@@ -13103,6 +13135,10 @@
     },
     "This file isn’t encrypted: single-file documents (.nexusjson) can’t have a password" : {
       "comment" : "UI text (CollabFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "This file took the place of the one that was in the session, and has been saved here since. If you rejoin, this file goes into the session instead. If it’s a copy, make it a separate document." : {
+      "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
     "This isn’t a share link, or part of it is missing." : {

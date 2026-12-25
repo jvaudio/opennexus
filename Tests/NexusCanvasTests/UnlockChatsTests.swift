@@ -35,12 +35,13 @@ import Testing
         #expect(store.model.canvases == sealed.canvases)
     }
 
-    /// Chats in the file itself are kept as they are, as on opening.
+    /// Chats in the file itself are kept as they are, as on opening, with those kept here beside them
+    /// (OPN-407).
     @Test func chatsInTheFileStayAsTheyAre() throws {
         var inFile = window()
         inFile.chats = [AIChat(id: "file", title: "In the file")]
         let store = DocumentStore(model: .blank())
         SessionFile.unlocked(store, inFile, keptChats: { _ in [chat] })
-        #expect(store.model.chats == inFile.chats)
+        #expect(store.model.chats == inFile.chats + [chat])
     }
 }

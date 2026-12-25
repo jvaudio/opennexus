@@ -216,14 +216,22 @@ extension CollabFileTests {
         await whenReplica(s) { s.status == .live && s.pending == nil }
     }
 
-    /// A copy whose original was renamed while closed: removing the copy's password says nothing
-    /// about the original's session, so it's still asked about.
-    @Test func removingACopysPasswordDoesntAnswerForTheOriginal() async throws {
+    enum Original: CaseIterable { case renamed, gone }
+
+    /// Removing a copy's password says nothing about the original's session. The original renamed while
+    /// closed is found, so the copy is a document of its own (D876); with the original gone, the copy may
+    /// be it, and it's still asked about.
+    @Test(arguments: Original.allCases)
+    func removingACopysPasswordDoesntAnswerForTheOriginal(_ original: Original) async throws {
         let (a, _, key, id) = try await closedSealedSession()
         let before = try keptOf(a, id)
         let doc = try a.read(key: key)
-        try FileManager.default.moveItem(
-            at: try #require(a.fileURL), to: folder("Ana").appending(path: "Renamed.nexus"))
+        let url = try #require(a.fileURL)
+        switch original {
+        case .renamed:
+            try FileManager.default.moveItem(at: url, to: folder("Ana").appending(path: "Renamed.nexus"))
+        case .gone: try FileManager.default.removeItem(at: url)
+        }
         a.fileURL = folder("Copy").appending(path: "Secret plan.nexus")
         try a.write(doc, key: key)
         a.prefs.set("network.collab", false)
@@ -234,7 +242,8 @@ extension CollabFileTests {
         SessionFile.wrote(a.store, ok: true, ticket: ticket, fileURL: a.fileURL, center: a.center)
         a.prefs.set("network.collab", true)
         #expect(try a.openFile() == nil)
-        #expect(a.store.passwordGone != nil)
+        #expect((a.store.passwordGone != nil) == (original == .gone))
+        #expect((a.currentID == id) == (original == .gone))
         #expect(try keptOf(a, id) == before)
     }
 
