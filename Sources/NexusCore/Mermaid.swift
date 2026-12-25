@@ -44,11 +44,14 @@ public enum Mermaid {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// The canvas's topics, joined as they are drawn. Where the central topic is the diagram's title
+    /// it isn't one of them, and every boundary is a subgraph (OPN-388).
     public static func flowchart(_ canvas: Canvas) -> String {
+        let title = DiagramCatalog.hasTitle(canvas.type) ? canvas.root : nil
         let parents = canvas.parentMap()
         var lines = ["flowchart TD"]
         var edges: [String] = []
-        let ids = canvas.tops.flatMap { canvas.subtree($0) }
+        let ids = canvas.tops.flatMap { canvas.subtree($0) }.filter { $0 != title }
         for id in ids {
             guard let n = canvas.nodes[id] else { continue }
             let t = DiagramCatalog.effectiveType(id, in: canvas, parents: parents)
@@ -62,7 +65,7 @@ public enum Mermaid {
                 default: "[\(q)]"
                 }
             lines.append("    \(id.rawValue)\(shape)")
-            if let p = parents[id] {
+            if let p = parents[id], p != title {
                 let l = n.edgeLabel.map { $0.isEmpty ? "" : "|\(label($0))|" } ?? ""
                 edges.append("    \(p.rawValue) -->\(l) \(id.rawValue)")
             }
@@ -71,13 +74,14 @@ public enum Mermaid {
         // branches (nested when one holds another), so relationships can end on them.
         func group(_ g: EndGroup, _ depth: Int) {
             let pad = String(repeating: "    ", count: depth)
-            lines.append("\(pad)subgraph \(g.ref) [\(quote(g.title))]")
-            lines += g.nodes.map { "\(pad)    \($0.rawValue)" }
+            lines.append("\(pad)subgraph \(g.ref) [\(quote(g.title.isEmpty ? " " : g.title))]")
+            lines += g.nodes.filter { $0 != title }.map { "\(pad)    \($0.rawValue)" }
             for inner in g.groups { group(inner, depth + 1) }
             lines.append("\(pad)end")
         }
-        for g in canvas.endGroups() { group(g, 1) }
+        for g in canvas.endGroups(all: title != nil) { group(g, 1) }
         for r in canvas.relationships where canvas.has(r.from) && canvas.has(r.to) {
+            if let title, [r.from, r.to].contains(.topic(title)) { continue }
             let l = r.label.isEmpty ? "" : "|\(label(r.label))|"
             edges.append("    \(canvas.textRef(r.from)) -.->\(l) \(canvas.textRef(r.to))")
         }
@@ -112,7 +116,7 @@ extension Canvas {
     /// in the innermost group that holds it (when two groups only overlap, the smaller one
     /// keeps the shared topics). Zones come first, then boundaries, each in canvas order.
     /// `all`: every boundary, ended on or not, an untitled one with its empty title (a state
-    /// machine's composite states, OPN-140).
+    /// machine's composite states, OPN-140). A group around nothing is in no other.
     public func endGroups(all: Bool = false) -> [EndGroup] {
         struct Item {
             var group: EndGroup
@@ -140,7 +144,8 @@ extension Canvas {
         // Parent: the innermost other group that holds all of this one.
         var parent = [Int?](repeating: nil, count: items.count)
         for i in items.indices {
-            for j in items.indices where j != i && sets[i].isSubset(of: sets[j]) && inner(i, than: j) {
+            for j in items.indices
+            where j != i && !sets[i].isEmpty && sets[i].isSubset(of: sets[j]) && inner(i, than: j) {
                 if parent[i].map({ inner(j, than: $0) }) ?? true { parent[i] = j }
             }
         }

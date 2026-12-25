@@ -57,12 +57,7 @@ extension CollabCenter {
     func settleLock(_ store: DocumentStore, _ documentID: String, fileURL: URL?) {
         switch share.secrets.lookUp(Self.lockAccount(documentID)) {
         case .missing:
-            // From before this was kept: its files, or its invite, say there was a session.
-            let known =
-                ["json", "replica"].contains { ext in
-                    FileManager.default.fileExists(atPath: file(documentID, ext).path(percentEncoded: false))
-                } || share.secrets.hasSecret(Self.account(documentID))
-            if known { doubt(store, documentID, fileURL: fileURL) }
+            if hasTraces(documentID) { doubt(store, documentID, fileURL: fileURL) }
         case .failed: doubt(store, documentID, fileURL: fileURL)
         case .found(let data):
             switch SessionLockMemory(rawValue: String(decoding: data, as: UTF8.self)) {
@@ -77,17 +72,41 @@ extension CollabCenter {
         }
     }
 
+    /// From before the memory was kept: the session's files, or its invite, say there was one.
+    private func hasTraces(_ documentID: String) -> Bool {
+        ["json", "replica"].contains { ext in
+            FileManager.default.fileExists(atPath: file(documentID, ext).path(percentEncoded: false))
+        } || share.secrets.hasSecret(Self.account(documentID))
+    }
+
+    /// What's known of the AI lock of the session that document is or has been in, for a copy that
+    /// gets an id of its own (Duplicate, a snapshot opened as a copy, D876; a document made a separate
+    /// one, D888): nothing is remembered under that one. Changes nothing.
+    func lockForCopy(of documentID: String) -> SessionAILock {
+        if let s = sessions[documentID] { return s.aiLock }
+        switch share.secrets.lookUp(Self.lockAccount(documentID)) {
+        case .missing: return hasTraces(documentID) ? .unknown : .unlocked(canLock: true)
+        case .failed: return .unknown
+        case .found(let data):
+            switch SessionLockMemory(rawValue: String(decoding: data, as: UTF8.self)) {
+            case .lifted?, .ended?: return .unlocked(canLock: true)
+            case .owed?: return .locked(sent: true)
+            case .owedUnknown?, .open?, nil: return .unknown
+            }
+        }
+    }
+
     /// Counts as locked until its session can say, or the person unlocks it.
     func doubt(_ store: DocumentStore, _ documentID: String, fileURL: URL?) {
         store.doubt(.unresumed) { [weak self, weak store] in
             guard let self, let store else { return }
             // A copy of the session's file is a document of its own from here: unlocking it says
             // nothing of the original.
-            if isSessionsFile(fileURL, documentID) {
-                remember(documentID, .lifted)
-            } else {
-                Self.separate(store)
-            }
+            guard isSessionsFile(fileURL, documentID) else { return Self.separate(store) }
+            // Nor does it if this file may have taken the original's place, and the person hasn't said
+            // what became of the password (D877).
+            guard !isUnanswered(documentID, store.fileSeal.forSession(at: fileURL)) else { return }
+            remember(documentID, .lifted)
         }
     }
 

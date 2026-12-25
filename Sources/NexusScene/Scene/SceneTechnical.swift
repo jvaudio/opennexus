@@ -60,10 +60,17 @@ extension SceneBuilder {
         _ id: NodeID, info: NodeTypeInfo, canvas: Canvas, numbers: [NodeID: String],
         threats: [NodeID: Stride.Threat], env: StyleEnvironment
     ) -> TechDecor {
-        guard let name = DiagramDescriptor[canvas.type].drawing, let drawing = drawings[name] else {
-            return TechDecor()
-        }
-        return drawing.decor(id, info, numbers, threats, env.theme)
+        techDecor(
+            id, info: info, drawing: DiagramDescriptor[canvas.type].drawing.flatMap { drawings[$0] },
+            numbers: numbers, threats: threats, theme: env.theme)
+    }
+
+    /// The same for a caller that has the type's drawing code, as the scene does for every topic.
+    static func techDecor(
+        _ id: NodeID, info: NodeTypeInfo, drawing: TechDrawing?, numbers: [NodeID: String],
+        threats: [NodeID: Stride.Threat], theme: Theme
+    ) -> TechDecor {
+        drawing?.decor(id, info, numbers, threats, theme) ?? TechDecor()
     }
 
     // MARK: Layout
@@ -87,9 +94,10 @@ extension SceneBuilder {
     package static let emptyCompartment: CGFloat = 10
 
     /// Lays out a technical canvas. `included` are the nodes in the graph, in tree order.
+    /// `owners`: each row's box (`Canvas.compartmentOwners`), when the caller has them.
     package func techLayout(
         _ canvas: Canvas, sizes: [NodeID: CGSize], order: [NodeID], parents: [NodeID: NodeID], env: StyleEnvironment,
-        types: [NodeID: NodeType] = [:]
+        types: [NodeID: NodeType] = [:], owners: [NodeID: NodeID]? = nil
     ) -> TechLayout {
         var out = TechLayout()
         let type = canvas.type
@@ -137,22 +145,10 @@ extension SceneBuilder {
                 }
             }
         } else {
-            // A type with compartments lays out one box per top-level topic, its members inside.
-            let boxes = Self.compartmentBoxes(
-                canvas, kinds: traits.compartments, included: included, sizes: sizes,
-                parents: parents, types: types)
-            let boxed = !traits.compartments.isEmpty
-            let graph = boxed ? included.filter { boxes.owners[$0] == nil } : included
-            let sizes = boxed ? sizes.merging(boxes.sizes) { _, box in box } : sizes
-            var g = Self.techGraph(canvas, sizes: sizes, order: graph, owners: boxes.owners, parents: parents)
-            var links: [RankRouter.Link] = []
-            if traits.relationships.router != nil {
-                links = routeLinks(
-                    canvas, boxes: boxes, sizes: sizes, order: graph, parents: parents, types: types, env: env)
-                g.options.feedback = traits.relationships.feedback == "loop" ? .loop : .direct
-                Self.makeRoomForLoops(canvas, owners: boxes.owners, types: types, in: &g)
-                out.owners = boxes.owners
-            }
+            let (boxes, g, links, sizes) = techInput(
+                canvas, sizes: sizes, included: included, parents: parents, env: env, types: types,
+                owners: owners)
+            if traits.relationships.router != nil { out.owners = boxes.owners }
             let r = GraphLayout.layout(nodes: g.sizes, order: g.order, edges: g.edges, links: links, options: g.options)
             out.frames = r.frames
             out.routes = r.routes
@@ -178,6 +174,30 @@ extension SceneBuilder {
                 depth: 0)
         }
         return out
+    }
+
+    /// What `techLayout` hands `GraphLayout`: each compartment type's boxes, the graph with a box
+    /// standing for its members, the lines to route on a type with a router, and the sizes of
+    /// boxes and topics alike. `included`: the topics in the diagram, in tree order.
+    package func techInput(
+        _ canvas: Canvas, sizes: [NodeID: CGSize], included: [NodeID], parents: [NodeID: NodeID],
+        env: StyleEnvironment, types: [NodeID: NodeType], owners: [NodeID: NodeID]? = nil
+    ) -> (boxes: CompartmentBoxes, graph: TechGraph, links: [RankRouter.Link], sizes: [NodeID: CGSize]) {
+        let traits = DiagramDescriptor[canvas.type]
+        // A type with compartments lays out one box per top-level topic, its members inside.
+        let boxes = Self.compartmentBoxes(
+            canvas, kinds: traits.compartments, included: included, sizes: sizes, parents: parents, types: types,
+            owners: owners)
+        let boxed = !traits.compartments.isEmpty
+        let graph = boxed ? included.filter { boxes.owners[$0] == nil } : included
+        let sizes = boxed ? sizes.merging(boxes.sizes) { _, box in box } : sizes
+        var g = Self.techGraph(canvas, sizes: sizes, order: graph, owners: boxes.owners, parents: parents)
+        guard traits.relationships.router != nil else { return (boxes, g, [], sizes) }
+        let links = routeLinks(
+            canvas, boxes: boxes, sizes: sizes, order: graph, parents: parents, types: types, env: env)
+        g.options.feedback = traits.relationships.feedback == "loop" ? .loop : .direct
+        makeRoomForLoops(canvas, owners: boxes.owners, types: types, in: &g)
+        return (boxes, g, links, sizes)
     }
 
     /// A technical canvas as `GraphLayout` takes it: what is laid out, and the edges that rank
@@ -284,18 +304,23 @@ extension SceneBuilder {
             return rows[row]
         }
         let inGraph = Set(order)
-        var stubs: [String: CGFloat] = [:]
+        // The straight run each pair of caps needs: a type has a few.
+        var stubs: [(ends: [String], width: Double, stub: CGFloat)] = []
+        func stub(_ r: Relationship) -> CGFloat {
+            if let known = stubs.first(where: { $0.width == r.width && $0.ends == r.ends }) { return known.stub }
+            let stub = RelationshipGeometry.stub(r)
+            stubs.append((r.ends, r.width, stub))
+            return stub
+        }
+        let refuses = traits.kit?.connections.contains { !$0.allowed } ?? false
         func link(_ r: Relationship) -> RankRouter.Link? {
             guard Self.isRouted(r), let (a, b) = r.topics else { return nil }
             let from = boxes.owners[a] ?? a
             let to = boxes.owners[b] ?? b
             guard from != to, inGraph.contains(from), inGraph.contains(to) else { return nil }
-            let key = "\(r.ends.first ?? "none") \(r.ends.last ?? "none") \(r.width)"
-            let stub = stubs[key] ?? RelationshipGeometry.stub(r)
-            stubs[key] = stub
             return RankRouter.Link(
-                id: r.id, from: from, to: to, fromPort: port(a), toPort: port(b), stub: stub,
-                label: r.label.isEmpty ? nil : Self.chip(r, canvas, types), labelAt: Scene.labelAt(r))
+                id: r.id, from: from, to: to, fromPort: port(a), toPort: port(b), stub: stub(r),
+                label: r.label.isEmpty ? nil : chip(r, canvas, refuses ? types : [:]), labelAt: Scene.labelAt(r))
         }
         var out: [RankRouter.Link] = []
         for child in order {
@@ -310,8 +335,8 @@ extension SceneBuilder {
 
     /// The room a line's label takes, with the "!" of a line its type's package refuses, which is
     /// flagged once the scene is laid out.
-    static func chip(_ r: Relationship, _ canvas: Canvas, _ types: [NodeID: NodeType]) -> CGSize {
-        var size = Scene.labelSize(r)
+    func chip(_ r: Relationship, _ canvas: Canvas, _ types: [NodeID: NodeType]) -> CGSize {
+        var size = measurer.labelSize(r)
         if let (a, b) = r.topics, let from = types[a], let to = types[b],
             DiagramDescriptor[canvas.type].kit?.refusal(from: from, to: to) != nil,
             !canvas.diagram.ignoredRules.contains(ConnectionRules.Refusal.id(flow: r.id))
@@ -324,7 +349,7 @@ extension SceneBuilder {
     /// Room for each topic's loops (relationships from it to itself, or between two rows of one
     /// box) and their labels: across the flow, for lines and neighbours to keep out of, and along
     /// it where a label is wider than its topic, so that it stays out of the gaps beside its rank.
-    static func makeRoomForLoops(
+    func makeRoomForLoops(
         _ canvas: Canvas, owners: [NodeID: NodeID], types: [NodeID: NodeType], in g: inout TechGraph
     ) {
         var loops: [NodeID: Int] = [:]
@@ -332,7 +357,7 @@ extension SceneBuilder {
             guard let (from, to) = stored.topics else { continue }
             let a = owners[from] ?? from
             guard a == owners[to] ?? to, let size = g.sizes[a] else { continue }
-            let r = drawn(stored, by: DiagramDescriptor[canvas.type].relationships)
+            let r = Self.drawn(stored, by: DiagramDescriptor[canvas.type].relationships)
             let line = RelationshipGeometry.loop(
                 r, on: CGRect(origin: .zero, size: size), place: loops[a, default: 0], clearsCaps: true)
             loops[a, default: 0] += 1
@@ -369,21 +394,36 @@ extension SceneBuilder {
 
     package static func compartmentBoxes(
         _ canvas: Canvas, kinds: [NodeType], included: [NodeID], sizes: [NodeID: CGSize], parents: [NodeID: NodeID],
-        types: [NodeID: NodeType]
+        types: [NodeID: NodeType], owners: [NodeID: NodeID]? = nil
     ) -> CompartmentBoxes {
         var out = CompartmentBoxes()
         guard !kinds.isEmpty else { return out }
-        let set = Set(included)
-        out.owners = canvas.compartmentOwners(parents: parents)
-        for top in canvas.compartmentTops where set.contains(top) {
-            guard let header = sizes[top] else { continue }
-            var rows = Array(repeating: [NodeID](), count: kinds.count)
-            for id in included where out.owners[id] == top {
-                rows[types[id].flatMap { kinds.firstIndex(of: $0) } ?? 0].append(id)
+        out.owners = owners ?? canvas.compartmentOwners(parents: parents)
+        let tops = canvas.compartmentTops
+        out.rows.reserveCapacity(tops.count)
+        out.headers.reserveCapacity(tops.count)
+        out.sizes.reserveCapacity(tops.count)
+        // Each member to its box, in one pass over the topics.
+        let empty = Array(repeating: [NodeID](), count: kinds.count)
+        let isIncluded = Set(included)
+        for top in tops where isIncluded.contains(top) { out.rows[top] = empty }
+        var place: [NodeType: Int] = [:]
+        for (i, kind) in kinds.enumerated() where place[kind] == nil { place[kind] = i }
+        for id in included {
+            guard let top = out.owners[id] else { continue }
+            out.rows[top]?[types[id].flatMap { place[$0] } ?? 0].append(id)
+        }
+        for top in tops {
+            guard let rows = out.rows[top], let header = sizes[top] else {
+                out.rows[top] = nil
+                continue
             }
-            let width = rows.joined().compactMap { sizes[$0]?.width }.reduce(header.width, max)
-            let height = rows.reduce(header.height) { h, r in h + compartmentHeight(r, sizes: sizes) }
-            out.rows[top] = rows
+            var width = header.width
+            var height = header.height
+            for compartment in rows {
+                for id in compartment { width = max(width, sizes[id]?.width ?? 0) }
+                height += compartmentHeight(compartment, sizes: sizes)
+            }
             out.headers[top] = header
             out.sizes[top] = CGSize(width: ceil(width), height: ceil(height))
         }

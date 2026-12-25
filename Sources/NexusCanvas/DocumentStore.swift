@@ -104,6 +104,18 @@ public final class DocumentStore {
     @ObservationIgnored var chatsWait = false
     /// The document's AI: its lock and the one router its controllers share (OPN-315).
     @ObservationIgnored public let ai: DocumentAI
+    /// The document is in a live session and has lost its password, and the person hasn't said how
+    /// (D877). It isn't in the session meanwhile.
+    public internal(set) var passwordGone: PasswordGone?
+    /// Where the document's file was when it was last opened or saved: an answer to `passwordGone` is
+    /// about that file only (D880).
+    @ObservationIgnored var savedAt: URL?
+    /// It was just made as a copy of another document (Duplicate): it takes an id of its own once its
+    /// content is read, and unlocked (D876).
+    @ObservationIgnored var isNewCopy = false
+    /// Something changed that isn't an undoable edit, and the person asked for it: the document is
+    /// to be saved.
+    @ObservationIgnored public var onNeedsSave: (() -> Void)?
     /// Conflict copies merged into this document, until a save has written their merge
     /// (OPN-325). One per document, whichever window merges (OPN-338), and it lives as long as
     /// the store, so a save that ends after the window went away still counts (round 3, i2).
@@ -114,6 +126,26 @@ public final class DocumentStore {
     /// True while observers hear about someone else's edit: views follow it without
     /// moving this person's canvas, selection or camera.
     @ObservationIgnored public private(set) var applyingRemote = false
+
+    /// Changes under way, one inside another, and what waits for them to be whole.
+    @ObservationIgnored private var changing = 0
+    @ObservationIgnored private var afterwards: [() -> Void] = []
+
+    /// Runs `body`, a change of one patch or several, then what its observers left for when it's
+    /// whole (`afterChange`).
+    func change(_ body: () -> Void) {
+        changing += 1
+        body()
+        changing -= 1
+        guard changing == 0 else { return }
+        while !afterwards.isEmpty { afterwards.removeFirst()() }
+    }
+
+    /// For an observer that answers a change with one of its own: `body` runs once every patch of
+    /// this change is in and everyone has heard of it.
+    func afterChange(_ body: @escaping () -> Void) {
+        if changing == 0 { body() } else { afterwards.append(body) }
+    }
 
     /// `remote`: someone else's edit in a live session, applied outside undo.
     public enum ChangeKind: Sendable { case done, undone, redone, remote }
@@ -210,37 +242,43 @@ public final class DocumentStore {
             c.refused(patch)
             return false
         }
-        model.apply(patch)
-        revision += 1
-        collab?.committed(patch, store: self)
-        if readOnlyMessage == nil {
-            undoRegistrar?.register(patch, store: self)
-        } else {
-            undoRegistrar?.forgetSteps(of: self)
+        change {
+            model.apply(patch)
+            revision += 1
+            collab?.committed(patch, store: self)
+            if readOnlyMessage == nil {
+                undoRegistrar?.register(patch, store: self)
+            } else {
+                undoRegistrar?.forgetSteps(of: self)
+            }
+            notify(patch, .done)
+            step(.done)
         }
-        notify(patch, .done)
-        step(.done)
         return true
     }
 
     /// Someone else's edit in a live session (M46): applied and drawn, never undone here.
     public func applyRemote(_ patch: Patch) {
         guard !patch.isEmpty else { return }
-        model.apply(patch)
-        revision += 1
-        applyingRemote = true
-        defer { applyingRemote = false }
-        notify(patch, .remote)
+        change {
+            model.apply(patch)
+            revision += 1
+            applyingRemote = true
+            notify(patch, .remote)
+            applyingRemote = false
+        }
     }
 
     /// Applies a patch coming from the undo machinery (already inverted for undo).
     /// `endsStep`: false while more patches of the same undo step follow (a live session's
     /// step can be several); the caller then ends it with `undoStepDone`.
     public func applyFromUndo(_ patch: Patch, kind: ChangeKind, endsStep: Bool = true) {
-        model.apply(patch)
-        revision += 1
-        notify(patch, kind)
-        if endsStep { step(kind) }
+        change {
+            model.apply(patch)
+            revision += 1
+            notify(patch, kind)
+            if endsStep { step(kind) }
+        }
     }
 
     /// An undo step applied as several patches is done.
@@ -418,6 +456,32 @@ public final class DocumentStore {
     func noDoubt() {
         onDoubtLifted = nil
         ai.setDoubt(nil)
+    }
+
+    /// What `CollabCenter.separate` changes of the AI lock.
+    struct LockState {
+        fileprivate var doubt: SessionDoubt?
+        fileprivate var localOnly: Bool
+        fileprivate var lifted: (() -> Void)?
+        fileprivate var settled: (() -> Void)?
+    }
+
+    var lockState: LockState {
+        LockState(doubt: ai.doubt, localOnly: model.aiLocalOnly, lifted: onDoubtLifted, settled: onLockSettled)
+    }
+
+    /// The document didn't become one of its own after all (a Save As that failed). A lock it was
+    /// only in doubt about isn't kept as its own, or its session would take it for one (D884): it's
+    /// in doubt again, which counts as locked.
+    func putBack(_ s: LockState) {
+        onLockSettled = s.settled
+        guard let doubt = s.doubt else { return }
+        self.doubt(doubt, lifted: s.lifted)
+        guard !s.localOnly, model.aiLockReason == AILockReason.sessionUnknown.rawValue else { return }
+        updateDocument {
+            $0.aiLocalOnly = false
+            $0.aiLockReason = nil
+        }
     }
 
     /// A save of the document's own file is starting.

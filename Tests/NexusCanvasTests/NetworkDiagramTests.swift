@@ -314,8 +314,7 @@ import Testing
     }
 
     /// Copy as Mermaid on one network and paste on the title of another: its devices with their
-    /// kinds, and not its title. Not checked: links and boundaries between them. The canvas's
-    /// paste adds each top-level topic on its own and drops what joins two (the plan's Known gaps).
+    /// kinds, links, subnets and zones, and not its title, in one step (OPN-393).
     @Test func aCopiedNetworkPastes() throws {
         let from = build()
         let pasteboard = MemoryPasteboard()
@@ -327,6 +326,114 @@ import Testing
         h.controller.paste()
         #expect(Set(devices(h.canvas)) == Set(devices(from.canvas)))
         #expect(h.text(h.canvas.root) == title)
+        #expect(joins(h.canvas) == joins(from.canvas) && !h.canvas.boundaries.isEmpty)
+        #expect(h.canvas.validate().isEmpty)
+        h.undo.undo(h.store)
+        #expect(h.canvas.nodes.count == 1 && h.canvas.relationships.isEmpty && h.canvas.boundaries.isEmpty)
+    }
+
+    /// Copy and paste of several devices, under the title and where the empty-canvas menu opened: the
+    /// links and boundaries among them come too (OPN-393).
+    @Test func severalCopiedDevicesPaste() throws {
+        let from = build()
+        let pasteboard = MemoryPasteboard()
+        from.controller.pasteboard = pasteboard
+        let all = from.canvas.nodes[from.canvas.root]?.children ?? []
+        from.controller.setSelection(Selection(primary: try #require(all.first), nodes: all))
+        from.controller.copySelection()
+        for atPoint in [false, true] {
+            let h = CanvasHarness(model: .blank(type: Self.type, title: "Branch"), width: 1200, height: 800)
+            h.controller.pasteboard = pasteboard
+            if atPoint { h.controller.paste(at: CGPoint(x: 400, y: 300)) } else { h.controller.paste() }
+            #expect(h.canvas.floating.count == (atPoint ? all.count : 0))
+            #expect(joins(h.canvas) == joins(from.canvas) && h.canvas.validate().isEmpty)
+            h.undo.undo(h.store)
+            #expect(h.canvas.nodes.count == 1 && h.canvas.relationships.isEmpty)
+        }
+    }
+
+    /// Text that isn't a diagram isn't lost: a file name, YAML and a header alone paste as they are,
+    /// under the title and at the pointer (D883).
+    @Test func textThatLooksLikeAHeaderPastes() throws {
+        for (text, topics) in [
+            ("StateDiagramReport.swift", ["StateDiagramReport.swift"]), ("ClassDiagramView", ["ClassDiagramView"]),
+            ("sequenceDiagram.png", ["sequenceDiagram.png"]), ("erDiagram:\n  tables: 3", ["erDiagram:", "tables: 3"]),
+            ("erDiagram", ["erDiagram"]), ("stateDiagram", ["stateDiagram"]),
+        ] {
+            for atPoint in [false, true] {
+                let h = CanvasHarness(model: .blank(type: Self.type, title: "Branch"), width: 1200, height: 800)
+                h.controller.pasteboard = MemoryPasteboard()
+                h.controller.pasteboard.setString(text, forType: .string)
+                if atPoint { h.controller.paste(at: CGPoint(x: 400, y: 300)) } else { h.controller.paste() }
+                let added = h.canvas.nodes.filter { $0.key != h.canvas.root }.map(\.value.text)
+                #expect(added.sorted() == topics.sorted(), "\(text)")
+            }
+        }
+    }
+
+    /// While a name is being edited the slash menu leaves out what wraps or sits beside a topic: it
+    /// can't be made there (D883). In Select mode it is all there.
+    @Test func boundariesAreNotOfferedWhileEditing() throws {
+        let h = CanvasHarness(model: .blank(type: Self.type, title: "Office"), width: 1200, height: 800)
+        let left: Set<String> = ["boundary", "summary", "callout", "zone", "subnet"]
+        #expect(left.isSubset(of: h.controller.slashItems().map(\.slug)))
+        h.press("tab")
+        h.type("/")
+        #expect(h.controller.slash?.inEditor == true)
+        let offered = Set(h.controller.slashResults.map(\.slug))
+        #expect(offered.isDisjoint(with: left) && offered.isSuperset(of: ["router", "math", "note"]))
+        h.type("subnet")
+        #expect(h.controller.slashResults.isEmpty)
+        h.press("return")
+        #expect(h.controller.edit?.text == "/subnet", "the text stays")
+    }
+
+    /// A relationship to the title isn't in the Mermaid text, and Copy says so.
+    @Test func aRelationshipToTheTitleIsReported() throws {
+        for type in ["architecture", "dfd", "threatModel", "networkDiagram"] {
+            var c = Canvas(id: "c1", title: "Shop", type: DiagramType(rawValue: type), rootText: "Shop")
+            var undo = UndoStack()
+            try c.edit("Sample", undo: &undo) { e in
+                let a = try e.addChild(of: e.canvas.root, text: "Web")
+                let b = try e.addChild(of: e.canvas.root, text: "API")
+                e.connect(a, to: b)
+            }
+            let h = CanvasHarness(model: DocumentModel(canvases: [c]))
+            h.controller.pasteboard = MemoryPasteboard()
+            h.controller.copyMermaid()
+            #expect(h.controller.toast?.text == "Copied as Mermaid", "\(type)")
+            h.controller.perform("Connect") { e in
+                e.connect(e.canvas.nodes[e.canvas.root]!.children[0], to: e.canvas.root)
+            }
+            h.controller.copyMermaid()
+            #expect(h.controller.toast?.text == "Copied as Mermaid · 1 item not carried over", "\(type)")
+        }
+    }
+
+    /// Reset Style keeps what a boundary is: a subnet stays a subnet, a trust boundary its level
+    /// (OPN-397).
+    @Test func resetStyleKeepsABoundarysMeaning() throws {
+        let h = build()
+        let id = try #require(h.canvas.boundaries.first { $0.meaning == "subnet" }?.id)
+        h.controller.updateBoundary(id) {
+            $0.color = "#FF0000"
+            $0.trust = "low"
+        }
+        h.controller.resetElementStyle(.boundary(id))
+        let b = try #require(h.canvas.boundaries.first { $0.id == id })
+        #expect(b.color == nil && b.meaning == "subnet" && b.trust == "low")
+    }
+
+    /// The links and boundaries of a network, by the names of what they join.
+    func joins(_ c: Canvas) -> [String] {
+        func name(_ e: RelationshipEnd) -> String {
+            e.topic.flatMap { c.nodes[$0]?.text } ?? c.boundaries.first { $0.id == e.boundary }?.title ?? "∅"
+        }
+        return
+            (c.relationships.map { "\(name($0.from)) - \(name($0.to)): \($0.label) (\($0.kind ?? "-"))" }
+            + c.boundaries.map { b in
+                "\(b.meaning) \(b.title) \(b.nodes.compactMap { c.nodes[$0]?.text }.sorted())"
+            }).sorted()
     }
 
     /// draw.io gets the network as drawn: a cell a device, each link once with its label and look

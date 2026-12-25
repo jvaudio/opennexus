@@ -42,21 +42,33 @@ enum RouteSamples {
     }
 
     /// `boxes` classes in a random tree of associations, with more between any two of them,
-    /// `lines` in all, one in three with a label. Seeded.
-    static func large(boxes: Int, lines: Int) -> Canvas {
+    /// `lines` in all, every one with a label. Seeded. Of another type its boxes are that type's,
+    /// each with `rows` rows, and its lines are of the kinds named. `onRows`, each line goes from
+    /// its box's first row to one of the others' rows, as a foreign key's does.
+    static func large(
+        boxes: Int, lines: Int, _ type: DiagramType = classType, tree: String = "association",
+        more: String = "dependency", rows: Int = 0, onRows: Bool = false
+    ) -> Canvas {
         var state: UInt64 = 204
         func random(_ n: Int) -> Int {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Int((state >> 33) % UInt64(n))
         }
         var links: [(String, String, String, String)] = []
-        for i in 1..<boxes { links.append(("Class \(random(i))", "Class \(i)", "association", "")) }
+        for i in 1..<boxes { links.append(("Class \(random(i))", "Class \(i)", tree, "")) }
         while links.count < lines {
             let (a, b) = (random(boxes), random(boxes))
-            if a != b { links.append(("Class \(a)", "Class \(b)", "dependency", "")) }
+            if a != b { links.append(("Class \(a)", "Class \(b)", more, "")) }
         }
-        for i in links.indices where i % 3 == 0 { links[i].3 = "uses \(i)" }
-        return build("Large", classType, (0..<boxes).map { ("Class \($0)", []) }, links)
+        for i in links.indices { links[i].3 = "uses \(i)" }
+        let members = (0..<rows).map { "int column_\($0)" }
+        if onRows {
+            for i in links.indices {
+                links[i].0 += ".\(members[0])"
+                links[i].1 += ".\(members[1 + random(rows - 1)])"
+            }
+        }
+        return build("Large", type, (0..<boxes).map { ("Class \($0)", members) }, links)
     }
 
     static func classDiagram() -> Canvas {
@@ -117,6 +129,24 @@ enum RouteSamples {
                 ("EMPLOYEE.int id PK", "BADGE.int employee_id FK", "exactlyOneToZeroOrMore", "wears"),
                 ("EMPLOYEE.int id PK", "PAYSLIP.int employee_id FK", "exactlyOneToZeroOrMore", "is paid by"),
                 ("EMPLOYEE", "DEPARTMENT.string name", "zeroOrOneToZeroOrMore", "runs"),
+            ])
+    }
+
+    /// A C4 container diagram: it flows down, with a line back up, a loop and a line past a rank.
+    static func c4() -> Canvas {
+        build(
+            "Banking", "c4Diagram",
+            [
+                ("Customer", []), ("Web app", []), ("API", []), ("Database", []), ("Mail system", []),
+                ("Mainframe", []),
+            ],
+            [
+                ("Customer", "Web app", "relationship", "Visits"), ("Web app", "API", "relationship", "Calls [JSON]"),
+                ("Customer", "API", "relationship", "Uses the mobile app"),
+                ("API", "Database", "relationship", "Reads and writes"),
+                ("API", "Mail system", "relationship", "Sends mail with"),
+                ("API", "Mainframe", "twoWay", "Accounts"), ("Mail system", "Customer", "relationship", "Mails"),
+                ("API", "API", "relationship", "retries"),
             ])
     }
 

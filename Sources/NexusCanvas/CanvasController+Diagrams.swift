@@ -18,6 +18,15 @@ public enum SlashAction: Equatable, Sendable {
     /// A boundary with a meaning (`Boundary.meaning`), its title opened: a network's subnet or
     /// security zone (OPN-142), a C4 diagram's system boundary (OPN-141).
     case boundaryOf(meaning: String)
+
+    /// Whether it makes something around or beside the topic, which can't be done while the topic's
+    /// name is being edited (D883).
+    var isElement: Bool {
+        switch self {
+        case .boundary, .boundaryOf, .summary, .callout, .zone: true
+        default: false
+        }
+    }
 }
 
 public struct SlashItem: Identifiable, Equatable, Sendable {
@@ -131,7 +140,7 @@ extension CanvasController {
             let first = lead.compactMap { slug in out.first { $0.slug == slug } }
             out = first + out.filter { !lead.contains($0.slug) }
         }
-        return out
+        return slash?.inEditor == true ? out.filter { !$0.action.isElement } : out
     }
 
     /// Items matching the query: slug prefix first, then title words, then anywhere.
@@ -258,6 +267,7 @@ extension CanvasController {
         case .audio: onRequest?(.audio(id))
         case .sticker: onRequest?(.stickers(id))
         case .label: onRequest?(.labels(id))
+        // Offered in Select mode only.
         case .boundary: if mode == .select { addBoundary() }
         case .summary: if mode == .select { addSummary() }
         case .callout: if mode == .select { addCallout() }
@@ -597,8 +607,10 @@ extension CanvasController {
     // MARK: Relationship kinds
 
     /// The edge kinds a relationship on this canvas can be (`DiagramChrome.relationshipKinds`).
-    public var relationshipKinds: [DiagramTypePackage.EdgeKind] {
-        diagramChrome.relationshipKinds ? DiagramDescriptor[canvas.type].kit?.edgeKinds ?? [] : []
+    public var relationshipKinds: [DiagramTypePackage.EdgeKind] { Self.relationshipKinds(on: canvas.type) }
+
+    static func relationshipKinds(on type: DiagramType) -> [DiagramTypePackage.EdgeKind] {
+        DiagramChrome.of(type).relationshipKinds ? DiagramDescriptor[type].kit?.edgeKinds ?? [] : []
     }
 
     /// The edge kinds a relationship on this canvas is drawn as, chosen or not: those above, and
@@ -660,13 +672,17 @@ extension CanvasController {
     /// colour stays as it is (a new relationship's is set when it's drawn). `dash`, where the
     /// kind leaves it open, is the one typed (an entity relationship's `..`).
     func setRelationshipKind(_ id: String, _ kind: DiagramTypePackage.EdgeKind, label: String?, dash: String? = nil) {
-        perform(Loc.t("Relationship Kind")) { e in
-            e.updateRelationship(id) {
-                kind.apply(to: &$0)
-                $0.kind = kind.id
-                if kind.dash == nil, let dash { $0.dash = dash }
-                if let label { $0.label = label }
-            }
+        perform(Loc.t("Relationship Kind")) { Self.setKind(id, kind, label: label, dash: dash, in: &$0) }
+    }
+
+    static func setKind(
+        _ id: String, _ kind: DiagramTypePackage.EdgeKind, label: String?, dash: String?, in e: inout CanvasEditor
+    ) {
+        e.updateRelationship(id) {
+            kind.apply(to: &$0)
+            $0.kind = kind.id
+            if kind.dash == nil, let dash { $0.dash = dash }
+            if let label { $0.label = label }
         }
     }
 

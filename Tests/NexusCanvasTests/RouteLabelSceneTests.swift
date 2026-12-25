@@ -96,7 +96,8 @@ import Testing
     static func covered(_ s: Scene, _ c: Canvas) -> Covered {
         var out = Covered()
         let owners = c.compartmentOwners()
-        let boxes = s.order.filter { $0 != c.root && owners[$0] == nil }.map { ($0, s.nodes[$0]!.frame.rect) }
+        let title = DiagramCatalog.rootIsTitle(c.type) ? c.root : nil
+        let boxes = s.order.filter { $0 != title && owners[$0] == nil }.map { ($0, s.nodes[$0]!.frame.rect) }
         let caps = s.relationships.map { ($0.relationship.id, Self.caps(s, $0)) }
         let chips = s.relationships.compactMap { r in chip(s, r).map { (r, $0) } }
         var hard: [String] = []

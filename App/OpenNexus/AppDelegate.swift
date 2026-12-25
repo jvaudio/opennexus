@@ -69,6 +69,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         !launchedAtLogin && Onboarding.done && Preferences.shared.string("general.launch") == "new"
     }
 
+    /// Quitting asks only documents with unsaved edits, and text in a card or still being typed isn't
+    /// one yet: it goes in and is saved first (D882).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let changed = NSDocumentController.shared.documents.compactMap { $0 as? NexusDocument }
+            .filter { $0.keepTypedText() }
+        guard !changed.isEmpty else { return .terminateNow }
+        let saves = SavesBeforeQuitting(changed.count)
+        for d in changed {
+            d.autosave(withImplicitCancellability: false) { _ in Task { @MainActor in saves.ended() } }
+        }
+        return .terminateLater
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { HomeWindow.shared.show() }
         return false
@@ -395,5 +408,18 @@ enum MainMenu {
         }
         if !c.note.isEmpty { mi.toolTip = c.note }
         return mi
+    }
+}
+
+/// Lets the app quit once the last of these saves has ended, whatever came of it.
+@MainActor
+private final class SavesBeforeQuitting {
+    private var left: Int
+
+    init(_ count: Int) { left = count }
+
+    func ended() {
+        left -= 1
+        if left == 0 { NSApp.reply(toApplicationShouldTerminate: true) }
     }
 }

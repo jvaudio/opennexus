@@ -1,0 +1,16 @@
+right
+  a 60,0
+  b 660,0
+  a to b: 120,-17 600,-17, label 208,-17 crowded
+  a to b: 120,-8.5 600,-8.5, label 360,-8.5 crowded
+  a to b: 120,0 600,0, label 511.5,0 crowded
+  a to b: 120,8 600,8, label 208,8 crowded
+  a to b: 120,16.5 600,16.5, label 360,16.5 crowded
+down
+  a 0,25
+  b 0,225
+  a to b: -40,50 -40,200, label -96,77
+  a to b: -20,50 -20,200, label -76,101
+  a to b: 0,50 0,200, label 56,125
+  a to b: 20,50 20,200, label 76,149
+  a to b: 40,50 40,200, label 96,173

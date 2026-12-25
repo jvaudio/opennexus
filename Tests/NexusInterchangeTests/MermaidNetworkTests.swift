@@ -262,6 +262,87 @@ import Testing
         #expect(broken.lines == ["Network diagram statement ×2"])
     }
 
+    /// The other characters Mermaid takes in a name, and the ones that end it (OPN-397).
+    @Test func importsHandWrittenNames() throws {
+        let (c, report) = try load(
+            """
+            \(Self.sample)
+                sw#1 --- A:x
+                A'["Core"]:::openNexus-router ---|x| R&D & 50%!
+                a+b*c --- web-1---why?
+                C:\\x --- $5,00:::openNexus-host
+                subgraph lan#1["LAN"]
+                    sw#1
+                end
+                A' --- lan#1
+                class A:x openNexus-switch
+                class lan#1 openNexus-subnet
+            """)
+        #expect(
+            Net(c).devices == [
+                "$5,00 (host)", "50%! (device)", "A:x (switch)", "C:\\x (device)", "Core (router)", "R&D (device)",
+                "a+b*c (device)", "sw#1 (switch)", "web-1 (device)", "why? (device)",
+            ])
+        #expect(Net(c).groups == ["subnet LAN [\"sw#1\"]"])
+        #expect(
+            Net(c).links == [
+                "sw#1 - A:x:  (link)", "Core - R&D: x (link)", "Core - 50%!: x (link)", "a+b*c - web-1:  (link)",
+                "web-1 - why?:  (link)", "C:\\x - $5,00:  (link)", "Core - {LAN}:  (link)",
+            ])
+        #expect(report.notConverted == 0 && report.approximations == 0, "\(report.lines)")
+    }
+
+    /// Text in quotes and backticks is Markdown, which Mermaid draws without them (OPN-397). Backticks
+    /// a name has stay its own.
+    @Test func markdownLabelsLoseTheirBackticks() throws {
+        let (c, report) = try load(
+            """
+            \(Self.sample)
+                subgraph s["`Lab`"]
+                    A["`Core **switch**`"] ---|"`Gi0/1`"| B@{ shape: rect, label: "`Edge`" }
+                end
+                A -- "`up`" --- C["x`y"]
+            """)
+        #expect(Net(c).devices == ["Core **switch** (switch)", "Edge (device)", "x`y (device)"])
+        #expect(Net(c).groups == ["group Lab [\"Core **switch**\", \"Edge\"]"])
+        #expect(
+            Net(c).links == ["Core **switch** - Edge: Gi0/1 (link)", "Core **switch** - x`y: up (link)"])
+        #expect(report.notConverted == 0)
+        var e = blank()
+        _ = try e.addChild(of: e.canvas.root, text: "`ls`")
+        try roundTrip(e.canvas)
+    }
+
+    /// A zone with nothing in it is in the text, by itself (OPN-397). A boundary here is around
+    /// something, so importing the text reports it.
+    @Test func emptyZonesAreWritten() throws {
+        var e = blank()
+        let a = try e.addChild(of: e.canvas.root, text: "Core")
+        _ = try e.addBoundary(around: [a], title: "LAN")
+        let zone = e.addZone(title: "DMZ", origin: CanvasPoint(x: 600, y: 0))
+        e.addZone(title: "Guests", origin: CanvasPoint(x: 900, y: 0))
+        let link = e.connect(.topic(a), to: .zone(zone), label: "later")
+        e.updateRelationship(link) { $0.kind = "link" }
+        let text = MermaidFormat.export(e.canvas)
+        #expect(
+            text == """
+                flowchart TD
+                    classDef openNexusNetwork stroke-width:1px
+                    subgraph LAN["LAN"]
+                        Core("Core"):::openNexus-device
+                    end
+                    subgraph DMZ["DMZ"]
+                    end
+                    subgraph Guests["Guests"]
+                    end
+                    Core ---|"later"| DMZ
+
+                """)
+        let (back, report) = try load(text)
+        #expect(Net(back).devices == ["Core (device)"] && Net(back).groups == ["group LAN [\"Core\"]"])
+        #expect(report.lines == ["Subnets and zones with nothing in them ×2", "Relationship to a missing topic"])
+    }
+
     // MARK: Telling a network from a flowchart
 
     /// Only our mark makes a flowchart a network: not lines without arrows, subgraphs, or the
@@ -346,6 +427,6 @@ import Testing
         }
         // The texts are the ones Mermaid's parsers accepted. When the export changes on purpose, run
         // the new ones through them as the plan says, then change the hash.
-        #expect(MermaidNamesTests.hash(texts.joined()) == "ea4f46e1285629df")
+        #expect(MermaidNamesTests.hash(texts.joined()) == "8f446286a519b317")
     }
 }

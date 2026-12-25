@@ -57,7 +57,9 @@ final class NodeTextView: NSTextView {
         insertionPointColor = color
         baseColor = color
         textStorage?.setAttributedString(style.nsAttributed(session.text, marks: session.marks, color: color))
-        if session.selectAll {
+        if let r = session.caret, NSMaxRange(r) <= (string as NSString).length {
+            setSelectedRange(r)
+        } else if session.selectAll {
             setSelectedRange(NSRange(location: 0, length: (string as NSString).length))
         } else {
             setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
@@ -102,8 +104,16 @@ final class NodeTextView: NSTextView {
         return ok
     }
 
+    override func setSelectedRanges(
+        _ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool
+    ) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+        if node != nil { controller?.editorSelection = selectedRange() }
+    }
+
     override func didChangeText() {
         super.didChangeText()
+        if node != nil { controller?.editorSelection = selectedRange() }
         controller?.editorTextDidChange(string, marks: currentMarks())
     }
 

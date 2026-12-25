@@ -95,8 +95,7 @@ struct StrideTab: View {
                     ).lineLimit(1)
                 } else {
                     Text(applies ? Loc.t("No threat recorded") : Loc.t("Not applicable")).font(.chrome(11.5))
-                        .foregroundStyle(
-                            .tertiary)
+                        .foregroundStyle(.chromeTertiary)
                 }
             }
             Spacer()

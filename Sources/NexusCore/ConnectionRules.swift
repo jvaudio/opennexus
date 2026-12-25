@@ -36,6 +36,9 @@ public enum ConnectionRules {
         // The kinds the package's rules see (`rules.kinds`), else every kind it has.
         let seen = Set(kit.rules?.kinds ?? kit.nodeKinds.map(\.id))
         let ignored = Set(canvas.diagram.ignoredRules)
+        // With the kinds known, most canvases are seen to hold no refused flow without listing
+        // their flows, which takes longer (OPN-147).
+        if let types, !mayRefuse(canvas, types, kit) { return [] }
         let g = FlowGraph(canvas, types: types)
         return g.flows.compactMap { f in
             guard let a = g.types[f.from], let b = g.types[f.to], seen.contains(a), seen.contains(b),
@@ -43,5 +46,27 @@ public enum ConnectionRules {
             else { return nil }
             return Refusal(flow: f.id, from: f.from, to: f.to, why: CoreText.t(why))
         }
+    }
+
+    /// Whether any tree edge or relationship joins two kinds `kit` refuses. Kinds are asked about
+    /// once for each pair.
+    private static func mayRefuse(_ canvas: Canvas, _ types: [NodeID: NodeType], _ kit: DiagramTypePackage) -> Bool {
+        struct Pair: Hashable { var from, to: NodeType }
+        var allowed = Set<Pair>()
+        func isRefused(_ a: NodeType, _ b: NodeType) -> Bool {
+            let pair = Pair(from: a, to: b)
+            if allowed.contains(pair) { return false }
+            if kit.refusal(from: a, to: b) != nil { return true }
+            allowed.insert(pair)
+            return false
+        }
+        for (id, node) in canvas.nodes where !node.children.isEmpty {
+            guard let from = types[id] else { continue }
+            for child in node.children { if let to = types[child], isRefused(from, to) { return true } }
+        }
+        for r in canvas.relationships {
+            if let (a, b) = r.topics, let from = types[a], let to = types[b], isRefused(from, to) { return true }
+        }
+        return false
     }
 }
