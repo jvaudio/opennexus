@@ -253,7 +253,7 @@ public enum MermaidState {
 
     /// Reads `stateDiagram` text (its header line already read) as a state machine. Nil when
     /// no such type is loaded: the caller reports the diagram as unsupported.
-    static func parse(_ lines: [String], title: String, report: inout ImportReport) -> ICanvas? {
+    static func parse(_ lines: [String], title: String, report: inout ImportReport) throws -> ICanvas? {
         guard let type = self.type else { return nil }
         var reader = Reader(rest: lines.joined(separator: "\n")[...], report: report)
         reader.read()
@@ -264,34 +264,35 @@ public enum MermaidState {
         let holders = Set(reader.states.values.compactMap(\.parent))
         func isGroup(_ d: Draft) -> Bool { d.isComposite && holders.contains(d.ref) }
         func isStart(_ d: Draft) -> Bool { d.ref.hasPrefix("[*] start") }
+        guard !reader.isTooDeep, !MermaidNesting.isTooDeep(holders, parent: { reader.states[$0]?.parent }) else {
+            throw ImportError.invalid(title, "its composite states are more than \(MermaidNesting.maxDepth) deep")
+        }
+        var held: [String?: [Draft]] = [:]
+        for d in reader.states.values { held[d.parent, default: []].append(d) }
+        func text(_ d: Draft) -> String { d.text.isEmpty ? d.ref : d.text.joined(separator: "\n") }
+        // The states in each composite one, start first and then as placed, where that is; a composite
+        // state's own group comes before the ones in it.
         var groups: [ICanvas.Group] = []
-        /// The states in `parent`, start first and then as placed, those of each composite
-        /// state where that is; a composite state's own group comes before the ones in it.
-        func topics(in parent: String?) -> [ITopic] {
-            let here = reader.states.values.filter { $0.parent == parent }.sorted { a, b in
+        var topics: [ITopic] = []
+        MermaidNesting.walk { parent in
+            (held[parent] ?? []).sorted { a, b in
                 isStart(a) != isStart(b) ? isStart(a) : a.place < b.place
-            }
-            var out: [ITopic] = []
-            for d in here {
-                let text = d.text.isEmpty ? d.ref : d.text.joined(separator: "\n")
-                if isGroup(d) {
-                    let at = groups.count
-                    groups.append(ICanvas.Group(refs: [], title: text, ref: d.ref))
-                    let inside = topics(in: d.ref)
-                    groups[at].refs = inside.compactMap(\.ref)
-                    out += inside
-                    if !d.note.isEmpty { report.skip(StateDiagramReport.compositeNote) }
-                    continue
-                }
-                var t = ITopic(text, ref: d.ref)
-                t.nodeType = d.kind
-                if !d.note.isEmpty { t.note = d.note.joined(separator: "\n") }
-                out.append(t)
-            }
-            return out
+            }.map { .init(ref: $0.ref, place: $0.place, isGroup: isGroup($0)) }
+        } visit: { ref in
+            guard let d = reader.states[ref] else { return }
+            var t = ITopic(text(d), ref: ref)
+            t.nodeType = d.kind
+            if !d.note.isEmpty { t.note = d.note.joined(separator: "\n") }
+            topics.append(t)
+        } enter: { ref in
+            groups.append(ICanvas.Group(refs: [], title: reader.states[ref].map(text) ?? ref, ref: ref))
+            return .init(group: groups.count - 1, first: topics.count)
+        } leave: { ref, at in
+            groups[at.group].refs = topics[at.first...].compactMap(\.ref)
+            if reader.states[ref]?.note.isEmpty == false { report.skip(StateDiagramReport.compositeNote) }
         }
         var root = ITopic(title)
-        root.children = topics(in: nil)
+        root.children = topics
         if !reader.notes.isEmpty { root.note = reader.notes.joined(separator: "\n") }
         var ic = ICanvas(title: title, root: root)
         ic.type = type
@@ -321,6 +322,8 @@ public enum MermaidState {
         /// The composite states open here, outermost first.
         var open: [String] = []
         var place = 0
+        /// Whether a composite state was found in more others than are read.
+        var isTooDeep = false
 
         /// Takes `pattern` from the start of the text.
         mutating func take<T>(_ pattern: Regex<T>) -> T? {
@@ -364,12 +367,15 @@ public enum MermaidState {
         }
 
         /// Whether `ref` is `inner` or a composite state around it.
-        func holds(_ ref: String, _ inner: String) -> Bool {
+        mutating func holds(_ ref: String, _ inner: String) -> Bool {
             var at: String? = inner
-            while let x = at {
+            for _ in 0...MermaidNesting.maxDepth {
+                guard let x = at else { return false }
                 if x == ref { return true }
                 at = states[x]?.parent
             }
+            // Too many to be read, so there is no need to go on.
+            if at != nil { isTooDeep = true }
             return false
         }
 
@@ -540,5 +546,5 @@ extension MermaidFormat.Flavour {
     public static let state = MermaidFormat.Flavour(
         "state", headers: ["stateDiagram", "stateDiagram-v2"], opens: { $0.hasPrefix("statediagram") },
         write: { MermaidState.export($0) },
-        read: { MermaidState.parse($0, title: $1, report: &$2) })
+        read: { try MermaidState.parse($0, title: $1, report: &$2) })
 }

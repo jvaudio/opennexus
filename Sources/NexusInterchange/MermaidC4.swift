@@ -255,41 +255,43 @@ public enum MermaidC4 {
     static var otherArguments: String { CoreText.t("Other C4 arguments") }
 
     /// Reads a C4 diagram's text (its header line already read). Nil when no such type is loaded.
-    static func parse(_ lines: [String], title: String, report: inout ImportReport) -> ICanvas? {
+    static func parse(_ lines: [String], title: String, report: inout ImportReport) throws -> ICanvas? {
         guard let type = self.type else { return nil }
         var reader = Reader(rest: lines.joined(separator: "\n")[...], report: report)
         reader.read()
         report = reader.report
 
+        // What is in each boundary, and under nil what is in none, as placed.
+        var held: [String?: [MermaidNesting.Item]] = [:]
+        for (ref, e) in reader.elements { held[e.parent, default: []].append(.init(ref: ref, place: e.place)) }
+        for (ref, b) in reader.boundaries {
+            held[b.parent, default: []].append(.init(ref: ref, place: b.place, isGroup: true))
+        }
+        guard !MermaidNesting.isTooDeep(reader.boundaries.keys, parent: { reader.boundaries[$0]?.parent }) else {
+            throw ImportError.invalid(title, "its boundaries are more than \(MermaidNesting.maxDepth) deep")
+        }
+        // The topics as placed, those of each boundary where that is; its own group comes before the ones
+        // in it.
         var groups: [ICanvas.Group] = []
-        /// The topics in `parent`, as placed, those of each boundary where that is; its own group
-        /// comes before the ones in it.
-        func topics(in parent: String?) -> [ITopic] {
-            let elements = reader.elements.filter { $0.value.parent == parent }
-                .map { (place: $0.value.place, ref: $0.key, isGroup: false) }
-            let inner = reader.boundaries.filter { $0.value.parent == parent }
-                .map { (place: $0.value.place, ref: $0.key, isGroup: true) }
-            var out: [ITopic] = []
-            for item in (elements + inner).sorted(by: { $0.place < $1.place }) {
-                if item.isGroup, let b = reader.boundaries[item.ref] {
-                    var g = ICanvas.Group(refs: [], title: b.title, ref: item.ref)
-                    g.meaning = b.meaning
-                    let at = groups.count
-                    groups.append(g)
-                    let inside = topics(in: item.ref)
-                    groups[at].refs = inside.compactMap(\.ref)
-                    out += inside
-                } else if let e = reader.elements[item.ref] {
-                    var t = ITopic(e.text, ref: item.ref)
-                    t.nodeType = e.kind
-                    out.append(t)
-                }
-            }
-            return out
+        var topics: [ITopic] = []
+        MermaidNesting.walk { parent in
+            (held[parent] ?? []).sorted { $0.place < $1.place }
+        } visit: { ref in
+            guard let e = reader.elements[ref] else { return }
+            var t = ITopic(e.text, ref: ref)
+            t.nodeType = e.kind
+            topics.append(t)
+        } enter: { ref in
+            var g = ICanvas.Group(refs: [], title: reader.boundaries[ref]?.title ?? "", ref: ref)
+            g.meaning = reader.boundaries[ref]?.meaning
+            groups.append(g)
+            return .init(group: groups.count - 1, first: topics.count)
+        } leave: { _, at in
+            groups[at.group].refs = topics[at.first...].compactMap(\.ref)
         }
         let title = reader.title.flatMap { $0.isEmpty ? nil : $0 } ?? title
         var root = ITopic(title)
-        root.children = topics(in: nil)
+        root.children = topics
         var ic = ICanvas(title: title, root: root)
         // The title isn't an element: pasting leaves it out.
         ic.synthesizedRoot = true
@@ -551,6 +553,6 @@ extension MermaidFormat.Flavour {
     public static let c4 = MermaidFormat.Flavour(
         "c4", headers: ["C4Context", "C4Container", "C4Component"],
         opens: { ["c4context", "c4container", "c4component"].contains($0) }, note: MermaidC4.note,
-        write: { MermaidC4.export($0) }, read: { MermaidC4.parse($0, title: $1, report: &$2) },
+        write: { MermaidC4.export($0) }, read: { try MermaidC4.parse($0, title: $1, report: &$2) },
         plantUML: { PlantUMLFormat.graph($0) })
 }

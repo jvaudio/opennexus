@@ -34,7 +34,67 @@ public struct ITopic: Sendable, Equatable {
     public var position: CanvasPoint?
     /// Source data OpenNexus doesn't use, kept on the node to be written back (D242).
     public var extra: [String: JSONValue] = [:]
-    public var children: [ITopic] = []
+    public var children: [ITopic] {
+        get { branch?.topics ?? [] }
+        _modify {
+            if branch == nil {
+                branch = Branch([])
+            } else if !isKnownUniquelyReferenced(&branch) {
+                branch = Branch(branch?.topics ?? [])
+            }
+            // One with nothing in it is none, so that two topics without children are the same.
+            defer { if branch?.topics.isEmpty == true { branch = nil } }
+            // Made just above when there was none.
+            yield &branch!.topics
+        }
+    }
+    /// Nil for a topic with no children.
+    private var branch: Branch?
+
+    /// A topic's children, held where letting go of them can be done one topic at a time. A tree of plain
+    /// values is let go of by a function that calls itself for each level, and a chain of a few
+    /// thousand steps ran out of a small stack there (OPN-459). Only `children` changes one, and only one
+    /// nothing else holds, so it is as safe to share as a value.
+    private final class Branch: @unchecked Sendable, Equatable {
+        var topics: [ITopic]
+        init(_ topics: [ITopic]) { self.topics = topics }
+
+        deinit {
+            guard topics.contains(where: { $0.branch != nil }) else { return }
+            var left: [ITopic] = []
+            swap(&left, &topics)
+            while var t = left.popLast() {
+                var inner = t.branch
+                t.branch = nil
+                if isKnownUniquelyReferenced(&inner), let inner {
+                    left += inner.topics
+                    inner.topics = []
+                }
+            }
+        }
+
+        /// Level by level, for the same reason.
+        static func == (a: Branch, b: Branch) -> Bool {
+            var left = [(a, b)]
+            while let (a, b) = left.popLast() {
+                if a === b { continue }
+                guard a.topics.count == b.topics.count else { return false }
+                for (x, y) in zip(a.topics, b.topics) {
+                    guard x.isAlike(y), (x.branch == nil) == (y.branch == nil) else { return false }
+                    if let p = x.branch, let q = y.branch { left.append((p, q)) }
+                }
+            }
+            return true
+        }
+    }
+
+    /// Whether two topics are the same but for their children.
+    private func isAlike(_ other: ITopic) -> Bool {
+        var (a, b) = (self, other)
+        a.branch = nil
+        b.branch = nil
+        return a == b
+    }
 
     public init(_ text: String, ref: String? = nil, children: [ITopic] = []) {
         self.text = text
@@ -42,7 +102,16 @@ public struct ITopic: Sendable, Equatable {
         self.children = children
     }
 
-    public var count: Int { 1 + children.reduce(0) { $0 + $1.count } }
+    /// It and every topic under it.
+    public var count: Int {
+        var n = 0
+        var left = [self]
+        while let t = left.popLast() {
+            n += 1
+            left += t.children
+        }
+        return n
+    }
 }
 
 /// A task as an importer sees it: dependencies name other topics by `ref`.
@@ -392,17 +461,20 @@ public enum CanvasBuilder {
             if let r = t.ref { refs[r] = id }
             report.topics += 1
         }
-        func add(_ t: ITopic, under parent: NodeID) -> NodeID {
-            let id = c.makeNodeID()
-            c.nodes[id] = Node(text: t.text, kind: .topic)
-            c.nodes[parent]!.children.append(id)
-            apply(t, to: id)
-            for ch in t.children { _ = add(ch, under: id) }
-            return id
+        /// Each topic and then what is under it, before the next: that is the order of their ids.
+        func add(_ topics: [ITopic], under parent: NodeID) {
+            var left = topics.reversed().map { (topic: $0, parent: parent) }
+            while let (t, parent) = left.popLast() {
+                let id = c.makeNodeID()
+                c.nodes[id] = Node(text: t.text, kind: .topic)
+                c.nodes[parent]!.children.append(id)
+                apply(t, to: id)
+                for ch in t.children.reversed() { left.append((ch, id)) }
+            }
         }
         apply(ic.root, to: c.root)
         c.nodes[c.root]!.kind = .root
-        for ch in ic.root.children { _ = add(ch, under: c.root) }
+        add(ic.root.children, under: c.root)
         for f in ic.floating {
             let id = c.makeNodeID()
             var n = Node(text: f.text, kind: .floating)
@@ -412,7 +484,7 @@ public enum CanvasBuilder {
             apply(f, to: id)
             c.nodes[id]!.kind = .floating
             c.nodes[id]!.position = n.position
-            for ch in f.children { _ = add(ch, under: id) }
+            add(f.children, under: id)
         }
         for s in ic.summaries {
             guard let parent = refs[s.parent], let from = refs[s.from], let to = refs[s.to] else {
@@ -423,7 +495,7 @@ public enum CanvasBuilder {
             c.nodes[tid] = Node(text: s.topic.text, kind: .summary)
             apply(s.topic, to: tid)
             c.nodes[tid]!.kind = .summary
-            for ch in s.topic.children { _ = add(ch, under: tid) }
+            add(s.topic.children, under: tid)
             let sid = "s\(c.summaries.count + 1)"
             var sm = Summary(id: sid, parent: parent, from: from, to: to, topic: tid)
             // The canvas's defaults under the summary's own (D245).
