@@ -204,7 +204,8 @@ final class RoutedCanvas {
         #expect(r.c.aiConsent?.name == "DeepSeek" && r.transport.requests.count == 1)
         r.c.declineToSend()
         #expect(r.settings.choose("openai"))
-        let older = ProviderConsent(version: ProviderConsent.textVersion - 1, host: "api.openai.com")
+        // Version 1 named less than a request carries, so agreeing to it isn't enough (D887).
+        let older = ProviderConsent(version: 1, host: "api.openai.com")
         r.prefs.setData(ProviderConsent.key("openai"), try JSONEncoder().encode(older))
         await r.ask()
         #expect(r.c.aiConsent?.name == "OpenAI" && r.transport.requests.count == 1)
@@ -253,19 +254,50 @@ final class RoutedCanvas {
         #expect(r.settings.consent(for: "openai") != nil && r.transport.requests.count == 1)
     }
 
-    /// The sheet's words are version 1 (D739). If this fails because the text changed, raise
+    /// The sheet's words are version 2 (D739, D887). If this fails because the text changed, raise
     /// `ProviderConsent.textVersion`, which asks everyone again, and pin the new text here.
     @Test func theConsentTextAndItsVersionGoTogether() {
-        #expect(ProviderConsent.textVersion == 1)
+        #expect(ProviderConsent.textVersion == 2)
         var o = Masker.Options()
         o.kinds = [.emails, .custom]
         #expect(AIConsentText.title("OpenAI") == "Send AI requests to OpenAI?")
         #expect(
             AIConsentText.body("OpenAI", masking: o, on: .mac)
-                == "For documents not locked to this Mac, OpenNexus sends OpenAI the map’s titles, labels, notes (if Let AI read notes is on) and your question. OpenNexus masks what it finds of these first: email addresses. OpenAI’s terms apply."
+                == "For documents not locked to this Mac, OpenNexus sends OpenAI the map’s titles, labels, to-do states, notes (if Let AI read notes is on), your question and the chat’s earlier messages. OpenNexus masks what it finds of these first: email addresses. OpenAI’s terms apply."
         )
         #expect(AIConsentText.body("Kimi", masking: o, on: .iPad).hasPrefix("For documents not locked to this iPad,"))
         #expect(AIConsentText.send("OpenAI") == "Send to OpenAI")
+    }
+
+    /// What the sheet names is what a question carries, the chat's earlier messages and to-do
+    /// states too (D887), and nothing else a topic holds; notes only while Let AI read notes is on.
+    @Test func aRequestCarriesWhatTheSheetNames() async {
+        let r = RoutedCanvas()
+        r.settings.recordConsent(for: "openai")
+        r.h.store.updateDocument { d in
+            let id = d.canvases["c1"]!.nodes.first { $0.value.text == "Risks" }!.key
+            d.canvases["c1"]!.nodes[id]!.labels = ["LabelMarker"]
+            d.canvases["c1"]!.nodes[id]!.todo = Todo(done: true)
+            d.canvases["c1"]!.nodes[id]!.todo?.owner = "OwnerMarker"
+            d.canvases["c1"]!.nodes[id]!.note = Note(text: "NoteMarker")
+            d.canvases["c1"]!.nodes[id]!.link = "https://link-marker.example"
+        }
+        r.c.ask("FirstQuestion")
+        await r.finish()
+        r.c.ask("SecondQuestion")
+        await r.finish()
+        #expect(r.transport.requests.count == 2)
+        guard r.transport.requests.count == 2 else { return }
+        for named in ["Risks", "LabelMarker", "(done)", "NoteMarker", "FirstQuestion", "SecondQuestion"] {
+            #expect(r.body(1).contains(named), "\(named)")
+        }
+        #expect(!r.body(1).contains("OwnerMarker") && !r.body(1).contains("link-marker"))
+        r.prefs.set("privacy.aiReadNotes", false)
+        r.c.ask("ThirdQuestion")
+        await r.finish()
+        #expect(r.transport.requests.count == 3)
+        guard r.transport.requests.count == 3 else { return }
+        #expect(r.body(2).contains("ThirdQuestion") && !r.body(2).contains("NoteMarker"))
     }
 
     // MARK: Masking (OPN-172)
@@ -300,12 +332,39 @@ final class RoutedCanvas {
 
     // MARK: The lock
 
-    /// A locked document, and one whose lock can't be read, go to Apple's model, unasked and
-    /// unsent, and the panel gives the lock's own line.
-    @Test(arguments: [true, false]) func aLockedDocumentStaysOnDevice(_ sealed: Bool) async {
-        let r = RoutedCanvas(locked: !sealed)
+    /// Every way a document counts as locked: its own flag, content that can't be read, a live
+    /// session that's locked or whose lock isn't known, and a session this copy isn't in now
+    /// whose lock isn't known (D878, D884, D888).
+    enum Locked: CaseIterable, Sendable {
+        case flag, sealed, session, sessionUnknown, unresumed, otherWindow
+
+        @MainActor func lock(_ store: DocumentStore) {
+            switch self {
+            case .flag: store.setAILocalOnly(true)
+            case .sealed: store.ai.contentSealed()
+            case .session: store.ai.session(.locked(sent: true))
+            case .sessionUnknown: store.ai.session(.unknown)
+            case .unresumed: store.ai.setDoubt(.unresumed)
+            case .otherWindow: store.ai.setDoubt(.otherWindow)
+            }
+        }
+    }
+
+    /// A document in a live session known not to be locked goes to the chosen provider.
+    @Test func anUnlockedSessionsDocumentIsSent() async {
+        let r = RoutedCanvas()
         r.settings.recordConsent(for: "openai")
-        if sealed { r.h.store.ai.contentSealed() }
+        r.h.store.ai.session(.unlocked(canLock: true))
+        await r.ask()
+        #expect(r.transport.requests.count == 1 && r.answers.last?.via?.place == .cloud)
+    }
+
+    /// A document that counts as locked, for whatever reason, goes to Apple's model, unasked and
+    /// unsent, and the panel gives the lock's own line.
+    @Test(arguments: Locked.allCases) func aLockedDocumentStaysOnDevice(_ why: Locked) async {
+        let r = RoutedCanvas()
+        r.settings.recordConsent(for: "openai")
+        why.lock(r.h.store)
         #expect(r.c.aiRoute?.note == ProviderError.localOnly.errorDescription)
         #expect(r.c.aiRoute?.place == .device && r.c.aiLeaves == "Nothing leaves this Mac")
         await r.ask()
@@ -316,10 +375,10 @@ final class RoutedCanvas {
     }
 
     /// The same where Apple's model can't run: refused, with the lock's own line.
-    @Test(arguments: [true, false]) func aLockedDocumentIsRefusedWithoutAppleIntelligence(_ sealed: Bool) async {
-        let r = RoutedCanvas(apple: .off, locked: !sealed)
+    @Test(arguments: Locked.allCases) func aLockedDocumentIsRefusedWithoutAppleIntelligence(_ why: Locked) async {
+        let r = RoutedCanvas(apple: .off)
         r.settings.recordConsent(for: "openai")
-        if sealed { r.h.store.ai.contentSealed() }
+        why.lock(r.h.store)
         r.c.requestGhosts()
         await r.finish()
         let line =
@@ -327,6 +386,31 @@ final class RoutedCanvas {
             + "AI for this document uses only on-device models, so cloud providers are off for it."
         #expect(r.c.aiNotice == line && r.c.ghosts == nil)
         #expect(r.transport.requests.isEmpty)
+    }
+
+    /// Sealed by its password while the sheet is up: the sheet goes and the question with it, so
+    /// neither button can put it in what's shown, or keep it outside the sealed file (D730).
+    @Test func aDocumentSealedUnderTheSheetDropsTheQuestion() async {
+        let r = RoutedCanvas()
+        await r.ask()
+        #expect(r.c.aiConsent != nil)
+        r.h.store.seal(showing: .blank())
+        #expect(r.c.aiConsent == nil && r.c.aiHeld == nil)
+        r.c.declineToSend()
+        r.c.agreeToSend()
+        await r.finish()
+        #expect(r.c.chats.isEmpty && r.transport.requests.isEmpty)
+        #expect(r.settings.consent(for: "openai") == nil)
+    }
+
+    /// The same while a local server's listing is being read: the question isn't asked again.
+    @Test func aDocumentSealedDuringTheListingDropsTheQuestion() async {
+        let r = RoutedCanvas("ollama", model: "plain:latest", responses: [Self.tags])
+        r.c.ask("Summarize", action: .summarize)
+        r.h.store.seal(showing: .blank())
+        await r.finish()
+        #expect(r.c.chats.isEmpty && r.c.aiConsent == nil)
+        #expect(r.transport.requests.allSatisfy { $0.url.path() == "/api/tags" })
     }
 
     // MARK: Turned off after it was chosen (OPN-345, item 2)
@@ -448,6 +532,19 @@ final class RoutedCanvas {
         #expect(r.transport.requests.isEmpty)
     }
 
+    /// The model turns out to run in the cloud after the request was routed: the guard refuses
+    /// it, and nothing is said, as nobody asked and the document isn't locked.
+    @Test func ideasByThemselvesAreRefusedSilently() async {
+        let r = RoutedCanvas("ollama", model: "plain:latest", responses: [])
+        r.prefs.cloudListings["ollama"].record(.unmarked)
+        r.c.beginGhosts(.ideas, anchor: r.c.selection.primary, origin: .byItself)
+        #expect(r.c.ghosts?.going?.name == "Ollama")
+        r.prefs.cloudListings["ollama"].record(CloudMarks(names: ["plain:latest"]))
+        await r.finish()
+        #expect(r.c.ghosts == nil && r.c.toast == nil && r.c.aiNotice == nil && r.c.aiConsent == nil)
+        #expect(r.transport.requests.allSatisfy { $0.url.path() == "/api/tags" })
+    }
+
     // MARK: A server on this Mac (D742, D753)
 
     static let tags = RecordedTransport.Response(
@@ -493,6 +590,27 @@ final class RoutedCanvas {
         #expect(r.transport.requests.allSatisfy { $0.url.path() == "/api/tags" })
     }
 
+    /// The chooser shows such a server as a cloud provider, and says why (D887); its row under
+    /// Providers says so too. Once the listing has been read, it's a server on this Mac.
+    @Test func theChooserSaysWhenAListingCantBeRead() async throws {
+        let bad = Array(repeating: RecordedTransport.Response(status: 500, text: ""), count: 8)
+        let r = RoutedCanvas("ollama", model: "plain:latest", responses: bad)
+        await r.ask()
+        let line =
+            "OpenNexus couldn’t check which Ollama models run in the cloud, so it treats them all as cloud models."
+        let config = try #require(r.settings.config("ollama"))
+        #expect(
+            r.settings.choiceDetail(config)
+                == "Requests go to Ollama, masked as set in Privacy & Data. OpenNexus asks you before the first one. "
+                + line)
+        #expect(r.settings.modelMessage("ollama") == line && r.c.aiRoute?.note == line)
+        r.prefs.cloudListings["ollama"].record(.unmarked)
+        #expect(r.settings.choiceDetail(config).hasPrefix("A server on this Mac."))
+        r.setUp("openai")
+        let cloud = try #require(r.settings.config("openai"))
+        #expect(!r.settings.choiceDetail(cloud).contains("couldn’t check"))
+    }
+
     // MARK: The privacy summary (D739)
 
     /// The first sentence follows who answers, on each device: a cloud provider chosen and on is
@@ -521,6 +639,17 @@ final class RoutedCanvas {
         #expect(summary(.mac).contains("AI prompts go to Ollama"), "its listing hasn't been read")
         r.prefs.cloudListings["ollama"].record(.unmarked)
         #expect(summary(.mac).hasPrefix(before))
+    }
+
+    /// The command palette calls the AI commands on-device only while Apple's model answers.
+    @Test func thePaletteSaysOnDeviceOnlyWhenItIs() {
+        let r = RoutedCanvas()
+        r.c.openPalette()
+        r.c.palette?.query = "Suggest Ideas"
+        func sections() -> Set<String> { Set(r.c.paletteRows.map(\.section)) }
+        #expect(sections().contains("AI") && !sections().contains("AI · ON-DEVICE"))
+        r.settings.choose(.apple)
+        #expect(sections().contains("AI · ON-DEVICE") && !sections().contains("AI"))
     }
 
     /// No text in the app says that nothing leaves the device whatever is chosen.
