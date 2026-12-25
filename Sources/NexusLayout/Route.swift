@@ -32,7 +32,15 @@ public struct Route: Sendable, Equatable {
 
     /// The smallest box holding the line; `.null` when it has no points.
     public var bounds: CGRect {
-        CGRect.enclosing(points.lazy.map { CGRect(origin: $0, size: .zero) })
+        guard let first = points.first else { return .null }
+        var (minX, minY, maxX, maxY) = (first.x, first.y, first.x, first.y)
+        for p in points {
+            if p.x < minX { minX = p.x }
+            if p.x > maxX { maxX = p.x }
+            if p.y < minY { minY = p.y }
+            if p.y > maxY { maxY = p.y }
+        }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     /// The point a fraction of the way along, by length, and whether the line runs across

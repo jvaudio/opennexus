@@ -7,6 +7,7 @@ import Testing
 @testable import NexusCore
 @testable import NexusLayout
 @testable import NexusScene
+@testable import NexusTheme
 
 /// Every starter laid out in ranks, with the sizes its scene measures, routes cleanly
 /// (OPN-203, OPN-204). The types with starters don't draw their routes yet (S7): each graph is
@@ -106,6 +107,43 @@ import Testing
         return (g, frames)
     }
 
+    /// The graph laid out from what the scene itself hands the layout, with its real links.
+    static func scenesLayout(_ model: DocumentModel) -> GraphLayout.Result {
+        let h = CanvasHarness(model: model, width: 880, height: 560)
+        let canvas = h.canvas
+        let scene = h.controller.scene
+        var sizes = scene.nodes.mapValues(\.frame.size)
+        // A box's topic is its header to the layout, which makes the box round it.
+        for case .compartments(let box, let dividers, _, _, _, _, _) in scene.decor {
+            if let header = dividers.first { sizes[box]?.height = header }
+        }
+        let title = DiagramCatalog.rootIsTitle(canvas.type) ? canvas.root : nil
+        let included = canvas.tops.filter { $0 == canvas.root || canvas.floating.contains($0) }
+            .flatMap { canvas.subtree($0, includeFolded: false) }.filter { sizes[$0] != nil && $0 != title }
+        let input = SceneBuilder(measurer: NodeMeasurer()).techInput(
+            canvas, sizes: sizes, included: included, parents: canvas.parentMap(),
+            env: StyleEnvironment(theme: .classic, canvasStyle: canvas.style), types: scene.nodeTypes)
+        return GraphLayout.layout(
+            nodes: input.graph.sizes, order: input.graph.order, edges: input.graph.edges, links: input.links,
+            options: input.graph.options)
+    }
+
+    /// The routing gate on what ships: every starter of a routed type, and the Mermaid samples
+    /// above (OPN-147). There are no such starters until OPN-143; a new one is taken in here.
+    @Test func routedStartersMeetTheGate() throws {
+        var checked = 0
+        for s in StarterLibrary.templates where DiagramDescriptor[s.type].relationships.router != nil {
+            let model = s.document()
+            for id in model.canvasOrder { RouteSceneTests.expectGate("\(s.id) \(id)", model.canvases[id]!) }
+            checked += 1
+        }
+        for (type, text) in Self.samples {
+            RouteSceneTests.expectGate(
+                type, try #require(try Interchange.importFile(name: "s.mmd", data: Data(text.utf8)).canvases.first))
+        }
+        print("routing gate: \(checked) starters of routed types, \(Self.samples.count) Mermaid samples")
+    }
+
     /// Lays the graph out again with a link for each edge, and checks what comes out.
     static func check(_ name: String, _ model: DocumentModel) {
         var (g, frames) = graph(model)
@@ -117,14 +155,13 @@ import Testing
         if DiagramDescriptor[model.canvases[model.canvasOrder[0]]!.type].relationships.router == nil {
             #expect(plain.frames == frames, "\(name): the graph is the one the scene laid out")
         } else {
-            // A routed type's gaps are as wide as its labels and loops need (OPN-146): the same
-            // topics, of the same sizes, in the same ranks and the same order in each.
-            #expect(plain.frames.mapValues(\.depth) == frames.mapValues(\.depth), "\(name): ranks")
-            #expect(plain.frames.mapValues(\.size) == frames.mapValues(\.size), "\(name): sizes")
-            func rows(_ f: [NodeID: NodeFrame]) -> [NodeID] {
-                g.order.sorted { (f[$0]!.depth, f[$0]!.center.y) < (f[$1]!.depth, f[$1]!.center.y) }
-            }
-            #expect(rows(plain.frames) == rows(frames), "\(name): orders")
+            // A routed type's gaps are as wide as its lines, labels and loops need, so it is laid
+            // out with the scene's own (OPN-146, OPN-147).
+            let real = scenesLayout(model)
+            #expect(real.frames == frames, "\(name): the graph is the one the scene laid out")
+            #expect(!real.routes.isEmpty, "\(name): with its lines")
+            // What is drawn, labels included.
+            for id in model.canvasOrder { RouteSceneTests.expectGate("\(name) \(id)", model.canvases[id]!) }
         }
 
         for feedback in [RankRouter.Feedback.direct, .loop] {
