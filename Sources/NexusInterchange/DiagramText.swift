@@ -37,15 +37,24 @@ public enum MermaidFormat {
         return out
     }
 
+    /// What a mind map's name and text may be (D785). A topic's text stands alone where Mermaid reads it
+    /// as it is, else it is in quotes after the topic's id.
+    static let mindmapRule = MermaidNames(reserved: ["mindmap"], hyphens: true)
+
     static func safe(_ s: String) -> Bool {
         !s.isEmpty && s.rangeOfCharacter(from: CharacterSet(charactersIn: "()[]{}\"`:;#<>")) == nil && !s.contains("\n")
+            && s.trimmed == s && mindmapRule.escaped(s) == s
+            // The header's own word, which is one before anything but a letter, a digit or `_`.
+            && s.prefixMatch(of: /(?i)mindmap(?![A-Za-z0-9_])/) == nil
     }
 
     static func mindmapText(_ id: NodeID, _ n: Node, root: Bool) -> String {
-        let t = n.text.replacingOccurrences(of: "\n", with: " ")
-        let q = "\"" + t.replacingOccurrences(of: "\"", with: "'") + "\""
-        if root { return "\(id.rawValue)((\(safe(t) ? t : q)))" }
-        return safe(t) ? t : "\(id.rawValue)[\(q)]"
+        // `((-))` would open with one of Mermaid's shapes, `-)`.
+        let isPlain = safe(n.text) && !(root && n.text == "-")
+        let text = isPlain ? n.text : "\"\(mindmapRule.escaped(n.text))\""
+        let name = mindmapRule.isName(id.rawValue) ? id.rawValue : MermaidNames.base("N", id)
+        if root { return "\(name)((\(text)))" }
+        return isPlain ? text : "\(name)[\(text)]"
     }
 
     public static func mindmap(_ c: Canvas, from top: NodeID? = nil) -> String {
@@ -268,7 +277,11 @@ public enum MermaidFormat {
                 continue
             }
             let indent = l.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
-            let s = shapeText(t)
+            // A text in quotes is read whole, so a bracket in it ends nothing.
+            let quoted = t.wholeMatch(
+                of: /([^()\[\]{}"]*)[(\[{)]{1,2}[ \t]*"([^"]*)"[ \t]*[)\]}(]{1,2}(?:[ \t]*:::.*)?/)
+            let s: (ref: String?, text: String, shape: String?) =
+                quoted.map { ($0.1.isEmpty ? nil : $0.1.trimmed, MermaidFlow.quoted($0.2), nil) } ?? shapeText(t)
             pop(to: indent)
             stack.append((indent, ITopic(s.text, ref: s.ref)))
         }
@@ -285,6 +298,8 @@ public enum MermaidFormat {
         var shape: [String: String] = [:]
         var edges: [(String, String, String, Bool)] = []  // from, to, label, dotted
         var groups: [(String, [String])] = []
+        /// The names of a Mermaid flowchart's subgraphs, which its edges may end on.
+        var subgraphs: Set<String>?
 
         mutating func node(_ ref: String, _ text: String? = nil, _ shape: String? = nil) {
             if text != nil || self.text[ref] == nil { self.text[ref] = text ?? self.text[ref] ?? ref }
@@ -293,74 +308,23 @@ public enum MermaidFormat {
         }
     }
 
-    static func flowParse(_ lines: [String], title: String, report: inout ImportReport) -> ICanvas {
-        var g = Graph()
-        var groupStack: [(String, [String])] = []
-        let arrow =
-            /\s*(?:--\s*([^->|][^->]*?)\s*-->|-->\|([^|]*)\||==>\|([^|]*)\||-\.->\|([^|]*)\||-->|==>|-\.->|---|-\.-|===)\s*/
-        for raw in lines.flatMap({ $0.split(separator: ";").map(String.init) }) {
-            let l = raw.trimmed
-            if l.isEmpty { continue }
-            if l.hasPrefix("subgraph") {
-                let rest = l.dropFirst(8).trimmed
-                groupStack.append((shapeText(rest).text, []))
-                continue
-            }
-            if l == "end" {
-                if let gr = groupStack.popLast() { g.groups.append(gr) }
-                continue
-            }
-            if l.hasPrefix("classDef") || l.hasPrefix("class ") || l.hasPrefix("style") || l.hasPrefix("linkStyle")
-                || l.hasPrefix("click") || l.hasPrefix("direction")
-            {
-                report.skip(CoreText.t("Mermaid styling and click handlers"))
-                continue
-            }
-            // Split a chain `A --> B -->|x| C` into nodes and edges.
-            var parts: [String] = []
-            var labels: [(String, Bool)] = []
-            var rest = Substring(l)
-            while let m = rest.firstMatch(of: arrow) {
-                parts.append(String(rest[..<m.range.lowerBound]))
-                let label = [m.1, m.2, m.3, m.4].compactMap { $0 }.first.map(String.init) ?? ""
-                labels.append((label.trimmed, rest[m.range].contains(".")))
-                rest = rest[m.range.upperBound...]
-            }
-            parts.append(String(rest))
-            var prev: [String] = []
-            for (i, p) in parts.enumerated() {
-                var refs: [String] = []
-                for piece in p.split(separator: "&") {
-                    let s = shapeText(String(piece))
-                    let ref = s.ref ?? s.text
-                    guard !ref.isEmpty else { continue }
-                    g.node(ref, s.ref == nil ? nil : s.text, s.shape)
-                    refs.append(ref)
-                    if !groupStack.isEmpty { groupStack[groupStack.count - 1].1.append(ref) }
-                }
-                if i > 0 {
-                    for a in prev { for b in refs { g.edges.append((a, b, labels[i - 1].0, labels[i - 1].1)) } }
-                }
-                prev = refs
-            }
-        }
-        return graphCanvas(g, title: title, type: .flowchart)
-    }
-
     /// A graph as a canvas: tree edges come from a breadth-first walk from the sources,
     /// the rest become relationships. Several sources hang off a titled root.
     static func graphCanvas(_ g: Graph, title: String, type: DiagramType) -> ICanvas {
         var incoming: [String: Int] = [:]
-        for e in g.edges where e.0 != e.1 { incoming[e.1, default: 0] += 1 }
+        let subgraphs = g.subgraphs ?? []
+        for e in g.edges where e.0 != e.1 && !subgraphs.contains(e.0) { incoming[e.1, default: 0] += 1 }
         var sources = g.order.filter { incoming[$0] == nil }
         if sources.isEmpty, let first = g.order.first { sources = [first] }
         var parent: [String: (String, String)] = [:]
         var seen = Set(sources)
         var queue = sources
         var treeEdge = Set<Int>()
+        // A dotted line, or one to a subgraph, is never a branch.
+        let branches = g.edges.enumerated().filter { !$0.element.3 && !subgraphs.contains($0.element.1) }
         while !queue.isEmpty {
             let a = queue.removeFirst()
-            for (i, e) in g.edges.enumerated() where e.0 == a && !seen.contains(e.1) && !e.3 {
+            for (i, e) in branches where e.0 == a && !seen.contains(e.1) {
                 seen.insert(e.1)
                 parent[e.1] = (a, e.2)
                 treeEdge.insert(i)
@@ -402,9 +366,10 @@ public enum MermaidFormat {
         var ic = ICanvas(title: title, root: root)
         ic.synthesizedRoot = synthesized
         ic.type = type
-        ic.links = g.edges.enumerated().filter { !treeEdge.contains($0.offset) && $0.element.0 != $0.element.1 }.map {
-            ICanvas.Link(from: $0.element.0, to: $0.element.1, label: $0.element.2)
-        }
+        // A step joined to itself stays so in a flowchart's text.
+        ic.links = g.edges.enumerated().filter {
+            !treeEdge.contains($0.offset) && (g.subgraphs != nil || $0.element.0 != $0.element.1)
+        }.map { ICanvas.Link(from: $0.element.0, to: $0.element.1, label: $0.element.2) }
         ic.groups = g.groups.map { ICanvas.Group(refs: $0.1, title: $0.0) }
         return ic
     }
@@ -568,7 +533,13 @@ public enum PlantUMLFormat {
     static func graph(_ c: Canvas) -> String {
         var out = "@startuml\n"
         let parents = c.parentMap()
-        let ids = c.tops.flatMap { c.subtree($0) }
+        // Where the central topic is the diagram's title it is joined to nothing, and every boundary
+        // is drawn, as in Mermaid's text (D883).
+        let title = DiagramCatalog.hasTitle(c.type) ? c.root : nil
+        if let text = title.flatMap({ c.nodes[$0]?.text }), !text.isEmpty { out += "title \(clean(text))\n" }
+        /// A name in quotes, which hold at least one character.
+        func name(_ s: String) -> String { s.isEmpty ? "\" \"" : "\"\(clean(s))\"" }
+        let ids = c.tops.flatMap { c.subtree($0) }.filter { $0 != title }
         func declare(_ id: NodeID, indent: String = "") {
             guard let n = c.nodes[id] else { return }
             let t = DiagramCatalog.effectiveType(id, in: c, parents: parents)
@@ -579,28 +550,29 @@ public enum PlantUMLFormat {
                 case .decision?: "agent"
                 default: DiagramDescriptor[c.type].export.plantuml ?? "rectangle"
                 }
-            out += "\(indent)\(kind) \"\(clean(n.text))\" as \(id.rawValue)\n"
+            out += "\(indent)\(kind) \(name(n.text)) as \(id.rawValue)\n"
         }
         // Zones, and boundaries that relationships end on, are rectangles holding their
         // branches (nested when one holds another), so relationships can end on them.
-        let groups = c.endGroups()
+        let groups = c.endGroups(all: title != nil)
         func members(_ g: EndGroup) -> [NodeID] { g.nodes + g.groups.flatMap(members) }
         let grouped = Set(groups.flatMap(members))
         for id in ids where !grouped.contains(id) { declare(id) }
         func group(_ g: EndGroup, _ indent: String) {
-            out += "\(indent)rectangle \"\(clean(g.title))\" as \(g.ref) {\n"
-            for id in g.nodes { declare(id, indent: indent + "  ") }
+            out += "\(indent)rectangle \(name(g.title)) as \(g.ref) {\n"
+            for id in g.nodes where id != title { declare(id, indent: indent + "  ") }
             for inner in g.groups { group(inner, indent + "  ") }
             out += "\(indent)}\n"
         }
         for g in groups { group(g, "") }
         for id in ids {
-            guard let p = parents[id], let n = c.nodes[id] else { continue }
+            guard let p = parents[id], p != title, let n = c.nodes[id] else { continue }
             out +=
                 "\(p.rawValue) --> \(id.rawValue)" + (n.edgeLabel.map { $0.isEmpty ? "" : " : \(clean($0))" } ?? "")
                 + "\n"
         }
         for r in c.relationships where c.has(r.from) && c.has(r.to) {
+            if let title, [r.from, r.to].contains(.topic(title)) { continue }
             out +=
                 "\(c.textRef(r.from)) ..> \(c.textRef(r.to))" + (r.label.isEmpty ? "" : " : \(clean(r.label))") + "\n"
         }

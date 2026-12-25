@@ -110,8 +110,9 @@ public enum MermaidER {
     }
 
     /// A column's line: as typed when it is a type, a name, keys (written `PK, FK`) and a
-    /// comment, a type or name Mermaid doesn't read as a word in backticks; otherwise a string
-    /// column named after it, the text kept as its comment. `key`: a primary key even if the
+    /// comment. Where Mermaid doesn't read its type or name as a word it has the nearest ones, and
+    /// its own begin its comment (`written`). Otherwise a string column named after it, the text
+    /// kept as its comment. `key`: a primary key even if the
     /// text doesn't say so.
     static func attribute(_ text: String, key: Bool = false) -> String {
         // Line breaks are spaces but in the comment.
@@ -120,13 +121,10 @@ public enum MermaidER {
         var col: ERColumn
         if let read = ERColumn(line) {
             col = read
-            if !isType(col.type) { col.type = "`\(rule.escaped(col.type, .word))`" }
-            if !isWord(col.name) { col.name = "`\(rule.escaped(col.name, .word))`" }
             col.comment = col.comment.map(quoted)
+            if !isType(col.type) || !isWord(col.name) { col = written(read) }
         } else {
-            var name = String(oneLine(text).map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") ? $0 : "_" })
-            if name.isEmpty { name = "column" }
-            if let f = name.first, (!f.isLetter && f != "_") || isKey(name) { name = "_" + name }
+            let name = nearest(oneLine(text), fallback: "column")
             col = ERColumn(type: "string", name: name, comment: quoted(text))
         }
         if key, !col.isPrimaryKey { col.keys.insert("PK", at: 0) }
@@ -340,6 +338,41 @@ public enum MermaidER {
         return ic
     }
 
+    /// A column whose type or name isn't a word to Mermaid (`int pk`, `List<int> 2nd`): the nearest that
+    /// are, with its own at the start of the comment, in coded backticks: `int _pk PK "#96;int pk#96;"`.
+    /// Mermaid 11.17 and later read a word in backticks; 10.9 and 11.12 refuse it (OPN-404).
+    static func written(_ col: ERColumn) -> ERColumn {
+        let own = "#96;\(rule.escaped(col.type, .word)) \(rule.escaped(col.name, .word))#96;"
+        return ERColumn(
+            type: oldWord(col.type), name: oldWord(col.name), keys: col.keys,
+            comment: own + (col.comment.map { " \(quoted($0))" } ?? ""))
+    }
+
+    /// The column whose own type and name begin its comment as it is written; any other as it is.
+    private static func own(_ col: ERColumn, comment: String?) -> ERColumn {
+        guard let m = comment?.wholeMatch(of: /#96;([^ ]+) ([^ ]+)#96;(?: (.*))?/.dotMatchesNewlines()) else {
+            return col
+        }
+        let read = ERColumn(
+            type: rule.decoded(String(m.1)), name: rule.decoded(String(m.2)), keys: col.keys,
+            comment: m.3.map { rule.decoded(String($0)) })
+        let (type, name) = (oldWord(read.type), oldWord(read.name))
+        return (type, name) == (col.type, col.name) && ERColumn(read.text) == read ? read : col
+    }
+
+    /// `s` where every version of Mermaid reads it as a word, else the nearest that is.
+    private static func oldWord(_ s: String) -> String {
+        s.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_\-\[\]()]*/) != nil && !isKey(s) ? s : nearest(s, fallback: "_")
+    }
+
+    /// `s` with `_` for each character but ASCII letters and digits, and before a digit or a key.
+    private static func nearest(_ s: String, fallback: String) -> String {
+        var name = String(s.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") ? $0 : "_" })
+        if name.isEmpty { name = fallback }
+        if let f = name.first, (!f.isLetter && f != "_") || isKey(name) { name = "_" + name }
+        return name
+    }
+
     /// The attributes in an entity body's text, as Mermaid's grammar reads them: each a type,
     /// a name, keys and a quoted comment, separated by spaces or line breaks, so one line may
     /// hold several (`int id PK "who" string name`). Comments are read, then decoded, so an
@@ -392,6 +425,7 @@ public enum MermaidER {
             }
             if t < tokens.count, tokens[t].mark == .quoted, !tokens[t].comma {
                 col.comment = rule.decoded(tokens[t].text)
+                col = own(col, comment: tokens[t].text)
                 t += 1
             }
             if t < tokens.count, tokens[t].comma { return nil }

@@ -89,7 +89,7 @@ extension MermaidFormat.Flavour {
     public static let flowchart = MermaidFormat.Flavour(
         "flowchart", headers: MermaidFormat.flowHeaders, needsDirection: true,
         opens: { $0.hasPrefix("flowchart") || $0.hasPrefix("graph") }, write: { MermaidFormat.flowchart($0) },
-        read: { MermaidFormat.flowParse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.graph($0) })
+        read: { MermaidFlow.parse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.graph($0) })
 
     public static let sequence = MermaidFormat.Flavour(
         "sequence", headers: ["sequenceDiagram"], opens: { $0.hasPrefix("sequencediagram") },
@@ -104,6 +104,6 @@ extension MermaidFormat {
     /// Any canvas as a flowchart. The title of a type that has one is the text's.
     static func flowchart(_ c: Canvas) -> String {
         let title = DiagramCatalog.hasTitle(c.type) ? c.nodes[c.root]?.text ?? "" : ""
-        return (title.isEmpty ? "" : "---\ntitle: \(yamlScalar(title))\n---\n") + Mermaid.flowchart(c)
+        return (title.isEmpty ? "" : "---\ntitle: \(yamlScalar(title))\n---\n") + MermaidFlow.export(c)
     }
 }

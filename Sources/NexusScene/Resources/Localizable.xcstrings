@@ -141,6 +141,10 @@
       "comment" : "Starter summary (Home's template shelf, starter picker)",
       "extractionState" : "migrated"
     },
+    "Flowchart statement" : {
+      "comment" : "UI text (MermaidFlow.swift)",
+      "extractionState" : "migrated"
+    },
     "Home and small office network" : {
       "comment" : "Starter name (Home's template shelf, starter picker)",
       "extractionState" : "migrated"

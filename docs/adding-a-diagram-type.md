@@ -607,6 +607,9 @@ flavours open the same header. Such a flavour also gives `claims`, which looks a
 the header for a mark its exporter writes (`classDef openNexusNetwork`). A flavour that claims the
 text is asked first; without the mark it is `flowchart`'s.
 
+`MermaidFlow` writes every type whose package says `flowchart`, and `MermaidFlowReader` reads both
+flavours' text, so a label in quotes or a subgraph means the same in either.
+
 `MermaidC4` does it for the C4 diagram and `c4` (`C4Context`, `C4Container`, `C4Component`; which one
 follows from the kinds on the canvas). Where Mermaid has an argument each for what the model keeps as
 one text, the flavour splits it: an element's name, `[technology]` and description are its lines. What

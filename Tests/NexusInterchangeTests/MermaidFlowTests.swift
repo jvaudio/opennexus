@@ -93,6 +93,26 @@ import Testing
 
     // MARK: Labels
 
+    @Test func flowchartText() {
+        var c = Canvas(id: "c1", title: "Reset", type: .flowchart, rootText: "Forgot password")
+        var undo = UndoStack()
+        c.edit("Seed", undo: &undo) { e in
+            let q = try! e.addChild(of: e.canvas.root, text: "Account exists?")
+            let y = try! e.addChild(of: q, text: "Create \"reset\" token")
+            e.update(y) { $0.edgeLabel = "Yes" }
+        }
+        #expect(
+            Mermaid.flowchart(c) == """
+                flowchart TD
+                    n1(["Forgot password"])
+                    n2{"Account exists?"}
+                    n3["Create #quot;reset#quot; token"]
+                    n1 --> n2
+                    n2 -->|Yes| n3
+
+                """)
+    }
+
     /// The ticket's labels: brackets, braces and quotes on a line, and a topic with no name. Ordinary
     /// labels are as they were.
     @Test func bracketsAndQuotesOnALine() throws {
