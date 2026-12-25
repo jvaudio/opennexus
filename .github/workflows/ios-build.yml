@@ -25,6 +25,8 @@ on:
       - "Package.swift"
       - "scripts/build-ios.sh"
       - "scripts/test-ios.py"
+      - "scripts/vision_down.py"
+      - "Tests/VisionProbe/**"
       - ".github/workflows/ios-build.yml"
 
 concurrency:

@@ -857,6 +857,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         image.draw(in: CGRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
         let im = try Interchange.importFile(name: "garden.png", data: rep.representation(using: .png, properties: [:])!)
+        #expect(VisionProbe.failed(in: im.report.approximationLines) == nil, "\(VisionProbe.broke)")
         #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         let c = im.canvases[0]
         func children(_ id: NodeID) -> [String] { c.nodes[id]?.children.compactMap { c.nodes[$0]?.text } ?? [] }
@@ -948,6 +949,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
     func fishboneSubCausesReadBack(headRight: Bool) throws {
         let png = Self.fishboneWithSubCauses(headRight: headRight)
         let im = try Interchange.importFile(name: "fishbone.png", data: png)
+        #expect(VisionProbe.failed(in: im.report.approximationLines) == nil, "\(VisionProbe.broke)")
         #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         let c = im.canvases[0]
         func outline(_ id: NodeID, _ d: Int = 0) -> String {
@@ -989,6 +991,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
                 ("Pasta", 48, 26),
             ], size: CGSize(width: 700, height: 360))
         let im = try Interchange.importFile(name: "trip.png", data: png)
+        #expect(VisionProbe.failed(in: im.report.approximationLines) == nil, "\(VisionProbe.broke)")
         #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         #expect(im.report.format == "Image")
         let c = im.canvases[0]
@@ -1023,6 +1026,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         }
         pdf.closePDF()
         let im = try Interchange.importFile(name: "garden.pdf", data: data as Data)
+        #expect(VisionProbe.failed(in: im.report.approximationLines) == nil, "\(VisionProbe.broke)")
         #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         let c = im.canvases[0]
         #expect(c.nodes[c.root]?.text == "Garden")
