@@ -4,8 +4,8 @@ import Synchronization
 
 // What a guarded provider reads from settings at each request (OPN-125, routing R3): the same
 // preferences Settings › AI and Settings › Privacy & Data write, read from any thread when a
-// request starts, never copied when the provider is made. Nothing here chooses a provider or
-// records a consent: R4's chooser and consent sheet do, through `ProviderSettings`.
+// request starts, never copied when the provider is made. Settings › AI's chooser and the
+// consent sheet write them, through `ProviderSettings`.
 
 extension ProviderPolicy {
     /// Provider `id`'s policy as Settings keeps it in `prefs`: on or off (Settings › AI,
@@ -102,7 +102,9 @@ extension ProviderSettings {
     /// Whether provider `c`'s requests leave the device: its address is off it, or its model is
     /// one a server on this device marks as a cloud model, or might (D742, D753). With no model
     /// chosen, a server on this device has nothing to send.
-    func leavesDevice(_ c: ProviderConfig) -> Bool {
+    func leavesDevice(_ c: ProviderConfig) -> Bool { Self.leavesDevice(c, prefs) }
+
+    static func leavesDevice(_ c: ProviderConfig, _ prefs: Preferences) -> Bool {
         if c.locality.leavesDevice { return true }
         return !c.model.isEmpty
             && CloudModel.mark(c.model, on: c.preset, listing: prefs.cloudListings[c.id]) != .unmarked
@@ -114,10 +116,11 @@ extension ProviderSettings {
     }
 
     /// Records that the person agreed to send AI requests to provider `id`, at the host its
-    /// address names now, under today's consent text (`ProviderConsent.textVersion`). For
-    /// R4's consent sheet, which shows that text: nothing calls this yet. A provider on this
-    /// device needs no consent unless its model is, or might be, a cloud model, and one without a valid
-    /// address can't have one. Whether it was recorded.
+    /// address names now, under today's consent text (`ProviderConsent.textVersion`). Only the
+    /// consent sheet, which shows that text, calls it (`CanvasController.agreeToSend`; a test
+    /// checks the sources). A provider on this device needs no consent unless its model is, or
+    /// might be, a cloud model, and one without a valid address can't have one. Whether it was
+    /// recorded.
     @discardableResult
     package func recordConsent(for id: ProviderID) -> Bool {
         guard let c = config(id), leavesDevice(c), let host = c.host,

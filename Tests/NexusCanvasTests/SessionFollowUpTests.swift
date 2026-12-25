@@ -59,13 +59,13 @@ import Testing
         #expect(store.model.chats == [chat])
     }
 
-    /// Chats in the file itself are the file's.
+    /// Chats in the file itself are the file's, and those kept here come beside them (OPN-407).
     @Test func chatsInTheFileAreRead() {
         var inFile = document()
         inFile.chats = [AIChat(id: "file", title: "In the file")]
         let store = window(nil)
         SessionFile.read(store, inFile, keptChats: { kept($0) })
-        #expect(store.model.chats == inFile.chats)
+        #expect(store.model.chats == inFile.chats + [chat])
     }
 
     /// Only the file's own key opens it from memory; otherwise nothing changes, and the app goes

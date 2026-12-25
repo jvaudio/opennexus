@@ -1,3 +1,4 @@
+import NexusAI
 import NexusCore
 import NexusScene
 import NexusTheme
@@ -9,8 +10,11 @@ import AppKit
 import UIKit
 #endif
 
+/// Who answers (D736): Apple's model, or one provider that's set up below. One choice for the
+/// whole app; each row is a button.
 struct AISettingsPane: View {
     var availability: AIAvailability
+    var settings: ProviderSettings
     @Environment(\.colorScheme) private var scheme
     /// The chosen model is marked in Aurora, the on-device AI colour (artboard 29), not the
     /// system's teal.
@@ -25,12 +29,23 @@ struct AISettingsPane: View {
 
     /// The model rows (the rest of the AI pane comes from the schema).
     var body: some View {
+        let chosen = settings.chosen
         VStack(alignment: .leading, spacing: 12) {
-            modelRow(
-                selected: true, title: Loc.t("Apple on-device model"), badge: Loc.t("Default"),
-                detail: Loc.t(
-                    "Foundation Models framework. Text and images, tool calling for diagram actions. No download."),
-                status: availability)
+            choice(.apple, chosen: chosen, name: Loc.t("Apple on-device model")) {
+                modelRow(
+                    selected: chosen == .apple, title: Loc.t("Apple on-device model"), badge: Loc.t("Default"),
+                    detail: Loc.t(
+                        "Foundation Models framework. Text and images, tool calling for diagram actions. No download."),
+                    status: availability)
+            }
+            ForEach(settings.choices) { c in
+                choice(c.id, chosen: chosen, name: c.name) {
+                    modelRow(
+                        selected: chosen == c.id, title: c.name, badge: nil, detail: settings.choiceDetail(c),
+                        status: nil)
+                }
+                .disabled(settings.choiceGap(c.id) != nil)
+            }
             #if os(macOS)
             // A placeholder for a later release (OPN-123). Local servers and cloud providers
             // are under Providers (OPN-124).
@@ -51,6 +66,20 @@ struct AISettingsPane: View {
             .opacity(0.55)
             #endif
         }
+    }
+
+    func choice(
+        _ id: ProviderID, chosen: ProviderID, name: String, @ViewBuilder row: () -> some View
+    ) -> some View {
+        Button {
+            settings.choose(id)
+        } label: {
+            row().contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Loc.f("Use %@ for AI", name))
+        .accessibilityAddTraits(chosen == id ? .isSelected : [])
+        .accessibilityIdentifier("settings.ai.use.\(id.rawValue)")
     }
 
     func modelRow(

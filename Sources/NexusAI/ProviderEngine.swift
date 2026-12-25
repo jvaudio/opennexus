@@ -1,5 +1,6 @@
 import Foundation
 import NexusCore
+import Synchronization
 
 /// The AI features on any provider (OPN-120, OPN-163): ghost ideas, plans of edits and text
 /// answers, asked the way `AppleEngine` asks Apple's model. Structured answers come from a
@@ -294,9 +295,74 @@ public struct ProviderEngine: AIEngine {
     }
 }
 
+/// Who asked for a request (D737).
+public enum AIOrigin: Sendable {
+    /// The person did: a command, a chip, a question.
+    case asked
+    /// Nobody did: ideas that appear by themselves. They never leave the device.
+    case byItself
+}
+
+/// What answered one request, as its guard reported it (OPN-170): the first event of a request
+/// that left the device is the guard's own count of what it masked (`ModelEvent.masked`), and a
+/// request without one stayed. Empty until something answered, so a refused request has none.
+/// Read from any thread.
+public final class AIReceipt: Sendable {
+    private let state = Mutex<AIVia?>(nil)
+
+    public init() {}
+
+    /// What answered, or nil while nothing has.
+    public var via: AIVia? { state.withLock { $0 } }
+
+    func report(_ via: AIVia) { state.withLock { $0 = via } }
+}
+
+/// A guarded provider that writes down, on `receipt`, what the guard says of each request
+/// before passing on the first event of its answer.
+struct ReportingProvider: ModelProvider {
+    let guarded: GuardedProvider
+    let receipt: AIReceipt
+
+    var id: ProviderID { guarded.id }
+    var name: String { guarded.name }
+    var locality: ProviderLocality { guarded.locality }
+    var capabilities: AICapabilities { guarded.capabilities }
+    var availability: AIAvailability { guarded.availability }
+
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, any Error> {
+        let events = guarded.stream(request)
+        let name = guarded.name
+        // A request that stays, by the guard's word: in this process, or a server on this device.
+        let stayed: AIVia.Place = guarded.locality == .onDevice ? .device : .server
+        return AsyncThrowingStream { c in
+            let task = Task {
+                var reported = false
+                do {
+                    for try await e in events {
+                        if !reported {
+                            reported = true
+                            if case .masked(let n) = e {
+                                receipt.report(AIVia(name: name, place: .cloud, masked: n))
+                            } else {
+                                receipt.report(AIVia(name: name, place: stayed))
+                            }
+                        }
+                        c.yield(e)
+                    }
+                    c.finish()
+                } catch {
+                    c.finish(throwing: error)
+                }
+            }
+            c.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
 /// Where a request goes, as the router decides it before anything is sent (OPN-125, routing
-/// R3; design §2 (e)): what R4's badge shows before sending and saves with each answer.
-/// Codable, so an answer can keep it; nothing saves one yet.
+/// R3; design §2 (e)): what the AI panel shows before sending. What an answer keeps is what the
+/// guard reported (`AIReceipt`).
 public struct AIDestination: Codable, Equatable, Sendable {
     /// The provider's name, as people see it ("Apple on-device", "DeepSeek").
     public var name: String
@@ -334,8 +400,8 @@ public struct AIDestination: Codable, Equatable, Sendable {
 /// it's ever called directly. Every other refusal (the switches, consent) is the guard's,
 /// before anything is sent: never a silent move to another provider.
 ///
-/// Each open document has one router (`DocumentAI`), shared by all its controllers. Nothing
-/// in the app chooses a provider yet (routing slice R4).
+/// Each open document has one router (`DocumentAI`), shared by all its controllers, which
+/// follows the one choice in Settings › AI (`ai.provider`, D736).
 public final class AIRouter: AIEngine, @unchecked Sendable {
     public let onDevice: any AIEngine
     /// The lock of the document this router serves: every provider it makes or adopts reads it.
@@ -369,6 +435,9 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
         if let made, made.needsListing { Task { await made.readListing() } }
         return made
     }
+
+    /// Chooses the on-device model.
+    package func chooseOnDevice() { chosenLock.withLock { chosen = nil } }
 
     /// Chooses a provider the factory doesn't make (a sign-in provider), behind this document's
     /// lock, the switches of `network` and `policy`. The host its consent must name is the one
@@ -411,40 +480,79 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
     public struct Routed {
         public var engine: any AIEngine
         public var destination: AIDestination
+        /// Why the chosen provider was passed over for the on-device model, if it was: turned
+        /// off since it was chosen, or the lock's own line. Nil for a request nobody asked for.
+        public var passedOver: ProviderError?
     }
 
     /// The engine for the next request and its destination, from one reading of the lock and
     /// of the provider's on-off setting, on the task starting the request. Locked or
     /// unreadable, a provider off this device isn't used; nor is a provider turned off since
     /// it was chosen: the request goes to the on-device model (a server on this device still
-    /// answers while the document is locked). Keep `destination` with the answer.
-    public func routed() -> Routed {
-        let (chosen, locked) = pick()
-        if let (p, leaves) = chosen {
-            let masked = leaves && p.policy.masking().masksAnything
+    /// answers while the document is locked). A request nobody asked for (`.byItself`) isn't
+    /// sent off the device whatever is chosen (D737). What answers is written on `receipt`,
+    /// for the answer to keep.
+    public func routed(_ origin: AIOrigin = .asked, receipt: AIReceipt? = nil) -> Routed {
+        let next = pick(origin)
+        if let p = next.provider {
+            let masked = next.leaves && p.policy.masking().masksAnything
+            var answering: any ModelProvider = p
+            if let receipt { answering = ReportingProvider(guarded: p, receipt: receipt) }
             return Routed(
-                engine: ProviderEngine(p),
-                destination: AIDestination(name: p.name, onDevice: !leaves, masked: masked, locked: locked))
+                engine: ProviderEngine(answering),
+                destination: AIDestination(
+                    name: p.name, onDevice: !next.leaves, masked: masked, locked: next.locked))
         }
         let name = (onDevice as? any ModelProvider)?.name ?? AppleEngine.displayName
+        receipt?.report(AIVia(name: name, place: .device))
         return Routed(
-            engine: onDevice, destination: AIDestination(name: name, onDevice: true, masked: false, locked: locked))
+            engine: onDevice,
+            destination: AIDestination(name: name, onDevice: true, masked: false, locked: next.locked),
+            passedOver: next.passedOver)
     }
 
-    /// The provider the next request goes to and whether that is off this device, nil for the
-    /// on-device model; and whether the document counts as locked. One reading of each.
-    private func pick() -> (chosen: (provider: GuardedProvider, leaves: Bool)?, locked: Bool) {
+    private struct Pick {
+        /// The provider the next request goes to, nil for the on-device model.
+        var provider: GuardedProvider?
+        /// Whether that is off this device.
+        var leaves = false
+        /// Whether the document counts as locked.
+        var locked: Bool
+        /// Why the chosen provider isn't `provider`.
+        var passedOver: ProviderError?
+    }
+
+    /// Where the next request goes, from one reading of the lock and the on-off setting.
+    private func pick(_ origin: AIOrigin = .asked) -> Pick {
         let locked = lock.read() != false
-        guard let p = provider, p.id != .apple, p.isOn else { return (nil, locked) }
+        guard let p = provider, p.id != .apple else { return Pick(locked: locked) }
+        guard p.isOn else { return Pick(locked: locked, passedOver: .providerOff) }
         let leaves = p.locality.leavesDevice
-        if leaves && locked { return (nil, locked) }
-        return ((provider: p, leaves: leaves), locked)
+        if origin == .byItself {
+            return leaves ? Pick(locked: locked) : Pick(provider: p.stayingOnDevice(), locked: locked)
+        }
+        if leaves && locked { return Pick(locked: locked, passedOver: p.lockRefusal) }
+        return Pick(provider: p, leaves: leaves, locked: locked)
+    }
+
+    /// Whether the next request someone asks for would be refused only because they haven't
+    /// agreed to send requests to the chosen provider: the consent sheet asks then. The request
+    /// is checked again when it's made.
+    package var needsConsent: Bool { pick().provider?.refusal == .noConsent }
+
+    /// Whether the chosen provider's listing of its cloud models must be read before the next
+    /// request is routed (`readListing`, D753).
+    package var needsListing: Bool { provider?.needsListing == true }
+
+    /// What the model can do now for a request of `origin`.
+    package func availability(for origin: AIOrigin) -> AIAvailability {
+        pick(origin).provider?.availability ?? onDevice.availability
     }
 
     /// The engine for the next request, chosen as `routed()` chooses it, without reading what
     /// only its destination needs: the interface asks this whenever it reads `availability`.
     public func route() -> any AIEngine {
-        if let (p, _) = pick().chosen { return ProviderEngine(p) }
+        if let p = pick().provider { return ProviderEngine(p) }
         return onDevice
     }
 
@@ -475,7 +583,7 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
     private func onceListed<T: Sendable>(
         _ start: @escaping @Sendable (any AIEngine) -> AsyncThrowingStream<T, any Error>
     ) -> AsyncThrowingStream<T, any Error> {
-        guard provider?.needsListing == true else { return start(route()) }
+        guard needsListing else { return start(route()) }
         return AsyncThrowingStream { c in
             let task = Task {
                 await self.readListing()

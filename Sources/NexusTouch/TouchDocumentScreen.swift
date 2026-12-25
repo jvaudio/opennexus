@@ -66,6 +66,8 @@ public struct TouchDocumentScreen: View {
                     .accessibilityLabel(Loc.t("Format panel"))
             }
         }
+        // Over the whole screen, whichever view it shows (OPN-171).
+        .overlay { AIConsentLayer(controller: controller) }
         .onChange(of: compact, initial: true) { _, on in model.setCompact(on) }
         .sheet(item: Binding(get: { compact ? model.request : nil }, set: { if $0 == nil { model.closeRequest() } })) {
             r in
@@ -75,6 +77,7 @@ public struct TouchDocumentScreen: View {
         }
         .sheet(isPresented: compactPanel) {
             CanvasTrailingPanel(controller: controller)
+                .overlay { AIConsentLayer(controller: controller) }
                 .presentationDetents([.medium, .large])
         }
         .statusBarHidden(model.immersive)

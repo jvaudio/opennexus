@@ -108,6 +108,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         ]
         NSLayoutConstraint.activate(modeConstraints[.canvas]!)
         window.contentView = content
+        // Over the canvas, the Outline and the panel alike, so it's seen in every view (OPN-171).
+        AIConsentHost.install(for: controller, over: content)
 
         let toolbar = NSToolbar(identifier: "DocumentToolbar")
         toolbar.delegate = self
@@ -286,6 +288,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     private func wireDiagramHooks() {
         controller.onViewMode = { [weak self] m in self?.applyViewMode(m) }
         controller.onOpenAISettings = { AppPreferences.shared.showSettings(pane: "ai") }
+        // AI requests go where Settings › AI says (D736).
+        document_.store.ai.follow(.shared) { .shared }
         controller.onRebind = { AppPreferences.shared.showSettings(pane: "shortcuts", record: $0) }
         controller.onOpenSettings = { AppPreferences.shared.showSettings(pane: $0) }
         controller.documentPath = document_.fileURL?.path
@@ -533,7 +537,7 @@ struct ThemeButton: View {
     }
 }
 
-/// "On-device · Apple": which local model is active. Nothing leaves the Mac.
+/// "Apple on-device · ready": which model answers AI requests, in Aurora while it's Apple's own.
 struct AIStatusChip: View {
     var controller: CanvasController
     /// Aurora ink, light and dark designed together.
@@ -545,22 +549,24 @@ struct AIStatusChip: View {
 
     var body: some View {
         let a = controller.aiAvailability
+        let own = controller.aiIsOnDevice
         Button {
             if a.canRun { controller.toggleAIPanel() } else { controller.requestGhosts() }
         } label: {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(a.canRun ? Tokens.Signal.auroraLight.swiftUIColor : Color.secondary)
+                    .fill(!a.canRun ? Color.secondary : own ? Tokens.Signal.auroraLight.swiftUIColor : .orange)
                     .frame(width: 7, height: 7)
-                Text(a.chip).foregroundStyle(a.canRun ? Color(nsColor: Self.ink) : .secondary)
+                Text(controller.aiChip)
+                    .foregroundStyle(!a.canRun ? Color.secondary : own ? Color(nsColor: Self.ink) : .primary)
             }
         }
         .buttonStyle(.plain)
         .opacity(Preferences.shared.bool(AISettingsKeys.statusChip) ? 1 : 0)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .background(Tokens.Signal.auroraLight.swiftUIColor.opacity(0.1), in: Capsule())
-        .accessibilityLabel(Loc.f("AI: %@. Nothing leaves this Mac.", controller.aiAvailability.chip))
+        .background((own ? Tokens.Signal.auroraLight.swiftUIColor : .orange).opacity(0.1), in: Capsule())
+        .accessibilityLabel(Loc.f("AI: %@. %@.", controller.aiChip, controller.aiLeaves))
     }
 }
 

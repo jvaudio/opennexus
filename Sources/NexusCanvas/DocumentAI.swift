@@ -44,8 +44,9 @@ public enum SessionAILock: Equatable, Sendable {
 /// one exception: in a live session, someone who may edit can lock the document, for everyone
 /// (`canChangeLock`). Nobody can unlock it there.
 ///
-/// Nothing chooses a provider yet (routing slice R4): the router answers with Apple's
-/// on-device model, as before.
+/// Which provider answers is the one choice in Settings › AI (`ai.provider`, D736), which the
+/// document's window has it follow (`follow`). A document nobody does that for (an export's
+/// copy, a share link's, an agent's) answers with Apple's on-device model.
 @MainActor
 @Observable
 public final class DocumentAI {
@@ -69,6 +70,16 @@ public final class DocumentAI {
     public private(set) var isClosed = false
     /// Real content has been read: a later read may lock, never unlock.
     @ObservationIgnored private(set) var hasRead: Bool
+    /// Where the choice of provider is kept, and Settings › AI's providers, made only once one
+    /// other than Apple's is chosen.
+    @ObservationIgnored private var following: (prefs: Preferences, settings: @MainActor () -> ProviderSettings)?
+    /// The configuration last given to the router; nil for Apple's model.
+    @ObservationIgnored private var applied: ProviderConfig?
+    /// Bumped when a local server's listing was read, or couldn't be: what the interface says of
+    /// the next request depends on it.
+    private var listingReads = 0
+    /// The provider that was off when the person was last told so (`CanvasController`).
+    @ObservationIgnored var toldOff: ProviderID?
     /// Every value published to the lock, as it's published (tests watch every step).
     @ObservationIgnored package var onPublish: ((Bool?) -> Void)?
 
@@ -88,6 +99,76 @@ public final class DocumentAI {
         hasRead = false
         lock = DocumentLock(nil)
         router = AIRouter(lock: lock, onDevice: onDevice)
+    }
+
+    // MARK: The chosen provider (D736)
+
+    /// Has the document's requests go where Settings › AI says: `prefs` holds the choice and
+    /// `settings` the providers, which read the same `prefs`.
+    public func follow(_ prefs: Preferences, _ settings: @escaping @MainActor () -> ProviderSettings) {
+        following = (prefs, settings)
+        updateChoice()
+    }
+
+    /// Settings › AI's providers while one other than Apple's is chosen; nil otherwise, so
+    /// someone who never chose one has nothing more read, from the Keychain or elsewhere.
+    var settings: ProviderSettings? {
+        guard let following, ProviderSettings.choice(following.prefs) != .apple else { return nil }
+        return following.settings()
+    }
+
+    /// The preferences the choice, the providers and Data masking are kept in.
+    var followedPrefs: Preferences? { following?.prefs }
+
+    /// The chosen provider as Settings › AI has it, on or off; nil for Apple's model.
+    var chosenConfig: ProviderConfig? { settings?.chosenConfig }
+
+    /// Puts the choice, as it is now, in the router: asked before every request and whenever
+    /// the interface says where the next one goes, so no change can be missed. The provider's
+    /// guard still reads everything else at each request. Whether the choice had changed.
+    @discardableResult
+    func updateChoice() -> Bool {
+        guard following != nil else { return false }
+        let settings = settings
+        let config = settings?.chosenConfig
+        guard config != applied else { return false }
+        applied = config
+        guard let settings, let config, config.enabled else {
+            router.chooseOnDevice()
+            return true
+        }
+        router.choose(
+            config, allowList: HostAllowList(), network: settings.network(), key: settings.keys.reader(for: config),
+            policy: .settings(for: config.id, prefs: settings.prefs))
+        if router.needsListing {
+            Task { [weak self, router] in
+                await router.readListing()
+                self?.listingWasRead()
+            }
+        }
+        return true
+    }
+
+    /// The chosen provider's listing was asked for (D753): Settings › AI and the interface say
+    /// what is known now.
+    func listingWasRead() {
+        listingReads += 1
+        if let applied { settings?.listingWasRead(applied.id, failed: router.needsListing) }
+    }
+
+    /// Where the next request someone asks for goes, for the interface: observable, and read
+    /// again whenever something it depends on changes.
+    var route: AIRoute {
+        updateChoice()
+        _ = (following?.prefs.revision, listingReads, locksCloud)
+        let next = router.routed()
+        let off = chosenConfig.flatMap { $0.enabled ? nil : $0 }
+        let provider = next.passedOver == nil && off == nil ? router.provider : nil
+        let place: AIVia.Place = !next.destination.onDevice ? .cloud : provider == nil ? .device : .server
+        return AIRoute(
+            destination: next.destination, place: place, mark: place == .device ? nil : provider?.localMark,
+            chosen: chosenConfig?.name ?? router.provider?.name,
+            passedOver: off == nil ? next.passedOver : .providerOff)
     }
 
     /// Whether a provider off this device may have the document's content now: the lock as

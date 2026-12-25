@@ -243,3 +243,31 @@ private enum FirstGhostBudget {
         #expect(ImageStructurer.instructions.contains("no headings"))
     }
 }
+
+/// A text shortened before it's masked (`Masker.cut`): it ends before anything masking would have
+/// found that the rest of the text is needed to recognise.
+@Suite struct MaskerCutTests {
+    static func options(_ kinds: Set<Masker.Kind> = [], custom: [String] = []) -> Masker.Options {
+        var o = Masker.Options()
+        o.kinds = kinds.union([.custom])
+        o.custom = custom
+        return o
+    }
+
+    @Test func aTextIsCutOutsideWhatWouldBeMasked() {
+        let o = Self.options()
+        #expect(Masker.cut("short", to: 20, options: o) == "short")
+        #expect(Masker.cut("abcdefghij", to: 4, options: o) == "abcd")
+        #expect(Masker.cut("mail dana.ruiz@example.com now", to: 19, options: o) == "mail ")
+        #expect(Masker.cut("mail dana.ruiz@example.com now", to: 27, options: o) == "mail dana.ruiz@example.com ")
+        #expect(Masker.cut("call +1 (415) 555-0134 now", to: 14, options: o) == "call ")
+        #expect(Masker.cut("key sk_live_abcdefghijklmnop now", to: 14, options: o) == "key ")
+    }
+
+    /// A pattern of the person's own that reads past the cut: what it hides goes too.
+    @Test func aPatternThatNeedsTheRestCounts() {
+        let o = Self.options(custom: [#"T-\d+(?= secret)"#, #"Project \w+"#])
+        #expect(Masker.cut("see T-1234 secret plans", to: 12, options: o) == "see ")
+        #expect(Masker.cut("on Project Falcon today", to: 13, options: o) == "on ")
+    }
+}

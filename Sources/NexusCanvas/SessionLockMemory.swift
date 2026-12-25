@@ -102,10 +102,14 @@ extension CollabCenter {
             guard let self, let store else { return }
             // A copy of the session's file is a document of its own from here: unlocking it says
             // nothing of the original.
-            guard isSessionsFile(fileURL, documentID) else { return Self.separate(store) }
+            guard isSessionsFile(fileURL, documentID) else {
+                return Self.separate(store, from: fileURL == nil ? nil : documentID)
+            }
             // Nor does it if this file may have taken the original's place, and the person hasn't said
-            // what became of the password (D877).
-            guard !isUnanswered(documentID, store.fileSeal.forSession(at: fileURL)) else { return }
+            // what became of the password (D877), or may be a copy of one that isn't found (D876).
+            guard store.missingSession == nil,
+                !isUnanswered(documentID, store.fileSeal.forSession(at: fileURL))
+            else { return }
             remember(documentID, .lifted)
         }
     }

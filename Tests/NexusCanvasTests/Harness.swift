@@ -27,8 +27,12 @@ final class CanvasHarness {
     let host: CanvasHostView
     let window: NSWindow
 
-    init(model: DocumentModel = .blank(), width: CGFloat = 1440, height: CGFloat = 860) {
-        store = DocumentStore(model: model)
+    /// `onDevice` stands in for Apple's model behind the document's own router.
+    init(
+        model: DocumentModel = .blank(), width: CGFloat = 1440, height: CGFloat = 860,
+        onDevice: (any AIEngine)? = nil
+    ) {
+        store = onDevice.map { DocumentStore(model: model, onDevice: $0) } ?? DocumentStore(model: model)
         store.undoRegistrar = undo
         controller = CanvasController(store: store)
         // The controller reaches the platform through its host (M47a): a memory one here.

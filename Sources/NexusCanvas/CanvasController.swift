@@ -136,6 +136,16 @@ public final class CanvasController {
     public internal(set) var previewPlan: ChangePlan?
     /// "Apple Intelligence is off…": shown in place when an entry point can't run.
     public internal(set) var aiNotice: String?
+    /// The consent sheet: the provider an AI request is waiting to be sent to (OPN-171).
+    public internal(set) var aiConsent: AIConsentAsk?
+    /// The request waiting for it. In memory only, and gone with the sheet.
+    @ObservationIgnored var aiHeld: AIHeldRequest?
+    /// Where this window can show the sheet (`AIConsentHost`).
+    @ObservationIgnored var consentHosts: [WeakConsentHost] = []
+    /// A place for the sheet came, went or shows it now (tests wait for it).
+    @ObservationIgnored var onConsentPlace: (() -> Void)?
+    /// Where the request the panel is waiting for goes.
+    var aiGoing: AIDestination?
     /// Time from ⌥Space to the first ghost, for the performance budget.
     public internal(set) var lastGhostLatency: TimeInterval?
     @ObservationIgnored var aiTask: Task<Void, Never>?
@@ -567,6 +577,7 @@ public final class CanvasController {
         // Someone else's edit in a live session (M46) never moves this person to its canvas.
         let remote = store.applyingRemote
         if patch.isEmpty { hideOrShowTexts() }
+        if store.replacingWhole, store.ai.sealed { dropHeldAI() }
         let ended = !committingOwnPatch && endEditingWithoutAPlace(patch)
         // Read whole (opening, Revert To Saved, a read-only document's change on disk): every
         // window redraws, whichever tab it shows; one whose tab is gone shows the first.
@@ -838,6 +849,7 @@ public final class CanvasController {
     public func handleKey(_ chord: KeyChord, characters: String?) -> KeyResult {
         if !hasPressedKey { hasPressedKey = true }
         if tip != nil { tip = nil }
+        if aiConsent != nil { return handleConsentKey(chord) ? .handled : .ignored }
         if palette != nil { return handlePaletteKey(chord, characters: characters) ? .handled : .ignored }
         if jump != nil { return handleJumpKey(chord, characters: characters) ? .handled : .ignored }
         if present != nil, mode == .select {

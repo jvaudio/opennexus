@@ -295,7 +295,7 @@ enum WhatsNew {
 
         **Technical diagrams.** Flowcharts, data flow with live rule checks, threat models with STRIDE, architecture, sequence and swimlanes.
 
-        **On-device AI.** Ghost suggestions (⌥Space), the prompt bar (⇧⌘Space) and the AI panel (⇧⌘J). Nothing leaves this Mac.
+        **On-device AI.** Ghost suggestions (⌥Space), the prompt bar (⇧⌘Space) and the AI panel (⇧⌘J). They run on this Mac unless you choose another provider in Settings › AI.
 
         **Files that outlive the app.** Diff-friendly .nexus packages, Xmind import with a report, export to PNG, SVG, PDF, Mermaid, PlantUML, draw.io, Markdown, Word and more — never with a watermark.
 

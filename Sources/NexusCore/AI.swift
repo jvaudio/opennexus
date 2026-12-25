@@ -59,10 +59,13 @@ public enum MapContext {
     ///     - Growth 2027
     ///       - Onboarding
     ///         - Welcome email
-    /// `notes: false` keeps notes out (Settings › Privacy & Data › Let AI read notes).
-    public static func outline(_ c: Canvas, from top: NodeID? = nil, depth: Depth = .balanced, notes: Bool = true)
-        -> String
-    {
+    /// `notes: false` keeps notes out (Settings › Privacy & Data › Let AI read notes). `cut`
+    /// shortens a long note: for a request, `Masker.cut`, since the request is masked only later
+    /// and half an address isn't recognised as one.
+    public static func outline(
+        _ c: Canvas, from top: NodeID? = nil, depth: Depth = .balanced, notes: Bool = true,
+        cut: (String, Int) -> String = { String($0.prefix($1)) }
+    ) -> String {
         var lines: [String] = []
         var count = 0
         func walk(_ id: NodeID, _ d: Int) {
@@ -73,7 +76,7 @@ public enum MapContext {
             lines.append(line)
             count += line.count
             if notes, depth.includeNotes, let note = n.note?.text, !note.isEmpty {
-                let short = note.prefix(240).replacingOccurrences(of: "\n", with: " ")
+                let short = cut(note.replacingOccurrences(of: "\n", with: " "), 240)
                 lines.append(String(repeating: "  ", count: d + 1) + "note: " + short)
                 count += short.count
             }
@@ -258,16 +261,64 @@ public struct ChangePlan: Hashable, Sendable, JSONRepresentable {
 
 // MARK: Chats (artboard 28 / 52)
 
+/// What answered a request, as the provider's guard reported it with the answer (OPN-125,
+/// OPN-170): never worked out from the settings, which may have changed since. The AI panel's
+/// badge reads it, and a chat keeps it with the message, in the document.
+public struct AIVia: Hashable, Sendable, JSONRepresentable {
+    public enum Place: String, Sendable {
+        /// Apple's model, in this process.
+        case device
+        /// A server on this device (Ollama, LM Studio).
+        case server
+        /// Off this device, or a model a server on it marks, or might mark, as a cloud model.
+        case cloud
+    }
+
+    /// The provider's name, as people see it ("Apple on-device", "DeepSeek").
+    public var name: String
+    public var place: Place
+    /// How many items were masked before the request left. 0 for one that stayed.
+    public var masked: Int
+
+    public init(name: String, place: Place, masked: Int = 0) {
+        self.name = name
+        self.place = place
+        self.masked = masked
+    }
+
+    public init(json: JSONValue, path: String) throws {
+        var r = try ObjectReader(json, path: path)
+        name = try r.string("name")
+        guard let p = Place(rawValue: try r.string("runs")) else {
+            throw ModelDecodingError(path: "\(path).runs", "expected device, server or cloud")
+        }
+        place = p
+        masked = try r.optionalInt("masked", in: 0...1_000_000) ?? 0
+    }
+
+    public var json: JSONValue {
+        var w = ObjectWriter(extra: [:])
+        w.set("name", name)
+        w.set("runs", place.rawValue)
+        if place == .cloud { w.set("masked", Double(masked)) }
+        return w.value
+    }
+}
+
 public struct AIMessage: Hashable, Sendable, JSONRepresentable {
     public var role: String  // user | assistant
     public var text: String
     public var plan: ChangePlan?
     public var applied: Bool = false
+    /// What answered (an assistant's message). Nil for one kept by an earlier version, or for a
+    /// request that was refused before it went anywhere.
+    public var via: AIVia?
 
-    public init(role: String, text: String, plan: ChangePlan? = nil) {
+    public init(role: String, text: String, plan: ChangePlan? = nil, via: AIVia? = nil) {
         self.role = role
         self.text = text
         self.plan = plan
+        self.via = via
     }
 
     public init(json: JSONValue, path: String) throws {
@@ -276,6 +327,8 @@ public struct AIMessage: Hashable, Sendable, JSONRepresentable {
         text = try r.optionalString("text") ?? ""
         if let p = r.raw("plan"), p != .null { plan = try ChangePlan(json: p, path: "\(path).plan") }
         applied = try r.bool("applied", default: false)
+        // One that can't be read shows no badge rather than a wrong one, and costs no chat.
+        if let v = r.raw("via"), v != .null { via = try? AIVia(json: v, path: "\(path).via") }
     }
 
     public var json: JSONValue {
@@ -284,6 +337,7 @@ public struct AIMessage: Hashable, Sendable, JSONRepresentable {
         w.set("text", text)
         if let plan { w.set("plan", plan.json) }
         w.set("applied", applied, omitting: false)
+        if let via { w.set("via", via.json) }
         return w.value
     }
 }
@@ -616,6 +670,101 @@ public struct ScriptedEngine: AIEngine {
             c.yield(d)
             c.finish()
         }
+    }
+}
+
+extension AIChat {
+    /// `chats` with those of `kept` that aren't among them (OPN-407): what two places hold of one document's
+    /// chats, losing none. A chat both have, and that went on in one of them, is there once, as far as it
+    /// went. Two chats with one id are kept both, since each device counts its own ("chat1"): the one from
+    /// `kept` gets an id of its own, and a number if its title is taken. Merging the same ones again
+    /// changes nothing.
+    public static func merging(_ kept: [AIChat], into chats: [AIChat]) -> [AIChat] {
+        var out = chats
+        for chat in kept {
+            guard let same = out.firstIndex(where: { $0.id == chat.id }) else {
+                out.append(chat)
+                continue
+            }
+            if let one = out[same].joined(with: chat) {
+                out[same] = one
+                continue
+            }
+            // Merged before, under another id.
+            if let i = out.firstIndex(where: { !$0.messages.isEmpty && $0.joined(with: chat) != nil }),
+                let one = out[i].joined(with: chat)
+            {
+                out[i] = one
+                continue
+            }
+            var copy = chat
+            let ids = Set((out + kept).map(\.id))
+            var n = out.count + 1
+            while ids.contains("chat\(n)") { n += 1 }
+            copy.id = "chat\(n)"
+            let titles = Set(out.map(\.title))
+            n = 2
+            while titles.contains(copy.title) {
+                copy.title = "\(chat.title) \(n)"
+                n += 1
+            }
+            out.append(copy)
+        }
+        return out
+    }
+
+    /// Whether this chat says all that the other does, and maybe more.
+    public func continues(_ other: AIChat) -> Bool {
+        messages.count >= other.messages.count && joined(with: other) != nil
+    }
+
+    /// `chats`, as kept, with `later` in place of those they continue, under the id and title each is kept
+    /// with, and beside them otherwise (D896). Any other stays as it is.
+    public static func updating(_ chats: [AIChat], with later: [AIChat]) -> [AIChat] {
+        var out = chats
+        var taken: Set<Int> = []
+        for chat in later {
+            func rank(_ i: Int) -> (Int, Int) { (out[i].messages.count, out[i].id == chat.id ? 1 : 0) }
+            let continued = out.indices.filter { !taken.contains($0) && chat.continues(out[$0]) }
+            guard let i = continued.max(by: { rank($0) < rank($1) }) else {
+                out = merging([chat], into: out)
+                continue
+            }
+            taken.insert(i)
+            var now = chat
+            now.id = out[i].id
+            if !out[i].messages.isEmpty { now.title = out[i].title }
+            for (j, m) in out[i].messages.enumerated() where now.messages[j].via == nil { now.messages[j].via = m.via }
+            out[i] = now
+        }
+        return out
+    }
+
+    /// The two as one chat, when one says all that the other does; nil when they're different ones. It
+    /// keeps this one's id. A plan applied in either is applied. What answered (`AIMessage.via`) isn't part of
+    /// what was said, since a build that doesn't know it drops it: the one that's there is kept.
+    private func joined(with other: AIChat) -> AIChat? {
+        func said(_ chat: AIChat) -> [AIMessage] {
+            chat.messages.map { m in
+                var m = m
+                m.applied = false
+                m.via = nil
+                return m
+            }
+        }
+        let (mine, theirs) = (said(self), said(other))
+        guard mine.starts(with: theirs) || theirs.starts(with: mine) else { return nil }
+        var out = self
+        if theirs.count > mine.count {
+            out = other
+            out.id = id
+            if !messages.isEmpty { out.title = title }
+        }
+        for i in 0..<min(mine.count, theirs.count) {
+            out.messages[i].applied = messages[i].applied || other.messages[i].applied
+            out.messages[i].via = messages[i].via ?? other.messages[i].via
+        }
+        return out
     }
 }
 

@@ -1,7 +1,9 @@
 import Foundation
+import NexusAI
 import NexusCore
 import NexusFormat
 import NexusInterchange
+import NexusKeys
 import SwiftUI
 import Testing
 import UIKit
@@ -249,6 +251,84 @@ extension HostedTests {
             m.document.store.applyRemote(e.patch(actionName: ""))
             #expect(c.mode == .select && c.keptTexts == ["Pricing in detail"])
             c.closeKeptTexts()
+            await m.document.close()
+        }
+
+        // MARK: OPN-171
+
+        /// How often the request that waited for the sheet was made, or given up.
+        @MainActor final class Answers {
+            var sent = 0
+            var refused = 0
+        }
+
+        /// The sheet that asks before AI requests go to a cloud provider is seen, and has the
+        /// keyboard, in every view of the iPad and the iPhone; ⌘↩ then sends. Under something that
+        /// covers the screen it can't be seen, so nothing is asked. The iPhone's AI panel comes up
+        /// over the screen: the sheet moves to it.
+        @Test(arguments: [false, true]) func theConsentSheetIsSeenInEveryView(_ compact: Bool) async throws {
+            let scene = TouchScene()
+            await scene.open(try map("consent"))?.value
+            let m = try #require(scene.document)
+            let c = m.controller
+            let (places, placed) = AsyncStream<Void>.makeStream()
+            c.onConsentPlace = { placed.yield() }
+            func wait(_ until: () -> Bool) async {
+                if until() { return }
+                for await _ in places where until() { return }
+            }
+
+            let ws = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let front = ws.keyWindow
+            let window = UIWindow(windowScene: ws)
+            let root = UIHostingController(
+                rootView: TouchDocumentScreen(model: m).environment(
+                    \.horizontalSizeClass, compact ? .compact : .regular))
+            window.rootViewController = root
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                front?.makeKey()
+            }
+            window.layoutIfNeeded()
+            await wait { c.consentHosts.contains { $0.host?.canShow == true } }
+
+            let answers = Answers()
+            func ask() -> Bool {
+                c.raiseConsent(
+                    AIConsentAsk(provider: "openai", name: "OpenAI", host: "api.openai.com"),
+                    for: AIHeldRequest(
+                        canvas: c.canvasID, again: { _ in answers.sent += 1 }, refused: { _ in answers.refused += 1 }))
+            }
+            let modes: [CanvasViewMode] = compact ? [.outline, .canvas] : [.canvas, .outline, .split, .gantt]
+            for (i, mode) in modes.enumerated() {
+                m.setViewMode(mode)
+                window.layoutIfNeeded()
+                #expect(ask(), "\(mode)")
+                let host = try #require(c.consentShowing, "\(mode)")
+                #expect(host.holdsFocus, "\(mode)")
+                #expect(host.take(KeyChord([.command], .return)))
+                #expect(answers.sent == i + 1 && c.aiConsent == nil, "\(mode)")
+            }
+
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                root.present(UIViewController(), animated: false) { done.resume() }
+            }
+            #expect(!ask() && c.aiConsent == nil && answers.sent == modes.count, "covered")
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                root.dismiss(animated: false) { done.resume() }
+            }
+
+            if compact {
+                #expect(ask())
+                let screen = try #require(c.consentShowing)
+                c.aiPanelVisible = true
+                await wait { c.consentShowing.map { $0 !== screen } ?? false }
+                #expect(c.consentShowing?.holdsFocus == true && c.aiConsent != nil)
+                c.consentShowing?.take(KeyChord([], .escape))
+                #expect(answers.refused == 1 && c.aiConsent == nil)
+            }
+            c.onConsentPlace = nil
             await m.document.close()
         }
 
