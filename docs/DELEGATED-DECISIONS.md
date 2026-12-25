@@ -433,3 +433,71 @@ sending OpenAI's interest form (OPN-133), merging to `main` and releasing, signi
 - **Options:** the file's own lock decides; in doubt, locked.
 - **Decision:** In doubt, locked: the separate document starts locked when the session it came from was locked or its state unknown, with the line that says why, and the person lifts it the usual way.
 - **Reasoning:** D878's rule for anything saved out of a document whose lock state is unknown. The file's own flag is exactly what someone who replaced the file controls.
+
+### D889 · A session's file replaced while the old one is in the Trash or deleted (OPN-387; under D877)
+- **Question:** D877 asks before rejoining when a session's file has been replaced and the old file is still kept. The security reviewer wanted the question also when the old file is in the Trash; the engineer had built it without one.
+- **Options:** ask whenever the file was replaced; ask only when the old file is still a live second copy; never ask.
+- **Decision:** No question when the old file is in the Trash or deleted: the file in its place is the session's, and what was edited elsewhere is merged in. The question stays when the old file is still a live file somewhere else. A plain file replacing an encrypted one still gets the password question wherever the old file is. A test pins both the Trash and the deleted case.
+- **Reasoning:** A trashed or deleted file is not a second live copy, so there is nothing for the person to choose between; a question there would only train people to click through the one that matters. The engineer checked the Trash case for a leak and found none: a plain file replacing a plain one can do no more than editing that file in place, and the encrypted case keeps its own gate.
+
+### D890 · What "1,000 nodes" means for the routing bar on entity diagrams (OPN-147; bar M10)
+- **Question:** The routing bar is M10's "layout reflow, 1,000 nodes, under 50 ms". The engineer measured 1,000 entities without columns (37 to 44 ms for the three routed types). With four columns each that canvas has 5,001 topics and a rename takes 161.5 ms. Which shape is the bar?
+- **Options:** 1,000 boxes whatever is inside them; 1,000 topics counting rows; both.
+- **Decision:** The bar counts topics, rows included, as M10 says nodes. The gated entity measurement must look like a real entity diagram: about 200 entities with four columns each and relationships ending on rows (about 1,000 topics), under the same 50 ms. The 1,000-entities-without-columns case stays gated as it is. The 5,001-topic case is printed by the test and not gated; a 5,000-topic reflow bar would be a new bar and a ticket of its own.
+- **Reasoning:** An entity diagram without columns is not what people draw, and lines ending on rows are the expensive part of routing, so a bar measured without them would say little. Holding 5,001 topics to a 1,000-node bar would be moving the bar without saying so.
+
+### D891 · Two different AI chats with the same id, one in the file and one kept on this Mac (OPN-407)
+- **Question:** Every device numbers its chats from `chat1`, so a chat in the file and a different chat kept on this Mac often share an id. Messages carry no time, so "the later one" cannot be told. What does merging by id do then?
+- **Options:** the file's chat wins; the Mac's chat wins; keep both.
+- **Decision:** Keep both. A chat that is the same conversation continued on one side appears once, at its longest. Two different chats with one id are both kept: the one kept on this Mac gets a new id, and a number after its title if the title is taken ("New chat 2"). Opening a document writes nothing.
+- **Reasoning:** Either "wins" rule is the loss OPN-407 is about, only smaller. A spare chat with a number in its title costs the person a glance; a lost conversation cannot be got back.
+
+### D892 · A 0.4 snapshot that does not say which password sealed it (OPN-387, slice 7)
+- **Question:** Forgetting a remembered password now looks at every document that may still need it. A snapshot written by 0.4 does not name its password. Does such a snapshot keep passwords remembered?
+- **Options:** any such snapshot keeps every remembered password of its document's place; count only what can be shown to need the password.
+- **Decision:** The first: while a snapshot that names no password exists, the passwords it might need stay remembered.
+- **Reasoning:** A password forgotten while something sealed with it remains cannot be recovered, and the snapshot with it. The cost is that a password stays in the Keychain longer than strictly needed, on the person's own Mac, behind the Keychain's own protection.
+
+### D893 · The recorded session file is gone, but the sync library knows this file (OPN-387, slice 6; under D876)
+- **Question:** Slice 6 asks before a file joins a session whose recorded file is not found. If the file being opened is at the place the sync library knows for that document, is it asked about?
+- **Options:** ask anyway; do not ask.
+- **Decision:** Do not ask: the file at the place the library knows is the document, as D876 already says for ids.
+- **Reasoning:** The library's record is independent evidence of which file is the document, which is exactly what the question is asked to establish. Asking there would put a security question in front of people every time a library moves a file.
+- **Amended the same day after the security review of pull request 119 (its F1):** the library learns ids from the files put into it, so anyone who can write to the library could add a file carrying a session's id; if the session's own file is not found, opening the added one would join unasked. The library's word counts only when the session's recorded file was itself in that library. Otherwise the question is asked.
+
+### D894 · A bad starter in a type package, now that starters are read on demand (OPN-323; under D746)
+- **Question:** Starters are now read when first asked for. Before, one bad starter kept its whole type from loading. What happens to a bad starter now?
+- **Options:** the type is dropped as before, found at first use; the bad starter is left out and the type stays; the bad starter is shown and fails when opened.
+- **Decision:** The bad starter is left out, the type stays, and the problem is said on first use. Built-in packages are still read whole in tests, where the three checks fail a bad one, so a bad built-in starter cannot ship.
+- **Reasoning:** A type that vanishes at first use, after the picker has shown it, is worse than one starter missing. For built-ins the tests are the gate; for an installed package the person is told which starter is wrong and keeps the rest.
+
+### D895 · The starters of the five new types as drawn (OPN-143)
+- **Question:** The contact sheet of the fifteen starters shows three things to settle: each state machine has one plain crossing of two lines; "Paid" in the class starter is indented because of a row-alignment bug; one entity starter writes a key as "FK, PK" where the others say "PK, FK", to get past the rule against repeated topic text.
+- **Options:** accept each as drawn; simplify or reword the starters; change the rule.
+- **Decision:** The crossings are accepted: the epic's gate is that lines do not cross nodes or overlap labels, and none does. "Paid" stays and the alignment bug gets a ticket to fix before 0.6 is released, since rewording would only hide it. The "FK, PK" workaround is not accepted: rows inside a box (columns, members) are exempt from the repeated-text rule, and the starter says "PK, FK" like the others.
+- **Narrowed the same day after the review of pull request 120:** exempting every row would let through a column repeated inside one table, or a row with the same text as a box that a line could end on. The rule becomes: a row's text is unique within its box, and any text that a relationship, a detail or a boundary refers to is unique in the whole document. Rows in different boxes may repeat.
+- **Reasoning:** I looked at the sheet: class, entity, network and C4 starters read well and their lines keep clear of boxes and labels. Real schemas repeat column names across tables, so the rule was wrong for rows, and a starter is what people copy from. State machines come out about five times wider than tall and small on a card; that is a layout matter with a ticket of its own, not a reason to hold the starters.
+
+### D896 · Chats kept on this Mac when the setting later becomes "In the document" (OPN-407; under D109)
+- **Question:** "Keep AI chats" was "This Mac" when some chats were made; the setting is now "In the document". Merging by id (D891) as first built wrote those older chats into a file that already held chats at the next save, so a file returned by a colleague and sent back would carry them. The released app never did that for a file that holds chats; it does move kept chats into a file that holds none.
+- **Options:** (a) merge them into the file silently, as first built; (b) show them in the window, keep them out of the file, and offer one action to move them into the document; (c) ask at the save.
+- **Decision:** (b), for a file that already holds chats: the older chats are shown, stay on this Mac, and a line with an action moves them into the document when the person chooses. A kept chat that is continued in the window is saved back to this Mac, not into the file. For a file that holds no chats the released behaviour stays as it is in this pull request; making the two cases the same is a ticket for the maintainer, because it changes what the released app does.
+- **Reasoning:** The person chose "This Mac" when those chats were written, and a file that has left the Mac cannot be called back, so an undo after the save comes too late. The security reviewer called (a) blocking because it widens what leaves the Mac compared with the released app. A question at every save would be clicked through; a line that stays until acted on is seen when it matters.
+
+### D897 · Is the routing bar met? (OPN-147; bar M10; under D754 and D890)
+- **Question:** With every one of the 1,200 lines labelled, as the design says, a rename on a 1,000-topic canvas measured 46.6 ms for classes, 44.7 for entities without columns, 35.6 for the D890 case (200 entities with four columns and 240 lines ending on rows) and 53.5 ms for states, against 50 ms. The same run's second sample timed the states rename at 42.8 ms. The Mac's load average was between 30 and 110 while it ran.
+- **Options:** call the bar missed and hold the slice until states are faster; call it met and record the thin margin; raise the limit.
+- **Decision:** Met, with the limit unchanged. The states miss is a timing result on a loaded machine, judged under D754: full CI warns on it and does not fail. 240 lines for the D890 case is confirmed (1.2 per entity, the design's own ratio). The thin margin is a ticket: of each rename about 5 ms is routing and 3 ms layout; the rest is building the scene for these types, and that is where headroom has to be won back, measured on a Mac that is not loaded.
+- **Reasoning:** The ticket asks that routing stay inside the existing bar, and routing costs about a tenth of it. Holding the slice would not make the measurement any more trustworthy while the only Mac is this busy, and raising a limit to pass a noisy sample is how bars stop meaning anything.
+
+### D898 · Two details of pull request 119's fixes (OPN-387 slice 7; OPN-407; under D892 and D896)
+- **Question:** (1) A document that had a remembered password and has been deleted cannot be told apart from one whose disk is away. Is its password forgotten? (2) "Add to Document" puts the chats kept on this Mac into the document. Does the copy on this Mac stay?
+- **Options:** (1) keep the password remembered; forget it when the file is provably deleted. (2) leave the copy on this Mac; remove it once the save has landed.
+- **Decision:** (1) Keep it remembered. (2) Leave the copy; the action is worded "Add to Document", not "Move", and the line reads "Some chats are kept on this Mac, not in the document."
+- **Reasoning:** (1) The same as D892: a password forgotten while something sealed with it may still exist cannot be recovered, and "provably deleted" is not something a Mac can know about a disk that is not attached. (2) The file may leave the Mac or be thrown away; the chats the person chose to keep here should not go with it. Merging by id (D891) shows each chat once.
+
+### D899 · The redrawn starters after the review (OPN-143; under D895)
+- **Question:** After the review fixes, the login state machine has three line crossings where D895 accepted one per state machine, and the C4 context starter has three boxes (a practice manager, a bank, a hospital lab) that touch a neighbouring system but not the system in scope; the content rule of at least twelve topics is why they are there.
+- **Options:** accept both; cut transitions from the login machine; lower the minimum for C4 context starters and remove the three boxes.
+- **Decision:** Both are accepted for this pull request. I looked at the redrawn sheet: the login machine's crossings come from its three return lines and none touches a label or a box; the three C4 starters now describe one system with the same people and outside systems. Making the context starter show only the system's direct neighbours, with the minimum lowered for that kind of diagram, goes into a low-priority ticket together with two smaller content points (a laptop in no subnet in the home network; "On hold" with no way to "Cancelled" in the order lifecycle).
+- **Reasoning:** A complete login machine with crossings teaches more than a tidy one with missing paths, and the epic's gate is about nodes and labels. The C4 point is about idiom, not correctness, and another round of drawing on the Mac for it is not worth holding fifteen starters.
