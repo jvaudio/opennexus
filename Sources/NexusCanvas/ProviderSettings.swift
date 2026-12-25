@@ -103,9 +103,12 @@ public final class ProviderSettings {
     /// Providers whose saved model was shaped like a key, so it was dropped when the
     /// settings loaded (it was saved before the Model field refused keys); their row says so.
     public private(set) var modelDropped: Set<ProviderID> = []
-    /// Providers whose listing of cloud models the last test couldn't read (D753): their row
-    /// says so.
+    /// Providers whose listing of cloud models couldn't be read when last asked, by a test or
+    /// before a request (D753): their row says so.
     public private(set) var listingFailed: Set<ProviderID> = []
+    /// Bumped whenever a listing was asked for (the listings themselves aren't observable): what
+    /// the chooser says of a server depends on it.
+    private(set) var listingReads = 0
     /// Bumped when the Model field refuses a key: the view rebuilds the field from the
     /// stored model, so the typed key isn't left in it, its undo, or its accessibility value.
     public private(set) var modelFieldResets: [ProviderID: Int] = [:]
@@ -184,6 +187,13 @@ public final class ProviderSettings {
         listingFailed.remove(id)
     }
 
+    /// Provider `id`'s listing was asked for before a request, or when it was chosen; `failed`:
+    /// it's still not known which of its models run in the cloud.
+    func listingWasRead(_ id: ProviderID, failed: Bool) {
+        if failed { listingFailed.insert(id) } else { listingFailed.remove(id) }
+        listingReads += 1
+    }
+
     /// Turns a provider on or off. Off, nothing is sent to it, and the models it listed go.
     public func setEnabled(_ on: Bool, for id: ProviderID) {
         update(id) { $0.enabled = on }
@@ -228,14 +238,19 @@ public final class ProviderSettings {
             return Loc.t("The saved model looked like an API key, so it was removed. Choose the model again.")
         }
         if listingFailed.contains(id) {
-            return Loc.f(
-                "OpenNexus couldn’t check which %@ models run in the cloud, so it treats them all as cloud models.",
-                c.name)
+            return Self.listingUnread(c.name)
         }
         if let listed = models[id], !listed.isEmpty, !c.model.isEmpty, !listed.contains(c.model) {
             return Loc.f("%@ isn’t in the models %@ lists. It’s kept as typed.", c.model, c.name)
         }
         return nil
+    }
+
+    /// Why a server on this device counts as a cloud provider when its listing couldn't be read
+    /// (D753): said in its row, in the chooser (D887) and in the AI panel.
+    nonisolated static func listingUnread(_ name: String) -> String {
+        Loc.f(
+            "OpenNexus couldn’t check which %@ models run in the cloud, so it treats them all as cloud models.", name)
     }
 
     static func message(_ problem: ModelName.Problem) -> String {
@@ -304,7 +319,7 @@ public final class ProviderSettings {
         if case .works(let m) = o { models[id] = m }
         if o.succeeded, c.preset.marksCloudModels {
             prefs.cloudListings[id].record(marks)
-            if marks == nil { listingFailed.insert(id) } else { listingFailed.remove(id) }
+            listingWasRead(id, failed: marks == nil)
         }
         return o
     }

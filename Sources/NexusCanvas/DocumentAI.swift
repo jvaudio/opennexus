@@ -143,10 +143,17 @@ public final class DocumentAI {
         if router.needsListing {
             Task { [weak self, router] in
                 await router.readListing()
-                self?.listingReads += 1
+                self?.listingWasRead()
             }
         }
         return true
+    }
+
+    /// The chosen provider's listing was asked for (D753): Settings › AI and the interface say
+    /// what is known now.
+    func listingWasRead() {
+        listingReads += 1
+        if let applied { settings?.listingWasRead(applied.id, failed: router.needsListing) }
     }
 
     /// Where the next request someone asks for goes, for the interface: observable, and read

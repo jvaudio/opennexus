@@ -90,11 +90,15 @@ extension CanvasController {
         if !listed, router.needsListing {
             aiTask?.cancel()
             aiAvailability = .working
+            let sealed = store.ai.sealed
             aiTask = Task { @MainActor [weak self] in
                 await router.readListing()
-                guard let self, !Task.isCancelled else { return }
+                guard let self else { return }
+                self.store.ai.listingWasRead()
+                guard !Task.isCancelled else { return }
                 self.aiAvailability = self.ai.availability
-                if self.canvasID == canvas { again(self) }
+                // Not for a document sealed meanwhile: what was asked was about what it held.
+                if self.canvasID == canvas, !self.store.ai.sealed || sealed { again(self) }
             }
             return true
         }
@@ -135,6 +139,14 @@ extension CanvasController {
         onRestoreFocus?()
         onSceneChange?(true)
         held?.refused(self)
+    }
+
+    /// The document was sealed by its password: a request waiting for the sheet goes, and the
+    /// question in it, so neither button can put it in what's shown now (D730).
+    func dropHeldAI() {
+        guard aiConsent != nil || aiHeld != nil else { return }
+        aiConsent = nil
+        aiHeld = nil
     }
 
     /// Esc cancels and ⌘↩ sends. ↩ alone does nothing, so the ↩ that asked can't also agree, and
@@ -235,7 +247,9 @@ extension CanvasController {
                 }
             } catch {
                 self?.ghosts = nil
-                if !(error is CancellationError) {
+                // The guard's refusal of ideas nobody asked for is what D737 wants, not news.
+                let silent = origin == .byItself && (error as? ProviderError)?.staysOnDevice == true
+                if !(error is CancellationError), !silent {
                     // Never a key, even one a provider echoed (review F5).
                     self?.showToast(HostDevice.current.says(KeyRedaction.line(for: error)))
                 }

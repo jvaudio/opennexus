@@ -573,6 +573,7 @@ public final class CanvasController {
         // Someone else's edit in a live session (M46) never moves this person to its canvas.
         let remote = store.applyingRemote
         if patch.isEmpty { hideOrShowTexts() }
+        if store.replacingWhole, store.ai.sealed { dropHeldAI() }
         let ended = !committingOwnPatch && endEditingWithoutAPlace(patch)
         // Read whole (opening, Revert To Saved, a read-only document's change on disk): every
         // window redraws, whichever tab it shows; one whose tab is gone shows the first.

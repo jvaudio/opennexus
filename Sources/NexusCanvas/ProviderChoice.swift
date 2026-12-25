@@ -57,6 +57,8 @@ extension ProviderSettings {
 
     /// A line under a provider in the chooser: what it needs, or where its requests go.
     func choiceDetail(_ c: ProviderConfig) -> String {
+        // A server's listing isn't observable itself: read again whenever one was asked for.
+        _ = listingReads
         switch choiceGap(c.id) {
         case .off: return Loc.f("%@ is turned off below, so requests go to Apple’s on-device model.", c.name)
         case .noKey: return Loc.t("Save an API key for it below to use it.")
@@ -67,8 +69,14 @@ extension ProviderSettings {
             return HostDevice.current.says(
                 Loc.t("A server on this Mac. OpenNexus can’t see whether it forwards requests."))
         }
-        return Loc.f(
+        let cloud = Loc.f(
             "Requests go to %@, masked as set in Privacy & Data. OpenNexus asks you before the first one.", c.name)
+        // A server on this Mac that counts as a cloud provider only because it couldn't be asked
+        // says why (D753, D887).
+        let unread =
+            !c.locality.leavesDevice
+            && CloudModel.mark(c.model, on: c.preset, listing: prefs.cloudListings[c.id]) == .unknown
+        return unread ? cloud + " " + Self.listingUnread(c.name) : cloud
     }
 
     /// The name of the cloud provider AI requests go to, as `prefs` has it for `device`: chosen,

@@ -46,10 +46,7 @@ struct AIRoute: Equatable {
         if let passedOver { return Self.passedOver(passedOver, chosen) }
         switch (place, mark) {
         case (.server, _): return Loc.t("OpenNexus can’t see whether it forwards requests.")
-        case (.cloud, .unknown):
-            return Loc.f(
-                "OpenNexus couldn’t check which %@ models run in the cloud, so it treats them all as cloud models.",
-                destination.name)
+        case (.cloud, .unknown): return ProviderSettings.listingUnread(destination.name)
         default: return nil
         }
     }
@@ -80,7 +77,7 @@ extension AIVia {
     }
 }
 
-/// The consent sheet's text (D739), version `ProviderConsent.textVersion`. **Any change to these
+/// The consent sheet's text (D739, D887), version `ProviderConsent.textVersion`. **Any change to these
 /// words raises that version**, which asks everyone again (D697); a test pins the two together.
 enum AIConsentText {
     static func title(_ provider: String) -> String { Loc.f("Send AI requests to %@?", provider) }
@@ -88,7 +85,7 @@ enum AIConsentText {
     static func body(_ provider: String, masking: Masker.Options, on device: HostDevice) -> String {
         device.says(
             Loc.f(
-                "For documents not locked to this Mac, OpenNexus sends %@ the map’s titles, labels, notes (if Let AI read notes is on) and your question. %@ %@’s terms apply.",
+                "For documents not locked to this Mac, OpenNexus sends %@ the map’s titles, labels, to-do states, notes (if Let AI read notes is on), your question and the chat’s earlier messages. %@ %@’s terms apply.",
                 provider, maskingLine(masking), provider))
     }
 

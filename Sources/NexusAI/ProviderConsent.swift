@@ -26,8 +26,9 @@ public struct ProviderConsent: Codable, Equatable, Sendable {
     }
 
     /// The version of the consent sheet's text now (`AIConsentText`, D739). Changing the text
-    /// means raising this, so everyone is asked again.
-    public static let textVersion = 1
+    /// means raising this, so everyone is asked again. Version 2 also names to-do states and the
+    /// chat's earlier messages (D887); agreeing to version 1 doesn't cover them.
+    public static let textVersion = 2
 
     /// Where preferences keep provider `id`'s consent.
     public static func key(_ id: ProviderID) -> String { "ai.consent.\(id.rawValue)" }

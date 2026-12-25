@@ -254,6 +254,15 @@ public enum ProviderError: Error, Equatable, Sendable, LocalizedError {
     /// The ChatGPT plan route refused the request, for a documented reason (OPN-130).
     case plan(PlanRefusal)
 
+    /// The request was refused because it has to stay on this device: the document's lock, or a
+    /// request nobody asked for (D737).
+    package var staysOnDevice: Bool {
+        switch self {
+        case .localOnly, .localOnlyCloudModel, .localOnlyUncheckedModel: true
+        default: false
+        }
+    }
+
     /// The line people see. In the catalog like the rest of the interface's text (OPN-345),
     /// except what a provider says itself.
     public var errorDescription: String? {

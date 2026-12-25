@@ -93,7 +93,7 @@
       "comment" : "Text with values filled in (NetworkActivity.swift)",
       "extractionState" : "migrated"
     },
-    "For documents not locked to this Mac, OpenNexus sends %@ the map’s titles, labels, notes (if Let AI read notes is on) and your question. %@ %@’s terms apply." : {
+    "For documents not locked to this Mac, OpenNexus sends %@ the map’s titles, labels, to-do states, notes (if Let AI read notes is on), your question and the chat’s earlier messages. %@ %@’s terms apply." : {
       "comment" : "Text with values filled in (AIRoute.swift)",
       "extractionState" : "migrated"
     },
