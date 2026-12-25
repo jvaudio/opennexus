@@ -273,7 +273,8 @@ struct NewID {
         case follows
     }
 
-    var id: String
+    /// Another one, as when a Save As starts or fails, has no copies under it yet.
+    var id: String { didSet { if id != oldValue { copied = nil } } }
     var source: String
     /// What the file says until then.
     var inFile: String

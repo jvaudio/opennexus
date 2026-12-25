@@ -15,6 +15,8 @@ final class CopiedDocument: SavingDocument {
     /// The password the Keychain knows, if any.
     static var remembered: PackageCrypto.Key?
     static var failing = false
+    /// The contents are made, and what's kept is copied; writing them fails.
+    static var failingToWrite = false
     static var prefs = Preferences.isolated()
     static var chats: URL?
     static var snapshots: URL?
@@ -34,6 +36,7 @@ final class CopiedDocument: SavingDocument {
                 SessionFile.modelForSaving(store, documentID: id ?? "", fileURL: fileURL, prefs: Self.prefs)
             }
         }
+        if Self.failingToWrite { throw CocoaError(.fileWriteOutOfSpace) }
         let files = NexusPackage.files(for: doc)
         return NexusPackage.directoryWrapper(
             from: try store.fileSeal.key.map { try PackageCrypto.encrypt(files, with: $0) } ?? files)
@@ -84,6 +87,7 @@ final class CopiedDocument: SavingDocument {
         CopiedDocument.opened = []
         CopiedDocument.remembered = nil
         CopiedDocument.failing = false
+        CopiedDocument.failingToWrite = false
         let classFor: @convention(block) (AnyObject, NSString) -> AnyClass? = { _, _ in CopiedDocument.self }
         let typeOf: @convention(block) (AnyObject, NSURL, UnsafeMutableRawPointer?) -> NSString? = { _, _, _ in
             "com.opennexus.document"
@@ -225,6 +229,30 @@ final class CopiedDocument: SavingDocument {
             CopiedDocument.failing = true
             #expect(await save(doc, to: root.appending(path: "Other plan.nexus"), .saveAsOperation) != nil)
             #expect(doc.id == id)
+        }
+    }
+
+    /// A second file's Save As fails once what's kept was copied for the new file. The next save, of the file
+    /// it is or as another, still takes the snapshots and chats along (review of #122).
+    @Test(arguments: [NSDocument.SaveOperationType.saveOperation, .saveAsOperation])
+    func aFailedSaveAsOfASecondFileLeavesNothingBehind(_ next: NSDocument.SaveOperationType) async throws {
+        try await inFolder {
+            let doc = try original()
+            defer { doc.close() }
+            CollabCenter.separate(doc.store, from: id)
+            let own = try #require(doc.id)
+            let before = kept()
+            CopiedDocument.failingToWrite = true
+            #expect(await save(doc, to: root.appending(path: "Other plan.nexus"), .saveAsOperation) != nil)
+            #expect(doc.id == own)
+            CopiedDocument.failingToWrite = false
+            let url = next == .saveOperation ? try #require(doc.fileURL) : root.appending(path: "Third plan.nexus")
+            #expect(await save(doc, to: url, next) == nil)
+            let saved = try #require(doc.id)
+            #expect(saved != id && (saved == own) == (next == .saveOperation))
+            #expect(SnapshotStore.list(documentID: saved).count == 1)
+            #expect(ChatStore.load(documentID: saved, seal: .plain) == [chat])
+            #expect(kept() == before)
         }
     }
 
