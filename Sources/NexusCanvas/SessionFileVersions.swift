@@ -159,16 +159,18 @@ extension CollabCenter {
 
     /// The question before another session starts in the place of one whose files were sealed
     /// (Collaborate…). Also when that session's record is gone: its secret and its sealed files would
-    /// be lost to the real file (D880).
+    /// be lost to the real file (D880). And when the session's file isn't found, and this may be a copy (D876).
     func passwordGone(_ store: DocumentStore, documentID: String, fileURL: URL?) -> PasswordGone? {
         let seal = store.fileSeal.forSession(at: fileURL)
+        let lost = isUnanswered(documentID, seal)
         guard share.secrets.secret(Self.account(documentID)) != nil, isSessionsFile(fileURL, documentID),
-            isUnanswered(documentID, seal)
+            lost || store.missingSession != nil
         else { return nil }
         let record = record(documentID)
         return PasswordGone(
-            documentID: documentID, fileURL: fileURL, unsent: record?.saved.outbox.isEmpty == false,
-            hasNewPassword: seal.sealingKey != nil, canRejoin: record != nil)
+            documentID: documentID, fileURL: fileURL, unsent: lost && record?.saved.outbox.isEmpty == false,
+            hasNewPassword: lost && seal.sealingKey != nil, canRejoin: record != nil, lostPassword: lost,
+            why: .notFound)
     }
 
     func forgetVersions(_ documentID: String) {

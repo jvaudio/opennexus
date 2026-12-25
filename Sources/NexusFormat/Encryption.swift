@@ -464,7 +464,7 @@ public enum SnapshotStore {
     }
 
     /// Whether any snapshot is sealed with that key, whichever document it's of (a copy may have an id
-    /// of its own by now). One of `documentID` that doesn't say what it's sealed with counts.
+    /// of its own by now). One that doesn't say what it's sealed with (from before D788) counts.
     public static func keepsAny(sealedWith info: PackageCrypto.Info, documentID: String, base: URL? = nil) -> Bool {
         let root = directory(documentID: documentID, base: base).deletingLastPathComponent()
         let ids = (try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []
@@ -472,8 +472,7 @@ public enum SnapshotStore {
             let folder = root.appending(path: id).path(percentEncoded: false)
             let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
             return names.contains { name in
-                name.contains(".\(info.tag).")
-                    || (id == documentID && name.split(separator: ".").dropFirst().first == "nexuslock")
+                name.contains(".\(info.tag).") || name.split(separator: ".").dropFirst().first == "nexuslock"
             }
         }
     }

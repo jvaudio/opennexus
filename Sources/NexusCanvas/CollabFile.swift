@@ -111,7 +111,11 @@ public enum SessionFile {
         let center = center ?? store.center
         // Its file has the id now.
         let taken = store.newID
-        if taken?.copied != nil { store.newID = nil }
+        if taken?.copied != nil {
+            store.newID = nil
+            // What the window shows is kept under it from here on.
+            if let id = documentID(store) { store.shownChats?.id = id }
+        }
         switch store.fileSeal {
         case .removing(let old, let after) where ticket.number > after:
             store.fileSeal = .plain
@@ -128,14 +132,17 @@ public enum SessionFile {
             let center = center ?? .shared
             let places = center.places
             // The session that had this place waits for an answer.
-            let was = taken.flatMap { $0.asks && center.record($0.source) != nil ? $0.source : nil }
+            let was = taken.flatMap { $0.asks != nil && center.record($0.source) != nil ? $0.source : nil }
+            // It was saved here, so the next question doesn't say that another device did it.
+            let why: PasswordGone.Why? = taken?.asks == .replaced ? .savedSince : taken?.asks
             let earlier = taken.flatMap { new in
                 new.kind == .follows
                     ? ((places[new.source]?.earlier ?? []) + [new.source]).filter { $0 != id } : nil
             }
             places.note(
                 id, fileURL, tag: store.fileSeal.key?.info.tag,
-                was: store.staysSeparate ? nil : was ?? places[id]?.was, earlier: earlier)
+                was: store.staysSeparate ? nil : was ?? places[id]?.was, why: why, earlier: earlier,
+                missing: store.missingSession)
             if earlier != nil { sayKept(store, center: center) }
         }
     }
@@ -149,7 +156,8 @@ public enum SessionFile {
     /// The document read its file: opening, or while open (Revert To Saved, a version
     /// restored, a reload). `key`: what it was decrypted with, if it's encrypted (D730).
     /// Chats kept on this device aren't in the file, so they're put back, whichever way the file
-    /// was opened: without them the next save would write none over them (OPN-348's follow-ups).
+    /// was opened: without them the next save would write none over them (OPN-348's follow-ups). Those in
+    /// the file, saved where chats are kept in the document, are shown with them (OPN-407).
     /// `keptChats`: those kept for a document id, as for `unlocked`. `fileURL`: the document's file, if
     /// it's known by now.
     public static func read(
@@ -174,6 +182,7 @@ public enum SessionFile {
             store.fileSeal = .plain
         }
         if let s = session(store) { s.fileReverted(doc) } else { store.replace(with: doc) }
+        noteChatsInFile(store)
         identify(store, at: fileURL ?? store.savedAt, center: store.center ?? .shared)
         if let key, let old, old.info != key.info {
             // A version with another password: what's kept beside it follows, as when it's changed.
@@ -201,10 +210,16 @@ public enum SessionFile {
         CollabCenter.separate(store)
     }
 
-    /// The AI chats kept on this device (Settings › Privacy & Data › Keep AI chats), for a
-    /// document that was read without any.
+    /// The chats the window has now are those of the file that was just read.
+    private static func noteChatsInFile(_ store: DocumentStore) {
+        store.shownChats = ShownChats(id: nil, inFile: store.model.chats, shown: store.model.chats)
+    }
+
+    /// The AI chats kept on this device (Settings › Privacy & Data › Keep AI chats) go beside those the
+    /// window has: a file saved elsewhere may hold some, and neither set takes the other's place (OPN-407).
+    /// Those that are there already aren't added again.
     private static func putBackChats(_ store: DocumentStore, _ keptChats: ((String) -> [AIChat])?) {
-        guard store.model.chats.isEmpty, var id = documentID(store) else { return }
+        guard var id = documentID(store) else { return }
         func kept(_ id: String) -> [AIChat] {
             keptChats?(id) ?? ChatStore.load(documentID: id, seal: store.fileSeal)
         }
@@ -213,29 +228,22 @@ public enum SessionFile {
             id = new.source
             chats = kept(id)
             // Its own from before, beside those kept since.
-            if new.kind == .follows {
-                let since = Set(chats.map(\.id))
-                chats += kept(new.id).filter { !since.contains($0.id) }
-            }
+            if new.kind == .follows { chats = AIChat.merging(kept(new.id), into: chats) }
         } else {
             chats = kept(id)
         }
-        guard !chats.isEmpty else { return }
-        store.updateDocument { $0.chats = chats }
-        store.chatsKeptFor = id
+        chats = AIChat.merging(chats, into: store.model.chats)
+        if chats != store.model.chats { store.updateDocument { $0.chats = chats } }
+        store.shownChats = ShownChats(id: id, inFile: store.shownChats?.inFile ?? [], shown: chats)
     }
 
-    /// Which document it is was settled after it was read: the window shows the chats kept for that one.
+    /// Which document it is was settled after it was read: the window shows the chats kept for that one,
+    /// and not those of the id its file says. A window that has had others since keeps all of them.
     private static func showKeptChats(_ store: DocumentStore) {
         let source = store.newID.flatMap { $0.copied == nil ? $0.source : nil } ?? documentID(store)
-        if let new = store.newID, new.kind == .follows, store.chatsKeptFor == source, !store.model.chats.isEmpty {
-            // It goes back to an id it had, with what the window has: that one's own come beside them.
-            let own = ChatStore.load(documentID: new.id, seal: store.fileSeal)
-            let missing = own.filter { c in !store.model.chats.contains { $0.id == c.id } }
-            if !missing.isEmpty { store.updateDocument { $0.chats += missing } }
-            return
+        if let before = store.shownChats, before.id != source, store.model.chats == before.shown {
+            store.updateDocument { $0.chats = before.inFile }
         }
-        if let shown = store.chatsKeptFor, shown != source { store.updateDocument { $0.chats = [] } }
         putBackChats(store, nil)
     }
 
@@ -346,15 +354,15 @@ public enum SessionFile {
         sayKept(store, center: center)
     }
 
-    /// Whether a file that's kept, or another document's own, is still sealed with that key. The names of
-    /// chats and snapshots say so, for every document; the headers of this one's session files do.
+    /// Whether a file that's kept, or another document's own, is still sealed with that key, whichever
+    /// document it's of (D876). The names of chats and snapshots say so, and the headers of session files.
     private static func keepsAny(
         _ store: DocumentStore, sealedWith info: PackageCrypto.Info, center: CollabCenter?
     ) -> Bool {
         guard let id = documentID(store) else { return false }
         let center = center ?? session(store)?.center ?? .shared
         return ChatStore.keepsAny(sealedWith: info) || SnapshotStore.keepsAny(sealedWith: info, documentID: id)
-            || center.keepsAny(id, sealedWith: info)
+            || center.keepsAny(sealedWith: info)
             // The document it's a copy of has that password too, whatever is kept beside it.
             || center.places.others(than: id, haveTag: info.tag)
     }
@@ -382,8 +390,8 @@ public enum SessionFile {
             store.idBeforePassword = nil
         }
         if chats == .taken {
-            // Not those that came in the document's own file.
-            if store.model.chats == shown { store.updateDocument { $0.chats = [] } }
+            // They may have been sealed from a later file than the one that was shown.
+            if store.model.chats == shown { store.updateDocument { $0.chats = store.shownChats?.inFile ?? [] } }
             putBackChats(store, nil)
         }
         sayUnconverted(store, left)
@@ -477,9 +485,13 @@ public enum SessionFile {
                 // Removed outside the session: said in the Keychain, so nobody is asked (D877). Not for
                 // a file that may be a copy of the session's.
                 if let old, center.isCertainlySessionsFile(fileURL, id, old) { center.passwordRemoved(id) }
-            } else if center.isUnanswered(id, store.fileSeal) || old == nil && center.wasSealed(id) {
+            } else if store.missingSession != nil
+                || center.isUnanswered(id, store.fileSeal)
+                || old == nil && center.wasSealed(id)
+            {
                 // A password set on a plain file that may have taken the encrypted one's place, and the
-                // person hasn't said so (D877, D880): what's kept waits for the answer.
+                // person hasn't said so (D877, D880), or on one that may be a copy of the session's file
+                // (D876): what's kept waits for the answer.
                 return
             } else if center.isSessionsFile(fileURL, id) {
                 center.convertFiles(id, to: store.fileSeal.forSession(at: fileURL), from: old)
@@ -527,6 +539,7 @@ public enum SessionFile {
     ) -> CollabSession? {
         store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
         store.replace(with: doc)
+        noteChatsInFile(store)
         identify(store, at: fileURL, center: center)
         // Maybe a version from before the password was removed, as in `read`.
         if let fileURL { settle(store, fileURL: fileURL) }
@@ -588,6 +601,15 @@ public enum SessionFile {
     }
 
     static func session(_ store: DocumentStore) -> CollabSession? { store.collab as? CollabSession }
+}
+
+/// The chats a window showed when they were last put together (`SessionFile.putBackChats`).
+struct ShownChats {
+    /// The id whose kept ones are among them; nil when none were looked for yet.
+    var id: String?
+    /// Those the file held.
+    var inFile: [AIChat]
+    var shown: [AIChat]
 }
 
 /// One save of a document's own file, from its contents being made to its end.
@@ -712,7 +734,7 @@ open class FileBaseDocument: NSDocument {
         let isCopy =
             saveOperation == .saveAsOperation && before != nil && store.collab == nil && savesStoreModel
             && fileURL.map { CollabCenter.match($0, url) != .same } == true
-        let asked = store.passwordGone
+        let (asked, missing) = (store.passwordGone, store.missingSession)
         if isCopy { CollabCenter.separate(store) }
         // A live session learns what the document's own file holds (OPN-63): only saves that
         // write it count, not a copy saved or autosaved elsewhere.
@@ -736,6 +758,7 @@ open class FileBaseDocument: NSDocument {
                 }
                 self.store.updateDocument { $0.manifestExtra["documentID"] = before }
                 self.store.passwordGone = asked
+                self.store.missingSession = missing
             }
             self.fileBase.finished(save, ok: error == nil, store: self.store, url: url)
             completionHandler(error)

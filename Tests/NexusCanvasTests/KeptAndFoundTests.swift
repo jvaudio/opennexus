@@ -100,6 +100,53 @@ extension SecondFileTests {
         }
     }
 
+    /// What merging says of two chats (`AIChat.merging`), and that merging again changes nothing.
+    @Test func mergingChatsLosesNothingAndSettles() {
+        let (a, b) = (Self.asked("chat1", "A?", "A."), Self.asked("chat1", "B?", "B."))
+        let third = Self.asked("chat2", "C?", title: "New chat 2")
+        let once = AIChat.merging([b, third], into: [a])
+        #expect(once.map(\.id) == ["chat1", "chat3", "chat2"])
+        #expect(once.map(\.title) == ["New chat", "New chat 2", "New chat 2"])
+        #expect(AIChat.merging([b, third], into: once) == once)
+        #expect(AIChat.merging([a], into: []) == [a] && AIChat.merging([], into: [a]) == [a])
+        // An empty chat is any chat's beginning, and a plan applied on one side is applied.
+        #expect(AIChat.merging([a], into: [AIChat(id: "chat1", title: "Empty")]) == [a])
+        var applied = a
+        applied.messages[1].applied = true
+        #expect(AIChat.merging([applied], into: [a]) == [applied])
+        #expect(AIChat.merging([a], into: [applied]) == [applied])
+    }
+
+    /// Spotlight files each document's items under a key of its own, also while a copy still has its
+    /// original's id, and the copy's key is the same at each opening (slice 6).
+    @Test func spotlightKeepsTwoFilesWithOneIdApart() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try original(mac)
+        let duplicate = try copy(url, to: "Plan copy.nexus")
+        let o = try #require(SessionFile.searchKeys(try open(mac, url).store, at: url))
+        #expect(o.key == id)
+        let c = try open(mac, duplicate)
+        let unsaved = try #require(SessionFile.searchKeys(c.store, at: duplicate))
+        #expect(unsaved.key != id && unsaved.old == nil && unsaved.key != o.old)
+        #expect(SessionFile.searchKeys(try open(mac, duplicate).store, at: duplicate)?.key == unsaved.key)
+        try c.save()
+        let saved = try #require(SessionFile.searchKeys(c.store, at: duplicate))
+        #expect(saved.key == c.id && saved.key != id && saved.old == unsaved.key)
+    }
+
+    /// An app's own folder on the iPad has another path after an update: a file in it is where it was.
+    @Test func aFileInAnUpdatedAppsFolderIsWhereItWas() {
+        func file(_ app: String, _ name: String) -> URL {
+            URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/\(app)/Documents/\(name)")
+        }
+        let (old, new) = (UUID().uuidString, UUID().uuidString)
+        #expect(Places.sameInContainer(file(old, "Plan.nexus"), file(new, "Plan.nexus")))
+        #expect(!Places.sameInContainer(file(old, "Plan.nexus"), file(new, "Plan copy.nexus")))
+        let elsewhere = URL(fileURLWithPath: "/Users/ana/Documents/Plan.nexus")
+        #expect(!Places.sameInContainer(elsewhere, URL(fileURLWithPath: "/Volumes/Disk/Plan.nexus")))
+    }
+
     /// A password is forgotten only when nothing kept for any document is sealed with it (slice 7): not
     /// while another document's session files are, nor while another has snapshots from before they said
     /// which password sealed them.

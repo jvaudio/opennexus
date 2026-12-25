@@ -204,9 +204,11 @@ public final class CollabCenter {
                     note = Loc.t("This document is open in another window, which is in the live session")
                 }
                 return nil
-            } else if isUnanswered(documentID, store.fileSeal.forSession(at: fileURL)) {
-                // The encrypted document's window went away without closing it. What it had is
-                // written, sealed, and the document asks like any other below (D877).
+            } else if store.missingSession != nil
+                || isUnanswered(documentID, store.fileSeal.forSession(at: fileURL))
+            {
+                // The document's window went away without closing it. What it had is written, sealed if it
+                // had a password, and the document asks like any other below (D877, D876).
                 suspend(documentID)
             } else {
                 // A joined session's copy opening: it catches up with what came since it was
@@ -224,6 +226,8 @@ public final class CollabCenter {
         let seal = store.fileSeal.forSession(at: fileURL)
         // It lost the password those files were sealed with, and the person hasn't said how (D877).
         let unanswered = isUnanswered(documentID, seal)
+        // The session's file isn't found, and the person hasn't said whether this is it (D876).
+        let missing = store.missingSession != nil
         if unanswered, agreed, networkOn, record(documentID) != nil {
             // Plain files there were written by someone else, or are older than the sealed ones: none is
             // believed, now or at a later opening (OPN-385).
@@ -232,14 +236,13 @@ public final class CollabCenter {
                 setAside(documentID, ext, d, seal)
             }
         }
-        if seal.sealingKey != nil, agreed || !unanswered, isSessionsFile(fileURL, documentID) {
+        if seal.sealingKey != nil, agreed || !(unanswered || missing), isSessionsFile(fileURL, documentID) {
             convertFiles(documentID, to: seal)
         }
         if networkOn, record(documentID) != nil, versions(documentID) == nil {
             // Nothing says which of the files is the latest, or whether a document without a password
             // had one (D877), so none is opened, and all stay.
-            note = Loc.t(
-                "The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin.")
+            note = Self.keychainNote
             return nil
         }
         guard networkOn, let record = record(documentID),
@@ -267,7 +270,21 @@ public final class CollabCenter {
                     "This may be a copy of the session’s document at %@ · edits here go to the session", path)
             }
         }
-        // The person says what became of the password before anything is read, sent or written (D877).
+        // The person says what became of the password, or whether this is the session's file, before
+        // anything is read, sent or written (D877, D876). One answer does for both.
+        if missing {
+            guard agreed else {
+                store.passwordGone = PasswordGone(
+                    documentID: documentID, fileURL: fileURL, unsent: unanswered && !record.saved.outbox.isEmpty,
+                    hasNewPassword: unanswered && seal.sealingKey != nil, lostPassword: unanswered, why: .notFound)
+                return nil
+            }
+            store.missingSession = nil
+            if let fileURL {
+                let was = places[documentID]?.was
+                places.note(documentID, fileURL, tag: store.fileSeal.key?.info.tag, was: was)
+            }
+        }
         if unanswered {
             guard agreed else {
                 store.passwordGone = PasswordGone(
@@ -332,8 +349,8 @@ public final class CollabCenter {
         }
         // Reopening may have had to leave the session to keep the file's edits (`reconcile`).
         if sessions[documentID] === session {
-            // A record without the file's path (0.4) takes this one now.
-            if record.file == nil { session.saveNow() }
+            // A record without the file's path (0.4), or with that of one that isn't found, takes this one now.
+            if record.file == nil || missing { session.saveNow() }
             session.client.start()
         }
         return session
@@ -394,6 +411,7 @@ public final class CollabCenter {
         }
         // Asked about the document it was (D880).
         store.passwordGone = nil
+        store.missingSession = nil
     }
 
     /// Ends the session for everyone (host) and deletes what the server kept.
@@ -514,11 +532,14 @@ public final class CollabCenter {
             .filter { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
     }
 
-    /// Whether one of a document's session files is sealed with that key, those set aside included.
-    func keepsAny(_ documentID: String, sealedWith info: PackageCrypto.Info) -> Bool {
-        let aside = Self.contentFiles.flatMap { filesSetAside(documentID, $0).map(\.url) }
-        return (contentPlaces(documentID) + aside).contains {
-            (try? Data(contentsOf: $0)).flatMap { PackageCrypto.info(ofSealed: $0) }?.tag == info.tag
+    /// Whether any document's session file is sealed with that key, those set aside included.
+    func keepsAny(sealedWith info: PackageCrypto.Info) -> Bool {
+        guard let directory else { return false }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        return names.contains { name in
+            guard Self.contentFiles.contains(where: { name.contains(".\($0)") }) else { return false }
+            let data = try? Data(contentsOf: directory.appending(path: name), options: .mappedIfSafe)
+            return data.flatMap { PackageCrypto.info(ofSealed: $0) }?.tag == info.tag
         }
     }
 
@@ -628,13 +649,29 @@ public final class CollabCenter {
         return Self.match(URL(fileURLWithPath: path), url) == .same
     }
 
-    /// Whether that document's live session has recorded the file at that place.
+    /// Whether that document's live session has recorded the file at that place. The record says so by
+    /// itself: whether the Keychain can be read now changes nothing about whose file it is.
     func isRecorded(_ documentID: String, at url: URL) -> Bool {
-        guard hasSecret(documentID), let path = record(documentID)?.file else { return false }
+        guard let path = record(documentID)?.file else { return false }
         return Places.same(URL(fileURLWithPath: path), url)
     }
 
-    func hasSecret(_ documentID: String) -> Bool { share.secrets.secret(Self.account(documentID)) != nil }
+    /// Whether that document's live session has recorded another file than the one at `url`, and it isn't
+    /// found: moved to where it can't be followed, in the Trash or deleted, or on a disk that's away.
+    func isSessionsFileMissing(_ documentID: String, for url: URL) -> Bool {
+        guard mayHaveSecret(documentID), let path = record(documentID)?.file else { return false }
+        let recorded = URL(fileURLWithPath: path)
+        return !Places.same(recorded, url) && !Places.exists(recorded) && !Places.sameInContainer(recorded, url)
+    }
+
+    /// Whether the Keychain has that session's secret, or can't say: that isn't "there's no session".
+    func mayHaveSecret(_ documentID: String) -> Bool {
+        share.secrets.lookUp(Self.account(documentID)) != .missing
+    }
+
+    static var keychainNote: String {
+        Loc.t("The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin.")
+    }
 
     /// Where each document's file is on this device.
     var places: Places {
