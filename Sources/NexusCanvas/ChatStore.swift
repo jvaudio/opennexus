@@ -27,14 +27,15 @@ public enum ChatStore {
 
     /// Written as `seal` says: sealed with the document's key while it has a password, and not
     /// at all while it's locked (D730). No chats don't make a file, or take the place of one that
-    /// can't be opened: that isn't the same as an empty one.
-    static func save(_ chats: [AIChat], documentID: String, seal: FileSeal) {
-        guard !seal.isWithheld else { return }
+    /// can't be opened: that isn't the same as an empty one. False when they couldn't be written.
+    @discardableResult
+    static func save(_ chats: [AIChat], documentID: String, seal: FileSeal) -> Bool {
+        guard !seal.isWithheld else { return true }
         let place = url(documentID, seal.sealingKey)
         let old = try? Data(contentsOf: place)
-        if chats.isEmpty, old.flatMap({ parsed($0, documentID, seal.sealingKey) }) == nil { return }
-        if let old, parsed(old, documentID, seal.sealingKey) == nil, !setAside(place) { return }
-        put(encoded(chats), documentID, seal.sealingKey)
+        if chats.isEmpty, old.flatMap({ parsed($0, documentID, seal.sealingKey) }) == nil { return true }
+        if let old, parsed(old, documentID, seal.sealingKey) == nil, !setAside(place) { return false }
+        return put(encoded(chats), documentID, seal.sealingKey)
     }
 
     private static func encoded(_ chats: [AIChat]) -> Data {
@@ -148,7 +149,6 @@ public enum ChatStore {
             .filter { $0.lastPathComponent != key.map { url(documentID, $0).lastPathComponent } }
     }
 
-    @discardableResult
     private static func put(_ content: Data, _ documentID: String, _ key: PackageCrypto.Key?) -> Bool {
         guard let out = sealed(content, documentID, key) else { return false }
         let place = url(documentID, key)

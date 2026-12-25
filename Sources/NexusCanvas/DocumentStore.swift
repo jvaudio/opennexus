@@ -21,6 +21,26 @@ public protocol CollabBinding: AnyObject {
     func refused(_ patch: Patch)
 }
 
+/// A window that shows the document's chats: which it's in the middle of, and that it stays in them when
+/// the file changes underneath (OPN-410).
+@MainActor
+protocol ChatFollower: AnyObject {
+    /// An answer is still arriving in these.
+    var chatsAnswering: Set<String> { get }
+    /// The one the open panel shows.
+    var chatInView: String? { get }
+    /// The chats changed ids, old to new. `inView`: what `chatInView` was before that.
+    func chatsRenamed(_ ids: [String: String], inView: String?)
+}
+
+/// The chats that a document's windows are in the middle of, as they were at one moment.
+@MainActor
+struct ChatsInUse {
+    var windows: [(window: any ChatFollower, inView: String?)]
+    var answering: Set<String>
+    var inView: Set<String> { Set(windows.compactMap { $0.inView }) }
+}
+
 /// Owns the document model. Every change, including undo and redo, arrives as a
 /// `Patch`, and observers (canvas controllers, outline views) are told about each one.
 @MainActor
@@ -85,6 +105,13 @@ public final class DocumentStore {
     /// The chats its file held when it was read, and those the window showed with the ones kept on this
     /// device (OPN-407).
     @ObservationIgnored var shownChats: ShownChats?
+    /// The chats its file holds as far as the window knows: when it was last read, or written (OPN-410).
+    @ObservationIgnored var chatsOnDisk: [AIChat]?
+    /// The save whose contents are being made, and the chats that the last one put into the file.
+    @ObservationIgnored var savingChats: SaveTicket?
+    @ObservationIgnored var savedChats: (ticket: SaveTicket, chats: [AIChat])?
+    /// The save, by its number, in which the chats couldn't be kept on this device; nil once they are (OPN-427).
+    @ObservationIgnored var chatsNotKept: Int?
     /// The chats the window shows that stay on this device, by id (D896).
     public internal(set) var heldChats: [String: HeldChat] = [:]
     /// The window's chats as they go into a file, or anywhere else but this device.
@@ -281,6 +308,38 @@ public final class DocumentStore {
     public func updateDocument(_ body: (inout DocumentModel) -> Void) {
         body(&model)
         revision += 1
+    }
+
+    private struct Following { weak var window: (any ChatFollower)? }
+    @ObservationIgnored private var following: [Following] = []
+
+    func follow(_ window: any ChatFollower) {
+        following = following.filter { $0.window != nil } + [Following(window: window)]
+    }
+
+    var chatsInUse: ChatsInUse {
+        let windows = following.compactMap { $0.window }
+        return ChatsInUse(
+            windows: windows.map { (window: $0, inView: $0.chatInView) },
+            answering: Set(windows.flatMap { $0.chatsAnswering }))
+    }
+
+    /// The document's chats in place of the ones it had, some under other ids (`ids`, old to new): each
+    /// window stays in the chat it was in (`inUse`, from before the change).
+    func setChats(_ chats: [AIChat], ids: [String: String], inUse: ChatsInUse) {
+        if chats != model.chats { updateDocument { $0.chats = chats } }
+        for (window, inView) in inUse.windows { window.chatsRenamed(ids, inView: inView) }
+    }
+
+    /// The answer has arrived in a chat that was set apart from the file's while it did. When the file's says
+    /// all of it, there's one (D891).
+    func answered(_ id: String) {
+        guard let mine = model.chats.first(where: { $0.id == id }), !mine.messages.isEmpty,
+            let other = model.chats.first(where: { $0.id != id && heldChats[$0.id] == nil && $0.continues(mine) })
+        else { return }
+        let inUse = chatsInUse
+        heldChats[id] = nil
+        setChats(model.chats.filter { $0.id != id }, ids: [id: other.id], inUse: inUse)
     }
 
     public func addObserver(_ owner: AnyObject, _ handler: @escaping (Patch) -> Void) {

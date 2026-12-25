@@ -586,38 +586,108 @@ extension AIChat {
     /// went. Two chats with one id are kept both, since each device counts its own ("chat1"): the one from
     /// `kept` gets an id of its own, and a number if its title is taken. Merging the same ones again
     /// changes nothing.
-    public static func merging(_ kept: [AIChat], into chats: [AIChat]) -> [AIChat] {
+    /// A merged chat is about the canvas the kept one names, whatever the other says, and about none when
+    /// that isn't among `canvases`, the document's (OPN-419): the panel shows it on every canvas then.
+    public static func merging(_ kept: [AIChat], into chats: [AIChat], canvases: Set<CanvasID>? = nil) -> [AIChat] {
         var out = chats
-        for chat in kept {
+        for var chat in kept {
+            if let canvases { chat.canvas = chat.canvas.flatMap { canvases.contains($0) ? $0 : nil } }
             guard let same = out.firstIndex(where: { $0.id == chat.id }) else {
                 out.append(chat)
                 continue
             }
-            if let one = out[same].joined(with: chat) {
+            if let one = out[same].merged(with: chat) {
                 out[same] = one
                 continue
             }
             // Merged before, under another id.
             if let i = out.firstIndex(where: { !$0.messages.isEmpty && $0.joined(with: chat) != nil }),
-                let one = out[i].joined(with: chat)
+                let one = out[i].merged(with: chat)
             {
                 out[i] = one
                 continue
             }
-            var copy = chat
-            let ids = Set((out + kept).map(\.id))
-            var n = out.count + 1
-            while ids.contains("chat\(n)") { n += 1 }
-            copy.id = "chat\(n)"
-            let titles = Set(out.map(\.title))
-            n = 2
-            while titles.contains(copy.title) {
-                copy.title = "\(chat.title) \(n)"
-                n += 1
-            }
-            out.append(copy)
+            out.append(chat.renumbered(beside: out, taken: Set((out + kept).map(\.id))))
         }
         return out
+    }
+
+    /// The chats of an open window and those of its file, which changed (OPN-410), by the same rule: the
+    /// file's keep their ids, and a different one of the window's gets another. `ids` says which did, so the
+    /// window stays in the chat it's in. What the window says of the depth and Discussion holds.
+    /// `answering`: an answer is still arriving in these. It goes on from what the window shows, so such a
+    /// chat is the file's only when the file has nothing more in it. `inView`: the panel shows these. One with
+    /// nothing in it yet, whose first question may be half typed, isn't filled with another device's.
+    public static func merging(
+        window: [AIChat], file: [AIChat], canvases: Set<CanvasID>, answering: Set<String> = [],
+        inView: Set<String> = []
+    ) -> (chats: [AIChat], ids: [String: String]) {
+        func isSame(_ mine: AIChat, _ theirs: AIChat) -> Bool {
+            if answering.contains(mine.id) { return mine.continues(theirs) }
+            if mine.messages.isEmpty, !theirs.messages.isEmpty, inView.contains(mine.id) { return false }
+            return mine.joined(with: theirs) != nil
+        }
+        // Each of the window's, and its place among the file's: by id, or else by what was said, when that's
+        // a question and its answer at least.
+        var places: [Int: Int] = [:]
+        for byID in [true, false] {
+            for (n, mine) in window.enumerated() where places[n] == nil {
+                places[n] = file.indices.first { i in
+                    let theirs = file[i]
+                    let candidate =
+                        byID ? theirs.id == mine.id : min(theirs.messages.count, mine.messages.count) > 1
+                    return candidate && !places.values.contains(i) && isSame(mine, theirs)
+                }
+            }
+        }
+        func known(_ canvas: CanvasID?) -> CanvasID? { canvas.flatMap { canvases.contains($0) ? $0 : nil } }
+        var out = file
+        for i in out.indices { out[i].canvas = known(out[i].canvas) }
+        var ids: [String: String] = [:]
+        var taken = Set((file + window).map(\.id))
+        for (n, mine) in window.enumerated() {
+            if let i = places[n] {
+                var own = mine
+                own.canvas = known(mine.canvas)
+                guard var one = out[i].merged(with: own) else { continue }
+                (one.depth, one.discussion) = (mine.depth, mine.discussion)
+                out[i] = one
+                if one.id != mine.id { ids[mine.id] = one.id }
+            } else if file.contains(where: { $0.id == mine.id }) {
+                let copy = mine.renumbered(beside: out, taken: taken)
+                taken.insert(copy.id)
+                out.append(copy)
+                ids[mine.id] = copy.id
+            } else {
+                out.append(mine)
+            }
+        }
+        return (out, ids)
+    }
+
+    /// This chat under an id that isn't `taken`, and a number after its title if one of `chats` has that.
+    private func renumbered(beside chats: [AIChat], taken: Set<String>) -> AIChat {
+        var copy = self
+        var n = chats.count + 1
+        while taken.contains("chat\(n)") { n += 1 }
+        copy.id = "chat\(n)"
+        // One with nothing in it takes its title from its first question.
+        guard !messages.isEmpty else { return copy }
+        let titles = Set(chats.map(\.title))
+        n = 2
+        while titles.contains(copy.title) {
+            copy.title = "\(title) \(n)"
+            n += 1
+        }
+        return copy
+    }
+
+    /// `joined`, about the canvas `own` names (OPN-419): not the one that a chat from elsewhere does, which
+    /// may be none of the document's. One with nothing in it says nothing about another.
+    private func merged(with own: AIChat) -> AIChat? {
+        guard var one = joined(with: own) else { return nil }
+        if !own.messages.isEmpty || messages.isEmpty { one.canvas = own.canvas }
+        return one
     }
 
     /// Whether this chat says all that the other does, and maybe more.
@@ -641,6 +711,8 @@ extension AIChat {
             var now = chat
             now.id = out[i].id
             if !out[i].messages.isEmpty { now.title = out[i].title }
+            // What it's about stays with it, also while the document doesn't have that canvas.
+            now.canvas = now.canvas ?? out[i].canvas
             out[i] = now
         }
         return out
