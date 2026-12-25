@@ -80,8 +80,10 @@ jobs:
         # One at a time and in processes of their own: late in the parallel run Vision's accurate
         # recogniser can stop working for the rest of the process (OPN-296, OPN-331). It also
         # fails in fresh ones at times, so each process asks it once first. When that fails, its
-        # tests are skipped with a warning on the run; when it passes, they block (D752).
-        run: scripts/test-vision.sh "$VISION"
+        # tests are skipped with a warning on the run; when it passes, they block (D752). It can
+        # stop partway through this step too: a test it fails in runs once more in a process of
+        # its own, and is skipped only if the recogniser is down then (OPN-361).
+        run: scripts/test-vision.py "$VISION"
 
       - name: Timing tests
         # The frame and load budgets (README §12, A4, D297), one test at a time once the

@@ -20,6 +20,13 @@ struct SessionFileVersions: Codable, Equatable {
     /// The `base-next` that a confirmed save made the base, by renaming it: the document is closed
     /// by then and its key gone, so the file still says `base-next`.
     private(set) var confirmed: Int?
+    /// The document's password was removed in this app, or the person said to go on without it, and
+    /// nothing has been sealed since: files still sealed on disk were left by that (D863), and there's
+    /// nothing to ask (D877). Nil otherwise, as in a record from before this was kept.
+    private(set) var plain: Bool?
+    /// The key (`Info.tag`) of a password set on a plain document while its question had no answer
+    /// (D880): a document that opens with it is asked about too, before anything rejoins.
+    private(set) var unanswered: String?
 
     /// A number later than any before it. It follows the clock, so it still is one if this
     /// record is lost.
@@ -40,6 +47,7 @@ struct SessionFileVersions: Codable, Equatable {
     mutating func wrote(_ place: String, _ version: Int) {
         floors[place] = version
         last = max(last, version)
+        plain = nil
         if place == "base" { confirmed = nil }
     }
 
@@ -58,6 +66,21 @@ struct SessionFileVersions: Codable, Equatable {
         floors[place] = nil
         if place == "base" { confirmed = nil }
     }
+
+    var isBoundAnywhere: Bool { !floors.isEmpty }
+
+    /// The document has no password any more, and the person knows.
+    mutating func passwordRemoved() {
+        floors = [:]
+        confirmed = nil
+        plain = true
+        unanswered = nil
+    }
+
+    mutating func passwordSetUnanswered(_ tag: String) { unanswered = tag }
+
+    /// The person said to go on with that password.
+    mutating func answered() { unanswered = nil }
 
     /// `base-next` was renamed to `base`.
     mutating func confirm() {
@@ -102,6 +125,47 @@ extension CollabCenter {
             secretWriter.write(data, Self.versionsAccount(documentID), to: share.secrets)
             if now { secretWriter.finish() }
         }
+    }
+
+    /// Whether the document had a password when its session's files were last written, as far as this
+    /// device knows (OPN-378): the Keychain has a version of one of them, or one is still there sealed
+    /// and the Keychain doesn't say that the password was removed.
+    func wasSealed(_ documentID: String) -> Bool {
+        guard let v = versions(documentID) else { return false }
+        if v.isBoundAnywhere { return true }
+        if v.plain == true { return false }
+        return record(documentID)?.seal != nil
+            || Self.contentFiles.contains {
+                FileManager.default.fileExists(
+                    atPath: place(documentID, $0, sealed: true).path(percentEncoded: false))
+            }
+    }
+
+    /// Whether the person has yet to say what became of the password the session's files were sealed
+    /// with: the document has none, or one that was set before they did (D877, D880).
+    func isUnanswered(_ documentID: String, _ seal: FileSeal) -> Bool {
+        if seal.isWithheld { return false }
+        guard let key = seal.sealingKey else { return wasSealed(documentID) }
+        return versions(documentID)?.unanswered == key.info.tag
+    }
+
+    /// Records that the document has no password any more, and that the person knows (D877).
+    func passwordRemoved(_ documentID: String) {
+        recordVersions(documentID, now: true) { $0.passwordRemoved() }
+    }
+
+    /// The question before another session starts in the place of one whose files were sealed
+    /// (Collaborate…). Also when that session's record is gone: its secret and its sealed files would
+    /// be lost to the real file (D880).
+    func passwordGone(_ store: DocumentStore, documentID: String, fileURL: URL?) -> PasswordGone? {
+        let seal = store.fileSeal.forSession(at: fileURL)
+        guard share.secrets.secret(Self.account(documentID)) != nil, isSessionsFile(fileURL, documentID),
+            isUnanswered(documentID, seal)
+        else { return nil }
+        let record = record(documentID)
+        return PasswordGone(
+            documentID: documentID, fileURL: fileURL, unsent: record?.saved.outbox.isEmpty == false,
+            hasNewPassword: seal.sealingKey != nil, canRejoin: record != nil)
     }
 
     func forgetVersions(_ documentID: String) {

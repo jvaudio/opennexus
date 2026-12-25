@@ -283,6 +283,32 @@ extension CollabFileTests {
         #expect(filesUnder(directory).values.allSatisfy { $0.range(of: secret) == nil })
     }
 
+    enum Record: CaseIterable { case missing, damaged }
+
+    /// A session's plain files whose record is gone or damaged are sealed all the same when the
+    /// document gets a password (D730, OPN-385).
+    @Test(arguments: Record.allCases) func sessionFilesWithoutTheirRecordAreSealed(_ record: Record) async throws {
+        let (a, _) = try await session()
+        let id = a.documentID
+        a.rename(try topic(a, "Pricing"), Self.secretText)
+        try a.closeFile()
+        let json = a.center.file(id, "json")
+        switch record {
+        case .missing: try FileManager.default.removeItem(at: json)
+        case .damaged: try Data("{".utf8).write(to: json)
+        }
+        a.prefs.set("network.collab", false)
+        #expect(try a.openFile() == nil)
+        let key = CollabMac.key()
+        SessionFile.passwordChanged(a.store, to: key, fileURL: a.fileURL)
+        let ticket = SessionFile.willSave(a.store, inPlace: true)
+        try a.write(a.store.model, key: key)
+        SessionFile.wrote(a.store, ok: true, ticket: ticket, fileURL: a.fileURL, center: a.center)
+        let kept = filesUnder(try #require(a.center.directory))
+        #expect(kept.values.allSatisfy { $0.range(of: Data(Self.secretText.utf8)) == nil })
+        #expect(throws: Never.self) { try PackageCrypto.open(try a.sessionFile("replica"), with: key) }
+    }
+
     /// A first password, and a lock before the save with it has landed: the session's files are
     /// sealed at the lock (D790).
     @Test func aLockBeforeTheSaveSealsTheSessionsFiles() async throws {

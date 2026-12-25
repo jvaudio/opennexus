@@ -104,6 +104,8 @@ import VisionProbe
         h.controller.applyMerge()
         #expect(h.controller.mergeState != nil, "Merge waits for the reading")
         await task.value
+        // Merge has no import report to show a fallback in, so Vision is asked (D752).
+        #expect(VisionProbe.failed(in: nil) == nil, "\(VisionProbe.broke)")
         let read = try #require(
             h.controller.mergeState?.sources.first, "the reading failed: \(h.controller.toast?.text ?? "no message")")
         #expect(read.progress == nil && read.canvases.count == 1 && read.canvases[0].nodes.count == 16)
@@ -422,7 +424,10 @@ import VisionProbe
         let read = try await run(fastWorks: true)
         if case .imported(let im) = read {
             #expect(im.canvases.map(\.title) == ["Kickoff", "Kickoff", "Kickoff"])
-            #expect(im.report.approximationLines == ["Text read with the faster recogniser, which can be rougher ×3"])
+            #expect(
+                im.report.approximationLines == [
+                    "Text on pages 1–3 read with the faster recogniser, which can be rougher"
+                ])
         } else {
             Issue.record("\(String(describing: read))")
         }
@@ -444,6 +449,8 @@ import VisionProbe
     func fileImportReadsAPDFWithVision() async throws {
         let data = try Self.deck()
         let got = await Self.run(ImageImportProgress(name: "deck.pdf"), data)
+        #expect(
+            VisionProbe.failed(in: got.titles.isEmpty ? nil : got.approximated) == nil, "\(VisionProbe.broke)")
         #expect(got.totals == [3], "the window is asked for before the first page is read")
         #expect(got.shown.done == 3 && got.shown.total == 3 && got.shown.fraction == 1, "\(got.outcome)")
         #expect(got.titles == ["Kickoff", "Timeline", "Budget"], "\(got.outcome)")
@@ -536,6 +543,7 @@ import VisionProbe
             try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(first)-\(structure.rawValue).png"))
         }
         let im = try Interchange.importFile(name: "launch.png", data: png)
+        #expect(VisionProbe.failed(in: im.report.approximationLines) == nil, "\(VisionProbe.broke)")
         #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         let c = im.canvases[0]
         #expect(outline(c, c.root) == outline(m.canvases["c1"]!, m.canvases["c1"]!.root), "\(structure.rawValue)")

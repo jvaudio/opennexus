@@ -57,9 +57,10 @@ public enum ChatStore {
 
     /// The document's chats are sealed with its `key`. `change`: it was set or changed here, and those in
     /// the old form are sealed with it. Nil: the document opened, and plain ones are, if it has none
-    /// of its own. Nothing sealed is ever written in the clear (D863). A sealed file stays as it is,
-    /// since a copy may still have that password (D788). A plain one goes once it's sealed, unless
-    /// it's `another` document's.
+    /// of its own or they're later (a version with a password was restored). Nothing sealed is ever
+    /// written in the clear (D863). A file sealed with another key stays as it is, since a copy may
+    /// still have that password (D788). A plain one goes once it's sealed, unless it's `another`
+    /// document's.
     /// `source`: the id it had, when it was a copy and has just been given its own.
     static func settle(
         documentID: String, key: PackageCrypto.Key, another: Bool, change: PasswordChange?,
@@ -76,9 +77,15 @@ public enum ChatStore {
         if source == nil, !another, let left = try? Data(contentsOf: plain),
             let data = try? Data(contentsOf: own), let ours = content(data, documentID, key)
         {
-            // One that says something else is kept too, sealed: an earlier version wrote it since,
-            // or the document had no password for a while.
-            if ours == left || keep(left, documentID, key) { try? FileManager.default.removeItem(at: plain) }
+            // One that says something else was written by an earlier version, or while the document had
+            // no password. The later of the two is the document's, and the other is kept, sealed.
+            if ours != left, list(left) != nil, modified(plain) > modified(own) {
+                guard keep(ours, documentID, key), put(left, documentID, key) else { return .failed }
+                result = .taken
+            } else if ours != left, !keep(left, documentID, key) {
+                return .failed
+            }
+            try? FileManager.default.removeItem(at: plain)
         }
         return result
     }
@@ -88,6 +95,11 @@ public enum ChatStore {
     static func hidden(_ documentID: String, for key: PackageCrypto.Key?) -> [String] {
         others(documentID, than: key).map(\.lastPathComponent)
             + names().filter { $0.hasPrefix("\(documentID).") && $0.contains(".unopened") }
+    }
+
+    /// Whether any chats are sealed with that key, whichever document they're of.
+    static func keepsAny(sealedWith info: PackageCrypto.Info) -> Bool {
+        names().contains { $0.contains(".\(info.tag).") }
     }
 
     // MARK: Files

@@ -1,10 +1,12 @@
 import Foundation
-import NexusCanvas
 import NexusCore
 import NexusFormat
+import NexusInterchange
+import SwiftUI
 import Testing
 import UIKit
 
+@testable import NexusCanvas
 @testable import NexusTouch
 
 extension HostedTests {
@@ -64,6 +66,99 @@ extension HostedTests {
             #expect(c.nodes[c.root]?.text == "Typed just before")
         }
 
+        /// Why a close has to count the edit itself: `UIDocument` hears of one only when its undo
+        /// group closes, at the end of the turn.
+        @Test func anEditIsntCountedUntilItsTurnEnds() async throws {
+            let (scene, m, _) = try await typing()
+            m.controller.commitEdit()
+            #expect(m.controller.canvas.nodes[m.controller.canvas.root]?.text == "Typed just before")
+            #expect(!m.document.hasUnsavedChanges)
+            #expect((m.document.undoManager?.groupingLevel ?? 0) > 0, "the edit's group is still open")
+            let closed = closing(of: m)
+            m.close()
+            for await _ in closed {}
+            #expect(scene.document == nil)
+        }
+
+        enum Way: String, CaseIterable {
+            case closeButton, anotherFileOpened, askedForByAnotherWindow
+        }
+
+        /// D784: text still being typed is in the file, however its map closes.
+        /// `aGoneWindowClosesItsDocument` is the window the system let go.
+        @Test(arguments: Way.allCases) func textBeingTypedIsSaved(_ way: Way) async throws {
+            let (scene, m, url) = try await typing()
+            let closed = closing(of: m)
+            let second = TouchScene()
+            switch way {
+            case .closeButton: m.close()
+            case .anotherFileOpened:
+                let other = try map("other")
+                await scene.open(other)?.value
+                #expect(scene.document?.document.fileURL == other)
+            case .askedForByAnotherWindow:
+                // Closed by the system, and its word of that hasn't come.
+                scene.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+                scene.windowScene = nil
+                #expect(!scene.isConnected)
+                await second.open(url)?.value
+                #expect(second.document != nil && scene.document == nil)
+            }
+            for await _ in closed {}
+            await scene.document?.document.close()
+            await second.document?.document.close()
+            #expect(try centralTopic(url) == "Typed just before", "\(way.rawValue)")
+        }
+
+        /// The app goes to the background, where the system may discard it: the file has the text
+        /// by then, and the map is still open.
+        @Test func textBeingTypedIsSavedInTheBackground() async throws {
+            let (scene, m, url) = try await typing()
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                scene.enteredBackground { c.resume() }
+            }
+            #expect(try centralTopic(url) == "Typed just before")
+            #expect(scene.document === m)
+            await m.document.close()
+        }
+
+        /// A map on disk whose central topic is "Launch plan".
+        func map(_ name: String) throws -> URL {
+            let url = FileManager.default.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString).nexus")
+            try NexusPackage.write(nodeStyleSampleDocument(theme: "classic", style: "soft"), to: url)
+            return url
+        }
+
+        /// A window with a map open and its central topic being typed.
+        func typing() async throws -> (TouchScene, TouchDocumentModel, URL) {
+            let url = try map("typing")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            m.controller.select(m.controller.canvas.root)
+            m.controller.beginEditing(replacingWith: "")
+            m.controller.editorTextDidChange("Typed just before")
+            return (scene, m, url)
+        }
+
+        /// Ends when the document has closed. Asked for before it's told to.
+        func closing(of m: TouchDocumentModel) -> AsyncStream<Void> {
+            let (stream, closed) = AsyncStream<Void>.makeStream()
+            _ = NotificationCenter.default.addObserver(
+                forName: UIDocument.stateChangedNotification, object: m.document, queue: .main
+            ) { [weak m] _ in
+                MainActor.assumeIsolated {
+                    if m?.document.documentState.contains(.closed) == true { closed.finish() }
+                }
+            }
+            return stream
+        }
+
+        func centralTopic(_ url: URL) throws -> String? {
+            let c = try #require(try NexusPackage.read(from: url).orderedCanvases.first)
+            return c.nodes[c.root]?.text
+        }
+
         /// D784: an import that ends after the person opened another map doesn't replace it.
         @Test func anImportThatLandsLateIsSavedAside() async throws {
             let url = FileManager.default.temporaryDirectory.appending(path: "current-\(UUID().uuidString).nexus")
@@ -80,6 +175,279 @@ extension HostedTests {
             let saved = try #require(scene.library.recents.first { $0.lastPathComponent.hasPrefix("outline") })
             await scene.document?.document.close()
             try? FileManager.default.removeItem(at: saved)
+        }
+
+        // MARK: OPN-382 and the popovers
+
+        enum Popover: String, CaseIterable { case note, legend }
+
+        /// Text typed in the note's or the legend's popover is in the file when the window goes, or
+        /// the app leaves the screen, with the popover still open. The popover is the app's own
+        /// view, typed in as the keyboard does.
+        @Test(arguments: Popover.allCases, [false, true])
+        func textInAPopoverIsSaved(_ popover: Popover, _ inTheBackground: Bool) async throws {
+            var doc = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            let root = try #require(doc.canvases["c1"]?.root)
+            doc.canvases["c1"]?.nodes[root]?.markers = ["flag-red"]
+            let url = FileManager.default.temporaryDirectory.appending(path: "popover-\(UUID().uuidString).nexus")
+            try NexusPackage.write(doc, to: url)
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+
+            let ws = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let front = ws.keyWindow
+            let window = UIWindow(windowScene: ws)
+            let request: CanvasRequest = popover == .note ? .note(root) : .legend
+            window.rootViewController = UIHostingController(
+                rootView: CanvasRequestView(controller: m.controller, request: request) {})
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                front?.makeKey()
+            }
+            window.layoutIfNeeded()
+            let field = try #require(
+                popover == .note ? first(UITextView.self, in: window) : first(UITextField.self, in: window),
+                "the \(popover.rawValue)'s field")
+            #expect(field.becomeFirstResponder())
+            (field as? any UITextInput)?.insertText("Typed in a popover")
+
+            if inTheBackground {
+                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                    scene.enteredBackground { c.resume() }
+                }
+            } else {
+                let closed = closing(of: m)
+                TouchScene.windows.windowGone(scene)
+                for await _ in closed {}
+            }
+            let c = try #require(try NexusPackage.read(from: url).canvases["c1"])
+            let saved = popover == .note ? c.nodes[root]?.note?.text : c.legend?.markers["flag-red"]
+            #expect(saved == "Typed in a popover")
+            if inTheBackground { await m.document.close() }
+        }
+
+        /// The first view of a kind under `view`, itself included.
+        func first(_ kind: UIView.Type, in view: UIView) -> UIView? {
+            if view.isKind(of: kind) { return view }
+            for v in view.subviews { if let found = first(kind, in: v) { return found } }
+            return nil
+        }
+
+        /// Someone else's change takes away the topic being typed in: the editor closes and the
+        /// text is there to copy. A folded copy canvas in a session is `KeptTextTests`', on the Mac.
+        @Test func textWhoseTopicWasRemovedIsKeptToCopy() async throws {
+            let (_, m, _) = try await typing()
+            let c = m.controller
+            let id = try #require(c.canvas.nodes.first { $0.value.text == "Pricing" }?.key)
+            c.commitEdit()
+            c.beginEditing(id)
+            c.editorTextDidChange("Pricing in detail")
+            var e = CanvasEditor(c.canvas)
+            try e.delete([id])
+            m.document.store.applyRemote(e.patch(actionName: ""))
+            #expect(c.mode == .select && c.keptTexts == ["Pricing in detail"])
+            c.closeKeptTexts()
+            await m.document.close()
+        }
+
+        // MARK: OPN-373
+
+        /// Cancel on the sheet that shows a picture being read takes the sheet down.
+        @Test func aCancelledImportTakesItsSheetDown() async throws {
+            let url = FileManager.default.temporaryDirectory.appending(path: "scan-\(UUID().uuidString).png")
+            let picture = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).pngData { c in
+                UIColor.white.setFill()
+                c.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+            }
+            try picture.write(to: url)
+            let scene = TouchScene()
+            await scene.importFile(url).value
+            let progress = try #require(scene.importProgress, "the picture is being read")
+            progress.cancel()
+            await progress.task?.value
+            #expect(scene.importProgress == nil, "the sheet is still up")
+            #expect(scene.error == nil && scene.document == nil)
+        }
+
+        /// A file still in iCloud when it's asked for, which arrives when the test says so.
+        func window(waitingFor url: URL) -> (TouchScene, arrives: () -> Void) {
+            let library = TouchLibrary(
+                defaults: UserDefaults(suiteName: "windows-\(UUID().uuidString)")!,
+                folder: FileManager.default.temporaryDirectory.appending(path: "library-\(UUID().uuidString)"))
+            let (arriving, arrived) = AsyncStream<Void>.makeStream()
+            library.isPending = { $0 == url }
+            library.download = { _ in for await _ in arriving {} }
+            return (TouchScene(library: library), { arrived.finish() })
+        }
+
+        /// It doesn't replace a map opened while it was on its way; a line says it's here.
+        @Test func aFileThatArrivesLateDoesntReplaceTheMap() async throws {
+            let (slow, other) = (try map("slow"), try map("other"))
+            let (scene, arrives) = window(waitingFor: slow)
+            let opening = scene.open(slow)
+            await scene.open(other)?.value
+            #expect(scene.document?.document.fileURL == other)
+            arrives()
+            await opening?.value
+            #expect(scene.document?.document.fileURL == other, "replaced")
+            #expect(scene.heldFiles == [other], "the late file isn't held")
+            let name = slow.deletingPathExtension().lastPathComponent
+            #expect(scene.document?.controller.toast?.text == "“\(name)” is ready · open it from Home")
+            #expect(scene.library.recents.contains { $0.lastPathComponent == slow.lastPathComponent })
+            await scene.document?.document.close()
+        }
+
+        /// Asked for again after the other one, or with nothing in its way any more, it opens.
+        @Test(arguments: [false, true]) func aLateFileStillWantedOpens(_ askedAgain: Bool) async throws {
+            let (slow, other) = (try map("slow"), try map("other"))
+            let (scene, arrives) = window(waitingFor: slow)
+            await scene.open(other)?.value
+            let m = try #require(scene.document)
+            let opening = scene.open(slow)
+            let closed = closing(of: m)
+            if askedAgain {
+                let third = try map("third")
+                await scene.open(third)?.value
+                #expect(scene.open(slow) == nil, "it's on its way already")
+            } else {
+                m.close()
+            }
+            arrives()
+            await opening?.value
+            #expect(scene.document?.document.fileURL == slow)
+            for await _ in closed {}
+            await scene.document?.document.close()
+        }
+
+        /// A share link's map that arrives late is saved, as an import's is, and doesn't replace
+        /// what's open; with nothing opened meanwhile it's shown with its report.
+        @Test(arguments: [false, true]) func aShareLinksMapDoesntReplaceTheMap(_ late: Bool) async throws {
+            let other = try map("other")
+            let (scene, _) = window(waitingFor: other)
+            scene.library.isPending = { _ in false }
+            let shared = try Interchange.importFile(name: "Shared.md", data: Data("# Shared\n\n- One\n".utf8))
+            let (arriving, arrived) = AsyncStream<Void>.makeStream()
+            let opening = scene.openSharedMap {
+                for await _ in arriving {}
+                return shared
+            }
+            if late { await scene.open(other)?.value }
+            arrived.finish()
+            await opening.value
+            let saved = try #require(scene.library.recents.first { $0.lastPathComponent.hasPrefix("Shared") })
+            if late {
+                #expect(scene.document?.document.fileURL == other, "replaced")
+                #expect(scene.document?.controller.toast?.text.contains("was imported and saved") == true)
+            } else {
+                #expect(scene.document?.document.fileURL.lastPathComponent == saved.lastPathComponent)
+                #expect(scene.document?.controller.importReport?.source == "Shared.md")
+            }
+            await scene.document?.document.close()
+        }
+
+        /// Merge Documents reads the chosen files off the main actor: each has its row at once.
+        @Test func filesToMergeAreReadInTheBackground() async throws {
+            let (_, m, _) = try await typing()
+            m.controller.openMerge()
+            let readings = m.addMergeFiles([XmindHomeTests.fixtures.appending(path: "outline.opml")])
+            #expect(m.controller.mergeState?.reading == true, "read before the picker's callback returned")
+            for r in readings { await r.value }
+            #expect(m.controller.mergeState?.sources.map(\.canvases.count) == [1])
+            #expect(m.controller.mergeState?.reading == false)
+            m.controller.closeMerge()
+            await m.document.close()
+        }
+
+        // MARK: D882
+
+        /// The Mac saves a change to the first canvas, which reaches this iPad through the file while
+        /// the person types on the second: they stay there, with their text.
+        @Test(arguments: [true, false]) func aChangeMadeElsewhereLeavesThePersonThere(_ typing: Bool) async throws {
+            var doc = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            doc.canvases["c2"] = NexusCore.Canvas(id: "c2", title: "Risks", rootText: "Risks")
+            doc.canvasOrder.append("c2")
+            let url = FileManager.default.temporaryDirectory.appending(path: "elsewhere-\(UUID().uuidString).nexus")
+            try NexusPackage.write(doc, to: url)
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let c = m.controller
+            c.switchCanvas(to: "c2")
+            if typing {
+                c.beginEditing(replacingWith: "")
+                c.editorTextDidChange("Risks we kn")
+            }
+            var other = try NexusPackage.read(from: url)
+            other.canvases["c1"]?.title = "Launch plan (Mac)"
+            try NexusPackage.write(other, to: url)
+            m.document.mergeFromDisk()
+            #expect(m.document.store.model.canvases["c1"]?.title == "Launch plan (Mac)", "the change is in")
+            #expect(c.canvasID == "c2", "moved")
+            if typing {
+                #expect(c.mode == .edit && c.edit?.text == "Risks we kn")
+                #expect(!m.canvasView.editor.isHidden, "the editor is still up")
+            }
+            let closed = closing(of: m)
+            m.close()
+            for await _ in closed {}
+            let saved = try NexusPackage.read(from: url).canvases["c2"]
+            #expect(saved?.nodes[saved?.root ?? ""]?.text == (typing ? "Risks we kn" : "Risks"))
+        }
+
+        /// A topic that goes and comes back while a word is half typed: the iPad's editor opens again
+        /// with the caret where it was.
+        @Test func theEditorReopensWithTheCaretWhereItWas() async throws {
+            let (_, m, _) = try await typing()
+            let (c, editor) = (m.controller, m.canvasView.editor)
+            let id = try #require(c.canvas.nodes.first { $0.value.text == "Pricing" }?.key)
+            c.commitEdit()
+            c.select(id)
+            c.beginEditing(replacingWith: "")
+            editor.insertText("Hello wold")
+            editor.selectedRange = NSRange(location: 8, length: 0)
+            let store = m.document.store
+            let with = store.model
+            var without = with
+            var e = CanvasEditor(c.canvas)
+            try e.delete([id])
+            without.canvases[c.canvasID] = e.canvas
+            store.change {
+                store.applyRemote(with.canvasSetPatch(to: without, focus: c.canvasID, actionName: ""))
+                store.applyRemote(without.canvasSetPatch(to: with, focus: c.canvasID, actionName: ""))
+            }
+            #expect(c.mode == .edit && !editor.isHidden)
+            editor.insertText("r")
+            #expect(c.edit?.text == "Hello world")
+            await m.document.close()
+        }
+
+        /// A card still showing when the window goes, or the app leaves the screen: its text is in the
+        /// file, as a topic.
+        @Test(arguments: [false, true]) func aCardStillShowingIsSaved(_ inTheBackground: Bool) async throws {
+            let (scene, m, url) = try await typing()
+            let c = m.controller
+            let id = try #require(c.canvas.nodes.first { $0.value.text == "Pricing" }?.key)
+            c.commitEdit()
+            c.beginEditing(id)
+            c.editorTextDidChange("Pricing in detail")
+            var e = CanvasEditor(c.canvas)
+            try e.delete([id])
+            m.document.store.applyRemote(e.patch(actionName: ""))
+            #expect(c.keptTexts == ["Pricing in detail"])
+            if inTheBackground {
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    scene.enteredBackground { done.resume() }
+                }
+            } else {
+                let closed = closing(of: m)
+                TouchScene.windows.windowGone(scene)
+                for await _ in closed {}
+            }
+            let saved = try #require(try NexusPackage.read(from: url).orderedCanvases.first)
+            #expect(saved.nodes.values.contains { $0.text == "Pricing in detail" })
+            if inTheBackground { await m.document.close() }
         }
     }
 }

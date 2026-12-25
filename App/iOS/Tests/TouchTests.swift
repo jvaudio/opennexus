@@ -1,5 +1,6 @@
 import NexusCanvas
 import NexusCore
+import NexusInterchange
 import NexusKeys
 import NexusLayout
 import NexusScene
@@ -208,8 +209,10 @@ extension HostedTests {
         /// The rest of A8: ⌘I opens and closes the Format inspector (the screen shows it beside
         /// the canvas), AI ghosts arrive and one is accepted, and a scan becomes a map: a page
         /// made into a PDF as `DocumentScanner` makes the camera's pages, read as the screen
-        /// reads it. The camera itself isn't in the Simulator.
-        @Test func theInspectorGhostsAndAScanWork() async throws {
+        /// reads it. The camera itself isn't in the Simulator. Skipped while Vision's accurate
+        /// recogniser is down (D752).
+        @Test(.enabled(if: VisionProbe.passed, Comment(rawValue: VisionProbe.comment)))
+        func theInspectorGhostsAndAScanWork() async throws {
             let url = FileManager.default.temporaryDirectory.appending(path: "a8-\(UUID().uuidString).nexus")
             try await TouchDocument.create(at: url, model: nodeStyleSampleDocument(theme: "classic", style: "soft"))
                 .close()
@@ -255,6 +258,9 @@ extension HostedTests {
             for _ in 0..<1000 where h.store.model.canvasOrder.count == canvases {
                 try await Task.sleep(for: .milliseconds(10))
             }
+            let approximated =
+                h.store.model.canvasOrder.count > canvases ? h.controller.importReport?.approximationLines : nil
+            #expect(VisionProbe.failed(in: approximated) == nil, "\(VisionProbe.broke)")
             let scanned = try #require(h.store.model.canvasOrder.last.flatMap { h.store.model.canvases[$0] })
             let texts = Set(scanned.nodes.values.map(\.text))
             let expected: Set = ["Garden plan", "Vegetables", "Tomatoes", "Beans", "Flowers", "Tulips"]
