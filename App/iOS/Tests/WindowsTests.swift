@@ -1,7 +1,9 @@
 import Foundation
+import NexusAI
 import NexusCore
 import NexusFormat
 import NexusInterchange
+import NexusKeys
 import SwiftUI
 import Testing
 import UIKit
@@ -254,6 +256,12 @@ extension HostedTests {
 
         // MARK: OPN-171
 
+        /// How often the request that waited for the sheet was made, or given up.
+        @MainActor final class Answers {
+            var sent = 0
+            var refused = 0
+        }
+
         /// The sheet that asks before AI requests go to a cloud provider is seen, and has the
         /// keyboard, in every view of the iPad and the iPhone; ⌘↩ then sends. Under something that
         /// covers the screen it can't be seen, so nothing is asked. The iPhone's AI panel comes up
@@ -285,12 +293,12 @@ extension HostedTests {
             window.layoutIfNeeded()
             await wait { c.consentHosts.contains { $0.host?.canShow == true } }
 
-            var sent = 0
-            var refused = 0
+            let answers = Answers()
             func ask() -> Bool {
                 c.raiseConsent(
                     AIConsentAsk(provider: "openai", name: "OpenAI", host: "api.openai.com"),
-                    for: AIHeldRequest(canvas: c.canvasID, again: { _ in sent += 1 }, refused: { _ in refused += 1 }))
+                    for: AIHeldRequest(
+                        canvas: c.canvasID, again: { _ in answers.sent += 1 }, refused: { _ in answers.refused += 1 }))
             }
             let modes: [CanvasViewMode] = compact ? [.outline, .canvas] : [.canvas, .outline, .split, .gantt]
             for (i, mode) in modes.enumerated() {
@@ -300,13 +308,13 @@ extension HostedTests {
                 let host = try #require(c.consentShowing, "\(mode)")
                 #expect(host.holdsFocus, "\(mode)")
                 #expect(host.take(KeyChord([.command], .return)))
-                #expect(sent == i + 1 && c.aiConsent == nil, "\(mode)")
+                #expect(answers.sent == i + 1 && c.aiConsent == nil, "\(mode)")
             }
 
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                 root.present(UIViewController(), animated: false) { done.resume() }
             }
-            #expect(!ask() && c.aiConsent == nil && sent == modes.count, "covered")
+            #expect(!ask() && c.aiConsent == nil && answers.sent == modes.count, "covered")
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                 root.dismiss(animated: false) { done.resume() }
             }
@@ -318,7 +326,7 @@ extension HostedTests {
                 await wait { c.consentShowing.map { $0 !== screen } ?? false }
                 #expect(c.consentShowing?.holdsFocus == true && c.aiConsent != nil)
                 c.consentShowing?.take(KeyChord([], .escape))
-                #expect(refused == 1 && c.aiConsent == nil)
+                #expect(answers.refused == 1 && c.aiConsent == nil)
             }
             c.onConsentPlace = nil
             await m.document.close()
