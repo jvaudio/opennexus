@@ -400,10 +400,9 @@ extension SessionFile {
             // It keeps what's known of the AI lock of the session that document is or was in (D878).
             CollabCenter.separate(store, lock: center.lockForCopy(of: id), from: id)
         } else {
+            // It may go back into the session, so its lock is only in doubt (`askAboutSession`, D884).
             CollabCenter.separate(store, from: id)
             store.newID?.asks = asks
-            // It may go back into the session, so the lock is in doubt, and not written (D884).
-            store.doubt(.unresumed)
         }
         if asks == nil, center.networkOn, center.record(id) != nil { center.note = CollabCenter.separatedNote }
     }
