@@ -257,7 +257,7 @@ private enum FirstGhostBudget {
     @Test func aTextIsCutOutsideWhatWouldBeMasked() {
         let o = Self.options()
         #expect(Masker.cut("short", to: 20, options: o) == "short")
-        #expect(Masker.cut("0123456789", to: 4, options: o) == "0123")
+        #expect(Masker.cut("abcdefghij", to: 4, options: o) == "abcd")
         #expect(Masker.cut("mail dana.ruiz@example.com now", to: 19, options: o) == "mail ")
         #expect(Masker.cut("mail dana.ruiz@example.com now", to: 27, options: o) == "mail dana.ruiz@example.com ")
         #expect(Masker.cut("call +1 (415) 555-0134 now", to: 14, options: o) == "call ")

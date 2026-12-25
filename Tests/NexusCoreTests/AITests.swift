@@ -95,7 +95,7 @@ private func id(_ c: Canvas, _ text: String) -> NodeID { c.nodes.first { $0.valu
         #expect(AIChat.merging([chat("chat1", via)], into: [chat("chat1", nil)]) == [chat("chat1", via)])
         #expect(AIChat.merging([chat("chat1", nil)], into: [chat("chat1", via)]) == [chat("chat1", via)])
         #expect(
-            AIChat.merging([chat("chat2", nil, more: true)], into: [chat("chat1", via)])
+            AIChat.merging([chat("chat1", nil, more: true)], into: [chat("chat1", via)])
                 == [chat("chat1", via, more: true)])
         #expect(
             AIChat.updating([chat("chat1", via)], with: [chat("chat4", nil, more: true)])
