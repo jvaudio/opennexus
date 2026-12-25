@@ -30,6 +30,14 @@ enum SideFiles {
         return CollabCenter.match(URL(fileURLWithPath: path), fileURL) == .different
     }
 
+    /// The path noted there.
+    static func owner(_ documentID: String) -> String? { read("owner", documentID) }
+
+    /// The document's file was found to be at `path` (`Places`): the note follows, if there is one.
+    static func moveOwner(_ documentID: String, _ path: String) {
+        if read("owner", documentID) != nil { write(path, "owner", documentID) }
+    }
+
     /// The document at `fileURL` was saved: what's kept for it is its own, unless another has it.
     static func claim(_ documentID: String, _ fileURL: URL?) {
         guard let path = fileURL?.path(percentEncoded: false), !areAnothers(documentID, fileURL),

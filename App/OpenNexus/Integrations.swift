@@ -94,8 +94,10 @@ final class Integrations: NSObject {
         guard prefs.bool("integrations.spotlight"), doc.cryptoKey == nil, doc.lockedFiles == nil,
             let url = doc.fileURL
         else { return }
-        let domain = doc.documentID
-        rememberBookmark(url, for: domain)
+        // It gets an id if it has none.
+        _ = doc.documentID
+        guard let (domain, old) = SessionFile.searchKeys(doc.store, at: url) else { return }
+        rememberBookmark(url, for: domain, insteadOf: old)
         let text = SpotlightText(doc.store.model, fileName: url.lastPathComponent)
         let items = text.topics.prefix(5_000).map { t -> CSSearchableItem in
             let a = CSSearchableItemAttributeSet(contentType: UTType.text)
@@ -111,17 +113,18 @@ final class Integrations: NSObject {
                 attributeSet: a)
         }
         let index = CSSearchableIndex.default()
-        index.deleteSearchableItems(withDomainIdentifiers: [domain]) { _ in
+        index.deleteSearchableItems(withDomainIdentifiers: [domain] + (old.map { [$0] } ?? [])) { _ in
             index.indexSearchableItems(Array(items)) { _ in }
         }
     }
 
-    func rememberBookmark(_ url: URL, for domain: String) {
+    func rememberBookmark(_ url: URL, for domain: String, insteadOf old: String?) {
         guard
             let data = try? url.bookmarkData(
                 options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
         else { return }
         var all = UserDefaults.standard.dictionary(forKey: "integrations.bookmarks") as? [String: Data] ?? [:]
+        if let old { all[old] = nil }
         all[domain] = data
         UserDefaults.standard.set(all, forKey: "integrations.bookmarks")
     }

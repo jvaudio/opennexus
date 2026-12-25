@@ -346,8 +346,8 @@ final class ArrivingVersions: ConflictVersions {
 /// OPN-303: a session whose file isn't there when a copy of it opens.
 extension CollabFileTests {
     /// The session's file is gone (deleted, or moved where this Mac can't see): a copy of it
-    /// opening is taken as the file, moved; it stays in the session and its edits reach the
-    /// others.
+    /// opening may be the file, moved, so it's asked about (D876). Rejoined, it's in the session and its
+    /// edits reach the others.
     @Test func aCopyOpenedWhileTheOriginalIsMissingTakesTheSession() async throws {
         let (a, b) = try await session()
         let pricing = try topic(a, "Pricing")
@@ -358,7 +358,8 @@ extension CollabFileTests {
         try FileManager.default.copyItem(at: original, to: copy)
         try FileManager.default.removeItem(at: original)
         a.fileURL = copy
-        let s = try #require(try a.openFile())
+        #expect(try a.openFile() == nil)
+        let s = try #require(SessionFile.answer(.rejoin, a.controller))
         #expect(a.currentID == id && a.store.collab === s && s.notice == nil)
         a.rename(pricing, "Pricing (copy)")
         await whenChanged(b.store) { b.text(pricing) == "Pricing (copy)" }
