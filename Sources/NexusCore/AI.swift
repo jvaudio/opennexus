@@ -713,6 +713,8 @@ extension AIChat {
             if !out[i].messages.isEmpty { now.title = out[i].title }
             // What it's about stays with it, also while the document doesn't have that canvas.
             now.canvas = now.canvas ?? out[i].canvas
+            // A plan applied in another window stays applied.
+            for m in out[i].messages.indices where out[i].messages[m].applied { now.messages[m].applied = true }
             out[i] = now
         }
         return out

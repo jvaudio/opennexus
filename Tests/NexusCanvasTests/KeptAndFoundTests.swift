@@ -274,6 +274,13 @@ extension SecondFileTests {
         // The same words in two chats: each stays itself.
         let same = Self.asked("chat5", "A?", "A.")
         #expect(AIChat.updating([a, same], with: [same, a]) == [a, same])
+        // A plan applied in another window stays applied, also when this one's chat went on without it.
+        var applied = a
+        applied.messages[1].applied = true
+        #expect(AIChat.updating([applied], with: [a]) == [applied])
+        #expect(AIChat.updating([a], with: [applied]) == [applied])
+        let more = Self.asked("chat1", "A?", "A.", "More?")
+        #expect(AIChat.updating([applied], with: [more])[0].messages.map(\.applied) == [false, true, false])
     }
 
     /// Spotlight files each document's items under a key of its own, also while a copy still has its
