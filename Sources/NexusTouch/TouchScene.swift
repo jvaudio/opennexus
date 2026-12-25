@@ -36,7 +36,7 @@ public final class TouchScene: FileWindow {
     public private(set) var imports: [RunningImport] = []
     /// What the window shows, for an import that ends after that has changed (D784).
     @ObservationIgnored private var shown = ShownDocument()
-    /// An import's document being made and shown, or kept for later (tests wait for it).
+    /// A new or imported document being made and shown, or kept for later (tests wait for it).
     @ObservationIgnored private(set) var landing: Task<Void, Never>?
     /// Home's toast.
     public private(set) var notice: Notice?
@@ -168,7 +168,9 @@ public final class TouchScene: FileWindow {
 
     // MARK: Documents
 
-    /// Makes a document in the library's folder and opens it.
+    /// Makes a document in the library's folder and opens it. It may hold what the person sent here (a capture,
+    /// shared text, the clipboard), so it's made before anything is asked, and stays in Home if the
+    /// document that's here does.
     public func newDocument(
         _ model: DocumentModel, named name: String? = nil, fresh: Bool? = nil, guide: Bool = false,
         then: ((TouchDocumentModel) -> Void)? = nil
@@ -176,13 +178,9 @@ public final class TouchScene: FileWindow {
         shown.changed()
         let root = model.orderedCanvases.first.flatMap { $0.nodes[$0.root]?.text }
         let startInEdit = fresh ?? Preferences.shared.bool("editing.startInEdit")
-        run {
-            guard await self.documentMayGo() else { return }
+        landing = run {
             let doc = try await self.library.create(model, named: name ?? root ?? Loc.t("Untitled"), fresh: startInEdit)
-            if self.gone {
-                await doc.closed()
-                return
-            }
+            guard await self.givesWay(to: doc) else { return }
             let m = self.show(doc)
             if guide { m.controller.guideVisible = true }
             then?(m)
@@ -244,12 +242,7 @@ public final class TouchScene: FileWindow {
                 self.say(Loc.f("“%@” is ready · open it from Home", Self.name(url)))
                 return
             }
-            let goes = await self.documentMayGo()
-            if self.gone || !goes {
-                await doc.closed()
-                self.reloadHome()
-                return
-            }
+            guard await self.givesWay(to: doc) else { return }
             let m = self.show(doc)
             m.resumeSession()
             m.findConflictCopies(offer: true)
@@ -394,13 +387,7 @@ public final class TouchScene: FileWindow {
         library.join(link) { [weak self] doc in
             guard let self else { return }
             self.run {
-                let goes = await self.documentMayGo()
-                if self.gone || !goes {
-                    await doc.closed()
-                    self.reloadHome()
-                    self.say(Loc.f("“%@” is ready · open it from Home", Self.name(doc.fileURL)))
-                    return
-                }
+                guard await self.givesWay(to: doc) else { return }
                 self.show(doc).resumeSession()
             }
         } failed: { [weak self] why in
@@ -410,7 +397,24 @@ public final class TouchScene: FileWindow {
 
     /// Whether the document that's here may give way to another. When chats that couldn't be kept on this device
     /// would be lost with it, the person is asked first, as when they close it (D906).
-    private func documentMayGo() async -> Bool { await document?.mayGo() ?? true }
+    private func documentMayGo() async -> Bool {
+        while let current = document {
+            guard await current.mayGo() else { return false }
+            // Another request, answered with this one, may have shown its document meanwhile.
+            if document == nil || document === current { return true }
+        }
+        return true
+    }
+
+    /// Whether `doc` is to be shown now. Otherwise it's closed, and in Home, and the window says so.
+    private func givesWay(to doc: TouchDocument) async -> Bool {
+        let goes = await documentMayGo()
+        if goes, !gone { return true }
+        await doc.closed()
+        reloadHome()
+        if !gone { say(Loc.f("“%@” is ready · open it from Home", Self.name(doc.fileURL))) }
+        return false
+    }
 
     @discardableResult
     func show(_ doc: TouchDocument) -> TouchDocumentModel {

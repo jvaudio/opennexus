@@ -49,6 +49,9 @@ public final class TouchDocumentModel {
     @ObservationIgnored private var closeWaits = false
     /// Hears the answer when the window asks to show another document in its place (`mayGo`).
     @ObservationIgnored private var leaving: ((Bool) -> Void)?
+    /// That question, from the save before it to its answer: whoever asks meanwhile waits for the same one.
+    @ObservationIgnored private var asking: Task<Bool, Never>?
+    @ObservationIgnored private var hasClosed = false
     public var settingsPane: SettingsRequest?
     public var choosingStarter = false
     /// The document camera is open (Scan Document…).
@@ -263,20 +266,40 @@ public final class TouchDocumentModel {
     }
 
     /// Whether another document may take this one's place in the window: asked as closing it is (D906). It
-    /// isn't closed here. False while the person is being asked already.
+    /// isn't closed here. While the person is being asked already, that answer holds for this too.
     func mayGo() async -> Bool {
-        keepTyping()
-        guard chatsMayBeLost else { return true }
-        guard !closeWaits, leaving == nil else { return false }
+        if let asking { return await asking.value }
+        // The close button may have asked first.
+        let isClosing = closeWaits || losingChats
+        if !isClosing {
+            keepTyping()
+            guard chatsMayBeLost else { return true }
+        }
+        let task = Task { await isClosing ? self.answer(asks: false) : self.saveAndAsk() }
+        asking = task
+        defer { asking = nil }
+        return await task.value
+    }
+
+    private func saveAndAsk() async -> Bool {
         closeWaits = true
         await withCheckedContinuation { (saved: CheckedContinuation<Void, Never>) in
             document.autosave { _ in saved.resume() }
         }
         closeWaits = false
         guard SessionFile.losesChats(document.store, prefs: controller.prefs) else { return true }
+        return await answer(asks: true)
+    }
+
+    /// What the person says, once they're asked; true when it closes without a question.
+    private func answer(asks: Bool) async -> Bool {
+        // Closed before this had its turn.
+        if hasClosed { return true }
+        // Nor is anyone being asked any more: the document was kept open.
+        if !asks, !closeWaits, !losingChats { return false }
         return await withCheckedContinuation { answer in
             leaving = { answer.resume(returning: $0) }
-            losingChats = true
+            if asks { losingChats = true }
         }
     }
 
@@ -299,6 +322,7 @@ public final class TouchDocumentModel {
         snapshotTimer = nil
         document.writeSnapshot()
         controller.rememberLook()
+        hasClosed = true
         // Closed while the person was being asked (the window has gone): nothing is left to keep open.
         if leaving != nil { answerLosing(goes: true) }
         // The session waits on disk for the next opening; it hears that the last save went
