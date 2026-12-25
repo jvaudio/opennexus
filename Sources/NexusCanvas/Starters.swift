@@ -3,6 +3,7 @@ import NexusCore
 import NexusFormat
 import NexusInterchange
 import NexusScene
+import os
 
 /// A starter: a card in the starter picker (M40) and on Home's template shelf (artboard
 /// 16). The built-in templates are JSON files in `Starters/`, checked against
@@ -405,9 +406,21 @@ public enum StarterLibrary {
         let builtIn = unloaded.isEmpty ? builtInTemplates : builtInTemplates.filter { !unloaded.contains($0.id) }
         return (builtIn + readAdded(added).starters).sorted { $0.order < $1.order }
     }
-    /// Every built-in reads in a good build; in a broken one those that don't are left out.
+    /// Every built-in reads in a good build; in a broken one those that don't are left out, and
+    /// logged where the types' own faults are.
     static let builtInTemplates: [Starter] =
-        (try? load()) ?? readAdded(DiagramKit.builtIns).starters.sorted { $0.order < $1.order }
+        (try? load())
+        ?? readable(DiagramKit.builtIns) { id, why in
+            Logger(subsystem: "com.opennexus.core", category: "DiagramKit")
+                .error("Starter \(id, privacy: .public): \(why, privacy: .public)")
+        }
+
+    /// The packages' starters that read, in order; `say` hears of each that doesn't, and why.
+    static func readable(_ packages: [DiagramTypePackage], say: (String, String) -> Void) -> [Starter] {
+        let (starters, unread) = readAdded(packages)
+        for (id, why) in unread { say(id, why) }
+        return starters.sorted { $0.order < $1.order }
+    }
     /// The added types' starters that don't read, by id, with why: each is left out of
     /// `templates` on its own, and the rest stay listed.
     public static var unreadAddedStarters: [(String, String)] {

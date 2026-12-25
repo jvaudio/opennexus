@@ -50,12 +50,16 @@ public final class DiagramTypePackage: Sendable {
     public let hints: [Hint]
     public let export: Export
     public let guide: Guide?
-    /// Its starters. A built-in's are read the first time they're asked for (OPN-323, D746); one
-    /// that can't be used is then left out, and logged as any broken built-in is
-    /// (`DiagramKit.report`). `checkedStarters` throws instead.
+    /// Its starters. A built-in's are read the first time they're asked for (OPN-323, D746). One
+    /// that can't be used is left out and the type stays, and the first call says so (D894): as any
+    /// broken built-in (`DiagramKit.report`), or, in a package from elsewhere, in the log alone.
+    /// `checkedStarters` throws instead.
     public var starters: [StarterFile] {
         let (contents, isNews) = starterStore.contents(saying: true)
-        if isNews { DiagramKit.report([DiagramKitError(package: id, problems: contents.problems)]) }
+        if isNews {
+            let error = DiagramKitError(package: id, problems: contents.problems)
+            if starterStore.isDeferred { DiagramKit.report([error]) } else { DiagramKit.say(error) }
+        }
         return contents.files
     }
     let starterStore: StarterStore
@@ -334,13 +338,21 @@ public final class DiagramTypePackage: Sendable {
     /// unknown key (a typo), or a file it names that isn't there. Whether the parts fit
     /// together is `DiagramKit.problems(_:)`'s job.
     public convenience init(manifest: JSONValue, files: [String: Data] = [:]) throws {
-        try self.init(manifest: manifest, defersStarters: false) { files[$0] }
+        try self.init(manifest: manifest, starters: .checked) { files[$0] }
     }
 
-    /// The same, asking `file` for each of the package's other files by its path. With
-    /// `defersStarters` it isn't asked for a starter until `starters` is, and what's wrong with one
-    /// is found then.
-    init(manifest: JSONValue, defersStarters: Bool, file: @escaping @Sendable (String) -> Data?) throws {
+    /// When a package's starters are read, and what a bad one does.
+    enum StarterReading {
+        /// At once, and one that can't be used refuses the package.
+        case checked
+        /// At once, and one that can't be used is left out and said on first use (D894).
+        case kept
+        /// When `starters` is first asked for, and as `kept` then (D746).
+        case deferred
+    }
+
+    /// The same, asking `file` for each of the package's other files by its path.
+    init(manifest: JSONValue, starters: StarterReading, file: @escaping @Sendable (String) -> Data?) throws {
         var r = try ObjectReader(manifest, path: "type.json")
         // The format first: a newer package fails on that, not on a key this build doesn't know.
         guard let format = try r.optionalInt("format", in: 0...1_000_000) else {
@@ -583,10 +595,10 @@ public final class DiagramTypePackage: Sendable {
         let read: @Sendable (Int) throws -> StarterFile = { i in
             try DiagramTypePackage.starter(starterPaths[i], at: "type.json.starters[\(i)]", of: id, file: file)
         }
-        if defersStarters {
-            starterStore = StarterStore(count: starterPaths.count, read: read)
-        } else {
-            starterStore = StarterStore(try starterPaths.indices.map(read))
+        switch starters {
+        case .checked: starterStore = StarterStore(.init(files: try starterPaths.indices.map(read)))
+        case .kept: starterStore = StarterStore(StarterStore.readAll(starterPaths.count, read))
+        case .deferred: starterStore = StarterStore(count: starterPaths.count, read: read)
         }
         try r.finish()
 
@@ -684,7 +696,7 @@ final class StarterStore: Sendable {
     }
 
     /// Reads `count` starters by `read`. One that throws, or repeats an earlier one's id, is a problem.
-    private static func readAll(
+    static func readAll(
         _ count: Int, _ read: (Int) throws -> DiagramTypePackage.StarterFile
     ) -> Contents {
         var out = Contents(files: [])
@@ -707,11 +719,16 @@ final class StarterStore: Sendable {
     // The web's core has no bundle, so no built-ins to put off, and no lock to do it with: its
     // starters are read at once.
     private let contents: Contents
+    let isDeferred: Bool
 
-    init(_ files: [DiagramTypePackage.StarterFile]) { contents = Contents(files: files) }
+    init(_ contents: Contents) {
+        self.contents = contents
+        isDeferred = false
+    }
 
     init(count: Int, read: @escaping @Sendable (Int) throws -> DiagramTypePackage.StarterFile) {
         contents = Self.readAll(count, read)
+        isDeferred = true
     }
 
     var isRead: Bool { true }
@@ -728,18 +745,21 @@ final class StarterStore: Sendable {
 
     private let state: Mutex<State>
     private let read: @Sendable () -> Contents
+    /// Read when asked for, as the app's own are, not with the package.
+    let isDeferred: Bool
 
-    /// Starters already read and checked.
-    init(_ files: [DiagramTypePackage.StarterFile]) {
-        let contents = Contents(files: files)
+    /// Starters already read.
+    init(_ contents: Contents) {
         state = Mutex(State(contents: contents))
         read = { contents }
+        isDeferred = false
     }
 
     /// Starters `read` gives when they're asked for.
     init(count: Int, read: @escaping @Sendable (Int) throws -> DiagramTypePackage.StarterFile) {
         state = Mutex(State())
         self.read = { Self.readAll(count, read) }
+        isDeferred = true
     }
 
     /// Whether they have been read.
