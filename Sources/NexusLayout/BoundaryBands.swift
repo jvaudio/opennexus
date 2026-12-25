@@ -12,7 +12,7 @@ import NexusCore
 struct BoundaryBands {
     /// The room between a boundary's edge and what stands next to it across the flow.
     static let gap = 16.0
-    /// The same along the flow, where the gap between two ranks is too narrow for their boundaries.
+    /// The same along the flow, where the gaps between ranks are too narrow for their boundaries.
     static let rankGap: CGFloat = 4
 
     /// How many other orders are tried.
@@ -26,15 +26,15 @@ struct BoundaryBands {
     private let parent: Ints
     /// The ranks each boundary spans, and what it keeps before and after its nodes, across the
     /// flow and along it.
-    private let first: Ints
-    private let last: Ints
-    private let before: Doubles
-    private let after: Doubles
-    private let rankBefore: Doubles
-    private let rankAfter: Doubles
+    fileprivate let first: Ints
+    fileprivate let last: Ints
+    fileprivate let before: Doubles
+    fileprivate let after: Doubles
+    fileprivate let rankBefore: Doubles
+    fileprivate let rankAfter: Doubles
     /// Where each boundary's nodes start and end across the flow.
-    private let low: Doubles
-    private let high: Doubles
+    fileprivate let low: Doubles
+    fileprivate let high: Doubles
     private let scratch: RankScratch
 
     /// Boundaries that share some nodes, neither holding the other's, can't be kept apart: the
@@ -415,45 +415,78 @@ struct BoundaryBands {
         cross.update(from: best, count: count)
     }
 
-    /// The least gap after each rank that keeps a boundary ending there off the nodes and the
-    /// boundaries of the next, and one starting there off this one's: 0 where any will do.
-    func rankGaps(
-        _ cross: Doubles, _ size: Doubles, ranks: Int, layerStart: Ints, layer: Ints
-    ) -> Doubles {
-        let gaps = scratch.numbers(ranks)
-        measure(cross, size)
-        func need(_ r: Int, _ room: Double) {
-            let room = room + Double(Self.rankGap)
-            if room > gaps[r] { gaps[r] = room }
+    /// Where each rank has to start along the flow, given where the ones before it end: a boundary that
+    /// ended in any of them keeps off this rank's nodes and the boundaries that start here, and
+    /// those keep off the nodes before them. A box reaches further the more are inside it, so it can
+    /// reach past the rank next to it.
+    struct RankStarts {
+        fileprivate let bands: BoundaryBands
+        fileprivate let size: Doubles
+        fileprivate let cross: Doubles
+        fileprivate let layerStart: Ints
+        fileprivate let layer: Ints
+        /// The furthest any boundary reaches back.
+        fileprivate let furthest: Double
+
+        /// Where rank `r` starts: `start`, or as far on as the boundaries need. `ends`: where the
+        /// ranks before it end.
+        func start(of r: Int, from start: Double, ends: Doubles) -> Double {
+            let (first, last) = (bands.first, bands.last)
+            let (before, after) = (bands.rankBefore, bands.rankAfter)
+            let room = Double(BoundaryBands.rankGap)
+            var start = start
+            var b = 0
+            while b < bands.bands {
+                if last[b] < r {
+                    let edge = ends[last[b]] + after[b] + room
+                    if edge > start && isFaced(b, by: r) { start = edge }
+                    if edge + furthest > start {
+                        var o = 0
+                        while o < bands.bands {
+                            if first[o] == r && edge + before[o] > start && faces(b, o) { start = edge + before[o] }
+                            o += 1
+                        }
+                    }
+                } else if first[b] == r {
+                    var q = r - 1
+                    while q >= 0 && ends[q] + before[b] + room > start {
+                        if isFaced(b, by: q) { start = ends[q] + before[b] + room }
+                        q -= 1
+                    }
+                }
+                b += 1
+            }
+            return start
         }
-        /// Whether one of rank `r`'s nodes, not in `b`, faces it.
-        func isFaced(_ b: Int, _ r: Int) -> Bool {
-            guard r >= 0, r < ranks else { return false }
+
+        /// Whether one of rank `r`'s nodes is beside `b`'s ranks, in its way along the flow.
+        private func isFaced(_ b: Int, by r: Int) -> Bool {
+            let low = bands.low[b] - bands.before[b]
+            let high = bands.high[b] + bands.after[b]
             var i = layerStart[r]
             while i < layerStart[r + 1] {
                 let v = layer[i]
-                if cross[v] + size[v] / 2 > low[b] - before[b] && cross[v] - size[v] / 2 < high[b] + after[b] {
-                    return true
-                }
+                if cross[v] + size[v] / 2 > low && cross[v] - size[v] / 2 < high { return true }
                 i += 1
             }
             return false
         }
+
+        private func faces(_ b: Int, _ o: Int) -> Bool {
+            bands.high[o] + bands.after[o] > bands.low[b] - bands.before[b]
+                && bands.low[o] - bands.before[o] < bands.high[b] + bands.after[b]
+        }
+    }
+
+    func rankStarts(_ cross: Doubles, _ size: Doubles, layerStart: Ints, layer: Ints) -> RankStarts {
+        measure(cross, size)
+        var furthest = 0.0
         var b = 0
         while b < bands {
-            if isFaced(b, last[b] + 1) { need(last[b], rankAfter[b]) }
-            if isFaced(b, first[b] - 1) { need(first[b] - 1, rankBefore[b]) }
-            var o = 0
-            while o < bands {
-                if first[o] == last[b] + 1 && high[o] + after[o] > low[b] - before[b]
-                    && low[o] - before[o] < high[b] + after[b]
-                {
-                    need(last[b], rankAfter[b] + rankBefore[o])
-                }
-                o += 1
-            }
+            if rankBefore[b] > furthest { furthest = rankBefore[b] }
             b += 1
         }
-        return gaps
+        return RankStarts(
+            bands: self, size: size, cross: cross, layerStart: layerStart, layer: layer, furthest: furthest)
     }
 }

@@ -482,14 +482,15 @@ public enum GraphLayout {
             if size > thick[rank[v]] { thick[rank[v]] = size }
             v += 1
         }
-        let least = bands?.rankGaps(cross, across, ranks: ranks, layerStart: layerStart, layer: layer)
+        let starts = bands?.rankStarts(cross, across, layerStart: layerStart, layer: layer)
+        let ends = scratch.numbers(ranks)
         var cursor = 0.0
         r = 0
         while r < ranks {
+            if let starts { cursor = starts.start(of: r, from: cursor, ends: ends) }
             middle[r] = onGrid(cursor + thick[r] / 2)
-            var gap = r == maxRank ? rankGap : plan.map { Double($0.channelWidths[r + 1]) } ?? rankGap
-            if r < maxRank, let least, least[r] > gap { gap = least[r] }
-            cursor += thick[r] + gap
+            ends[r] = cursor + thick[r]
+            cursor += thick[r] + (r == maxRank ? rankGap : plan.map { Double($0.channelWidths[r + 1]) } ?? rankGap)
             r += 1
         }
         let length = CGFloat(cursor - rankGap)
