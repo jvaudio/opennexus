@@ -489,7 +489,7 @@ import Testing
     }
 
     /// The network starters in draw.io (OPN-143): a cell a device, a line a link with its label,
-    /// and a box a subnet or zone, all with their names.
+    /// and a box a subnet or zone, all with their names; and read back, all of them again.
     @Test func startersExportToDrawIO() throws {
         let starters = StarterLibrary.templates.filter { $0.type == Self.type }
         #expect(starters.count >= 3)
@@ -510,8 +510,26 @@ import Testing
             #expect(
                 try cells("@edge='1'").map { Array($0[1...]) }
                     == c.relationships.map { [$0.label, $0.from.topic!.rawValue, $0.to.topic!.rawValue] }, "\(s.id)")
-            _ = try Interchange.importFile(name: "n.drawio", data: Data(text.utf8))
+            // Read back, it is a graph: a topic for the title, each device and each box, and every
+            // link, down the tree or beside it, with its label.
+            let read = try Interchange.importFile(name: "n.drawio", data: Data(text.utf8))
+            #expect(read.canvases.count == 1 && read.report.notConverted == 0, "\(s.id): \(read.report.text)")
+            #expect(Self.graph(read.canvases[0]) == Self.graph(c, boxes: c.boundaries.map(\.title)), "\(s.id)")
         }
+    }
+
+    /// A canvas's topics, with `boxes` as topics too, and its links as ends and label, both sorted.
+    /// A canvas read from draw.io has a root of its own, over the parts that aren't joined; its
+    /// other branches are links.
+    static func graph(_ c: Canvas, boxes: [String]? = nil) -> [[String]] {
+        let parents = c.parentMap()
+        func text(_ id: NodeID) -> String { c.nodes[id]?.text ?? "" }
+        let ids = boxes == nil ? c.nodes.keys.filter { $0 != c.root } : Array(c.nodes.keys)
+        let under = ids.compactMap { id in
+            parents[id].flatMap { $0 == c.root ? nil : [text($0), text(id), c.nodes[id]?.edgeLabel ?? ""] }
+        }
+        let across = c.relationships.map { r in [r.from, r.to].map { $0.topic.map(text) ?? "?" } + [r.label] }
+        return [(ids.map(text) + (boxes ?? [])).sorted()] + (under + across).sorted { $0.joined() < $1.joined() }
     }
 
     /// A subnet inside a zone: the zone's box is around the subnet's, and behind it. A link that

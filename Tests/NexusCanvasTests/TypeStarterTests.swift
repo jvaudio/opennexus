@@ -10,9 +10,9 @@ import Testing
 
 /// The starters of the five types that came with the type kit (OPN-143): class, entity
 /// relationship, state machine, network and C4. What a person opens has no line through a
-/// topic, no two lines on each other and no label over a topic, a label, a cap or a line; and
-/// its Mermaid reads back as the same diagram. The rules every starter keeps are
-/// `StarterContentTests`'s.
+/// topic or the canvas's title, no two lines on each other and no label over a topic, the title,
+/// a label, a cap or a line; and its Mermaid reads back as the same diagram. The rules every
+/// starter keeps are `StarterContentTests`'s.
 @MainActor
 @Suite struct TypeStarterTests {
     typealias Base = RouteSceneTests
@@ -28,10 +28,10 @@ import Testing
         return all.map { ($0.id, $0.document().orderedCanvases[0]) }
     }
 
-    /// The boxes lines go round: every topic but the title and the rows inside a box.
+    /// The boxes lines go round, the canvas's title among them: every topic but the rows inside a box.
     static func boxes(_ s: Scene, _ c: Canvas) -> [(NodeID, CGRect)] {
         let owners = c.compartmentOwners()
-        return s.order.filter { $0 != c.root && owners[$0] == nil }.map { ($0, s.nodes[$0]!.frame.rect) }
+        return s.order.filter { owners[$0] == nil }.map { ($0, s.nodes[$0]!.frame.rect) }
     }
 
     /// Whether the straight piece from `a` to `b` passes through `rect`.
@@ -100,6 +100,11 @@ import Testing
             if DiagramDescriptor[type].relationships.router != nil {
                 let covered = RouteLabelSceneTests.covered(s, c)
                 #expect(covered.hard.isEmpty && covered.onLines == 0, "\(id): \(covered)")
+                let title = try #require(s.nodes[c.root]).frame.rect
+                for r in s.relationships {
+                    let chip = RouteLabelSceneTests.chip(s, r)
+                    #expect(chip?.intersects(title) != true, "\(id) “\(r.relationship.label)” on the title")
+                }
                 continue
             }
             let chips = s.relationships.compactMap { r in RouteLabelSceneTests.chip(s, r).map { (r, $0) } }
