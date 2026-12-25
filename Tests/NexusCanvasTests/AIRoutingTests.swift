@@ -404,6 +404,19 @@ final class RoutedCanvas {
         #expect(r.settings.consent(for: "openai") == nil)
     }
 
+    /// The same while a local server's listing is being read, before there's a sheet.
+    @Test func aCanvasChangedDuringTheListingSendsNothing() async {
+        let r = RoutedCanvas("ollama", model: "plain:latest", responses: Array(repeating: Self.tags, count: 4))
+        r.c.addCanvas(NexusCore.Canvas(id: "c2", title: "Two", rootText: "Two"))
+        r.c.switchCanvas(to: "c1")
+        r.prefs.cloudListings["ollama"].forget()
+        r.c.ask("Summarize", action: .summarize)
+        r.c.switchCanvas(to: "c2")
+        await r.finish()
+        #expect(r.c.toast?.text == "The canvas changed, so nothing was sent." && r.c.aiConsent == nil)
+        #expect(r.transport.requests.allSatisfy { $0.url.path() == "/api/tags" })
+    }
+
     // MARK: What AI says is seen in every view (R5)
 
     /// What the Mac's canvas can't show in a view is shown over it, and nothing twice: the toast is

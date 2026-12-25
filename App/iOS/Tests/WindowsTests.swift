@@ -337,8 +337,8 @@ extension HostedTests {
             await m.document.close()
         }
 
-        /// The key as UIKit hands it over: a press with a key and a stamp. One stamped before the sheet had
-        /// the keyboard agrees to nothing.
+        /// The key as `pressesBegan` hands it on, with the press's own stamp (a `UIPress` can't be made
+        /// here). One stamped before the sheet had the keyboard agrees to nothing.
         @Test func aKeyPressedBeforeTheConsentSheetDoesntAgree() async throws {
             let scene = TouchScene()
             await scene.open(try map("press"))?.value
@@ -365,30 +365,12 @@ extension HostedTests {
                         canvas: c.canvasID, again: { _ in answers.sent += 1 }, refused: { _ in answers.refused += 1 })))
             let since = try #require(host.focusedAt)
             for time in [since - 1, since] {
-                host.pressesBegan([CommandReturn(at: time)], with: nil)
+                #expect(host.take(KeyChord([.command], .return), at: time, isRepeat: false))
                 #expect(answers.sent == 0 && c.aiConsent != nil)
             }
-            host.pressesBegan([CommandReturn(at: since + 1)], with: nil)
+            #expect(host.take(KeyChord([.command], .return), at: since + 1, isRepeat: false))
             #expect(answers.sent == 1 && c.aiConsent == nil)
             await m.document.close()
-        }
-
-        /// ⌘↩ on a hardware keyboard, pressed at a time of the test's choosing.
-        final class CommandReturn: UIPress {
-            final class Key: UIKey {
-                override var keyCode: UIKeyboardHIDUsage { .keyboardReturnOrEnter }
-                override var modifierFlags: UIKeyModifierFlags { .command }
-                override var characters: String { "\r" }
-                override var charactersIgnoringModifiers: String { "\r" }
-            }
-            private let time: TimeInterval
-            private let pressed = Key()
-            init(at time: TimeInterval) {
-                self.time = time
-                super.init()
-            }
-            override var timestamp: TimeInterval { time }
-            override var key: UIKey? { pressed }
         }
 
         /// What AI says is there in words in every view of the iPad and the iPhone, whose canvas has the
