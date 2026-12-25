@@ -180,19 +180,23 @@ extension CollabCenter {
         let earlier = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([PasswordSet].self, from: $0) }
         let all = (earlier ?? []) + [PasswordSet(before: before?.info.tag, key: key.info.tag)]
         if let data = try? JSONEncoder().encode(all) { try? writeFile(data, url) }
-        takePasswordsSet(documentID, for: key.info.tag)
+        // Not from the note, which may not have been written.
+        take(all, documentID)
     }
 
-    /// Moves what the note says into the Keychain, if it can be read by now. Whether there was a question is
-    /// told here, by what the Keychain says of the session's files: a document that never had a password
-    /// before isn't asked about. The note goes once the Keychain has it.
+    /// Moves what the note says into the Keychain, if it can be read by now.
     private func takePasswordsSet(_ documentID: String, for key: String) {
-        guard let data = try? Data(contentsOf: passwordsSetFile(documentID)), versions(documentID) != nil else {
-            return
-        }
+        guard let data = try? Data(contentsOf: passwordsSetFile(documentID)) else { return }
         // One that's damaged counts for the password the document has.
-        let all =
-            (try? JSONDecoder().decode([PasswordSet].self, from: data)) ?? [PasswordSet(before: nil, key: key)]
+        take(
+            (try? JSONDecoder().decode([PasswordSet].self, from: data)) ?? [PasswordSet(before: nil, key: key)],
+            documentID)
+    }
+
+    /// Whether there was a question is told here, by what the Keychain says of the session's files: a document
+    /// that never had a password before isn't asked about. The note goes once the Keychain has it.
+    private func take(_ all: [PasswordSet], _ documentID: String) {
+        guard versions(documentID) != nil else { return }
         for set in all {
             let unanswered =
                 if let before = set.before {

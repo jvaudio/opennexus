@@ -12,7 +12,7 @@ import Testing
 final class TroubledSecrets: SecretStore, @unchecked Sendable {
     let items = MemorySecrets()
     private let lock = NSLock()
-    private var state = (readable: true, refused: Set<String>())
+    private var state = (readable: true, refused: Set<String>(), jams: false, isJammed: false)
     var readable: Bool {
         get { lock.withLock { state.readable } }
         set { lock.withLock { state.readable = newValue } }
@@ -22,15 +22,24 @@ final class TroubledSecrets: SecretStore, @unchecked Sendable {
         get { lock.withLock { state.refused } }
         set { lock.withLock { state.refused = newValue } }
     }
+    /// From the first write that's refused on, nothing can be written or deleted.
+    var jams: Bool {
+        get { lock.withLock { state.jams } }
+        set { lock.withLock { (state.jams, state.isJammed) = (newValue, false) } }
+    }
+    private var isJammed: Bool { lock.withLock { state.isJammed } }
     func secret(_ account: String) -> Data? { readable ? items.secret(account) : nil }
     func lookUp(_ account: String) -> SecretLookup { readable ? items.lookUp(account) : .failed }
     func setSecret(_ data: Data, _ account: String) { updateSecret(data, account) }
     @discardableResult func updateSecret(_ data: Data, _ account: String) -> Bool {
-        if refused.contains(account) { return false }
+        if isJammed || refused.contains(account) {
+            lock.withLock { state.isJammed = state.jams }
+            return false
+        }
         items.setSecret(data, account)
         return true
     }
-    func deleteSecret(_ account: String) { items.deleteSecret(account) }
+    func deleteSecret(_ account: String) { if !isJammed { items.deleteSecret(account) } }
     /// Everything in it.
     var all: [String: Data] {
         Dictionary(uniqueKeysWithValues: items.accounts.map { ($0, items.secret($0) ?? Data()) })
@@ -151,10 +160,35 @@ final class TroubledSecrets: SecretStore, @unchecked Sendable {
         try center.save(library(), secret: "secret")
         let key = try #require(center.recoveryKey("lib-1"))
         secrets.setSecret(Data("?".utf8), "synckey:lib-1")
-        #expect(save(center, library()) == Self.says)
+        #expect(
+            save(center, library())
+                == "This library’s key in the Keychain is damaged. Enter its recovery key to replace it.")
         #expect(secrets.all["synckey:lib-1"] == Data("?".utf8))
         #expect(save(center, library(), recoveryKey: key) == nil)
         #expect(center.recoveryKey("lib-1") == key)
+    }
+
+    /// The library's key can't be written, and what was written before it can't be taken back: that's said, and
+    /// saving again puts it right.
+    @Test(arguments: [true, false]) func aSecretThatCantBeTakenBackIsSaid(_ isNew: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let center = syncCenter()
+        if !isNew { try center.save(library(), secret: "secret") }
+        let key = RecoveryKey.text(Sealed.newKey())
+        var renamed = library()
+        renamed.name = "Renamed"
+        secrets.refused = ["synckey:lib-1"]
+        secrets.jams = true
+        #expect(
+            save(center, renamed, secret: "another", recoveryKey: key)
+                == "Only the secret access key was saved, not the library’s other settings. Save again once the Keychain is unlocked."
+        )
+        #expect(center.library("lib-1")?.name == (isNew ? nil : "Plans"))
+        secrets.jams = false
+        secrets.refused = []
+        #expect(save(center, renamed, secret: "another", recoveryKey: key) == nil)
+        #expect(center.library("lib-1").flatMap(center.credential) == "another")
+        #expect(center.recoveryKey("lib-1") == key && center.library("lib-1")?.name == "Renamed")
     }
 
     // MARK: Sharing (OPN-425)
@@ -313,6 +347,25 @@ extension CollabFileTests {
         try a.write(real, key: original)
         #expect(try a.open(key: try #require(original)) != nil)
         #expect(a.store.passwordGone == nil)
+    }
+
+    /// The Keychain can be read, but the note beside the session's files can't be written (a full disk): the
+    /// Keychain has it all the same, and the next opening asks.
+    @Test func aPasswordSetDoesntAnswerWhenTheNoteCantBeWritten() async throws {
+        let (a, _, _, id) = try await lockableSession()
+        try plant(a, id)
+        a.relaunch()
+        #expect(try a.openFile() == nil)
+        #expect(a.store.passwordGone != nil)
+        // A folder in the note's place: writing it fails.
+        try FileManager.default.createDirectory(
+            at: a.center.file(id, "unanswered").appending(path: "x"), withIntermediateDirectories: true)
+        let key = CollabMac.key("Battery staple")
+        try setPassword(a, key)
+        SessionFile.closed(documentID: id, center: a.center)
+        a.relaunch()
+        #expect(try a.open(key: key) == nil)
+        #expect(a.store.passwordGone?.hasNewPassword == true)
     }
 
     /// Rejoin is the answer for that password too, and it isn't asked again.

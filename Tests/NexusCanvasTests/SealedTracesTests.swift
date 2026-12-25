@@ -145,6 +145,37 @@ extension SecondFileTests {
         #expect(found == ["sealed": root.appending(path: "Files").appending(path: "sealed")])
     }
 
+    /// The files are looked through while a document loses its password: its items, back by the time the search
+    /// is done, stay. Also when what was found is an earlier key of the same file. One that kept its password
+    /// loses what it had.
+    @Test(arguments: [false, true])
+    func aPasswordRemovedDuringTheSearchKeepsTheItems(_ underAnEarlierKey: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (mac, index) = (mac(), SearchIndexDouble())
+        let url = try original(mac)
+        let w = try open(mac, url)
+        index.follow(w)
+        w.setPassword(CollabMac.key())
+        try w.save()
+        #expect(index.items.isEmpty)
+        let other = place("Other.nexus")
+        try Self.write(launchPlanDocument(), to: other, CollabMac.key())
+        index.add(launchPlanDocument(), "other")
+
+        let files = [underAnEarlierKey ? "earlier" : id: url, "other": other]
+        await index.search.removeSealed(among: files.mapValues { Data($0.path.utf8) }) { bookmarks in
+            let found = SearchItems.sealed(among: bookmarks) { URL(filePath: String(decoding: $0, as: UTF8.self)) }
+            #expect(found.count == 2)
+            await MainActor.run {
+                w.setPassword(nil)
+                #expect(throws: Never.self) { try w.save() }
+                #expect(Set(index.items.keys) == [id, "other"])
+            }
+            return found
+        }
+        #expect(Set(index.items.keys) == [id])
+    }
+
     enum Leftover: CaseIterable {
         /// The map was renamed, and then given a password: its picture has the old name's token.
         case renamed

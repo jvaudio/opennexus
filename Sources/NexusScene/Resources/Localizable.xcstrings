@@ -9645,6 +9645,10 @@
       "comment" : "Settings option",
       "extractionState" : "migrated"
     },
+    "Only the secret access key was saved, not the library’s other settings. Save again once the Keychain is unlocked." : {
+      "comment" : "UI text (Sync.swift)",
+      "extractionState" : "migrated"
+    },
     "Only to-dos and tasks: status, priority, owner, dates, working days, progress, dependencies." : {
       "comment" : "UI text (FileViews.swift)",
       "extractionState" : "migrated"
@@ -12878,7 +12882,7 @@
       "extractionState" : "migrated"
     },
     "That isn’t a recovery key: check it for typos." : {
-      "comment" : "UI text (SyncViews.swift)",
+      "comment" : "UI text (Sync.swift)",
       "extractionState" : "migrated"
     },
     "That isn’t an OpenNexus invite link." : {
@@ -13151,6 +13155,10 @@
     },
     "This isn’t a share link, or part of it is missing." : {
       "comment" : "UI text (Sharing.swift)",
+      "extractionState" : "migrated"
+    },
+    "This library’s key in the Keychain is damaged. Enter its recovery key to replace it." : {
+      "comment" : "UI text (Sync.swift)",
       "extractionState" : "migrated"
     },
     "This link has expired. Ask whoever shared it for a new link." : {

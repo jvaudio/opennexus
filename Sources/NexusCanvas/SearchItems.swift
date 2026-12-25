@@ -65,6 +65,20 @@ public final class SearchItems {
         }
     }
 
+    /// Removes the items of those `sealed` finds. `scan` reads the files, off the main actor; a file whose items
+    /// were put there or removed meanwhile is left alone, since what was found is from before that.
+    public func removeSealed(
+        among bookmarks: [String: Data],
+        scan: @escaping @Sendable ([String: Data]) async -> [String: URL] = { SearchItems.sealed(among: $0) }
+    ) async {
+        let start = count
+        let sealed = await Task.detached(priority: .utility) { await scan(bookmarks) }.value
+        for (key, file) in sealed {
+            let its = [key] + filed.filter { Places.same($0.value, file) }.keys
+            if its.allSatisfy({ requests[$0, default: 0] <= start }) { remove([key], of: file) }
+        }
+    }
+
     public nonisolated static func resolve(_ bookmark: Data) -> URL? {
         var stale = false
         #if os(macOS)

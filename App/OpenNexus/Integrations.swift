@@ -129,10 +129,7 @@ final class Integrations: NSObject {
     func removeSealedItems() {
         let known = UserDefaults.standard.dictionary(forKey: "integrations.bookmarks") as? [String: Data] ?? [:]
         guard !known.isEmpty else { return }
-        Task {
-            let sealed = await Task.detached(priority: .utility) { SearchItems.sealed(among: known) }.value
-            for (domain, url) in sealed { search.remove([domain], of: url) }
-        }
+        Task { await search.removeSealed(among: known) }
     }
 
     /// A map's Spotlight items, at most 5,000: one per topic.

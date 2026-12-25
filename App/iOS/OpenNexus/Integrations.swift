@@ -119,10 +119,7 @@ final class Integrations {
     func removeSealedItems() {
         let known = UserDefaults.standard.dictionary(forKey: Self.tokensKey) as? [String: Data] ?? [:]
         guard !known.isEmpty else { return }
-        Task {
-            let sealed = await Task.detached(priority: .utility) { SearchItems.sealed(among: known) }.value
-            for (token, url) in sealed { search.remove([token], of: url) }
-        }
+        Task { await search.removeSealed(among: known) }
     }
 
     /// A map's Spotlight items, at most 5,000: one per topic, in the file's domain.

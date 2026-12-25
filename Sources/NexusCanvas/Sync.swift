@@ -210,7 +210,25 @@ public final class SyncCenter {
         secrets.secret("synckey:\(lib.id)").flatMap { $0.count == 32 ? SymmetricKey(data: $0) : nil }
     }
 
-    public enum AddError: Error, Equatable { case badRecoveryKey }
+    public enum AddError: Error, Equatable, CustomStringConvertible {
+        case badRecoveryKey
+        /// The library's key is in the Keychain and makes no sense.
+        case damagedKey
+        /// The library's key couldn't be written, and the bucket's secret, written before it, couldn't be put back.
+        case onlySecretSaved
+
+        public var description: String {
+            switch self {
+            case .badRecoveryKey: Loc.t("That isn’t a recovery key: check it for typos.")
+            case .damagedKey:
+                Loc.t("This library’s key in the Keychain is damaged. Enter its recovery key to replace it.")
+            case .onlySecretSaved:
+                Loc.t(
+                    "Only the secret access key was saved, not the library’s other settings. Save again once the Keychain is unlocked."
+                )
+            }
+        }
+    }
 
     /// Saves a library. A nil `secret` keeps the saved one; an encrypted library without a
     /// key gets a new one, or `recoveryKey`'s (another Mac's library).
@@ -229,7 +247,7 @@ public final class SyncCenter {
             switch oldKey {
             case .missing: newKey = Sealed.newKey().withUnsafeBytes { Data($0) }
             // What's there makes no sense, which isn't "there is none" either.
-            case .found(let data) where data.count != 32: throw ShareCenter.Failure.keychainUnreadable
+            case .found(let data) where data.count != 32: throw AddError.damagedKey
             case .found, .failed: break
             }
         }
@@ -245,6 +263,8 @@ public final class SyncCenter {
                     } else {
                         secrets.deleteSecret(secretAccount)
                     }
+                    // Told by looking: deleting doesn't say whether it did.
+                    guard secrets.lookUp(secretAccount) == oldSecret else { throw AddError.onlySecretSaved }
                 }
                 throw ShareCenter.Failure.keychainUnreadable
             }
