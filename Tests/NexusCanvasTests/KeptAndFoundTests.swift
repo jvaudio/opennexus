@@ -223,7 +223,7 @@ extension SecondFileTests {
         let other = "doc-\(UUID().uuidString)"
         if what == "disk away" {
             let away = URL(fileURLWithPath: "/Volumes/\(UUID().uuidString)/Secret plan.nexus")
-            mac.center.places.note(other, away, tag: key.info.tag)
+            mac.use { mac.center.places.note(other, away, tag: key.info.tag) }
         } else {
             let folder = try #require(mac.center.directory)
             let file = folder.appending(path: "\(other).replica-sealed")
