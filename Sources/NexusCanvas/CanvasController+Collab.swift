@@ -52,6 +52,11 @@ extension CanvasController {
             collabNotice = .networkOff
             return
         }
+        // What can't be read isn't "there's no session" (D884): nothing is asked or started.
+        if collabSession == nil, let id = documentIDProvider?(), !collabCenter.canReadSecrets(id) {
+            showToast(CollabCenter.Failure.keychainUnreadable.description)
+            return
+        }
         // A session of this document's waits for an answer: another one would take its place (D877).
         if collabSession == nil, let id = documentIDProvider?(),
             let asked = collabCenter.passwordGone(

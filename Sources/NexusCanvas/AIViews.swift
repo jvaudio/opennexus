@@ -228,6 +228,20 @@ struct AIPanelView: View {
                     )
                     .toggleStyle(.switch)
                     .font(.chrome(13))
+                    if controller.keepsChatsApart {
+                        let line = Loc.t("Some chats are kept on this Mac, not in the document.")
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(verbatim: HostDevice.current.says(line))
+                                .foregroundStyle(.chromeSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button("Add to Document") { controller.addKeptChatsToDocument() }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Color.accentColor)
+                                .fixedSize()
+                        }
+                        .font(.chrome(13))
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)

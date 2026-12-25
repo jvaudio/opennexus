@@ -110,6 +110,33 @@ public final class DocumentStore {
     /// Where the document's file was when it was last opened or saved: an answer to `passwordGone` is
     /// about that file only (D880).
     @ObservationIgnored var savedAt: URL?
+    /// Its id is settled in memory, and not in its file yet (D876).
+    @ObservationIgnored var newID: NewID?
+    /// The id it was found to have when it opened (`SessionFile.identify`), or was given since.
+    @ObservationIgnored var settledID: String?
+    /// The chats its file held when it was read, and those the window showed with the ones kept on this
+    /// device (OPN-407).
+    @ObservationIgnored var shownChats: ShownChats?
+    /// The chats the window shows that stay on this device, by id (D896).
+    public internal(set) var heldChats: [String: HeldChat] = [:]
+    /// The window's chats as they go into a file, or anywhere else but this device.
+    var chatsForFile: [AIChat] {
+        model.chats.compactMap { chat -> AIChat? in
+            guard let held = heldChats[chat.id] else { return chat }
+            return held.inFile
+        }
+    }
+    /// Those are to be kept in the clear once a removed password's save has landed, as with `chatsWait`.
+    @ObservationIgnored var heldChatsWait = false
+    /// Its live session has recorded another file, which isn't found, and nothing says this is that one
+    /// (D876): the person says whether it goes on in the session.
+    @ObservationIgnored var missingSession: Places.Missing?
+    /// Its file is the one noted for its id, told by its number on its volume (`Places`).
+    @ObservationIgnored var isNotedFile = false
+    /// The person said that it doesn't go back into the session its file was in (`PasswordGone.otherID`).
+    @ObservationIgnored var staysSeparate = false
+    /// The center it was opened with, for what's kept about it when no other is named.
+    @ObservationIgnored weak var center: CollabCenter?
     /// It was just made as a copy of another document (Duplicate): it takes an id of its own once its
     /// content is read, and unlocked (D876).
     @ObservationIgnored var isNewCopy = false

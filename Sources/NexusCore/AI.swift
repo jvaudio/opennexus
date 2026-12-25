@@ -673,6 +673,97 @@ public struct ScriptedEngine: AIEngine {
     }
 }
 
+extension AIChat {
+    /// `chats` with those of `kept` that aren't among them (OPN-407): what two places hold of one document's
+    /// chats, losing none. A chat both have, and that went on in one of them, is there once, as far as it
+    /// went. Two chats with one id are kept both, since each device counts its own ("chat1"): the one from
+    /// `kept` gets an id of its own, and a number if its title is taken. Merging the same ones again
+    /// changes nothing.
+    public static func merging(_ kept: [AIChat], into chats: [AIChat]) -> [AIChat] {
+        var out = chats
+        for chat in kept {
+            guard let same = out.firstIndex(where: { $0.id == chat.id }) else {
+                out.append(chat)
+                continue
+            }
+            if let one = out[same].joined(with: chat) {
+                out[same] = one
+                continue
+            }
+            // Merged before, under another id.
+            if let i = out.firstIndex(where: { !$0.messages.isEmpty && $0.joined(with: chat) != nil }),
+                let one = out[i].joined(with: chat)
+            {
+                out[i] = one
+                continue
+            }
+            var copy = chat
+            let ids = Set((out + kept).map(\.id))
+            var n = out.count + 1
+            while ids.contains("chat\(n)") { n += 1 }
+            copy.id = "chat\(n)"
+            let titles = Set(out.map(\.title))
+            n = 2
+            while titles.contains(copy.title) {
+                copy.title = "\(chat.title) \(n)"
+                n += 1
+            }
+            out.append(copy)
+        }
+        return out
+    }
+
+    /// Whether this chat says all that the other does, and maybe more.
+    public func continues(_ other: AIChat) -> Bool {
+        messages.count >= other.messages.count && joined(with: other) != nil
+    }
+
+    /// `chats`, as kept, with `later` in place of those they continue, under the id and title each is kept
+    /// with, and beside them otherwise (D896). Any other stays as it is.
+    public static func updating(_ chats: [AIChat], with later: [AIChat]) -> [AIChat] {
+        var out = chats
+        var taken: Set<Int> = []
+        for chat in later {
+            func rank(_ i: Int) -> (Int, Int) { (out[i].messages.count, out[i].id == chat.id ? 1 : 0) }
+            let continued = out.indices.filter { !taken.contains($0) && chat.continues(out[$0]) }
+            guard let i = continued.max(by: { rank($0) < rank($1) }) else {
+                out = merging([chat], into: out)
+                continue
+            }
+            taken.insert(i)
+            var now = chat
+            now.id = out[i].id
+            if !out[i].messages.isEmpty { now.title = out[i].title }
+            out[i] = now
+        }
+        return out
+    }
+
+    /// The two as one chat, when one says all that the other does; nil when they're different ones. It
+    /// keeps this one's id. A plan applied in either is applied.
+    private func joined(with other: AIChat) -> AIChat? {
+        func said(_ chat: AIChat) -> [AIMessage] {
+            chat.messages.map { m in
+                var m = m
+                m.applied = false
+                return m
+            }
+        }
+        let (mine, theirs) = (said(self), said(other))
+        guard mine.starts(with: theirs) || theirs.starts(with: mine) else { return nil }
+        var out = self
+        if theirs.count > mine.count {
+            out = other
+            out.id = id
+            if !messages.isEmpty { out.title = title }
+        }
+        for i in 0..<min(mine.count, theirs.count) {
+            out.messages[i].applied = messages[i].applied || other.messages[i].applied
+        }
+        return out
+    }
+}
+
 extension DocumentModel {
     public func makeChatID() -> String {
         var i = chats.count + 1
