@@ -98,8 +98,7 @@ extension CanvasController {
                 guard !Task.isCancelled else { return }
                 self.aiAvailability = self.ai.availability
                 // Not for a document sealed meanwhile: what was asked was about what it held.
-                _ = sealed
-                if self.canvasID == canvas { again(self) }
+                if self.canvasID == canvas, !self.store.ai.sealed || sealed { again(self) }
             }
             return true
         }
