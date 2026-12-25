@@ -625,6 +625,29 @@ public enum SessionFile {
         return store.mergeExternal(disk, base: base, focus: focus)
     }
 
+    /// What a change to the open document's file did in its window.
+    public enum DiskChange: Equatable, Sendable {
+        /// The file says what the window knew.
+        case nothing
+        /// Only its AI chats changed: they're beside the window's.
+        case chats
+        /// Merged as one undo step, with the clashes that kept this copy's version.
+        case merged([String])
+        /// The session dealt with it, and said so.
+        case session
+    }
+
+    /// The file presenter says that the file changed, and `disk` is what it holds now; the Mac and the iPad
+    /// alike. `base`: what the window knew it to hold.
+    public static func diskChanged(
+        _ store: DocumentStore, _ disk: DocumentModel, base: DocumentModel, focus: CanvasID
+    ) -> DiskChange {
+        guard disk.canvases != base.canvases || disk.canvasOrder != base.canvasOrder || disk.theme != base.theme
+        else { return .nothing }
+        guard let conflicts = changedOnDisk(store, disk, base: base, focus: focus) else { return .session }
+        return .merged(conflicts)
+    }
+
     /// The iPad starts closing the document; its last save is still to come. Returns the
     /// session, to hand to `closed` when the close is done.
     public static func closing(documentID: String?, center: CollabCenter = .shared) -> CollabSession? {

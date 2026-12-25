@@ -307,9 +307,7 @@ public final class TouchDocument: UIDocument {
             else { return }
             disk = m
         }
-        guard let disk,
-            disk.canvases != base.canvases || disk.canvasOrder != base.canvasOrder || disk.theme != base.theme
-        else { return }
+        guard let disk else { return }
         merge(disk, base: base)
     }
 
@@ -320,10 +318,12 @@ public final class TouchDocument: UIDocument {
 
     func merge(_ disk: DocumentModel, base: DocumentModel) {
         let wasClean = !hasUnsavedChanges
-        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: focus)
+        let change = SessionFile.diskChanged(store, disk, base: base, focus: focus)
+        guard change != .nothing else { return }
         diskBase = disk
-        // A view-only session copy can't take the change: the session kept it and said so.
-        guard let conflicts = merged else { return }
+        // Chats alone are in the panel, and there's nothing to undo (OPN-410). A view-only session copy
+        // can't take the change to the map: the session kept it and said so.
+        guard case .merged(let conflicts) = change else { return }
         if wasClean && conflicts.isEmpty { updateChangeCount(.done) }
         onMerged?(conflicts)
     }

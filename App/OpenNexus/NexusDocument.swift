@@ -180,18 +180,18 @@ final class NexusDocument: FileBaseDocument {
             }
             disk = try? NexusPackage.read(files: files)
         }
-        guard let disk,
-            disk.canvases != base.canvases || disk.canvasOrder != base.canvasOrder || disk.theme != base.theme
-        else { return }
+        guard let disk else { return }
         let wasClean = !isDocumentEdited
         let controller = (windowControllers.first as? DocumentWindowController)?.controller
-        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: controller?.canvasID ?? "c1")
+        let change = SessionFile.diskChanged(store, disk, base: base, focus: controller?.canvasID ?? "c1")
+        guard change != .nothing else { return }
         diskBase = disk
         if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
             fileModificationDate = date
         }
-        // A view-only session copy can't take the change: the session kept it and said so.
-        guard let conflicts = merged else { return }
+        // Chats alone are in the panel, and there's nothing for ⌘Z to undo (OPN-410). A view-only session
+        // copy can't take the change to the map: the session kept it and said so.
+        guard case .merged(let conflicts) = change else { return }
         if wasClean && conflicts.isEmpty { updateChangeCount(.changeCleared) }
         // The topics whose unsaved edits here clashed with the file, and kept.
         let kept = conflicts.prefix(3).joined(separator: ", ") + (conflicts.count > 3 ? "…" : "")
