@@ -321,7 +321,71 @@ import Testing
                 "a --> b; c & d → end: v1.2", "styles → a --> b; c & d: ", "a --> b; c & d ⇢ [Outer]: ", "end ⇢ end: ",
             ])
         #expect(Flow(c, title: nil).groups == ["[In; ner] end", "[Outer] end"])
-        #expect(report.lines == ["Flowchart statement", "Mermaid styling and click handlers"])
+        #expect(report.lines == ["Flowchart statement: this is no statement", "Mermaid styling and click handlers"])
+    }
+
+    /// A statement that isn't read is left out by itself: what shares its line is kept, before it, after
+    /// it and on both sides (D907).
+    @Test(
+        arguments: [
+            "style A fill:red", "style A fill:#f00,stroke:#333", "linkStyle 0 stroke:red", "classDef red fill:#f00",
+            "class A red", "click A href \"https://example.com/?a;b\" \"a; tip\"", "click A callback", "direction LR",
+            "this is no statement", "A[\"x\" y]", "A[open", "A -. no end", "a #35; b",
+        ])
+    func whatSharesALineIsKept(_ other: String) throws {
+        for text in [
+            "A-->B; \(other); B-->C", "\(other); A-->B; B-->C", "A-->B; B-->C; \(other)",
+            "A-->B;\(other);\n\(other);B-->C;",
+        ] {
+            let (c, report) = try load("flowchart TD\n    \(text)\n")
+            #expect(Flow(c, title: nil).steps == ["A (step)", "B (step)", "C (step)"], "\(text)")
+            #expect(Flow(c, title: nil).lines == ["A → B: ", "B → C: "], "\(text)")
+            let isText = report.lines.first?.hasPrefix("Flowchart statement: \(other)") == true
+            let isStyle = report.lines.first?.hasPrefix("Mermaid styling and click handlers") == true
+            #expect(report.skipped.count == 1 && isText != isStyle, "\(text): \(report.lines)")
+        }
+    }
+
+    /// A `;` in quotes or in brackets is text and splits nothing, and statements may begin on the
+    /// header's line.
+    @Test func aSemicolonInALabelSplitsNothing() throws {
+        let (c, report) = try load(
+            "graph TD; A[\"a; b\"] -->|\"c; d\"| B[e; f]; style B fill:red; B -- \"g; h\" --> C{\"#35;1\"}\n")
+        #expect(Flow(c, title: nil).steps == ["#1 (decision)", "a; b (step)", "e; f (step)"])
+        #expect(Flow(c, title: nil).lines == ["a; b → e; f: c; d", "e; f → #1: g; h"])
+        #expect(report.lines == ["Mermaid styling and click handlers"])
+        let (net, netReport) = try load(
+            "flowchart TD\n    classDef openNexusNetwork stroke-width:1px; A---B; style A fill:red; B---C\n")
+        #expect(net.type == "networkDiagram" && net.relationships.count == 2)
+        #expect(netReport.lines == ["Mermaid styling and click handlers"])
+    }
+
+    /// The report names the first statements it can't read, cut short, and counts the rest.
+    @Test func unreadableStatementsAreNamed() throws {
+        let long = "no " + String(repeating: "x", count: 100)
+        let (_, report) = try load(
+            "flowchart TD\n    A\n    \(long)\n" + (1...25).map { "    not one \($0)\n" }.joined())
+        #expect(report.lines.first == "Flowchart statement: \(long.prefix(60))…")
+        #expect(report.lines.count == 21 && report.lines.last == "Flowchart statement ×6")
+        #expect(report.notConverted == 26)
+    }
+
+    /// Subgraphs a hundred deep are read, and a file with more is refused whole: so is one that asks for
+    /// billions of lines in a few words.
+    @Test(arguments: ["", "    classDef openNexusNetwork stroke-width:1px\n"])
+    func aFileTooLargeIsRefused(_ mark: String) throws {
+        func nested(_ n: Int) -> String {
+            "flowchart TD\n\(mark)" + (1...n).map { "subgraph s\($0)\n" }.joined() + "A --> B\n"
+                + String(repeating: "end\n", count: n)
+        }
+        let (c, report) = try load(nested(100))
+        #expect(c.boundaries.count == 100 && c.boundaries.allSatisfy { $0.nodes.count == 2 })
+        #expect(report.skipped.isEmpty)
+        #expect(throws: ImportError.invalid("f", "its subgraphs are more than 100 deep")) { try load(nested(101)) }
+        let many = (1...300).map { "n\($0)" }.joined(separator: " & ")
+        #expect(throws: ImportError.invalid("f", "it has more than 50000 lines")) {
+            try load("flowchart TD\n\(mark)\(many) --> \(many)\n")
+        }
     }
 
     // MARK: Any name
