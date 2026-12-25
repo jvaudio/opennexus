@@ -271,6 +271,11 @@
     "isTitle": true,
     "text": "Classes"
   },
+  "starters": [
+    "starters/shopModel.json",
+    "starters/observerPattern.json",
+    "starters/serviceLayer.json"
+  ],
   "summary": "Classes with their attributes and methods, and how they relate",
   "technical": true,
   "thumbnail": "classDiagram",

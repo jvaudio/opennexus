@@ -249,8 +249,28 @@
       "comment" : "UI text (AIRoute.swift)",
       "extractionState" : "migrated"
     },
+    "Apps, services and stores inside" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
     "Arrows on a network’s links (the links are kept)" : {
       "comment" : "UI text (MermaidNetwork.swift)",
+      "extractionState" : "migrated"
+    },
+    "Background job states" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Blog schema" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "C4 components" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "C4 containers" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
       "extractionState" : "migrated"
     },
     "C4 Diagram" : {
@@ -265,12 +285,24 @@
       "comment" : "UI text (MermaidC4.swift)",
       "extractionState" : "migrated"
     },
+    "C4 DIAGRAM" : {
+      "comment" : "Starter kicker, small capitals over its name",
+      "extractionState" : "migrated"
+    },
     "C4 diagram statement" : {
       "comment" : "UI text (MermaidC4.swift)",
       "extractionState" : "migrated"
     },
     "C4 sprites, tags and links" : {
       "comment" : "UI text (MermaidC4.swift)",
+      "extractionState" : "migrated"
+    },
+    "C4 system context" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "CLASS DIAGRAM" : {
+      "comment" : "Starter kicker, small capitals over its name",
       "extractionState" : "migrated"
     },
     "COMPONENT" : {
@@ -285,12 +317,28 @@
       "comment" : "UI text (CanvasController+Diagrams.swift)",
       "extractionState" : "migrated"
     },
+    "Controller, service, repository, notifier" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Customers, orders and products" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Customers, orders, lines and payments" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
     "Descriptions on C4 boundaries" : {
       "comment" : "UI text (MermaidC4.swift)",
       "extractionState" : "migrated"
     },
     "Descriptions on C4 relationships" : {
       "comment" : "UI text (MermaidC4.swift)",
+      "extractionState" : "migrated"
+    },
+    "ER DIAGRAM" : {
+      "comment" : "Starter kicker, small capitals over its name",
       "extractionState" : "migrated"
     },
     "EXTERNAL COMPONENT" : {
@@ -333,8 +381,48 @@
       "comment" : "Node type (C4 Diagram)",
       "extractionState" : "migrated"
     },
+    "From basket to delivered or refunded" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Head office joined to each branch" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Home and small office network" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Hub-and-spoke site VPN" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Login session" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "NETWORK" : {
+      "comment" : "Starter kicker, small capitals over its name",
+      "extractionState" : "migrated"
+    },
     "Network diagram statement" : {
       "comment" : "UI text (MermaidNetwork.swift)",
+      "extractionState" : "migrated"
+    },
+    "Observer pattern" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "One change, many listeners told" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Order lifecycle" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Orders schema" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
       "extractionState" : "migrated"
     },
     "Other C4 arguments" : {
@@ -353,8 +441,36 @@
       "comment" : "Node type (C4 Diagram)",
       "extractionState" : "migrated"
     },
+    "Posts, authors, comments and tags" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Queue, run, retry and give up" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
     "Relationships to the diagram’s title" : {
       "comment" : "UI text (MermaidFlavour.swift)",
+      "extractionState" : "migrated"
+    },
+    "Router, switch, Wi-Fi and guests" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Service layer" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Shop domain model" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Sign in, idle, lock and expire" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "STATE MACHINE" : {
+      "comment" : "Starter kicker, small capitals over its name",
       "extractionState" : "migrated"
     },
     "SYSTEM" : {
@@ -367,6 +483,22 @@
     },
     "System boundary" : {
       "comment" : "UI text (CanvasController+Diagrams.swift)",
+      "extractionState" : "migrated"
+    },
+    "The parts inside one container" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "The system, its people and neighbours" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Three-tier network with DMZ" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Two firewalls, three subnets" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
       "extractionState" : "migrated"
     },
     "Two-way relationship" : {
@@ -409,8 +541,16 @@
       "comment" : "A kind of relationship (Network Diagram), picked after Connect",
       "extractionState" : "migrated"
     },
+    "Users and roles schema" : {
+      "comment" : "Starter name (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
     "VPN tunnel" : {
       "comment" : "A kind of relationship (Network Diagram), picked after Connect",
+      "extractionState" : "migrated"
+    },
+    "Who may do what, by role" : {
+      "comment" : "Starter summary (Home's template shelf, starter picker)",
       "extractionState" : "migrated"
     },
     "Wireless" : {

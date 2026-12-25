@@ -279,12 +279,15 @@ public enum DiagramKit {
     /// logged as an error, and a debug build stops on it.
     static func report(_ errors: [DiagramKitError]) {
         guard !errors.isEmpty else { return }
-        for e in errors {
-            for problem in e.problems {
-                log.error("Diagram type \(e.package, privacy: .public): \(problem, privacy: .public)")
-            }
-        }
+        for e in errors { say(e) }
         assertionFailure(errors.map(\.description).joined(separator: "\n"))
+    }
+
+    /// Logs each problem with a package.
+    static func say(_ e: DiagramKitError) {
+        for problem in e.problems {
+            log.error("Diagram type \(e.package, privacy: .public): \(problem, privacy: .public)")
+        }
     }
 
     /// The packages whose interface places are free: a Convert tile, a Home card or a turn
@@ -335,7 +338,8 @@ public enum DiagramKit {
     // MARK: Loading
 
     /// Every package folder in `folder`, sorted by name. A package that doesn't load, or
-    /// repeats another's id or order, is left out with its error.
+    /// repeats another's id or order, is left out with its error. Their starters are read and
+    /// checked when first asked for (OPN-323).
     public static func loadAll(in folder: URL) -> (packages: [DiagramTypePackage], errors: [DiagramKitError]) {
         #if canImport(FoundationEssentials)
         // No URL resource values in FoundationEssentials: the same listing by path (OPN-151).
@@ -351,7 +355,7 @@ public enum DiagramKit {
         var errors: [DiagramKitError] = []
         for dir in dirs {
             do {
-                let p = try load(folder: dir)
+                let p = try loadDeferringStarters(folder: dir)
                 if let other = packages.first(where: { $0.id == p.id || $0.order == p.order }) {
                     let clash = other.id == p.id ? "id “\(p.id)”" : "order \(p.order)"
                     errors.append(
@@ -369,7 +373,32 @@ public enum DiagramKit {
         return (packages, errors)
     }
 
-    /// Reads and checks the package in `folder`.
+    /// Reads and checks the package in `folder`, but reads no starter until `starters` is asked for
+    /// (OPN-323, D746): only `type.json` and the guide it names. For the app's own packages, whose
+    /// starters and sizes the tests check by `load(folder:)` and `checkedStarters`; a pack from
+    /// elsewhere goes through the first.
+    static func loadDeferringStarters(folder: URL) throws -> DiagramTypePackage {
+        let name = folder.lastPathComponent
+        let manifest = folder.appending(path: "type.json")
+        guard FileManager.default.fileExists(atPath: manifest.path) else {
+            throw DiagramKitError(package: name, problems: ["type.json is missing"])
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: manifest)
+        } catch {
+            throw DiagramKitError(package: name, problems: ["can’t be read (\(error.localizedDescription))"])
+        }
+        return try decode(manifest: data, source: name, starters: .deferred) { path in
+            // Only what is in the folder.
+            guard !path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { return nil }
+            return try? Data(contentsOf: folder.appending(path: path))
+        }
+    }
+
+    /// Reads and checks the package in `folder`, starters too. A starter that can't be used is left
+    /// out and the type stays (D894): `starters` says so when first asked for, and
+    /// `checkedStarters` throws it.
     public static func load(folder: URL) throws -> DiagramTypePackage {
         let name = folder.lastPathComponent
         let files: [String: Data]
@@ -383,15 +412,23 @@ public enum DiagramKit {
         guard let manifest = files["type.json"] else {
             throw DiagramKitError(package: name, problems: ["type.json is missing"])
         }
-        return try decode(manifest: manifest, files: files, source: name)
+        return try decode(manifest: manifest, source: name, starters: .kept) { files[$0] }
     }
 
     /// Reads and checks a package from its files, by path relative to its folder. Throws a
-    /// `DiagramKitError` naming each problem.
+    /// `DiagramKitError` naming each problem, a bad starter's too.
     public static func decode(manifest data: Data, files: [String: Data], source: String) throws -> DiagramTypePackage {
+        try decode(manifest: data, source: source, starters: .checked) { files[$0] }
+    }
+
+    static func decode(
+        manifest data: Data, source: String, starters: DiagramTypePackage.StarterReading,
+        file: @escaping @Sendable (String) -> Data?
+    ) throws -> DiagramTypePackage {
         let p: DiagramTypePackage
         do {
-            p = try DiagramTypePackage(manifest: DiagramTypePackage.json(data, path: "type.json"), files: files)
+            p = try DiagramTypePackage(
+                manifest: DiagramTypePackage.json(data, path: "type.json"), starters: starters, file: file)
         } catch let e as ModelDecodingError {
             throw DiagramKitError(package: source, problems: [e.description])
         }
@@ -599,7 +636,12 @@ public enum DiagramKit {
                 }
             }
         }
-        need(Set(p.starters.map(\.id)).count == p.starters.count, "starter ids repeat")
+        // Starters not read yet are checked when they are (`StarterStore`). Not by `starters`, which
+        // would say here what is wrong with one, before anyone has asked for them.
+        if p.starterStore.isRead {
+            let ids = p.starterStore.contents().contents.files.map(\.id)
+            need(Set(ids).count == ids.count, "starter ids repeat")
+        }
 
         // Traits and the code they name (OPN-136).
         if let id = p.inference?.provider {

@@ -1,0 +1,77 @@
+{
+  "aliases": [
+    "database",
+    "erd",
+    "cms",
+    "publishing",
+    "tables"
+  ],
+  "category": "software",
+  "collection": "engineering",
+  "id": "blogSchema",
+  "kicker": "ER DIAGRAM",
+  "name": "Blog schema",
+  "note": "A small publishing site. A post has many tags and a tag many posts, so POST_TAG sits between them with a key made of both. Use the same shape wherever two things are each “many” of the other.",
+  "order": 105,
+  "outline": [
+    "Blog database",
+    "  AUTHOR",
+    "    int author_id PK",
+    "    string pen_name",
+    "    string email UK",
+    "  CATEGORY",
+    "    int category_id PK",
+    "    string label",
+    "  POST",
+    "    int post_id PK",
+    "    int author_id FK",
+    "    int category_id FK",
+    "    string headline",
+    "    date published_on",
+    "  COMMENT",
+    "    int comment_id PK",
+    "    int post_id FK",
+    "    text body",
+    "  POST_TAG",
+    "    int post_id PK, FK",
+    "    int tag_id PK, FK",
+    "  TAG",
+    "    int tag_id PK",
+    "    string slug UK"
+  ],
+  "relationships": [
+    {
+      "from": "AUTHOR",
+      "kind": "exactlyOneToZeroOrMore",
+      "label": "writes",
+      "to": "POST"
+    },
+    {
+      "from": "CATEGORY",
+      "kind": "exactlyOneToZeroOrMore",
+      "label": "groups",
+      "to": "POST"
+    },
+    {
+      "from": "POST",
+      "kind": "exactlyOneToZeroOrMore",
+      "label": "gets",
+      "to": "COMMENT"
+    },
+    {
+      "from": "POST",
+      "kind": "exactlyOneToZeroOrMore",
+      "label": "has",
+      "to": "POST_TAG"
+    },
+    {
+      "from": "POST_TAG",
+      "kind": "zeroOrMoreToExactlyOne",
+      "label": "names",
+      "to": "TAG"
+    }
+  ],
+  "summary": "Posts, authors, comments and tags",
+  "title": "Blog database",
+  "type": "erDiagram"
+}

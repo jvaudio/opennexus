@@ -1,0 +1,82 @@
+{
+  "aliases": [
+    "layered architecture",
+    "repository pattern",
+    "dependency inversion",
+    "uml",
+    "backend"
+  ],
+  "category": "software",
+  "collection": "engineering",
+  "details": [
+    {
+      "note": "One method for each thing a person can do. A transaction starts and ends here.",
+      "topic": "BookingService"
+    }
+  ],
+  "id": "serviceLayer",
+  "kicker": "CLASS DIAGRAM",
+  "name": "Service layer",
+  "note": "Requests come in on the left, and the rules live in the service. It depends on interfaces, never on the database or the mail server, so tests can hand it fakes. Copy the shape for one feature of your own, then rename.",
+  "order": 103,
+  "outline": [
+    "Room booking service",
+    "  BookingController",
+    "    + create(request)",
+    "    + cancel(id)",
+    "  SqlBookingRepository",
+    "    - connection: Database",
+    "  BookingService",
+    "    + book(room, slot)",
+    "    + release(booking)",
+    "  BookingRepository >interface",
+    "    + find(id): Booking",
+    "    + save(booking)",
+    "  Booking",
+    "    + room: String",
+    "    + slot: TimeSlot",
+    "  Notifier >interface",
+    "    + send(message)",
+    "  EmailNotifier",
+    "    - server: MailServer"
+  ],
+  "relationships": [
+    {
+      "from": "BookingController",
+      "kind": "association",
+      "label": "calls",
+      "to": "BookingService"
+    },
+    {
+      "from": "SqlBookingRepository",
+      "kind": "realization",
+      "to": "BookingRepository"
+    },
+    {
+      "from": "BookingService",
+      "kind": "association",
+      "label": "stores through",
+      "to": "BookingRepository"
+    },
+    {
+      "from": "BookingService",
+      "kind": "dependency",
+      "label": "creates",
+      "to": "Booking"
+    },
+    {
+      "from": "BookingService",
+      "kind": "association",
+      "label": "confirms by",
+      "to": "Notifier"
+    },
+    {
+      "from": "EmailNotifier",
+      "kind": "realization",
+      "to": "Notifier"
+    }
+  ],
+  "summary": "Controller, service, repository, notifier",
+  "title": "Room booking service",
+  "type": "classDiagram"
+}

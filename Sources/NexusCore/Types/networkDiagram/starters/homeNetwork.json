@@ -1,0 +1,105 @@
+{
+  "aliases": [
+    "lan",
+    "wi-fi",
+    "home lab",
+    "router",
+    "vlan"
+  ],
+  "boundaries": [
+    {
+      "meaning": "subnet",
+      "title": "Guest subnet",
+      "topics": [
+        "Guest phones and tablets",
+        "Doorbell camera"
+      ]
+    },
+    {
+      "meaning": "subnet",
+      "title": "Home subnet",
+      "topics": [
+        "Shared file storage",
+        "Desktop computer",
+        "Printer"
+      ]
+    }
+  ],
+  "category": "architecture",
+  "collection": "architecture",
+  "id": "homeNetwork",
+  "kicker": "NETWORK",
+  "name": "Home and small office network",
+  "note": "What is plugged into what. Thick lines are trunks that carry every subnet, dotted ones are Wi-Fi. Guests and gadgets get a subnet of their own, so a cheap camera never sees your files. Add your address ranges to the subnets' titles.",
+  "order": 110,
+  "outline": [
+    "Home office network",
+    "  Internet >cloud",
+    "  Fibre modem >device",
+    "  Router and firewall >firewall",
+    "  Main switch >switch",
+    "  Wi-Fi access point >router",
+    "  Guest phones and tablets >mobile",
+    "  Doorbell camera >device",
+    "  Work laptop >client",
+    "  Shared file storage >storage",
+    "  Desktop computer >client",
+    "  Printer >device"
+  ],
+  "relationships": [
+    {
+      "from": "Internet",
+      "kind": "link",
+      "label": "fibre",
+      "to": "Fibre modem"
+    },
+    {
+      "from": "Fibre modem",
+      "kind": "link",
+      "to": "Router and firewall"
+    },
+    {
+      "from": "Router and firewall",
+      "kind": "trunk",
+      "to": "Main switch"
+    },
+    {
+      "from": "Main switch",
+      "kind": "trunk",
+      "to": "Wi-Fi access point"
+    },
+    {
+      "from": "Main switch",
+      "kind": "link",
+      "to": "Shared file storage"
+    },
+    {
+      "from": "Main switch",
+      "kind": "link",
+      "to": "Desktop computer"
+    },
+    {
+      "from": "Main switch",
+      "kind": "link",
+      "to": "Printer"
+    },
+    {
+      "from": "Wi-Fi access point",
+      "kind": "wireless",
+      "to": "Guest phones and tablets"
+    },
+    {
+      "from": "Wi-Fi access point",
+      "kind": "wireless",
+      "to": "Doorbell camera"
+    },
+    {
+      "from": "Wi-Fi access point",
+      "kind": "wireless",
+      "to": "Work laptop"
+    }
+  ],
+  "summary": "Router, switch, Wi-Fi and guests",
+  "title": "Home office network",
+  "type": "networkDiagram"
+}

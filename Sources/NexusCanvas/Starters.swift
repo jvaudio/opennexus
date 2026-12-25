@@ -3,6 +3,7 @@ import NexusCore
 import NexusFormat
 import NexusInterchange
 import NexusScene
+import os
 
 /// A starter: a card in the starter picker (M40) and on Home's template shelf (artboard
 /// 16). The built-in templates are JSON files in `Starters/`, checked against
@@ -48,7 +49,8 @@ public struct Starter: Identifiable, Sendable {
         public var from: String
         public var to: String
         public var label: String
-        /// A relationship kind, such as a sequence diagram's `return` message.
+        /// A relationship kind, such as a sequence diagram's `return` message or one of the
+        /// type's edge kinds (a class diagram's `inheritance`), which it is then drawn as.
         public var kind: String?
     }
 
@@ -77,7 +79,8 @@ public struct Starter: Identifiable, Sendable {
     public struct Grouping: Sendable, Equatable {
         public var title: String
         public var topics: [String]
-        /// A boundary's meaning (group, zone, vpc, subnet, trust) and a trust boundary's level.
+        /// A boundary's meaning (group, zone, vpc, subnet, trust, or a C4 diagram's enterprise,
+        /// system or container) and a trust boundary's level.
         public var meaning: String?
         public var trust: String?
 
@@ -131,6 +134,7 @@ public struct Starter: Identifiable, Sendable {
             } ?? title
         var c = Canvas(id: id, title: title, type: type, rootText: rootText)
         let cal = c.workCalendar
+        let edgeKinds = DiagramDescriptor[type].kit?.edgeKinds ?? []
         var undo = UndoStack()
         c.edit("Template", undo: &undo) { e in
             var made: [(text: String, id: NodeID)] = [(rootText, e.canvas.root)]
@@ -156,7 +160,13 @@ public struct Starter: Identifiable, Sendable {
                     let b = made.first(where: { $0.text == link.to })?.id
                 else { continue }
                 let r = e.connect(a, to: b, label: link.label)
-                if let kind = link.kind { e.updateRelationship(r) { $0.kind = kind } }
+                guard let kind = link.kind else { continue }
+                // One of the type's own kinds is drawn as Connect mode draws it: its caps and its
+                // dash say what it is (OPN-143). A sequence's `return` isn't one.
+                let known = edgeKinds.first { $0.id == kind }
+                e.updateRelationship(r) {
+                    if let known { CanvasController.draw(&$0, as: known) } else { $0.kind = kind }
+                }
             }
             func node(_ text: String) -> NodeID? { made.first { $0.text == text }?.id }
             if let note { e.update(e.canvas.root) { $0.note = Note(text: note) } }
@@ -396,7 +406,21 @@ public enum StarterLibrary {
         let builtIn = unloaded.isEmpty ? builtInTemplates : builtInTemplates.filter { !unloaded.contains($0.id) }
         return (builtIn + readAdded(added).starters).sorted { $0.order < $1.order }
     }
-    static let builtInTemplates: [Starter] = (try? load()) ?? []
+    /// Every built-in reads in a good build; in a broken one those that don't are left out, and
+    /// logged where the types' own faults are.
+    static let builtInTemplates: [Starter] =
+        (try? load())
+        ?? readable(DiagramKit.builtIns) { id, why in
+            Logger(subsystem: "com.opennexus.core", category: "DiagramKit")
+                .error("Starter \(id, privacy: .public): \(why, privacy: .public)")
+        }
+
+    /// The packages' starters that read, in order; `say` hears of each that doesn't, and why.
+    static func readable(_ packages: [DiagramTypePackage], say: (String, String) -> Void) -> [Starter] {
+        let (starters, unread) = readAdded(packages)
+        for (id, why) in unread { say(id, why) }
+        return starters.sorted { $0.order < $1.order }
+    }
     /// The added types' starters that don't read, by id, with why: each is left out of
     /// `templates` on its own, and the rest stay listed.
     public static var unreadAddedStarters: [(String, String)] {
@@ -404,7 +428,7 @@ public enum StarterLibrary {
         return added.isEmpty ? [] : readAdded(added).unread
     }
 
-    /// The added packages' starters, each read on its own.
+    /// The packages' starters, each read on its own.
     static func readAdded(_ packages: [DiagramTypePackage]) -> (starters: [Starter], unread: [(String, String)]) {
         var starters: [Starter] = []
         var unread: [(String, String)] = []
@@ -437,7 +461,9 @@ public enum StarterLibrary {
     /// first that doesn't read, so a broken built-in fails the tests instead of vanishing from
     /// Home.
     static func load(_ packages: [DiagramTypePackage] = DiagramKit.builtIns) throws -> [Starter] {
-        try packages.flatMap(\.starters).map { try Starter(json: $0.data) }.sorted { $0.order < $1.order }
+        try packages.flatMap { try $0.checkedStarters() }.map { try Starter(json: $0.data) }.sorted {
+            $0.order < $1.order
+        }
     }
 
     /// The tour's starting document for a role (lesson 1 names the root).

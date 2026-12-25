@@ -67,9 +67,8 @@ Sources/NexusCore/Types/classDiagram/
 folder to the package. Every module and extension links NexusCore, so the type is readable
 everywhere: the Mac app, the iPad app, Quick Look, the `nexus` tool and the MCP server.
 
-The class and ER diagrams ship only `type.json`. Their starters are OPN-143 and they have
-no guide yet.
-For a type with both, see `Types/flowchart/` or `Types/dfd/`.
+The class, ER, state machine, network and C4 diagrams have starters (OPN-143) and no guide
+yet. For a type with both, see `Types/flowchart/` or `Types/dfd/`.
 
 ### `type.json`
 
@@ -157,7 +156,7 @@ Three optional keys on a node kind:
 steps:
 
 1. **Shape**, in `DiagramTypePackage.init`: missing or mistyped fields, an unknown key (a
-   typo), a file it names that isn't there, a starter of another type, a newer `format`.
+   typo), a file it names that isn't there, a newer `format`.
    The first problem is thrown with its path, for example
    `type.json.nodeKinds[0].look: “blob” isn’t a look`.
 2. **Fit**, in `DiagramKit.problems(_:)`: required parts, and parts that agree with each
@@ -168,6 +167,18 @@ steps:
 Some ids need more of the package. An inference provider needs every kind it returns.
 `dfd` rules need the kinds `process` and `store`. The `dataFlow` chrome needs `dfd` rules,
 and the `threatModel` chrome needs `threats: true`.
+
+The app's own packages are checked in two goes (OPN-323, D746). Finding the types
+(`DiagramKit.loadAll`) reads each `type.json` and guide, and no starter: a process that lists no
+starters, such as Quick Look's, never pays for them. The starters are read and checked the first
+time `DiagramTypePackage.starters` is asked for. A bad one is then left out and logged, and stops a
+debug build. `StarterStoreTests.everyBuiltInReadsWhole` reads every built-in with
+`load(folder:)`, limits included, and asks for its `checkedStarters`, which throws what is wrong
+with one, so a bad starter fails the tests before it ships.
+
+`load(folder:)`, for a package from elsewhere, reads the starters with the rest. A bad one is left
+out there too, the type and its other starters stay, and the first call to `starters` logs it
+without stopping anything (D894). `decode(manifest:files:source:)` refuses the whole package for it.
 
 Both throw a `DiagramKitError` naming the package. `load` also refuses a package of more
 than 256 files, with a file over 1 MB, or over 8 MB in all.
@@ -662,20 +673,26 @@ starter, `Types/flowchart/starters/apiFlow.json`, shortened:
 
 The outline is indented two spaces a level. `>kind` gives a topic a node kind.
 
-Every type also gets a Blank starter, with no file. That is the only starter the class and ER
-diagrams have until OPN-143.
+Every type also gets a Blank starter, with no file.
+
+On a type with edge kinds, give each entry of `relationships` a `kind`: the id of one of them.
+It is then drawn as Connect mode draws that kind, with its caps, dash and width (OPN-143). Without
+one it is a plain line. A boundary's `meaning` may be `group`, `zone`, `vpc`, `subnet`, `trust`,
+`enterprise`, `system` or `container`.
 
 - **Ids** must be unique across every type's starters, and the file is named after the id.
   `order` places the starter on the shelf. Orders run from 1 without a gap, so take the
-  numbers straight after the last starter's (100 on `next/0.6`): 101, 102, 103.
+  numbers straight after the last starter's (115 on `next/0.6`): 116, 117, 118.
 - **Content rules** for new starters (`StarterContentTests.problems`): a `collection`, no
   `shelf` (Home's 25 stay as they are), two or more lower-case aliases, a root `note` that
   says how to use it, a kicker in capitals, a summary of six words or fewer with no full stop,
-  12–40 topics of six words or fewer with no repeats, a root topic that isn't the type's
+  12–40 topics of six words or fewer, a root topic that isn't the type's
   placeholder, only the type's own kinds, no placeholder text, and no real company, product or
   person (the test's `realNames`). `details`, `boundaries` and `lanes` name topics that are in
-  the outline, and so do `relationships` (`StarterLibraryTests`). Two exceptions are written
-  into the test:
+  the outline, and so do `relationships` (`StarterLibraryTests`). A text that one of these
+  names is in the outline once, since it is found by its text. No other text repeats either, but
+  for rows: a column or a member is unique in its box, and two boxes may have the same one (D895).
+  Two exceptions are written into the test:
   - In a sequence starter, each `relationships` entry (a message) counts towards the 12–40
     as well as each outline row.
   - An Architecture starter may also use the flowchart's and the threat model's kinds,
@@ -695,9 +712,12 @@ diagrams have until OPN-143.
   This rewrites every starter's image, so commit only the new files and restore the others
   (`git restore Tests/NexusCanvasTests/StarterGoldens` leaves untracked files alone).
 - **Three or more per type.** `StarterContentTests.everyTypeAndCollectionIsStocked` wants
-  at least three templates for every type. A type with fewer needs an exemption by name in
-  `StarterContentTests.stocked` (`stockedLater`, which holds `classDiagram`, `erDiagram`,
-  `stateDiagram`, `networkDiagram` and `c4Diagram` today).
+  at least three templates for every type, with no exemptions since OPN-143.
+- **Clear lines and labels.** `TypeStarterTests` holds the starters of the types it lists to what
+  a person should open: no line through a topic or on another line, no label over a topic, a
+  label, a cap or a line, no line across a boundary it has no end in or over a boundary's title,
+  and Mermaid text that reads back as the same diagram. Add a new type to its `types`. The order
+  of the outline decides the order in each rank, so moving a line there usually fixes a crossing.
 - **A guide** is `guide.json` (`schema/guide.schema.json`), named by `guide`. Its steps may
   name only the type's kinds, and a `rules` step only the type's rule provider. A tip's
   `{command.id}` must be a real command, and the Blank starter must not already meet the
@@ -728,6 +748,9 @@ A built-in package that fails its checks is left out, and its `DiagramKitError` 
   type. `DocumentStore.readOnlyMessage` names the type, `ReadOnlyNoticeView` shows it over
   the canvas, every edit is turned away and nothing is saved. A missing folder counts as a
   failure too ("its package is missing").
+
+A bad starter is not a bad type (OPN-323, D894): the type loads, and the starter is left out when the
+starters are first read. A debug build, and so the tests, stops on it as above.
 
 This works only for ids in `DiagramKit.builtInIDs` (step 1). A type id the build doesn't
 list is treated as a type from a newer file and opens as an editable mind map (D6).
@@ -793,7 +816,7 @@ fetches and builds swift-foundation, which takes a few minutes.
    or a lifeline layout.
 3. `hints`, `colorMode` (and `colorModeRow` if it should be in the theme editor),
    `connections`.
-4. Starters (three or more) and a guide, or an exemption in `StarterContentTests`.
+4. Starters (three or more), the type in `TypeStarterTests.types`, and a guide if it has one.
    `REGENERATE_GOLDENS=1 swift test --filter everyStarterMatchesItsGolden`, committing only
    the new images.
 5. New code only where no existing id fits, each registered in its code dictionary,
@@ -825,7 +848,6 @@ These files, and no others, whatever the type is:
 
 | Edit | When | What fails without it |
 | --- | --- | --- |
-| `StarterContentTests.stocked` (`stockedLater`) | the type has fewer than three starters | `StarterContentTests.everyTypeAndCollectionIsStocked` |
 | The type's id in `RouteSceneTests.onlyATypeWithARouterIsRouted` | the type names a router | that test |
 | A new inference provider: `DiagramInferenceProvider` (`Diagram.swift`), `DiagramKit.inferenceProviders`, the schema's `inference.provider` enum, the set in `ArchitectureSequencePackageTests`, and `KitKindCheckTests.texts` if no sample gets one of its kinds | no provider or `byText` fits | the loader, `KitLookupTests.namedCodeMatchesItsLists`, `ArchitectureSequencePackageTests.inferenceProvidersReturnOnlyTheirKinds`, `KitKindCheckTests.everyInferenceProviderReturnsExactlyItsKinds` |
 | A new drawing: `SceneBuilder.drawings` (`TechDrawing.swift`), `DiagramKit.drawingIDs` (and `flowDrawingIDs`), the schema's `drawing` enum (and its `drawingDrawsFlows` rule) | no drawing fits | the loader, `KitLookupTests.namedCodeMatchesItsLists`, `FlowPackageTests.onlyAFlowDrawingStandsInForAnEdgeKind` |

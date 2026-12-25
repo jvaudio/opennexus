@@ -1,0 +1,79 @@
+{
+  "aliases": [
+    "database",
+    "erd",
+    "tables",
+    "foreign keys",
+    "e-commerce"
+  ],
+  "category": "software",
+  "collection": "engineering",
+  "id": "ordersSchema",
+  "kicker": "ER DIAGRAM",
+  "name": "Orders schema",
+  "note": "Six tables cover most shops. A crow's foot is the “many” end: one customer places many orders, and an order has one line or more. Add your own columns under each table, keys first; keep the price on the line, because products change price later.",
+  "order": 104,
+  "outline": [
+    "Orders database",
+    "  CUSTOMER",
+    "    int customer_id PK",
+    "    string email UK",
+    "    string full_name",
+    "  ADDRESS",
+    "    int address_id PK",
+    "    string street",
+    "    string postcode",
+    "  ORDER",
+    "    int order_id PK",
+    "    int customer_id FK",
+    "    int address_id FK",
+    "    date placed_on",
+    "  ORDER_LINE",
+    "    int order_id PK, FK",
+    "    int product_id PK, FK",
+    "    int quantity",
+    "    decimal unit_price",
+    "  PRODUCT",
+    "    int product_id PK",
+    "    string title",
+    "  PAYMENT",
+    "    int payment_id PK",
+    "    int order_id FK",
+    "    decimal amount"
+  ],
+  "relationships": [
+    {
+      "from": "CUSTOMER",
+      "kind": "exactlyOneToZeroOrMore",
+      "label": "places",
+      "to": "ORDER"
+    },
+    {
+      "from": "ADDRESS",
+      "kind": "exactlyOneToZeroOrMore",
+      "label": "receives",
+      "to": "ORDER"
+    },
+    {
+      "from": "ORDER",
+      "kind": "exactlyOneToOneOrMore",
+      "label": "contains",
+      "to": "ORDER_LINE"
+    },
+    {
+      "from": "ORDER",
+      "kind": "exactlyOneToZeroOrMore",
+      "label": "is paid by",
+      "to": "PAYMENT"
+    },
+    {
+      "from": "ORDER_LINE",
+      "kind": "zeroOrMoreToExactlyOne",
+      "label": "is for",
+      "to": "PRODUCT"
+    }
+  ],
+  "summary": "Customers, orders, lines and payments",
+  "title": "Orders database",
+  "type": "erDiagram"
+}

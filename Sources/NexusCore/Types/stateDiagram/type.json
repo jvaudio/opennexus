@@ -202,6 +202,11 @@
     "isTitle": true,
     "text": "States"
   },
+  "starters": [
+    "starters/orderLifecycle.json",
+    "starters/loginSession.json",
+    "starters/jobStates.json"
+  ],
   "summary": "States, and the events and guards that move between them",
   "technical": true,
   "thumbnail": "stateDiagram",

@@ -1,0 +1,124 @@
+{
+  "aliases": [
+    "dmz",
+    "firewall",
+    "subnets",
+    "data centre",
+    "web tier"
+  ],
+  "boundaries": [
+    {
+      "meaning": "zone",
+      "title": "DMZ",
+      "topics": [
+        "Load balancer",
+        "Web server 1",
+        "Web server 2"
+      ]
+    },
+    {
+      "meaning": "subnet",
+      "title": "App subnet",
+      "topics": [
+        "Application server 1",
+        "Application server 2"
+      ]
+    },
+    {
+      "meaning": "subnet",
+      "title": "Data subnet",
+      "topics": [
+        "Data switch",
+        "Database server",
+        "Backup storage"
+      ]
+    }
+  ],
+  "category": "architecture",
+  "collection": "architecture",
+  "id": "dmzNetwork",
+  "kicker": "NETWORK",
+  "name": "Three-tier network with DMZ",
+  "note": "Traffic goes down one tier at a time and never skips one. Only the DMZ can be reached from outside, and only the application servers can reach the data. Write the ports each firewall allows on its links, and the address ranges in the titles.",
+  "order": 111,
+  "outline": [
+    "Web shop network",
+    "  Internet >cloud",
+    "  Edge firewall >firewall",
+    "  Load balancer >lb",
+    "  Web server 1 >host",
+    "  Web server 2 >host",
+    "  Inner firewall >firewall",
+    "  Application server 1 >host",
+    "  Application server 2 >host",
+    "  Data switch >switch",
+    "  Database server >host",
+    "  Backup storage >storage"
+  ],
+  "relationships": [
+    {
+      "from": "Internet",
+      "kind": "link",
+      "to": "Edge firewall"
+    },
+    {
+      "from": "Edge firewall",
+      "kind": "link",
+      "label": "443",
+      "to": "Load balancer"
+    },
+    {
+      "from": "Load balancer",
+      "kind": "link",
+      "to": "Web server 1"
+    },
+    {
+      "from": "Load balancer",
+      "kind": "link",
+      "to": "Web server 2"
+    },
+    {
+      "from": "Web server 1",
+      "kind": "link",
+      "to": "Inner firewall"
+    },
+    {
+      "from": "Web server 2",
+      "kind": "link",
+      "to": "Inner firewall"
+    },
+    {
+      "from": "Inner firewall",
+      "kind": "link",
+      "to": "Application server 1"
+    },
+    {
+      "from": "Inner firewall",
+      "kind": "link",
+      "to": "Application server 2"
+    },
+    {
+      "from": "Application server 1",
+      "kind": "link",
+      "to": "Data switch"
+    },
+    {
+      "from": "Application server 2",
+      "kind": "link",
+      "to": "Data switch"
+    },
+    {
+      "from": "Data switch",
+      "kind": "link",
+      "to": "Database server"
+    },
+    {
+      "from": "Data switch",
+      "kind": "link",
+      "to": "Backup storage"
+    }
+  ],
+  "summary": "Two firewalls, three subnets",
+  "title": "Web shop network",
+  "type": "networkDiagram"
+}
