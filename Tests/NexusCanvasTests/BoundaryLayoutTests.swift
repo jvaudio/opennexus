@@ -174,7 +174,7 @@ import Testing
         print(
             "boundaries: \(type.rawValue), \(wrong.count) of \(count) wrong; \(nested) with one in another, "
                 + "\(loose) with topics in none")
-        #expect(wrong.isEmpty, "\(type.rawValue), \(wrong.count) of \(count), the first: \(wrong.prefix(3))")
+        #expect(wrong.count == 0, "\(type.rawValue), \(wrong.count) of \(count), the first: \(wrong.first ?? "")")
         #expect(nested > count / 3 && loose > count / 2)
     }
 
@@ -201,6 +201,24 @@ import Testing
         #expect(bank.level == 1 && system.level == 0 && bank.rect.contains(system.rect))
         #expect(!bank.rect.intersects(s.nodes[Base.node(c, "Customer")]!.frame.rect))
         #expect(!system.rect.intersects(s.nodes[Base.node(c, "Mainframe")]!.frame.rect))
+    }
+
+    /// A diagram whose boundaries are apart already is laid out as it is without them.
+    @Test func whatIsApartStays() {
+        for (name, c) in [("architecture", TechSamples.architecture()), ("data flow", TechSamples.dfd())] {
+            let s = Base.scene(c)
+            #expect(Self.faults(s, c).isEmpty, "\(name)")
+            let input = SceneBuilder(measurer: NodeMeasurer()).techInput(
+                c, sizes: s.nodes.mapValues(\.frame.size), included: s.order.filter { $0 != c.root },
+                parents: c.parentMap(), env: StyleEnvironment(theme: .classic, canvasStyle: c.style),
+                types: s.nodeTypes)
+            var without = input.graph.options
+            #expect(without.boundaries.count == c.boundaries.count, "\(name)")
+            without.boundaries = []
+            let plain = GraphLayout.layout(
+                nodes: input.graph.sizes, order: input.graph.order, edges: input.graph.edges, options: without)
+            #expect(plain.frames.allSatisfy { s.nodes[$0.key]?.frame.rect == $0.value.rect }, "\(name)")
+        }
     }
 
     /// Two boundaries that share a topic, neither holding the other's, can't both be kept apart: the

@@ -13,7 +13,7 @@ import Testing
     /// router's to avoid, and a line that needn't go round shouldn't. None may rise.
     static let crossings: [String: Int] = [
         "c4Components": 0, "c4Containers": 0, "dmzNetwork": 0, "homeNetwork": 0, "kubernetes": 0,
-        "mobileThreatModel": 1, "networkSegmentation": 0, "siteVpn": 0, "systemDesign": 0, "threeTier": 1,
+        "mobileThreatModel": 1, "networkSegmentation": 0, "siteVpn": 0, "systemDesign": 0, "threeTier": 0,
         "webThreatModel": 0, "zeroTrust": 1,
         "sample architecture": 0, "sample C4": 0, "sample data flow": 0, "sample network": 0,
         "sample threat model": 0,

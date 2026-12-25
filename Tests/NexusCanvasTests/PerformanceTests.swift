@@ -127,11 +127,36 @@ func ms(_ d: Duration) -> Double {
             boxes: 1_000, lines: 1_200, RouteSamples.stateType, tree: "transition", more: "transition")
     }
 
-    /// The same with 40 boundaries to keep apart (OPN-400), some inside others.
+    /// The same with 40 boundaries to keep apart (OPN-400), some inside others; and what keeping
+    /// them apart costs, printed.
     @Test func reflow1000WithBoundariesUnder50ms() {
         let c = RouteSamples.largeWithBoundaries()
         #expect(c.boundaries.count == 40)
         reflowTechnical("containers in 40 boundaries", c)
+        let s = RouteSceneTests.scene(c)
+        #expect(BoundaryLayoutTests.faults(s, c).isEmpty)
+        let input = SceneBuilder(measurer: NodeMeasurer()).techInput(
+            c, sizes: s.nodes.mapValues(\.frame.size), included: s.order.filter { $0 != c.root },
+            parents: c.parentMap(), env: StyleEnvironment(theme: .classic, canvasStyle: c.style), types: s.nodeTypes)
+        let clock = SuspendingClock()
+        func time(_ boundaries: [GraphLayout.Boundary], routed: Bool) -> Double {
+            var options = input.graph.options
+            options.boundaries = boundaries
+            return ms(
+                median(
+                    (0..<15).map { _ in
+                        clock.measure {
+                            _ = GraphLayout.layout(
+                                nodes: input.graph.sizes, order: input.graph.order, edges: input.graph.edges,
+                                links: routed ? input.links : [], options: options)
+                        }
+                    }))
+        }
+        let boundaries = input.graph.options.boundaries
+        print(
+            "40 boundaries, 1k containers: layout \(time(boundaries, routed: false)) ms, "
+                + "\(time([], routed: false)) without them; routed \(time(boundaries, routed: true)), "
+                + "\(time([], routed: true)) without them")
     }
 
     func reflowTechnical(_ what: String, _ c: Canvas, lines: Int = 1_200, test: String = #function) {

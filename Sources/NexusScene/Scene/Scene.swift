@@ -996,15 +996,19 @@ public struct SceneBuilder {
             cells.merge(r.cells) { a, _ in a }
         }
         var techResult: TechLayout?
+        /// A technical canvas's boundaries, which its layout keeps apart.
+        var boundaryBoxes: [BoundaryBox]?
         if technical {
             var order: [NodeID] = []
             for top in tops where top == canvas.root || canvas.floating.contains(top) {
                 for id in canvas.subtree(top, includeFolded: false) where layoutNodes[id] != nil { order.append(id) }
             }
             let sizes = layoutNodes.mapValues(\.size)
+            let boxes = Self.boundaryBoxes(canvas, isShown: { sizes[$0] != nil })
+            boundaryBoxes = boxes
             let t = techLayout(
                 canvas, sizes: sizes, order: order, parents: parents, env: env, types: nodeTypes,
-                owners: compartmentOwners)
+                owners: compartmentOwners, boundaries: boxes)
             frames = t.frames
             scene.decor += t.decor
             for top in canvas.compartmentTops {
@@ -1208,26 +1212,14 @@ public struct SceneBuilder {
         }
         // Boundaries around their branches (outer ones pad around inner ones), before
         // relationships so those can end on them.
-        var boxes: [(Boundary, Set<NodeID>, CGRect)] = []
-        for b in canvas.boundaries {
-            var members = Set<NodeID>()
+        for box in boundaryBoxes ?? Self.boundaryBoxes(canvas, isShown: { frames[$0] != nil }) {
+            let (b, level) = (box.boundary, box.level)
             var rect = CGRect.null
-            for n in b.nodes {
-                for d in canvas.subtree(n, includeFolded: false) {
-                    members.insert(d)
-                    if let f = frames[d] { rect = rect.union(f.rect) }
-                }
-            }
-            if !rect.isNull { boxes.append((b, members, rect)) }
-        }
-        for (b, members, rect) in boxes {
-            let level = boxes.filter { $0.0.id != b.id && $0.1.isSubset(of: members) && $0.1 != members }.count
-            let pad = Self.boundaryPad + CGFloat(level) * 12
-            var r = rect.insetBy(dx: -pad, dy: -pad)
-            if b.hasTitleBand {
-                r.origin.y -= Self.boundaryTitle
-                r.size.height += Self.boundaryTitle
-            }
+            for d in box.topics { if let f = frames[d] { rect = rect.union(f.rect) } }
+            if rect.isNull { continue }
+            var r = rect.insetBy(dx: -box.pad, dy: -box.pad)
+            r.origin.y -= box.top - box.pad
+            r.size.height += box.top - box.pad
             let color = b.drawnColor(
                 theme: env.theme, canvasType: canvas.type, canvasDefault: canvas.style.elements.boundary.color)
             let implied =

@@ -11,6 +11,7 @@ import NexusCore
 ///    together.
 /// 4. Align nodes with their neighbours across the flow and place ranks along it, with room
 ///    between them for the lines `RankRouter` routes there (D777).
+/// 5. Move apart whatever stands in a boundary it isn't in (`BoundaryBands`, D886).
 public enum GraphLayout {
     public enum Direction: Sendable { case down, right }
 
@@ -25,6 +26,22 @@ public enum GraphLayout {
         public var bounds: CGRect { CGRect.enclosing(frames.values.lazy.map(\.rect)) }
     }
 
+    /// What a boundary is drawn round, every node of it that is laid out, and how far its box
+    /// reaches past them, across the flow and along it.
+    public struct Boundary: Sendable {
+        public var nodes: [NodeID]
+        public var across: (before: CGFloat, after: CGFloat)
+        public var along: (before: CGFloat, after: CGFloat)
+
+        public init(
+            nodes: [NodeID], across: (before: CGFloat, after: CGFloat), along: (before: CGFloat, after: CGFloat)
+        ) {
+            self.nodes = nodes
+            self.across = across
+            self.along = along
+        }
+    }
+
     public struct Options: Sendable {
         public var direction: Direction = .down
         /// Gap between ranks (along the flow).
@@ -33,6 +50,9 @@ public enum GraphLayout {
         public var nodeGap: CGFloat = 48
         /// Node → group (boundary) so members stay together.
         public var groups: [NodeID: Int] = [:]
+        /// The boundaries' boxes, which hold only their own nodes and overlap only where one is
+        /// inside the other. Not on swimlanes, whose lanes place the nodes across the flow.
+        public var boundaries: [Boundary] = []
         /// Swimlanes: node → lane index, and the number of lanes.
         public var lanes: [NodeID: Int]? = nil
         public var laneCount: Int = 0
@@ -233,7 +253,8 @@ public enum GraphLayout {
             }
         }
 
-        // 4. Coordinates.
+        // 4. Coordinates, rounded to the format's half-point grid so files and goldens stay stable.
+        func onGrid(_ x: Double) -> Double { (x * 2).rounded() / 2 }
         let down = options.direction == .down
         let along = down ? height : width
         let across = down ? width : height
@@ -241,6 +262,8 @@ public enum GraphLayout {
         let rankGap = Double(options.rankGap)
         let cross = scratch.numbers(count)
         var result = Result()
+        /// The boundaries kept apart, where there are any.
+        var bands: BoundaryBands?
         /// Each lane's place across the flow.
         var laneTop: [CGFloat] = []
         var laneHeight: [CGFloat] = []
@@ -386,10 +409,33 @@ public enum GraphLayout {
                 }
                 sweep += 1
             }
+            if !options.boundaries.isEmpty {
+                // On the grid now: two boxes that only touch there are apart.
+                v = 0
+                while v < count {
+                    cross[v] = onGrid(cross[v])
+                    v += 1
+                }
+                let b = BoundaryBands(options.boundaries, index: index, count: count, rank: rank, scratch)
+                var clear: (before: Doubles, after: Doubles)?
+                if !options.clearance.isEmpty {
+                    let before = scratch.numbers(count)
+                    let after = scratch.numbers(count)
+                    for (id, room) in options.clearance {
+                        guard let v = index[id] else { continue }
+                        before[v] = Double(room.before)
+                        after[v] = Double(room.after)
+                    }
+                    clear = (before, after)
+                }
+                b.keepApart(
+                    cross, across, rank: rank, ranks: ranks, layerStart: layerStart, layer: layer,
+                    neighbours: [allPred, allSucc], nodeGap: nodeGap, clear: clear,
+                    isRouted: !links.isEmpty)
+                if b.bands > 0 { bands = b }
+            }
         }
 
-        // Round to the format's half-point grid so files and goldens stay stable.
-        func onGrid(_ x: Double) -> Double { (x * 2).rounded() / 2 }
         v = 0
         while v < count {
             cross[v] = onGrid(cross[v])
@@ -436,11 +482,14 @@ public enum GraphLayout {
             if size > thick[rank[v]] { thick[rank[v]] = size }
             v += 1
         }
+        let least = bands?.rankGaps(cross, across, ranks: ranks, layerStart: layerStart, layer: layer)
         var cursor = 0.0
         r = 0
         while r < ranks {
             middle[r] = onGrid(cursor + thick[r] / 2)
-            cursor += thick[r] + (r == maxRank ? rankGap : plan.map { Double($0.channelWidths[r + 1]) } ?? rankGap)
+            var gap = r == maxRank ? rankGap : plan.map { Double($0.channelWidths[r + 1]) } ?? rankGap
+            if r < maxRank, let least, least[r] > gap { gap = least[r] }
+            cursor += thick[r] + gap
             r += 1
         }
         let length = CGFloat(cursor - rankGap)
