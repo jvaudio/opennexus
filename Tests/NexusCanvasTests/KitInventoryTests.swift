@@ -487,6 +487,20 @@ struct KitInventory: Equatable {
         #expect(StarterLibrary.unreadAddedStarters.isEmpty)
     }
 
+    /// A built-in starter that doesn't read is said, with why, and the others are listed: a release
+    /// build has no test to stop it.
+    @Test func anUnreadableBuiltInStarterIsSaid() throws {
+        let p = try Self.fixture { _ in
+        } starter: { s, o in
+            if s == "fixtureGardenPlan" { o["shelf"] = .string("nowhere") }
+        }
+        var said: [(id: String, why: String)] = []
+        let listed = StarterLibrary.readable([p]) { said.append(($0, $1)) }
+        #expect(listed.map(\.id) == ["fixtureReadingList", "fixtureTripNotes"])
+        #expect(said.map(\.id) == ["fixtureGardenPlan"] && said.first?.why.contains("shelf") == true, "\(said)")
+        #expect(throws: (any Error).self) { try StarterLibrary.load([p]) }
+    }
+
     /// The inventory reads only when every list is there and holds only strings.
     @Test func theInventoryReadsOnlyWhenWhole() throws {
         let good = CanonicalJSON.data(KitInventory.checkedIn.json)

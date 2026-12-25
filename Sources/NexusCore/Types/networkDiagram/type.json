@@ -418,6 +418,11 @@
     "isTitle": true,
     "text": "Network"
   },
+  "starters": [
+    "starters/homeNetwork.json",
+    "starters/dmzNetwork.json",
+    "starters/siteVpn.json"
+  ],
   "summary": "Devices and the links between them, in zones and subnets",
   "technical": true,
   "thumbnailLines": [

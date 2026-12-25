@@ -1,0 +1,80 @@
+{
+  "aliases": [
+    "design pattern",
+    "publish subscribe",
+    "listener",
+    "uml",
+    "events"
+  ],
+  "category": "software",
+  "collection": "engineering",
+  "details": [
+    {
+      "note": "Pass the reading in the call: a listener that has to ask for it may get a newer one.",
+      "topic": "Observer"
+    }
+  ],
+  "id": "observerPattern",
+  "kicker": "CLASS DIAGRAM",
+  "name": "Observer pattern",
+  "note": "The station knows only the Observer interface, so a new listener needs no change to it. Swap the station for whatever changes in your system and the three listeners for what must hear of it. A dashed line with a hollow triangle reads “implements”.",
+  "order": 102,
+  "outline": [
+    "Weather station readings",
+    "  WeatherStation",
+    "    - latest: Reading",
+    "    + record(reading)",
+    "  Subject >interface",
+    "    + attach(observer)",
+    "    + detach(observer)",
+    "    + notify()",
+    "  Observer >interface",
+    "    + update(reading)",
+    "  Reading",
+    "    + celsius: Double",
+    "    + takenAt: Date",
+    "  CurrentDisplay",
+    "    + show()",
+    "  FrostAlarm",
+    "    + threshold: Double",
+    "  HistoryLog",
+    "    + export(): File"
+  ],
+  "relationships": [
+    {
+      "from": "WeatherStation",
+      "kind": "realization",
+      "to": "Subject"
+    },
+    {
+      "from": "Subject",
+      "kind": "aggregation",
+      "label": "notifies",
+      "to": "Observer"
+    },
+    {
+      "from": "WeatherStation",
+      "kind": "composition",
+      "label": "keeps",
+      "to": "Reading"
+    },
+    {
+      "from": "CurrentDisplay",
+      "kind": "realization",
+      "to": "Observer"
+    },
+    {
+      "from": "FrostAlarm",
+      "kind": "realization",
+      "to": "Observer"
+    },
+    {
+      "from": "HistoryLog",
+      "kind": "realization",
+      "to": "Observer"
+    }
+  ],
+  "summary": "One change, many listeners told",
+  "title": "Weather station readings",
+  "type": "classDiagram"
+}

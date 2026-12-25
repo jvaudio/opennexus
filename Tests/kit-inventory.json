@@ -179,7 +179,22 @@
     "habitTracker",
     "movingChecklist",
     "budgetPlan",
-    "readingList"
+    "readingList",
+    "shopModel",
+    "observerPattern",
+    "serviceLayer",
+    "ordersSchema",
+    "blogSchema",
+    "rolesSchema",
+    "orderLifecycle",
+    "loginSession",
+    "jobStates",
+    "homeNetwork",
+    "dmzNetwork",
+    "siteVpn",
+    "c4Context",
+    "c4Containers",
+    "c4Components"
   ],
   "types": [
     "mindmap",

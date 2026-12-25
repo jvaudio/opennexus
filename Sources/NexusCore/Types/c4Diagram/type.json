@@ -326,6 +326,11 @@
     "isTitle": true,
     "text": "Software system"
   },
+  "starters": [
+    "starters/c4Context.json",
+    "starters/c4Containers.json",
+    "starters/c4Components.json"
+  ],
   "summary": "People, software systems, containers and components, and how they relate",
   "technical": true,
   "thumbnailLines": [

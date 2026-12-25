@@ -103,7 +103,7 @@ features whose milestone notes say they have not been run by hand or against liv
 | Math | Equations (LaTeX) | TeX and mhchem chemistry, drawn as vectors | OpenNexus |
 | Link previews and embeds | Yes, new in 27.01 | None | Xmind |
 | Themes and styling | Themes, skeletons, colour themes, theme editor, 35 shapes | 12 themes and a theme builder, 9 node styles, 24 skeletons, 32 shapes, contrast checker | Even |
-| Templates | Template library and public gallery | 100 built-in starters; save and share `.nexusstarter` files | Xmind |
+| Templates | Template library and public gallery | 115 built-in starters; save and share `.nexusstarter` files | Xmind |
 | Guided creation | None | Guide mode for 5 diagram types, with steps, tips and rule checks | OpenNexus |
 
 ### Views, planning and presenting

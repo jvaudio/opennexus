@@ -301,6 +301,11 @@
     "isTitle": true,
     "text": "Entities"
   },
+  "starters": [
+    "starters/ordersSchema.json",
+    "starters/blogSchema.json",
+    "starters/rolesSchema.json"
+  ],
   "summary": "Entities with their columns and keys, and the cardinality between them",
   "technical": true,
   "thumbnail": "erDiagram",

@@ -2,6 +2,7 @@
 import FoundationEssentials
 #else
 import Foundation
+import Synchronization
 #endif
 
 /// A diagram type as one package (OPN-134): what the type is called, the node and edge kinds
@@ -49,7 +50,19 @@ public final class DiagramTypePackage: Sendable {
     public let hints: [Hint]
     public let export: Export
     public let guide: Guide?
-    public let starters: [StarterFile]
+    /// Its starters. A built-in's are read the first time they're asked for (OPN-323, D746). One
+    /// that can't be used is left out and the type stays, and the first call says so (D894): as any
+    /// broken built-in (`DiagramKit.report`), or, in a package from elsewhere, in the log alone.
+    /// `checkedStarters` throws instead.
+    public var starters: [StarterFile] {
+        let (contents, isNews) = starterStore.contents(saying: true)
+        if isNews {
+            let error = DiagramKitError(package: id, problems: contents.problems)
+            if starterStore.isDeferred { DiagramKit.report([error]) } else { DiagramKit.say(error) }
+        }
+        return contents.files
+    }
+    let starterStore: StarterStore
     /// The drawing code the scene runs for the type's typed nodes and flows: an id from
     /// `DiagramKit.drawingIDs` (OPN-136). Nil draws them with no decorations.
     public let drawing: String?
@@ -304,6 +317,13 @@ public final class DiagramTypePackage: Sendable {
         public var data: Data
     }
 
+    /// The starters, or everything that's wrong with them.
+    public func checkedStarters() throws -> [StarterFile] {
+        let contents = starterStore.contents().contents
+        guard contents.problems.isEmpty else { throw DiagramKitError(package: id, problems: contents.problems) }
+        return contents.files
+    }
+
     /// Why a flow from `a` to `b` isn't allowed, or nil when it is.
     public func refusal(from a: NodeType, to b: NodeType) -> String? {
         guard let c = connections.first(where: { $0.covers(from: a, to: b) }), !c.allowed else { return nil }
@@ -317,7 +337,22 @@ public final class DiagramTypePackage: Sendable {
     /// of what's wrong, on a manifest whose shape is wrong: a missing or mistyped field, an
     /// unknown key (a typo), or a file it names that isn't there. Whether the parts fit
     /// together is `DiagramKit.problems(_:)`'s job.
-    public init(manifest: JSONValue, files: [String: Data] = [:]) throws {
+    public convenience init(manifest: JSONValue, files: [String: Data] = [:]) throws {
+        try self.init(manifest: manifest, starters: .checked) { files[$0] }
+    }
+
+    /// When a package's starters are read, and what a bad one does.
+    enum StarterReading {
+        /// At once, and one that can't be used refuses the package.
+        case checked
+        /// At once, and one that can't be used is left out and said on first use (D894).
+        case kept
+        /// When `starters` is first asked for, and as `kept` then (D746).
+        case deferred
+    }
+
+    /// The same, asking `file` for each of the package's other files by its path.
+    init(manifest: JSONValue, starters: StarterReading, file: @escaping @Sendable (String) -> Data?) throws {
         var r = try ObjectReader(manifest, path: "type.json")
         // The format first: a newer package fails on that, not on a key this build doesn't know.
         guard let format = try r.optionalInt("format", in: 0...1_000_000) else {
@@ -552,20 +587,18 @@ public final class DiagramTypePackage: Sendable {
 
         var guide: Guide?
         if let path = try r.optionalString("guide") {
-            let json = try DiagramTypePackage.file(path, in: files, named: "type.json.guide")
+            let json = try DiagramTypePackage.json(file(path), at: path, named: "type.json.guide")
             guide = try Guide(json: json, path: path)
         }
 
-        let starters: [StarterFile] = try r.strings("starters").enumerated().map { i, path in
-            let at = "type.json.starters[\(i)]"
-            let json = try DiagramTypePackage.file(path, in: files, named: at)
-            guard let starterID = json["id"]?.stringValue, let starterType = json["type"]?.stringValue else {
-                throw ModelDecodingError(path: path, "a starter needs an id and a type")
-            }
-            guard starterType == id else {
-                throw ModelDecodingError(path: path, "is a “\(starterType)” starter, not a “\(id)” one")
-            }
-            return StarterFile(id: starterID, path: path, data: files[path] ?? Data())
+        let starterPaths = try r.strings("starters")
+        let read: @Sendable (Int) throws -> StarterFile = { i in
+            try DiagramTypePackage.starter(starterPaths[i], at: "type.json.starters[\(i)]", of: id, file: file)
+        }
+        switch starters {
+        case .checked: starterStore = StarterStore(.init(files: try starterPaths.indices.map(read)))
+        case .kept: starterStore = StarterStore(StarterStore.readAll(starterPaths.count, read))
+        case .deferred: starterStore = StarterStore(count: starterPaths.count, read: read)
         }
         try r.finish()
 
@@ -593,7 +626,6 @@ public final class DiagramTypePackage: Sendable {
         self.hints = hints
         self.export = export
         self.guide = guide
-        self.starters = starters
         self.drawing = drawing
         self.drawingDrawsFlows = drawingDrawsFlows
         self.colorMode = colorMode
@@ -619,9 +651,25 @@ public final class DiagramTypePackage: Sendable {
         ModelDecodingError(path: "\(r.path).\(key)", "is missing")
     }
 
-    /// A JSON file the manifest names.
-    static func file(_ path: String, in files: [String: Data], named field: String) throws -> JSONValue {
-        guard let data = files[path] else {
+    /// The starter at `path`, which the manifest names in `field`: it must be there, have an id and
+    /// be one of the type `id`.
+    static func starter(
+        _ path: String, at field: String, of id: String, file: @Sendable (String) -> Data?
+    ) throws -> StarterFile {
+        let data = file(path)
+        let json = try json(data, at: path, named: field)
+        guard let starterID = json["id"]?.stringValue, let starterType = json["type"]?.stringValue else {
+            throw ModelDecodingError(path: path, "a starter needs an id and a type")
+        }
+        guard starterType == id else {
+            throw ModelDecodingError(path: path, "is a “\(starterType)” starter, not a “\(id)” one")
+        }
+        return StarterFile(id: starterID, path: path, data: data ?? Data())
+    }
+
+    /// A JSON file the manifest names; `data` is nil when it isn't in the package.
+    static func json(_ data: Data?, at path: String, named field: String) throws -> JSONValue {
+        guard let data else {
             throw ModelDecodingError(path: field, "names “\(path)”, which isn’t in the package")
         }
         return try json(data, path: path)
@@ -634,6 +682,101 @@ public final class DiagramTypePackage: Sendable {
             throw ModelDecodingError(path: path, "isn’t JSON")
         }
     }
+}
+
+/// A package's starters, read the first time they're asked for and then kept (OPN-323, D746).
+/// Finding the diagram types so reads no starter, which Quick Look, Spotlight and the widgets, each
+/// a process of its own, never show. Whichever thread asks first reads them; the others wait.
+final class StarterStore: Sendable {
+    struct Contents: Sendable {
+        /// Those that can be used, in the manifest's order.
+        var files: [DiagramTypePackage.StarterFile]
+        /// What's wrong with the others.
+        var problems: [String] = []
+    }
+
+    /// Reads `count` starters by `read`. One that throws, or repeats an earlier one's id, is a problem.
+    static func readAll(
+        _ count: Int, _ read: (Int) throws -> DiagramTypePackage.StarterFile
+    ) -> Contents {
+        var out = Contents(files: [])
+        for i in 0..<count {
+            do {
+                let file = try read(i)
+                if out.files.contains(where: { $0.id == file.id }) {
+                    out.problems.append("\(file.path): starter ids repeat")
+                } else {
+                    out.files.append(file)
+                }
+            } catch {
+                out.problems.append("\(error)")
+            }
+        }
+        return out
+    }
+
+    #if canImport(FoundationEssentials)
+    // The web's core has no bundle, so no built-ins to put off, and no lock to do it with: its
+    // starters are read at once.
+    private let contents: Contents
+    let isDeferred: Bool
+
+    init(_ contents: Contents) {
+        self.contents = contents
+        isDeferred = false
+    }
+
+    init(count: Int, read: @escaping @Sendable (Int) throws -> DiagramTypePackage.StarterFile) {
+        contents = Self.readAll(count, read)
+        isDeferred = true
+    }
+
+    var isRead: Bool { true }
+
+    func contents(saying: Bool = false) -> (contents: Contents, isNews: Bool) {
+        (contents, saying && !contents.problems.isEmpty)
+    }
+    #else
+    private struct State {
+        var contents: Contents?
+        /// The problems have been reported.
+        var isSaid = false
+    }
+
+    private let state: Mutex<State>
+    private let read: @Sendable () -> Contents
+    /// Read when asked for, as the app's own are, not with the package.
+    let isDeferred: Bool
+
+    /// Starters already read.
+    init(_ contents: Contents) {
+        state = Mutex(State(contents: contents))
+        read = { contents }
+        isDeferred = false
+    }
+
+    /// Starters `read` gives when they're asked for.
+    init(count: Int, read: @escaping @Sendable (Int) throws -> DiagramTypePackage.StarterFile) {
+        state = Mutex(State())
+        self.read = { Self.readAll(count, read) }
+        isDeferred = true
+    }
+
+    /// Whether they have been read.
+    var isRead: Bool { state.withLock { $0.contents != nil } }
+
+    /// The starters, read now if they haven't been. `isNews`: there are problems, and this is the
+    /// first call that says them.
+    func contents(saying: Bool = false) -> (contents: Contents, isNews: Bool) {
+        state.withLock { s in
+            let contents = s.contents ?? read()
+            s.contents = contents
+            let isNews = saying && !s.isSaid && !contents.problems.isEmpty
+            if isNews { s.isSaid = true }
+            return (contents, isNews)
+        }
+    }
+    #endif
 }
 
 extension ObjectReader {

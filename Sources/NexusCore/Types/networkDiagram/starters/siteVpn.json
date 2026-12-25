@@ -1,0 +1,139 @@
+{
+  "aliases": [
+    "wan",
+    "site to site",
+    "branch office",
+    "tunnel",
+    "sd-wan"
+  ],
+  "boundaries": [
+    {
+      "meaning": "zone",
+      "title": "Head office zone",
+      "topics": [
+        "File server",
+        "Backup storage",
+        "Hub switch",
+        "Hub firewall"
+      ]
+    },
+    {
+      "meaning": "zone",
+      "title": "Leeds zone",
+      "topics": [
+        "Leeds router",
+        "Leeds desktops",
+        "Leeds printer"
+      ]
+    },
+    {
+      "meaning": "zone",
+      "title": "Porto zone",
+      "topics": [
+        "Porto router",
+        "Porto laptops",
+        "Porto phones"
+      ]
+    },
+    {
+      "meaning": "vpc",
+      "title": "VPC",
+      "topics": [
+        "Cloud gateway",
+        "Reporting server",
+        "Archive storage"
+      ]
+    }
+  ],
+  "category": "architecture",
+  "collection": "architecture",
+  "id": "siteVpn",
+  "kicker": "NETWORK",
+  "name": "Hub-and-spoke site VPN",
+  "note": "Each branch has one tunnel, to the hub, and reaches the others through it. That is one place to write rules and one place to fail: plan a second hub firewall before a tenth branch. Give every site its own address range and put it in the title.",
+  "order": 112,
+  "outline": [
+    "Branch office VPN",
+    "  File server >host",
+    "  Backup storage >storage",
+    "  Hub switch >switch",
+    "  Hub firewall >firewall",
+    "  Leeds router >router",
+    "  Leeds desktops >client",
+    "  Leeds printer >device",
+    "  Porto router >router",
+    "  Porto laptops >client",
+    "  Porto phones >mobile",
+    "  Cloud gateway >cloud",
+    "  Reporting server >host",
+    "  Archive storage >storage"
+  ],
+  "relationships": [
+    {
+      "from": "File server",
+      "kind": "link",
+      "to": "Hub switch"
+    },
+    {
+      "from": "Backup storage",
+      "kind": "link",
+      "to": "Hub switch"
+    },
+    {
+      "from": "Hub switch",
+      "kind": "trunk",
+      "to": "Hub firewall"
+    },
+    {
+      "from": "Hub firewall",
+      "kind": "vpn",
+      "label": "IPsec",
+      "to": "Leeds router"
+    },
+    {
+      "from": "Hub firewall",
+      "kind": "vpn",
+      "label": "IPsec",
+      "to": "Porto router"
+    },
+    {
+      "from": "Hub firewall",
+      "kind": "vpn",
+      "label": "IPsec",
+      "to": "Cloud gateway"
+    },
+    {
+      "from": "Leeds router",
+      "kind": "link",
+      "to": "Leeds desktops"
+    },
+    {
+      "from": "Leeds router",
+      "kind": "link",
+      "to": "Leeds printer"
+    },
+    {
+      "from": "Porto router",
+      "kind": "wireless",
+      "to": "Porto laptops"
+    },
+    {
+      "from": "Porto router",
+      "kind": "wireless",
+      "to": "Porto phones"
+    },
+    {
+      "from": "Cloud gateway",
+      "kind": "link",
+      "to": "Reporting server"
+    },
+    {
+      "from": "Cloud gateway",
+      "kind": "link",
+      "to": "Archive storage"
+    }
+  ],
+  "summary": "Head office joined to each branch",
+  "title": "Branch office VPN",
+  "type": "networkDiagram"
+}
