@@ -90,6 +90,8 @@ public enum SessionFile {
                 store.chatsWait = true
                 doc.chats = store.chatsOnDisk ?? []
             } else {
+                readUnreadChats(store)
+                doc.chats = store.model.chats
                 let kept = ChatStore.save(doc.chats, documentID: documentID, seal: seal)
                 sayIfNotKept(store, kept)
                 // The file's own may be nowhere else, so they stay in it until they're kept here (OPN-427).
@@ -451,7 +453,14 @@ public enum SessionFile {
         let chats = AIChat.merging(here, into: store.model.chats, canvases: Set(store.model.canvases.keys))
         if chats != store.model.chats { store.updateDocument { $0.chats = chats } }
         holdBack(here, store)
+        store.keptChatsUnread = keptChats == nil && ChatStore.isUnreadable(documentID: id, seal: store.fileSeal)
         store.shownChats = ShownChats(id: id, inFile: store.shownChats?.inFile ?? [], shown: chats)
+    }
+
+    /// Before the window's chats are written in place of all that's kept here: those that couldn't be read
+    /// earlier are shown first, if they can be now. While they can't, `ChatStore` writes nothing over them.
+    private static func readUnreadChats(_ store: DocumentStore) {
+        if store.keptChatsUnread { putBackChats(store, nil) }
     }
 
     /// The chats kept on this device for the document, and the id they're kept under: until a second file
@@ -583,6 +592,7 @@ public enum SessionFile {
             RememberedPasswords.current.forget(old.info)
         }
         if store.chatsWait, let id = documentID(store) {
+            readUnreadChats(store)
             sayIfNotKept(store, ChatStore.save(store.model.chats, documentID: id, seal: store.fileSeal))
             // The file still has its own: another save takes them out, or tries again to keep them (OPN-436).
             if store.chatsOnDisk?.isEmpty == false { store.onNeedsSave?() }

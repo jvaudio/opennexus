@@ -113,6 +113,8 @@ public final class DocumentStore {
     @ObservationIgnored var savedChats: (ticket: SaveTicket, chats: [AIChat])?
     /// The save, by its number, in which the chats couldn't be kept on this device; nil once they are (OPN-427).
     @ObservationIgnored var chatsNotKept: Int?
+    /// Chats are kept for it that couldn't be read when the window asked for them, so it doesn't show them.
+    @ObservationIgnored var keptChatsUnread = false
     /// The chats the window shows that stay on this device, by id (D896).
     public internal(set) var heldChats: [String: HeldChat] = [:]
     /// The window's chats as they go into a file, or anywhere else but this device.
