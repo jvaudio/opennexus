@@ -732,4 +732,54 @@ extension CollabFileTests {
         #expect(try a.openFile() != nil)
         try a.closeFile()
     }
+
+    // MARK: Copies of the file (D896)
+
+    enum CopyMade: CaseIterable { case viewOnly, themeOnBothSides }
+
+    /// The file of a session's document was edited while closed, and holds a chat; this Mac keeps another. The
+    /// file's version is written beside it, since the session is view only, or the theme changed on both
+    /// sides: with the file's chat and nothing of the kept one, whatever Keep AI chats says. The kept one is as
+    /// it was, and the window shows both.
+    @Test(arguments: CopyMade.allCases, ["document", "mac", "none"])
+    func aCopyOfTheEditedFileHasNoKeptChats(_ made: CopyMade, _ setting: String) async throws {
+        let (host, guest) = try await session(canEdit: made != .viewOnly)
+        let m = made == .viewOnly ? guest : host
+        let pricing = try topic(m, "Pricing")
+        if made == .themeOnBothSides {
+            m.store.commitDocument("Theme", focus: "c1") { $0.theme = .object(["name": .string("Session")]) }
+        }
+        await whenSaved(try #require(m.session)) { $0.outbox.isEmpty }
+        let id = try #require(m.currentID)
+        try m.closeFile(save: made == .viewOnly)
+        m.prefs.set("privacy.keepChats", setting)
+
+        let inFile = SecondFileTests.asked("chat1", "B?", "B.")
+        let keptHere = SecondFileTests.asked("chat1", "Private A?", "A.")
+        var edited = editedFile(try m.readFile(), pricing, "Pricing (agent)")
+        edited.chats = [inFile]
+        if made == .themeOnBothSides { edited.theme = .object(["name": .string("File")]) }
+        let url = try #require(m.fileURL)
+        try CollabMac.write(edited, to: url)
+
+        try ChatStore.$testDirectory.withValue(folder("Side").appending(path: "Chats")) {
+            ChatStore.save([keptHere], documentID: id, seal: .plain)
+            let before = filesUnder(ChatStore.directory)
+            #expect(!before.isEmpty)
+            // As the app opens it: read, then its window.
+            let doc = try m.readFile()
+            m.open(.blank())
+            SessionFile.read(m.store, doc)
+            m.fileBase.read(doc)
+            SessionFile.opened(m.controller, documentID: id, fileURL: url, center: m.center)
+            #expect(m.store.model.chats.map { $0.messages.map(\.text) } == [["B?", "B."], ["Private A?", "A."]])
+            #expect(filesUnder(ChatStore.directory) == before)
+        }
+        let copy = url.deletingLastPathComponent().appending(path: "Launch plan (edited while closed).nexus")
+        let written = try NexusPackage.read(from: copy)
+        #expect(written.canvases["c1"]?.nodes[pricing]?.text == "Pricing (agent)")
+        #expect(written.chats == [inFile])
+        #expect(try SecondFileTests.files(copy).values.allSatisfy { $0.range(of: Data("Private A?".utf8)) == nil })
+        SessionFile.closed(documentID: id, center: m.center)
+    }
 }

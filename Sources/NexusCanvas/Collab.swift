@@ -1054,7 +1054,10 @@ public final class CollabSession: CollabBinding {
         // sides has no place in the session: the file's version is kept as a document of its
         // own first, or the window keeps it and leaves.
         if !client.canEdit || r.themeClash {
-            guard let url = keepCopyBeside(file) else {
+            // With the chats the file had: those kept on this device aren't part of it (D896).
+            var asRead = file
+            asRead.chats = store.shownChats.map(\.inFile) ?? store.chatsForFile
+            guard let url = keepCopyBeside(asRead) else {
                 done.leftSession = true
                 reopened = done
                 center?.detach(self)
