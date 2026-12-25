@@ -296,6 +296,52 @@ extension SecondFileTests {
         #expect(said(keptHere(mac)).contains(["Open?", "Private answer"]))
     }
 
+    enum Answered: CaseIterable { case duringTheSave, afterTheSave, settingUnchanged }
+
+    /// The file holds no chats, and a question is being saved into it when the setting changes to "This Mac". The
+    /// answer, before the save lands or after, was made under "This Mac", and the file holds a chat by then: it
+    /// stays here when the setting changes back, and the file keeps the question (D896). When the setting never
+    /// changed, the answer goes into the file.
+    @Test(arguments: Answered.allCases) func anAnswerDuringASaveStaysHere(_ when: Answered) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try file([])
+        prefs.set("privacy.keepChats", "document")
+        let (w, _) = try window(mac, url)
+        let c = w.harness.controller
+        try await inFolders(mac) {
+            let engine = WaitingEngine()
+            c.ai = engine
+            c.ask("Q?")
+            let ticket = SessionFile.willSave(w.store, inPlace: true)
+            let doc = SessionFile.modelForSaving(w.store, documentID: id, fileURL: url, prefs: prefs)
+            try Self.write(doc, to: url, nil)
+            func lands() {
+                SessionFile.wrote(w.store, ok: true, ticket: ticket, fileURL: url, center: mac.center)
+            }
+            if when != .settingUnchanged { prefs.set("privacy.keepChats", "mac") }
+            if when == .afterTheSave { lands() }
+            engine.arrive("The answer")
+            await c.aiTask?.value
+            if when != .afterTheSave { lands() }
+        }
+        #expect(said(try Self.read(url, nil).chats) == [["Q?"]])
+        prefs.set("privacy.keepChats", "document")
+        let stays = when != .settingUnchanged
+        #expect(c.keepsChatsApart == stays)
+        for n in 1...2 {
+            edit(w, "Edit \(n)")
+            try w.save()
+            #expect(said(try Self.read(url, nil).chats) == [stays ? ["Q?"] : ["Q?", "The answer"]])
+            #expect(try holds(url, "The answer") == !stays)
+        }
+        #expect(said(keptHere(mac)) == (stays ? [["Q?", "The answer"]] : []))
+        guard stays else { return }
+        c.addKeptChatsToDocument()
+        try w.save()
+        #expect(said(try Self.read(url, nil).chats) == [["Q?", "The answer"]])
+    }
+
     // MARK: The file's own stay in it (OPN-436)
 
     /// A second file, whose own chats are nowhere else, is saved while nothing can be kept here: they stay in
