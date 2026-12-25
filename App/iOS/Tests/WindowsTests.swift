@@ -420,6 +420,11 @@ extension HostedTests {
 
         /// Asking, without an edit to the map, is saved when the document closes (OPN-434).
         @Test func aChatIsSavedWithoutAnEdit() async throws {
+            // The app's own settings, which outlast a run: one that was stopped may have left another value.
+            let (prefs, key) = (Preferences.shared, "privacy.keepChats")
+            let before = prefs.defaults.string(forKey: key)
+            prefs.set(key, "document")
+            defer { if let before { prefs.set(key, before) } else { prefs.reset(key) } }
             let (m, url) = try await withChats([])
             #expect(!m.document.hasUnsavedChanges)
             await ask(m, "Q?")
