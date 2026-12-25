@@ -334,6 +334,26 @@ public enum SessionFile {
         store.onNeedsSave?()
     }
 
+    /// Whether some of the document's chats may be nowhere but in its window, though it's saved: they couldn't be
+    /// kept on this device, or a second file has no id of its own to keep them under yet. `losesChats` tells.
+    public static func mayLoseChats(_ store: DocumentStore) -> Bool {
+        !store.fileSeal.isWithheld && (store.chatsNotKept != nil || store.newID != nil)
+    }
+
+    /// Whether chats are lost if the document, as last saved, closes now: they're neither in its file nor kept on
+    /// this device, and one more try doesn't keep them. They're never put into the file without the person
+    /// saying so (D906), so the app asks before it closes.
+    public static func losesChats(_ store: DocumentStore, prefs: Preferences) -> Bool {
+        guard mayLoseChats(store), prefs.string("privacy.keepChats") != "none" else { return false }
+        func lost() -> Bool {
+            let there = (store.chatsOnDisk ?? []) + keptHere(store, nil).chats
+            return store.model.chats.contains { chat in
+                !chat.messages.isEmpty && !there.contains { $0.continues(chat) }
+            }
+        }
+        return lost() && !(keepAtOnce(store) && !lost())
+    }
+
     /// Settings › Clear AI Chats, in an open document: its next save writes none.
     public static func clearChats(_ store: DocumentStore) {
         store.updateDocument { $0.chats = [] }
@@ -1091,6 +1111,29 @@ open class FileBaseDocument: NSDocument {
     /// AppKit is making a document from another's contents: Duplicate, which reads them, and opens the
     /// window, before it returns.
     private static var duplicating = false
+
+    /// The settings that say where its chats are kept.
+    open var chatPrefs: Preferences { .shared }
+
+    /// Whether closing it now, as saved, loses chats.
+    open var losesChatsOnClosing: Bool { fileURL != nil && SessionFile.losesChats(store, prefs: chatPrefs) }
+
+    /// AppKit saves it first if it's edited, and asks what it asks. Then the app does, if chats would be lost.
+    open override func canClose(
+        withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?, contextInfo: UnsafeMutableRawPointer?
+    ) {
+        let check = ClosingCheck(delegate as AnyObject, shouldCloseSelector, contextInfo)
+        super.canClose(withDelegate: check, shouldClose: ClosingCheck.answered, contextInfo: nil)
+    }
+
+    /// Asks whether it closes all the same, though chats are lost.
+    open func askToLoseChats(_ answer: @escaping @MainActor (Bool) -> Void) {
+        let alert = LosingChats.alert(quitting: false)
+        guard let window = windowForSheet else { return answer(alert.runModal() == .alertSecondButtonReturn) }
+        alert.beginSheetModal(for: window) { r in
+            MainActor.assumeIsolated { answer(r == .alertSecondButtonReturn) }
+        }
+    }
 
     /// File › Duplicate: a document of its own from the start (D876).
     open override func duplicate() throws -> NSDocument {

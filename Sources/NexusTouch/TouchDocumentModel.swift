@@ -44,6 +44,9 @@ public final class TouchDocumentModel {
     public var renameText = ""
     public var confirmingDelete: CanvasID?
     public var needsPassword = false
+    /// Closing it loses chats that couldn't be kept on this device, so the person is asked.
+    public var losingChats = false
+    @ObservationIgnored private var closeWaits = false
     public var settingsPane: SettingsRequest?
     public var choosingStarter = false
     /// The document camera is open (Scan Document…).
@@ -229,6 +232,25 @@ public final class TouchDocumentModel {
         let every = max(10, Double(controller.prefs.string("files.snapshotEvery")) ?? 30)
         snapshotTimer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.document.writeSnapshot() }
+        }
+    }
+
+    /// The person closes the document. If chats of it may not be kept anywhere, it's saved first, and when that
+    /// doesn't keep them either it stays open and asks (`losingChats`).
+    public func askToClose() {
+        keepTyping()
+        guard SessionFile.mayLoseChats(document.store) else { return close() }
+        guard !closeWaits else { return }
+        closeWaits = true
+        document.autosave { _ in
+            Task { @MainActor in
+                self.closeWaits = false
+                if SessionFile.losesChats(self.document.store, prefs: self.controller.prefs) {
+                    self.losingChats = true
+                } else {
+                    self.close()
+                }
+            }
         }
     }
 

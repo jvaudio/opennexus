@@ -316,7 +316,7 @@ extension SecondFileTests {
             let ticket = SessionFile.willSave(w.store, inPlace: true)
             let doc = SessionFile.modelForSaving(w.store, documentID: id, fileURL: url, prefs: prefs)
             try Self.write(doc, to: url, nil)
-            func lands() {
+            @MainActor func lands() {
                 SessionFile.wrote(w.store, ok: true, ticket: ticket, fileURL: url, center: mac.center)
             }
             if when != .settingUnchanged { prefs.set("privacy.keepChats", "mac") }
@@ -467,6 +467,61 @@ extension SecondFileTests {
         }
     }
 
+    // MARK: Closing would lose chats (D906)
+
+    enum Unkept: CaseIterable { case folder, unreadable, secondFile }
+
+    /// A chat that can't be kept here is only in the window, also once the document is saved: closing would lose
+    /// it, and it isn't in the file. As soon as it can be kept, asking whether it's lost keeps it.
+    @Test(arguments: Unkept.allCases) func aChatThatCantBeKeptIsLostOnClosing(_ why: Unkept) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try original(mac)
+        let opened = why == .secondFile ? try copy(url, to: "Plan copy.nexus") : url
+        let (w, _) = try window(mac, opened)
+        func loses() -> Bool { mac.use { SessionFile.losesChats(w.store, prefs: prefs) } }
+        #expect(!loses())
+        let place = why == .folder ? mac.kept.appending(path: "Chats") : mac.use { ChatStore.url(id) }
+        func setUsable(_ on: Bool) throws {
+            let mode = why == .folder ? (on ? 0o755 : 0o555) : (on ? 0o644 : 0o000)
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: place.path)
+        }
+        try setUsable(false)
+        try await inFolders(mac) {
+            w.harness.controller.newChat()
+            await ask(w, "Mine?", "Mine.")
+        }
+        try w.save()
+        #expect(loses())
+        #expect(try !holds(opened, "Mine?"), "never without being asked")
+        prefs.set("privacy.keepChats", "none")
+        #expect(!loses(), "none are to be kept")
+        prefs.set("privacy.keepChats", "mac")
+        try setUsable(true)
+        // A second file is kept under its own id, which a save gives it.
+        if why == .secondFile { try w.save() }
+        #expect(!loses())
+        #expect(texts(try open(mac, opened)).contains(["Mine?", "Mine."]))
+    }
+
+    /// What's in the file, or kept here, isn't lost, whatever failed before; nor is an empty chat.
+    @Test func chatsThatAreSomewhereArentLost() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try original(mac)
+        let (w, _) = try window(mac, url)
+        let chats = mac.kept.appending(path: "Chats")
+        try setWritable(chats, false)
+        try await inFolders(mac) { w.harness.controller.newChat() }
+        try w.save()
+        #expect(mac.use { !SessionFile.losesChats(w.store, prefs: prefs) }, "nothing was said in it")
+        prefs.set("privacy.keepChats", "document")
+        try await inFolders(mac) { await ask(w, "Open?", "Yes.") }
+        try w.save()
+        try setWritable(chats, true)
+        #expect(mac.use { !SessionFile.losesChats(w.store, prefs: prefs) })
+    }
+
     // MARK: A chat that's gone from the file (D904)
 
     /// Another device saves the file without a chat that it held: it never had it, or keeps its chats elsewhere.
@@ -562,6 +617,44 @@ extension CollabFileTests {
 }
 
 extension NewCopyTests {
+    /// Through AppKit: a document whose chat can't be kept here asks before it closes, and closes only if the
+    /// person says so. Once the chat can be kept it closes without a question.
+    @Test func closingAsksWhenAChatWouldBeLost() async throws {
+        try await inFolder {
+            let doc = try original()
+            defer { doc.close() }
+            #expect(await doc.mayClose() && CopiedDocument.asked == 0)
+            let c = CanvasController(store: doc.store)
+            c.prefs = CopiedDocument.prefs
+            doc.store.onNeedsSave = { [weak doc] in doc?.updateChangeCount(.changeDone) }
+            let folder = root.appending(path: "Chats")
+            func setWritable(_ on: Bool) throws {
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: on ? 0o755 : 0o555], ofItemAtPath: folder.path)
+            }
+            try setWritable(false)
+            defer { try? setWritable(true) }
+            let engine = WaitingEngine()
+            c.ai = engine
+            c.newChat()
+            c.ask("Q?")
+            engine.arrive("A.")
+            await c.aiTask?.value
+            let failed: (any Error)? = await withCheckedContinuation { done in
+                doc.autosave(withImplicitCancellability: false) { done.resume(returning: $0) }
+            }
+            #expect(failed == nil && !doc.isDocumentEdited, "it's saved, so AppKit has nothing to ask")
+            #expect(await !doc.mayClose() && CopiedDocument.asked == 1, "Keep Open")
+            CopiedDocument.losesChats = true
+            #expect(await doc.mayClose() && CopiedDocument.asked == 2, "Close Anyway")
+            let url = try #require(doc.fileURL)
+            #expect(try NexusPackage.read(from: url).chats.isEmpty)
+            try setWritable(true)
+            #expect(await doc.mayClose() && CopiedDocument.asked == 2, "kept now")
+            #expect(ChatStore.load(documentID: id, seal: .plain).contains { $0.messages.map(\.text) == ["Q?", "A."] })
+        }
+    }
+
     /// Through AppKit, with the window's wiring: asking makes the Mac's document edited, with nothing to undo,
     /// and its autosave, which is also what closing it does, writes the chat.
     @Test func askingMakesTheMacsDocumentEdited() async throws {

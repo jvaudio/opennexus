@@ -432,6 +432,42 @@ extension HostedTests {
             #expect(chats.first?.messages.count == 2, "and its answer")
         }
 
+        /// A chat that can't be kept on this iPad would be lost with the window (D906): closing asks first, and the
+        /// document stays open. Once the chat can be kept, closing keeps it and asks nothing.
+        @Test func closingAsksWhenAChatWouldBeLost() async throws {
+            let (m, url) = try await withChats([])
+            let prefs = m.controller.prefs
+            let before = prefs.string("privacy.keepChats")
+            prefs.set("privacy.keepChats", "mac")
+            let folder = ChatStore.directory
+            func setWritable(_ on: Bool) throws {
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: on ? 0o755 : 0o555], ofItemAtPath: folder.path)
+            }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer {
+                try? setWritable(true)
+                prefs.set("privacy.keepChats", before)
+            }
+            try setWritable(false)
+            await ask(m, "Q?")
+            m.askToClose()
+            for _ in 0..<200 where !m.losingChats { try await Task.sleep(for: .milliseconds(25)) }
+            #expect(m.losingChats && !m.document.documentState.contains(.closed))
+            #expect(try NexusPackage.read(from: url).chats.isEmpty, "never put into the file unasked")
+            m.losingChats = false
+            try setWritable(true)
+            let closed = closing(of: m)
+            m.askToClose()
+            for await _ in closed {}
+            #expect(!m.losingChats)
+            guard case .string(let id)? = m.document.store.model.manifestExtra["documentID"] else {
+                Issue.record("it has no id")
+                return
+            }
+            #expect(ChatStore.load(documentID: id, seal: .plain).contains { $0.messages.first?.text == "Q?" })
+        }
+
         /// A topic that goes and comes back while a word is half typed: the iPad's editor opens again
         /// with the caret where it was.
         @Test func theEditorReopensWithTheCaretWhereItWas() async throws {
