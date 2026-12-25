@@ -563,6 +563,7 @@ extension CanvasController {
     private func sayUnanswered(_ why: String, in chat: String, via: AIVia? = nil) {
         let line = Loc.f("Couldn’t answer: %@", why)
         updateChat(chat) { $0.messages.append(AIMessage(role: "assistant", text: line, via: via)) }
+        if !seesAIPanel { showToast(line) }
     }
 
     private func beginAsk(_ question: String, action: AIAction?, selected: NodeID, listed: Bool = false) {

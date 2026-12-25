@@ -319,7 +319,8 @@ enum ProviderHTTP {
     static func short(_ s: String) -> String {
         let line = s.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         // A repeated prompt can be long; what's far past the cut can't be cut by it.
-        return line.count > 160 ? String(line.prefix(160)) + "…" : line
+        return line.count > 160
+            ? Masker.cut(String(line.prefix(4000)), to: 160, options: Masker.Options()) + "…" : line
     }
 
     static func retryAfter(_ headers: [String: String]) -> Int? {

@@ -36,7 +36,9 @@ public struct AIMessagesView: View {
     static func missing(in mode: CanvasViewMode, on device: HostDevice) -> Set<Part> {
         switch (device, mode) {
         case (.mac, .canvas), (.mac, .split): []
-        default: []
+        case (.mac, .gantt): [.notice, .ideas]
+        case (_, .canvas), (_, .split): [.notice]
+        case (_, .outline), (_, .gantt): [.toast, .notice, .ideas]
         }
     }
 

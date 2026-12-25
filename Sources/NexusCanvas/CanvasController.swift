@@ -312,6 +312,8 @@ public final class CanvasController {
         didSet {
             guard viewMode != oldValue else { return }
             onViewMode?(viewMode)
+            // The view that came up took the focus from the consent sheet over it.
+            consentShowing?.takeFocus()
         }
     }
     public internal(set) var palette: PaletteState?

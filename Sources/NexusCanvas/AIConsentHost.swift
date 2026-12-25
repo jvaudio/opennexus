@@ -191,15 +191,16 @@ public final class AIConsentHost: AIConsentBaseView {
     /// is on the screen; otherwise nothing happens. A request for a canvas that isn't shown any more
     /// isn't sent, so nothing is agreed to for it. The request waiting then starts again from the
     /// beginning; if another provider was chosen meanwhile, that one is asked about in turn.
-    func agree() {
+    private func agree() {
         guard let controller, let ask = controller.aiConsent, isShowing(ask) else { return }
+        guard !controller.dropConsentOfAnotherCanvas() else { return }
         let held = controller.aiHeld
         controller.endConsent()
         if let settings = controller.store.ai.settings, settings.config(ask.provider)?.host == ask.host {
             settings.recordConsent(for: ask.provider)
         }
         controller.onSceneChange?(true)
-        if let held, held.canvas == controller.canvasID { held.again(controller) }
+        held?.again(controller)
     }
 
     /// Focus for this view itself, also from something in the sheet.
@@ -257,8 +258,9 @@ public final class AIConsentHost: AIConsentBaseView {
         switch (chord.key, chord.modifiers) {
         case (.escape, []): controller.declineToSend()
         case (.return, [.command]):
-            if holdsFocus {
-                agree()
+            guard !isRepeat else { break }
+            if holdsFocus, let focusedAt {
+                if time - focusedAt >= Self.settle { agree() }
             } else {
                 takeAnew()
             }
@@ -443,7 +445,10 @@ extension CanvasController {
     /// when it's cancelled, and that is said. Nothing is recorded or sent. Whether it was so.
     @discardableResult
     func dropConsentOfAnotherCanvas() -> Bool {
-        false
+        guard aiConsent != nil, let held = aiHeld, held.canvas != canvasID else { return false }
+        declineToSend()
+        showToast(Loc.t("The canvas changed, so nothing was sent."))
+        return true
     }
 
     /// A sheet nobody can see isn't left waiting: it moves, or counts as cancelled.
@@ -458,7 +463,7 @@ extension CanvasController {
         keepConsentInSight()
         guard let host = consentShowing else { return true }
         if (chord.key, chord.modifiers) == (.return, [.command]) {
-            host.takeFocus()
+            if !isRepeat { host.takeFocus() }
             return true
         }
         return host.take(chord, at: 0, isRepeat: isRepeat)
