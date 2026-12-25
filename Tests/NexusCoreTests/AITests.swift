@@ -82,6 +82,30 @@ private func id(_ c: Canvas, _ text: String) -> NodeID { c.nodes.first { $0.valu
         }
     }
 
+    /// What answered isn't what was said: a build that doesn't know `via` drops it when it saves, and that
+    /// copy is still the same conversation (D891), which keeps it.
+    @Test func whatAnsweredDoesntMakeTwoOfOneChat() {
+        let via = AIVia(name: "OpenAI", place: .cloud, masked: 2)
+        func chat(_ id: String, _ via: AIVia?, more: Bool = false) -> AIChat {
+            var c = AIChat(id: id, title: "Plan")
+            c.messages = [AIMessage(role: "user", text: "Why?"), AIMessage(role: "assistant", text: "So.", via: via)]
+            if more { c.messages.append(AIMessage(role: "user", text: "And?")) }
+            return c
+        }
+        #expect(AIChat.merging([chat("chat1", via)], into: [chat("chat1", nil)]) == [chat("chat1", via)])
+        #expect(AIChat.merging([chat("chat1", nil)], into: [chat("chat1", via)]) == [chat("chat1", via)])
+        #expect(
+            AIChat.merging([chat("chat2", nil, more: true)], into: [chat("chat1", via)])
+                == [chat("chat1", via, more: true)])
+        #expect(
+            AIChat.updating([chat("chat1", via)], with: [chat("chat4", nil, more: true)])
+                == [chat("chat1", via, more: true)])
+        // What was said still tells two chats apart.
+        var other = chat("chat1", via)
+        other.messages[1].text = "Because."
+        #expect(AIChat.merging([other], into: [chat("chat1", via)]).count == 2)
+    }
+
     @Test func draftResolvesNames() {
         let c = sampleCanvas()
         let pricing = id(c, "Pricing")

@@ -437,6 +437,26 @@ final class RoutedCanvas {
         #expect(r.answers.last?.via == AIVia(name: "OpenAI", place: .cloud, masked: 0))
     }
 
+    /// A chat kept on this device, not in the document (D896), is the chat's earlier messages like any
+    /// other: sent after the consent that names them, and masked. The answer stays here with it.
+    @Test func aChatKeptOnThisDeviceIsMaskedToo() async {
+        let r = RoutedCanvas()
+        var kept = AIChat(id: "chat1", title: "Kept")
+        kept.messages = [AIMessage(role: "user", text: "KeptMarker, ask lena.ortiz@example.com")]
+        r.h.store.updateDocument { $0.chats = [kept] }
+        r.h.store.heldChats = ["chat1": HeldChat(inFile: nil)]
+        r.c.ask("And now?")
+        await r.finish()
+        #expect(r.c.aiConsent != nil && r.transport.requests.isEmpty)
+        r.c.agreeToSend()
+        await r.finish()
+        #expect(r.transport.requests.count == 1)
+        guard r.transport.requests.count == 1 else { return }
+        #expect(r.body(0).contains("KeptMarker") && !r.body(0).contains("lena.ortiz"))
+        #expect(r.c.chats.count == 1 && r.answers.last?.via?.place == .cloud)
+        #expect(r.h.store.chatsForFile.isEmpty, "nothing of it goes into the file")
+    }
+
     /// A note is cut short for the request: an address across the cut goes whole, not as a piece
     /// no pattern recognises.
     @Test func anAddressAcrossANotesCutIsntSent() async {
