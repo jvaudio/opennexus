@@ -20,6 +20,27 @@ public struct PromptBarState: Equatable, Sendable {
     public var text = ""
 }
 
+/// An answer on its way, and the chat it goes into: that may get another id meanwhile.
+@MainActor
+final class ArrivingAnswer {
+    var chat: String
+    init(chat: String) { self.chat = chat }
+}
+
+extension CanvasController: ChatFollower {
+    var chatsAnswering: Set<String> { Set(answers.map(\.chat)) }
+    var chatInView: String? { aiPanelVisible ? currentChat?.id : nil }
+
+    func chatsRenamed(_ ids: [String: String], inView: String?) {
+        // The panel may show the last chat without one having been chosen: it stays on that one.
+        if let id = inView ?? activeChat {
+            let now = ids[id] ?? id
+            if now != activeChat { activeChat = now }
+        }
+        for answer in answers { answer.chat = ids[answer.chat] ?? answer.chat }
+    }
+}
+
 extension CanvasController {
     /// Ghost ids in the scene: `ghost:<index>`.
     public static func ghostID(_ i: Int) -> NodeID { Ghost.id(i) }
@@ -353,11 +374,15 @@ extension CanvasController {
         req.discussion = chat.discussion
         req.history = chat.messages
         let engine = ai
+        let answering = ArrivingAnswer(chat: chatID)
+        answers.append(answering)
         aiBusy = action?.title ?? Loc.t("Thinking")
         aiAvailability = .working
         aiTask?.cancel()
         aiTask = Task { @MainActor [weak self] in
             defer {
+                self?.answers.removeAll { $0 === answering }
+                if answering.chat != chatID { self?.store.answered(answering.chat) }
                 self?.aiBusy = nil
                 self?.aiStreaming = nil
                 self?.aiAvailability = engine.availability
@@ -369,12 +394,14 @@ extension CanvasController {
                         answer = part
                         self?.aiStreaming = answer
                     }
-                    self?.updateChat(chatID) { $0.messages.append(AIMessage(role: "assistant", text: answer)) }
+                    self?.updateChat(answering.chat) {
+                        $0.messages.append(AIMessage(role: "assistant", text: answer))
+                    }
                 } else {
                     let d = try await engine.draft(req)
                     guard let self else { return }
                     let plan = d.plan(in: self.canvas, anchor: anchor)
-                    self.updateChat(chatID) {
+                    self.updateChat(answering.chat) {
                         $0.messages.append(
                             AIMessage(
                                 role: "assistant", text: d.answer, plan: plan.isEmpty || req.discussion ? nil : plan))
@@ -383,7 +410,7 @@ extension CanvasController {
             } catch {
                 if !(error is CancellationError) {
                     let why = HostDevice.current.says(error.localizedDescription)
-                    self?.updateChat(chatID) {
+                    self?.updateChat(answering.chat) {
                         $0.messages.append(AIMessage(role: "assistant", text: Loc.f("Couldn’t answer: %@", why)))
                     }
                 }

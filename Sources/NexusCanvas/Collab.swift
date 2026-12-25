@@ -1056,7 +1056,7 @@ public final class CollabSession: CollabBinding {
         if !client.canEdit || r.themeClash {
             // With the chats the file had: those kept on this device aren't part of it (D896).
             var asRead = file
-            asRead.chats = store.shownChats.map(\.inFile) ?? store.chatsForFile
+            asRead.chats = store.chatsOnDisk ?? store.shownChats.map(\.inFile) ?? store.chatsForFile
             guard let url = keepCopyBeside(asRead) else {
                 done.leftSession = true
                 reopened = done
