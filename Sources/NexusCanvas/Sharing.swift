@@ -387,6 +387,11 @@ public final class ShareCenter {
         secrets.secret("dest:\(d.id)").flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// Why there's no credential for it, if there's none to use.
+    func credentialProblem(_ d: ShareDestination) -> Failure? {
+        credential(d) == nil ? .noCredential(d.name) : nil
+    }
+
     /// Saves a destination; a nil `secret` keeps the one already saved.
     public func saveDestination(_ d: ShareDestination, secret: String?) {
         if let secret { secrets.setSecret(Data(secret.utf8), "dest:\(d.id)") }

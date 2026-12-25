@@ -225,7 +225,7 @@ struct Places {
     }
 
     /// One place in an app's own folder, whose path changes when the app is updated (iOS).
-    static func sameInContainer(_ a: URL, _ b: URL) -> Bool {
+    static func sameInContainer(_ a: URL, _ b: URL, wasInThisApp: Bool?, own: [URL] = []) -> Bool {
         func inside(_ url: URL) -> Substring? {
             let path = path(url)
             let folder = "/Containers/(Data/Application|Shared/AppGroup)/[0-9A-Fa-f-]{36}/"
@@ -234,6 +234,8 @@ struct Places {
         guard let place = inside(a) else { return false }
         return place == inside(b)
     }
+
+    static func isInThisApp(_ url: URL, own: [URL] = []) -> Bool? { nil }
 
     /// Whether that's in a Trash: the person has done with it.
     static func isInTrash(_ url: URL) -> Bool { url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" } }

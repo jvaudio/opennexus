@@ -687,7 +687,8 @@ public final class CollabCenter {
     func isSessionsFileMissing(_ documentID: String, for url: URL) -> Bool {
         guard mayHaveSecret(documentID), let path = record(documentID)?.file else { return false }
         let recorded = URL(fileURLWithPath: path)
-        return !Places.same(recorded, url) && !Places.exists(recorded) && !Places.sameInContainer(recorded, url)
+        return !Places.same(recorded, url) && !Places.exists(recorded)
+            && !Places.sameInContainer(recorded, url, wasInThisApp: nil)
     }
 
     /// Whether the Keychain has that session's secret, or can't say: that isn't "there's no session".

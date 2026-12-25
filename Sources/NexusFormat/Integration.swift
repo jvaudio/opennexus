@@ -176,6 +176,16 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     public static func directory(in container: URL) -> URL { container.appending(path: "Widgets") }
 
+    /// A map's thumbnail for the widgets, from its package's Quick Look preview: the file's name.
+    public static func thumbnail(of package: URL, token: String, sealed: Bool, in container: URL) -> String? {
+        guard let data = try? Data(contentsOf: package.appending(path: NexusPackage.previewName)) else { return nil }
+        let name = "\(token).png"
+        try? data.write(to: directory(in: container).appending(path: name), options: .atomic)
+        return name
+    }
+
+    public static func removeThumbnail(token: String, in container: URL) -> Bool { false }
+
     /// Whether the widgets would show the same thing (`updated` aside): the Inbox's
     /// count changes on its own when an older idea is filed away.
     public func showsTheSame(as other: WidgetSnapshot?) -> Bool {
