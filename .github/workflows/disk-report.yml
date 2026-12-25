@@ -1,4 +1,5 @@
-# Read-only report of disk use on the CI Mac. Runs only on push to diag/**. It deletes nothing.
+# Read-only report of free disk on the CI Mac. Runs only on push to diag/**. It deletes nothing
+# and lists no folders: only the volume totals, swap, load and the size of the CI workspace.
 name: Disk report
 on:
   push:
@@ -13,44 +14,8 @@ jobs:
           df -h / /System/Volumes/Data 2>/dev/null || df -h
           sysctl -n vm.swapusage || true
           uptime || true
-      - name: What CI keeps (sizes only)
+      - name: The CI workspace (one size only)
         run: |
-          size() { [ -e "$1" ] && du -sh "$1" 2>/dev/null || echo "-   $1 (absent)"; }
           W="${RUNNER_WORKSPACE:-$PWD}"
-          echo "runner workspace: $W"
-          size "$W"
-          size "$W/.."
-          for d in "$W"/*/.build "$W"/*/.build/xcode "$W"/*/web/node_modules "$W"/*/server/.build; do size "$d"; done
-          size "$HOME/Library/Developer/Xcode/DerivedData"
-          size "$HOME/Library/Developer/CoreSimulator"
-          size "$HOME/Library/Developer/CoreSimulator/Devices"
-          size "$HOME/Library/Developer/CoreSimulator/Caches"
-          size "$HOME/Library/Developer/XCTestDevices"
-          size "$HOME/Library/Caches/ms-playwright"
-          size "$HOME/Library/Caches/org.swift.swiftpm"
-          size "$HOME/Library/Logs/DiagnosticReports"
-          size "${RUNNER_TEMP:-/tmp}"
-          size "${RUNNER_TOOL_CACHE:-/nonexistent}"
-          echo "--- largest folders in the workspace"
-          du -sh "$W"/* "$W"/*/.build/* 2>/dev/null | sort -rh | head -25
-          echo "--- simulators"
-          xcrun simctl list devices 2>/dev/null | grep -c . || true
-          xcrun simctl list devices 2>/dev/null | grep -i 'OpenNexus' || true
-      - name: The runner account, its temporary folders, swap (sizes only)
-        run: |
-          size() { [ -e "$1" ] && du -sh "$1" 2>/dev/null || echo "-   $1 (absent)"; }
-          T="$(getconf DARWIN_USER_TEMP_DIR)"; C="$(getconf DARWIN_USER_CACHE_DIR)"
-          echo "temp: $T"; size "$T"; echo "cache: $C"; size "$C"
-          size "$HOME"
-          echo "--- largest in the runner's home and Library"
-          du -sh "$HOME"/* "$HOME"/Library/* "$HOME"/Library/Developer/* "$HOME"/Library/Caches/* 2>/dev/null | sort -rh | head -25
-          echo "--- largest in the runner's temp and cache folders"
-          du -sh "$T"/* "$C"/* 2>/dev/null | sort -rh | head -25
-          echo "--- swap and sleep image"
-          ls -lh /private/var/vm 2>/dev/null || true
-          echo "--- /tmp and /private/var/tmp"
-          du -sh /private/tmp /private/var/tmp 2>/dev/null || true
-          du -sh /private/tmp/* 2>/dev/null | sort -rh | head -15
-          echo "--- APFS"
-          diskutil apfs list 2>/dev/null | grep -E 'Capacity|Name|Snapshot|Purgeable' | head -30 || true
-          tmutil listlocalsnapshots / 2>/dev/null | head -20 || true
+          echo "runner: ${RUNNER_NAME:-?}"
+          du -sh "$W" 2>/dev/null | cut -f1
