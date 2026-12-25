@@ -680,7 +680,9 @@ public struct SceneBuilder {
                         let layer = kindLayer[t] ?? Self.typeLayer(info, diagram: diagramType)
                         kindLayer[t] = layer
                         node.style = node.style?.merged(over: layer) ?? layer
-                        if let drawing { tech = drawing.decor(id, info, dfdNumbers, threats, env.theme) }
+                        tech = Self.techDecor(
+                            id, info: info, drawing: drawing, numbers: dfdNumbers, threats: threats,
+                            theme: env.theme)
                         if let risk = riskOf[id] {
                             var r = TopicStyle()
                             r.borderColor = risk == "High" ? "critical" : risk == "Med" ? "amber" : "ink2"

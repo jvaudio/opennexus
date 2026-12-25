@@ -60,10 +60,17 @@ extension SceneBuilder {
         _ id: NodeID, info: NodeTypeInfo, canvas: Canvas, numbers: [NodeID: String],
         threats: [NodeID: Stride.Threat], env: StyleEnvironment
     ) -> TechDecor {
-        guard let name = DiagramDescriptor[canvas.type].drawing, let drawing = drawings[name] else {
-            return TechDecor()
-        }
-        return drawing.decor(id, info, numbers, threats, env.theme)
+        techDecor(
+            id, info: info, drawing: DiagramDescriptor[canvas.type].drawing.flatMap { drawings[$0] },
+            numbers: numbers, threats: threats, theme: env.theme)
+    }
+
+    /// The same for a caller that has the type's drawing code, as the scene does for every topic.
+    static func techDecor(
+        _ id: NodeID, info: NodeTypeInfo, drawing: TechDrawing?, numbers: [NodeID: String],
+        threats: [NodeID: Stride.Threat], theme: Theme
+    ) -> TechDecor {
+        drawing?.decor(id, info, numbers, threats, theme) ?? TechDecor()
     }
 
     // MARK: Layout
