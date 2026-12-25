@@ -440,10 +440,11 @@ extension HostedTests {
         /// A chat that can't be kept on this iPad would be lost with the window (D906): closing asks first, and the
         /// document stays open. Once the chat can be kept, closing keeps it and asks nothing.
         @Test func closingAsksWhenAChatWouldBeLost() async throws {
+            // As above: the app's own settings outlast a run.
+            let (prefs, key) = (Preferences.shared, "privacy.keepChats")
+            let before = prefs.defaults.string(forKey: key)
+            prefs.set(key, "mac")
             let (m, url) = try await withChats([])
-            let prefs = m.controller.prefs
-            let before = prefs.string("privacy.keepChats")
-            prefs.set("privacy.keepChats", "mac")
             let folder = ChatStore.directory
             func setWritable(_ on: Bool) throws {
                 try FileManager.default.setAttributes(
@@ -452,13 +453,16 @@ extension HostedTests {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             defer {
                 try? setWritable(true)
-                prefs.set("privacy.keepChats", before)
+                if let before { prefs.set(key, before) } else { prefs.reset(key) }
             }
             try setWritable(false)
             await ask(m, "Q?")
             m.askToClose()
-            for _ in 0..<200 where !m.losingChats { try await Task.sleep(for: .milliseconds(25)) }
-            #expect(m.losingChats && !m.document.documentState.contains(.closed))
+            for _ in 0..<800 where !m.losingChats && !m.document.documentState.contains(.closed) {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            // Closed already, there's no second closing to wait for.
+            try #require(m.losingChats && !m.document.documentState.contains(.closed))
             #expect(try NexusPackage.read(from: url).chats.isEmpty, "never put into the file unasked")
             m.losingChats = false
             try setWritable(true)

@@ -239,7 +239,9 @@ public final class TouchDocumentModel {
     /// doesn't keep them either it stays open and asks (`losingChats`).
     public func askToClose() {
         keepTyping()
-        guard SessionFile.mayLoseChats(document.store) else { return close() }
+        // Until the save, it isn't known whether a chat that's new can be kept.
+        let isNew = document.hasUnsavedChanges && document.store.model.chats.contains { !$0.messages.isEmpty }
+        guard isNew || SessionFile.mayLoseChats(document.store) else { return close() }
         guard !closeWaits else { return }
         closeWaits = true
         document.autosave { _ in
