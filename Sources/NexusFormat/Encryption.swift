@@ -464,18 +464,24 @@ public enum SnapshotStore {
     }
 
     /// Whether any snapshot is sealed with that key, whichever document it's of (a copy may have an id
-    /// of its own by now). One of `documentID` that doesn't say what it's sealed with counts.
+    /// of its own by now). One that doesn't say what it's sealed with (from before D788) counts.
     public static func keepsAny(sealedWith info: PackageCrypto.Info, documentID: String, base: URL? = nil) -> Bool {
         let root = directory(documentID: documentID, base: base).deletingLastPathComponent()
-        let ids = (try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []
+        guard let ids = Self.names(in: root) else { return true }
         return ids.contains { id in
-            let folder = root.appending(path: id).path(percentEncoded: false)
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            guard let names = Self.names(in: root.appending(path: id)) else { return true }
             return names.contains { name in
-                name.contains(".\(info.tag).")
-                    || (id == documentID && name.split(separator: ".").dropFirst().first == "nexuslock")
+                name.contains(".\(info.tag).") || name.split(separator: ".").dropFirst().first == "nexuslock"
             }
         }
+    }
+
+    /// The names in a folder: none when there's no such folder, nil when it can't be read.
+    public static func names(in folder: URL) -> [String]? {
+        let path = folder.path(percentEncoded: false)
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: path) { return names }
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && isFolder.boolValue ? nil : []
     }
 
     /// How many are kept set aside for a document.

@@ -64,6 +64,8 @@ final class NexusDocument: FileBaseDocument {
         wc.findConflictCopies(offer: true)
         // A document in a live session reconnects (M46).
         resumeSession()
+        // Now that it's known which document it is: a copy isn't indexed in its original's place (D876).
+        if fileURL != nil { Integrations.shared.documentOpened(self) }
     }
 
     /// A stable id for this document's recovery snapshots (kept in the manifest).
@@ -273,7 +275,8 @@ final class NexusDocument: FileBaseDocument {
             isFreshBlank = false
             SessionFile.read(store, doc)
             diskBase = doc
-            Integrations.shared.documentOpened(self)
+            // Read again in its window; when it opens, the window does this.
+            if !windowControllers.isEmpty { Integrations.shared.documentOpened(self) }
         }
     }
 

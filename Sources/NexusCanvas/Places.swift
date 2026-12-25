@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import NexusFormat
@@ -19,10 +20,21 @@ struct Places {
         /// The document this file was until its id was changed elsewhere, while that one's live session
         /// waits for the person to say whether the file goes back into it.
         var was: String?
+        /// What happened to it, for that question.
+        var why: PasswordGone.Why?
+        /// Its live session has recorded another file, which isn't found: the person says whether this one
+        /// goes on in the session (D876). Until then the note isn't the session's word.
+        var missing: Missing?
         /// The ids this file had here before, whose chats and snapshots it took along: what it couldn't
         /// open of them is still kept, and said (D790).
         var earlier: [String]?
         var seen: Date
+    }
+
+    /// The session's own file, when it isn't found: which one it was, if that's known, so it's told when it
+    /// comes back.
+    struct Missing: Codable, Equatable {
+        var file: FileNumber?
     }
 
     /// A file, whatever it's called and wherever it lies on its volume.
@@ -113,18 +125,22 @@ struct Places {
 
     /// The document `id` is at `url` now. Another id noted there was this file's until now, so its place
     /// isn't here any more, unless its file was only moved away and is still to be found by its number.
-    /// `earlier`: the ids it had here before; nil keeps those noted.
-    func note(_ id: String, _ url: URL, tag: String?, was: String? = nil, earlier: [String]? = nil) {
+    /// `earlier`: the ids it had here before; nil keeps those noted. `why` goes with `was`, and nil keeps it.
+    func note(
+        _ id: String, _ url: URL, tag: String?, was: String? = nil, why: PasswordGone.Why? = nil,
+        earlier: [String]? = nil, missing: Missing? = nil
+    ) {
         var places = all()
         var place = Place(
             path: Self.path(url), bookmark: places[id]?.bookmark, file: FileNumber(url), tag: tag, was: was,
+            why: was == nil ? nil : why ?? places[id]?.why, missing: missing,
             earlier: earlier ?? places[id]?.earlier, seen: Date())
         let replaced = places.filter { other, there in
             other != id && there.path == place.path
                 && (there.file == place.file || there.file?.isStillThere(near: url) != true)
         }
         if let old = places[id], old.path == place.path, old.file == place.file, old.tag == tag, old.was == was,
-            old.earlier == place.earlier, replaced.isEmpty
+            old.why == place.why, old.missing == place.missing, old.earlier == place.earlier, replaced.isEmpty
         {
             return
         }
@@ -145,10 +161,21 @@ struct Places {
         var places = all()
         guard places[id]?.was != nil else { return }
         places[id]?.was = nil
+        places[id]?.why = nil
         write(places)
     }
 
     // MARK: Which file it is
+
+    /// Whether the file at `url` is certainly the one noted: by its number, or where files have none, by a
+    /// bookmark that followed it to another place.
+    func isNotedFile(_ id: String, _ url: URL) -> Bool {
+        guard let noted = self[id], noted.missing == nil else { return false }
+        if let file = noted.file, let now = FileNumber(url) { return file == now }
+        guard !Self.same(URL(fileURLWithPath: noted.path), url), let found = noted.bookmark.flatMap(Self.resolve)
+        else { return false }
+        return Self.same(found, url)
+    }
 
     /// Whether the file at `url`, which says `id`, is the one noted.
     func verdict(_ id: String, _ url: URL) -> Verdict {
@@ -180,13 +207,10 @@ struct Places {
             .max { $0.value.seen < $1.value.seen }?.key
     }
 
-    /// Whether the file of another document than `id` has a password with that key, and is still there.
+    /// Whether the file of another document than `id` had a password with that key when it was last seen. Also
+    /// when it isn't found: its disk may be away, and a password that's forgotten can't be had back (D892).
     func others(than id: String, haveTag tag: String) -> Bool {
-        all().contains { other, place in
-            other != id && place.tag == tag
-                && (Self.exists(URL(fileURLWithPath: place.path))
-                    || place.bookmark.flatMap(Self.resolve).map(Self.exists) == true)
-        }
+        all().contains { other, place in other != id && place.tag == tag }
     }
 
     static func path(_ url: URL) -> String {
@@ -198,6 +222,17 @@ struct Places {
         if path(a) == path(b) { return true }
         guard exists(a), exists(b), let x = FileNumber(a) else { return false }
         return x == FileNumber(b)
+    }
+
+    /// One place in an app's own folder, whose path changes when the app is updated (iOS).
+    static func sameInContainer(_ a: URL, _ b: URL) -> Bool {
+        func inside(_ url: URL) -> Substring? {
+            let path = path(url)
+            let folder = "/Containers/(Data/Application|Shared/AppGroup)/[0-9A-Fa-f-]{36}/"
+            return path.range(of: folder, options: .regularExpression).map { path[$0.upperBound...] }
+        }
+        guard let place = inside(a) else { return false }
+        return place == inside(b)
     }
 
     /// Whether that's in a Trash: the person has done with it.
@@ -243,8 +278,8 @@ struct NewID {
     /// What the file says until then.
     var inFile: String
     var kind: Kind
-    /// The live session of `source` had this file's place: the person says whether it goes on in it.
-    var asks = false
+    /// Set when the person says whether it goes on in the live session of `source`: what to tell them.
+    var asks: PasswordGone.Why?
     /// What was kept is copied, sealed as the file will be (`sealing`): from here on it's kept under `id`.
     var copied: String?
     /// The passwords the document had in this window while the copies couldn't be written.
@@ -274,19 +309,36 @@ extension SessionFile {
             // The open window read its file again (Revert To, a version from before it had this id): it's
             // the document it was.
             if id != settled { setID(store, settled) }
-            return places.note(settled, url, tag: tag, was: places[settled]?.was)
+            return places.note(
+                settled, url, tag: tag, was: places[settled]?.was, missing: store.missingSession)
         }
         defer { store.settledID = store.newID?.id ?? documentID(of: store) }
+        let noted = places[id]
         // Told by its number, not only by where it is.
-        store.isNotedFile = places[id]?.file.map { Places.FileNumber(url) == $0 } ?? false
-        func isIt() { places.note(id, url, tag: tag, was: places[id]?.was) }
-        // A sync library knows which file is which.
-        if let known = center.libraryPlace(id, url) {
-            if Places.same(known, url) { return isIt() }
+        store.isNotedFile = places.isNotedFile(id, url)
+        func noteIt() { places.note(id, url, tag: tag, was: noted?.was, missing: store.missingSession) }
+        /// The document, as far as what's kept beside it goes. Whether it's its live session's file is asked
+        /// when the one recorded isn't found and nothing says that this is it (D876).
+        func isIt() {
+            if !store.isNotedFile, center.isSessionsFileMissing(id, for: url) {
+                store.missingSession = noted?.missing ?? Places.Missing(file: noted?.file)
+            }
+            noteIt()
+        }
+        // A sync library knows which file is which, of those that were in it.
+        if let known = center.libraryPlace(id, url), center.trustsLibrary(id, at: url) {
+            if Places.same(known, url) { return noteIt() }
             if Places.exists(known) { return second(store, id, center) }
         }
+        if let missing = noted?.missing,
+            missing.file.map({ Places.FileNumber(url) == $0 }) == true || center.isRecorded(id, at: url)
+        {
+            // The session's own file, which wasn't found for a while.
+            store.isNotedFile = true
+            return noteIt()
+        }
         // Nor is it the document's when its live session has recorded another file, which is there.
-        if !store.isNotedFile, center.hasSecret(id), let path = center.record(id)?.file {
+        if !store.isNotedFile, center.mayHaveSecret(id), let path = center.record(id)?.file {
             let recorded = URL(fileURLWithPath: path)
             if Places.isWaiting(recorded), center.networkOn {
                 // It's in iCloud, not here, so whether this is a copy of it can't be told: this one stays in
@@ -316,30 +368,35 @@ extension SessionFile {
                 }
                 // A copy put where a renamed original was, or a newer version whose old one is kept as a
                 // backup: only the person knows, so the session is asked about (D876).
-                return second(store, id, center, asks: true)
+                return second(store, id, center, asks: .replaced)
             }
             if let before {
                 // An earlier version of a file that has had an id of its own since.
                 setID(store, before)
                 return places.note(before, url, tag: tag, was: places[before]?.was)
             }
-            second(store, id, center)
+            // The one noted isn't known to be the session's either, whose file isn't found.
+            let undecided = noted?.missing != nil && center.isSessionsFileMissing(id, for: url)
+            second(store, id, center, asks: undecided ? .notFound : nil)
         case .unknown:
             guard let before, !agreed else { return isIt() }
             if ChatStore.hasFiles(id) || !SnapshotStore.list(documentID: id).isEmpty {
                 isIt()
             } else {
-                store.newID = NewID(id: id, source: before, inFile: id, kind: .follows, asks: true)
+                if center.isSessionsFileMissing(id, for: url) { store.missingSession = Places.Missing(file: nil) }
+                store.newID = NewID(id: id, source: before, inFile: id, kind: .follows, asks: .changedElsewhere)
             }
         case .original: isIt()
         }
     }
 
-    private static func second(_ store: DocumentStore, _ id: String, _ center: CollabCenter, asks: Bool = false) {
+    private static func second(
+        _ store: DocumentStore, _ id: String, _ center: CollabCenter, asks: PasswordGone.Why? = nil
+    ) {
         store.isNotedFile = false
         CollabCenter.separate(store, from: id)
         store.newID?.asks = asks
-        if !asks, center.networkOn, center.record(id) != nil { center.note = CollabCenter.separatedNote }
+        if asks == nil, center.networkOn, center.record(id) != nil { center.note = CollabCenter.separatedNote }
     }
 
     private static func documentID(of store: DocumentStore) -> String? {
@@ -395,19 +452,35 @@ extension SessionFile {
         return out
     }
 
+    /// What Spotlight's items for the document's file are filed under (the Mac), so two files with one id
+    /// don't take each other's place: its id, or, until a second file is saved with its own, where it is.
+    /// `old`: what they were under until then.
+    public static func searchKeys(_ store: DocumentStore, at url: URL) -> (key: String, old: String?)? {
+        guard let id = documentID(of: store) else { return nil }
+        let digest = SHA256.hash(data: Data(Places.path(url).utf8)).prefix(8)
+        let unsaved = "unsaved-" + digest.map { String(format: "%02x", $0) }.joined()
+        if let new = store.newID, new.inFile != new.id { return (unsaved, nil) }
+        return (id, unsaved)
+    }
+
     /// The question for a file that was in a live session here until its id was changed elsewhere: the
     /// session is never moved by itself (D876, D877).
     static func askAboutSession(_ store: DocumentStore, _ id: String, at url: URL?, center: CollabCenter) {
         guard let url, store.passwordGone == nil, center.networkOn,
-            let was = store.newID.flatMap({ $0.asks ? $0.source : nil }) ?? center.places[id]?.was, was != id,
-            let record = center.record(was), center.hasSecret(was), center.isSessionsFile(url, was)
+            let was = store.newID.flatMap({ $0.asks != nil ? $0.source : nil }) ?? center.places[id]?.was, was != id,
+            let record = center.record(was), center.mayHaveSecret(was), center.isSessionsFile(url, was)
         else { return }
+        guard center.share.secrets.secret(CollabCenter.account(was)) != nil, center.versions(was) != nil else {
+            // Whether it had a password can't be told either (D877): it's asked at the next opening.
+            center.note = CollabCenter.keychainNote
+            return
+        }
         let seal = store.fileSeal.forSession(at: url)
         let lostPassword = center.isUnanswered(was, seal)
         store.passwordGone = PasswordGone(
             documentID: was, fileURL: url, unsent: lostPassword && !record.saved.outbox.isEmpty,
             hasNewPassword: lostPassword && seal.sealingKey != nil, otherID: id, lostPassword: lostPassword,
-            replaced: store.newID?.kind == .second)
+            why: store.newID?.asks ?? center.places[id]?.why ?? .changedElsewhere)
     }
 
     /// The document goes back to being the one whose session it was in.

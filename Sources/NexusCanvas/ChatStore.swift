@@ -116,9 +116,10 @@ public enum ChatStore {
             + names().filter { $0.hasPrefix("\(documentID).") && $0.contains(".unopened") }
     }
 
-    /// Whether any chats are sealed with that key, whichever document they're of.
+    /// Whether any chats are sealed with that key, whichever document they're of, or it can't be told.
     static func keepsAny(sealedWith info: PackageCrypto.Info) -> Bool {
-        names().contains { $0.contains(".\(info.tag).") }
+        guard let names = SnapshotStore.names(in: directory) else { return true }
+        return names.contains { $0.contains(".\(info.tag).") }
     }
 
     // MARK: Files

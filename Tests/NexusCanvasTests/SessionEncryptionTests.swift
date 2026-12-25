@@ -483,8 +483,9 @@ extension CollabFileTests {
     }
 
     /// The original is missing (its disk isn't connected) and a copy with another password is
-    /// opened, with live sessions off. The copy can't open the session's files: they're set
-    /// aside, not deleted. With sessions on again the document waits for the session's state.
+    /// opened, with live sessions off: nothing of the session's is touched. With sessions on again it's
+    /// asked about (D876). Rejoined, the copy can't open the session's files: they're set aside, not
+    /// deleted, and the document waits for the session's state.
     @Test func aCopyWithAnotherPasswordSetsTheSessionsFilesAside() async throws {
         let (a, _, key, pricing) = try await sealedSession()
         let id = a.documentID
@@ -498,11 +499,15 @@ extension CollabFileTests {
         let other = CollabMac.key("Battery staple")
         try a.write(doc, key: other)
         a.prefs.set("network.collab", false)
+        let before = filesUnder(try #require(a.center.directory))
         #expect(try a.open(key: other) == nil)
+        #expect(filesUnder(try #require(a.center.directory)) == before)
+        a.prefs.set("network.collab", true)
+        #expect(try a.open(key: other) == nil)
+        #expect(filesUnder(try #require(a.center.directory)) == before)
+        let s = try #require(SessionFile.answer(.rejoin, a.controller))
         #expect(setAside(a, id, "replica") == replica && setAside(a, id, "base") == base)
         #expect(try leaks(a).isEmpty)
-        a.prefs.set("network.collab", true)
-        let s = try #require(try a.open(key: other))
         #expect(s.pending != nil, "waiting for the session's state")
         #expect(a.text(pricing) == Self.secretText)
         await whenReplica(s) { s.status == .live && s.pending == nil }

@@ -79,8 +79,23 @@ public final class DocumentStore {
     @ObservationIgnored var newID: NewID?
     /// The id it was found to have when it opened (`SessionFile.identify`), or was given since.
     @ObservationIgnored var settledID: String?
-    /// The id its chats were kept for on this device, if they weren't in its file.
-    @ObservationIgnored var chatsKeptFor: String?
+    /// The chats its file held when it was read, and those the window showed with the ones kept on this
+    /// device (OPN-407).
+    @ObservationIgnored var shownChats: ShownChats?
+    /// The chats the window shows that stay on this device, by id (D896).
+    public internal(set) var heldChats: [String: HeldChat] = [:]
+    /// The window's chats as they go into a file, or anywhere else but this device.
+    var chatsForFile: [AIChat] {
+        model.chats.compactMap { chat -> AIChat? in
+            guard let held = heldChats[chat.id] else { return chat }
+            return held.inFile
+        }
+    }
+    /// Those are to be kept in the clear once a removed password's save has landed, as with `chatsWait`.
+    @ObservationIgnored var heldChatsWait = false
+    /// Its live session has recorded another file, which isn't found, and nothing says this is that one
+    /// (D876): the person says whether it goes on in the session.
+    @ObservationIgnored var missingSession: Places.Missing?
     /// Its file is the one noted for its id, told by its number on its volume (`Places`).
     @ObservationIgnored var isNotedFile = false
     /// The person said that it doesn't go back into the session its file was in (`PasswordGone.otherID`).

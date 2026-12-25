@@ -241,7 +241,8 @@ extension CanvasController {
         if prefs.bool("export.stripAI") {
             for (id, c) in m.canvases { for n in c.nodes.keys { m.canvases[id]?.nodes[n]?.ai = false } }
         }
-        if prefs.bool("privacy.removeChatsOnExport") { m.chats = [] }
+        // Those that stay on this device aren't exported either (D896).
+        m.chats = prefs.bool("privacy.removeChatsOnExport") ? [] : store.chatsForFile
         return m
     }
 

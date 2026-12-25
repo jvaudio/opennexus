@@ -49,6 +49,10 @@ public final class CollabCenter {
             directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
                 .appending(path: "OpenNexus/Collab"))
         center.libraryPlace = { SyncCenter.shared.place(of: $0, near: $1) }
+        center.inSameLibrary = { a, b in
+            guard let library = SyncCenter.shared.library(containing: a) else { return false }
+            return library.id == SyncCenter.shared.library(containing: b)?.id
+        }
         return center
     }()
 
@@ -59,6 +63,8 @@ public final class CollabCenter {
     @ObservationIgnored public var connector: (any RoomConnector)?
     /// Where the sync library that holds a file knows the document with that id to be (D876).
     @ObservationIgnored var libraryPlace: (_ documentID: String, _ near: URL) -> URL? = { _, _ in nil }
+    /// Whether two places are in one sync library's folder.
+    @ObservationIgnored var inSameLibrary: (URL, URL) -> Bool = { _, _ in false }
     /// How long a session waits between saves of its replica.
     @ObservationIgnored public var saveDelay = Duration.seconds(1)
     /// Where a view-only copy's edits made while it was closed are kept when the folder
@@ -88,6 +94,7 @@ public final class CollabCenter {
         case noServer
         case noCredential(String)
         case badInvite
+        case keychainUnreadable
         case failed(String)
 
         public var description: String {
@@ -99,6 +106,8 @@ public final class CollabCenter {
             case .noServer: Loc.t("Live sessions need an OpenNexus Server. Add one in Settings › Sharing.")
             case .noCredential(let name): Loc.f("%@ has no upload token saved. Edit it in Settings › Sharing.", name)
             case .badInvite: Loc.t("That isn’t an OpenNexus invite link.")
+            case .keychainUnreadable:
+                Loc.t("The Keychain can’t be read, so a live session can’t start. Try again once it’s unlocked.")
             case .failed(let why): why
             }
         }
@@ -125,6 +134,8 @@ public final class CollabCenter {
         -> CollabSession
     {
         guard networkOn else { throw Failure.networkOff }
+        // It may hold the secret of a session this document is in, whose place another would take (D884).
+        guard canReadSecrets(documentID) else { throw Failure.keychainUnreadable }
         guard let token = share.credential(server) else { throw Failure.noCredential(server.name) }
         let s = Invite.newSecrets()
         let body: JSONValue = .object([
@@ -140,13 +151,16 @@ public final class CollabCenter {
             throw Failure.failed(reply.error ?? Loc.t("The server didn’t create the session."))
         }
         let invite = Invite(server: server.server, room: room, key: s.key, read: s.read, write: s.write)
+        // Without its secret there'd be no way back into it.
+        let secrets = (try? JSONEncoder().encode(CollabSecrets(fragment: invite.fragment, end: s.end))) ?? Data()
+        guard share.secrets.updateSecret(secrets, Self.account(documentID)) else {
+            await endRoom(room, secret: s.end, on: server)
+            throw Failure.keychainUnreadable
+        }
         let (replica, seed) = Replica.seed(store.model, id: ReplicaID.make())
         let session = CollabSession(
             center: self, documentID: documentID, invite: invite, endSecret: s.end, isHost: true, replica: replica,
             saved: .init())
-        share.secrets.setSecret(
-            (try? JSONEncoder().encode(CollabSecrets(fragment: invite.fragment, end: s.end))) ?? Data(),
-            Self.account(documentID))
         sessions[documentID] = session
         session.bind(store)
         // Files kept for an earlier session of this document don't belong to this one.
@@ -204,9 +218,11 @@ public final class CollabCenter {
                     note = Loc.t("This document is open in another window, which is in the live session")
                 }
                 return nil
-            } else if isUnanswered(documentID, store.fileSeal.forSession(at: fileURL)) {
-                // The encrypted document's window went away without closing it. What it had is
-                // written, sealed, and the document asks like any other below (D877).
+            } else if store.missingSession != nil
+                || isUnanswered(documentID, store.fileSeal.forSession(at: fileURL))
+            {
+                // The document's window went away without closing it. What it had is written, sealed if it
+                // had a password, and the document asks like any other below (D877, D876).
                 suspend(documentID)
             } else {
                 // A joined session's copy opening: it catches up with what came since it was
@@ -224,6 +240,8 @@ public final class CollabCenter {
         let seal = store.fileSeal.forSession(at: fileURL)
         // It lost the password those files were sealed with, and the person hasn't said how (D877).
         let unanswered = isUnanswered(documentID, seal)
+        // The session's file isn't found, and the person hasn't said whether this is it (D876).
+        let missing = store.missingSession != nil
         if unanswered, agreed, networkOn, record(documentID) != nil {
             // Plain files there were written by someone else, or are older than the sealed ones: none is
             // believed, now or at a later opening (OPN-385).
@@ -232,19 +250,26 @@ public final class CollabCenter {
                 setAside(documentID, ext, d, seal)
             }
         }
-        if seal.sealingKey != nil, agreed || !unanswered, isSessionsFile(fileURL, documentID) {
+        if seal.sealingKey != nil, agreed || !(unanswered || missing), isSessionsFile(fileURL, documentID) {
             convertFiles(documentID, to: seal)
         }
         if networkOn, record(documentID) != nil, versions(documentID) == nil {
             // Nothing says which of the files is the latest, or whether a document without a password
             // had one (D877), so none is opened, and all stay.
-            note = Loc.t(
-                "The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin.")
+            note = Self.keychainNote
             return nil
         }
-        guard networkOn, let record = record(documentID),
-            let data = share.secrets.secret(Self.account(documentID)),
-            let secrets = try? JSONDecoder().decode(CollabSecrets.self, from: data),
+        guard networkOn, let record = record(documentID) else { return nil }
+        let data: Data
+        switch share.secrets.lookUp(Self.account(documentID)) {
+        case .found(let secret): data = secret
+        case .missing: return nil
+        case .failed:
+            // That isn't "it's in no session" (D884).
+            note = Self.keychainNote
+            return nil
+        }
+        guard let secrets = try? JSONDecoder().decode(CollabSecrets.self, from: data),
             let invite = Invite(fragment: secrets.fragment)
         else { return nil }
         // A copy of the session's file elsewhere, or a Duplicate, carries the same id but isn't
@@ -267,7 +292,21 @@ public final class CollabCenter {
                     "This may be a copy of the session’s document at %@ · edits here go to the session", path)
             }
         }
-        // The person says what became of the password before anything is read, sent or written (D877).
+        // The person says what became of the password, or whether this is the session's file, before
+        // anything is read, sent or written (D877, D876). One answer does for both.
+        if missing {
+            guard agreed else {
+                store.passwordGone = PasswordGone(
+                    documentID: documentID, fileURL: fileURL, unsent: unanswered && !record.saved.outbox.isEmpty,
+                    hasNewPassword: unanswered && seal.sealingKey != nil, lostPassword: unanswered, why: .notFound)
+                return nil
+            }
+            store.missingSession = nil
+            if let fileURL {
+                let was = places[documentID]?.was
+                places.note(documentID, fileURL, tag: store.fileSeal.key?.info.tag, was: was)
+            }
+        }
         if unanswered {
             guard agreed else {
                 store.passwordGone = PasswordGone(
@@ -332,8 +371,8 @@ public final class CollabCenter {
         }
         // Reopening may have had to leave the session to keep the file's edits (`reconcile`).
         if sessions[documentID] === session {
-            // A record without the file's path (0.4) takes this one now.
-            if record.file == nil { session.saveNow() }
+            // A record without the file's path (0.4), or with that of one that isn't found, takes this one now.
+            if record.file == nil || missing { session.saveNow() }
             session.client.start()
         }
         return session
@@ -394,29 +433,29 @@ public final class CollabCenter {
         }
         // Asked about the document it was (D880).
         store.passwordGone = nil
+        store.missingSession = nil
     }
 
     /// Ends the session for everyone (host) and deletes what the server kept.
     public func end(_ session: CollabSession) async {
         if let secret = session.endSecret, let server = servers.first(where: { $0.server == session.invite.server }) {
-            var job = NetJob(
-                action: .endRoom, purpose: Loc.t("End live session"), destination: server, secret: "",
-                allowedHosts: server.hosts, object: session.invite.room)
-            job.writeSecret = secret
-            let reply = await share.transport.perform(job, body: Data())
-            share.log.append(reply.log)
+            await endRoom(session.invite.room, secret: secret, on: server)
         } else if let secret = session.endSecret {
             // The server was removed from Settings: reach it from the invite.
             var d = ShareDestination(id: "session", kind: .server, name: "")
             d.server = session.invite.server
-            var job = NetJob(
-                action: .endRoom, purpose: Loc.t("End live session"), destination: d, secret: "", allowedHosts: d.hosts,
-                object: session.invite.room)
-            job.writeSecret = secret
-            share.log.append(await share.transport.perform(job, body: Data()).log)
+            await endRoom(session.invite.room, secret: secret, on: d)
         }
         session.client.leave()
         forget(session)
+    }
+
+    private func endRoom(_ room: String, secret: String, on server: ShareDestination) async {
+        var job = NetJob(
+            action: .endRoom, purpose: Loc.t("End live session"), destination: server, secret: "",
+            allowedHosts: server.hosts, object: room)
+        job.writeSecret = secret
+        share.log.append(await share.transport.perform(job, body: Data()).log)
     }
 
     /// The document closed: the session waits on disk until it opens again. One still
@@ -514,11 +553,19 @@ public final class CollabCenter {
             .filter { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
     }
 
-    /// Whether one of a document's session files is sealed with that key, those set aside included.
-    func keepsAny(_ documentID: String, sealedWith info: PackageCrypto.Info) -> Bool {
-        let aside = Self.contentFiles.flatMap { filesSetAside(documentID, $0).map(\.url) }
-        return (contentPlaces(documentID) + aside).contains {
-            (try? Data(contentsOf: $0)).flatMap { PackageCrypto.info(ofSealed: $0) }?.tag == info.tag
+    /// Whether any document's session file is sealed with that key, those set aside included, as far as can be
+    /// told: a password that's forgotten can't be had back (D892).
+    func keepsAny(sealedWith info: PackageCrypto.Info) -> Bool {
+        guard let directory else { return false }
+        guard let names = SnapshotStore.names(in: directory) else { return true }
+        return names.contains { name in
+            guard Self.contentFiles.contains(where: { name.contains(".\($0)") }) else { return false }
+            // One that can't be read, or doesn't say what sealed it, may need any password.
+            guard let data = try? Data(contentsOf: directory.appending(path: name), options: .mappedIfSafe) else {
+                return true
+            }
+            guard let sealed = PackageCrypto.info(ofSealed: data) else { return !Self.looksPlain(data) }
+            return sealed.tag == info.tag
         }
     }
 
@@ -628,13 +675,41 @@ public final class CollabCenter {
         return Self.match(URL(fileURLWithPath: path), url) == .same
     }
 
-    /// Whether that document's live session has recorded the file at that place.
+    /// Whether that document's live session has recorded the file at that place. The record says so by
+    /// itself: whether the Keychain can be read now changes nothing about whose file it is.
     func isRecorded(_ documentID: String, at url: URL) -> Bool {
-        guard hasSecret(documentID), let path = record(documentID)?.file else { return false }
+        guard let path = record(documentID)?.file else { return false }
         return Places.same(URL(fileURLWithPath: path), url)
     }
 
-    func hasSecret(_ documentID: String) -> Bool { share.secrets.secret(Self.account(documentID)) != nil }
+    /// Whether that document's live session has recorded another file than the one at `url`, and it isn't
+    /// found: moved to where it can't be followed, in the Trash or deleted, or on a disk that's away.
+    func isSessionsFileMissing(_ documentID: String, for url: URL) -> Bool {
+        guard mayHaveSecret(documentID), let path = record(documentID)?.file else { return false }
+        let recorded = URL(fileURLWithPath: path)
+        return !Places.same(recorded, url) && !Places.exists(recorded) && !Places.sameInContainer(recorded, url)
+    }
+
+    /// Whether the Keychain has that session's secret, or can't say: that isn't "there's no session".
+    func mayHaveSecret(_ documentID: String) -> Bool {
+        share.secrets.lookUp(Self.account(documentID)) != .missing
+    }
+
+    /// Whether the Keychain says what there is of that document's session, if only that there's nothing.
+    func canReadSecrets(_ documentID: String) -> Bool {
+        share.secrets.lookUp(Self.account(documentID)) != .failed && versions(documentID) != nil
+    }
+
+    /// Whether a sync library's word counts for which file that document is (D893). It learns ids from the
+    /// files put into it, so it knows nothing of a session whose own file wasn't in it.
+    func trustsLibrary(_ documentID: String, at url: URL) -> Bool {
+        guard mayHaveSecret(documentID), let path = record(documentID)?.file else { return true }
+        return inSameLibrary(URL(fileURLWithPath: path), url)
+    }
+
+    static var keychainNote: String {
+        Loc.t("The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin.")
+    }
 
     /// Where each document's file is on this device.
     var places: Places {
@@ -979,7 +1054,10 @@ public final class CollabSession: CollabBinding {
         // sides has no place in the session: the file's version is kept as a document of its
         // own first, or the window keeps it and leaves.
         if !client.canEdit || r.themeClash {
-            guard let url = keepCopyBeside(file) else {
+            // With the chats the file had: those kept on this device aren't part of it (D896).
+            var asRead = file
+            asRead.chats = store.shownChats.map(\.inFile) ?? store.chatsForFile
+            guard let url = keepCopyBeside(asRead) else {
                 done.leftSession = true
                 reopened = done
                 center?.detach(self)
