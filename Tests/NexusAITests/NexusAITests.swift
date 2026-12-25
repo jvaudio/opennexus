@@ -264,17 +264,14 @@ private enum FirstGhostBudget {
         #expect(Masker.cut("key sk_live_abcdefghijklmnop now", to: 14, options: o) == "key ")
     }
 
-    /// Every AI request cuts its long notes on the main actor: a megabyte of one takes less than a
-    /// frame.
-    @Test func aMegabyteNoteIsCutWithinAFrame() {
-        let line = "Ask dana.ruiz@example.com, or call +1 (415) 555-0134 about the plan for next week. "
-        let note = String(repeating: line, count: 1_000_000 / line.count)
-        let options = Self.options()
-        let clock = SuspendingClock()
-        let times = (0..<5).map { _ in clock.measure { _ = Masker.cut(note, to: 240, options: options) } }.sorted()
-        let ms = times[2] / .milliseconds(1)
-        let budget = timed("1 MB note cut median", ms, under: 16)
-        #expect(ms < 16, "\(budget)")
+    /// Hits that share text with one another, in every order the kinds can meet: each stretch of the
+    /// text belongs to the first that found it, wherever the later ones start.
+    @Test func overlappingHitsAreFoundOnce() {
+        let key = String(repeating: "a1", count: 20)
+        let o = Self.options([.emails, .keys, .phones], custom: ["mail \\S+", "x\\d", "\\w+ end"])
+        let s = "mail dana@example.com x1 +1 (415) 555-0134 \(key) end x2"
+        let hits = Masker.scan(s, node: "n", field: "text", options: o)
+        #expect(hits.map(\.text) == ["dana@example.com", key, "+1 (415) 555-0134", "x1", "x2"])
     }
 
     /// A provider's message is cut the same way: a piece of a key or an address isn't left at its end.

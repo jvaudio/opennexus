@@ -69,7 +69,7 @@ final class CanvasHarness {
         event(spec, after: after, isRepeat: isRepeat).map { window.performKeyEquivalent(with: $0) } ?? false
     }
 
-    private func event(_ spec: String, after: TimeInterval, isRepeat: Bool) -> NSEvent? {
+    func event(_ spec: String, after: TimeInterval, isRepeat: Bool) -> NSEvent? {
         guard let chord = KeyChord(spec), let code = chord.keyCode else { fatalError("bad key \(spec)") }
         let chars: String =
             switch chord.key {

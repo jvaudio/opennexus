@@ -80,13 +80,14 @@ extension CanvasController {
     /// - a request that would be refused only for want of consent waits for the consent sheet
     ///   (OPN-171), with nothing sent, kept or added to the chat meanwhile.
     /// `again` then makes it from the start, so what it holds, where it goes and every check are
-    /// as they are at that moment. `refused` runs if the person doesn't agree.
+    /// as they are at that moment. `refused` runs, with why, if the person doesn't agree, or if
+    /// `topic` or its canvas isn't there any more to ask about.
     private func holdsAI(
-        listed: Bool, refused: @escaping @MainActor (CanvasController) -> Void,
+        for topic: NodeID, listed: Bool, refused: @escaping @MainActor (CanvasController, String) -> Void,
         again: @escaping @MainActor (CanvasController) -> Void
     ) -> Bool {
         guard let router = aiRouter else { return false }
-        let canvas = canvasID
+        let held = AIHeldRequest(canvas: canvasID, topic: topic, again: again, refused: refused)
         if !listed, router.needsListing {
             aiTask?.cancel()
             aiAvailability = .working
@@ -99,9 +100,7 @@ extension CanvasController {
                 self.aiAvailability = self.ai.availability
                 // Not for a document sealed meanwhile: what was asked was about what it held.
                 guard !self.store.ai.sealed || sealed else { return }
-                guard self.canvasID == canvas else {
-                    return self.showToast(Loc.t("The canvas changed, so nothing was sent."))
-                }
+                if let why = self.stale(held) { return self.refuse(held, why) }
                 again(self)
             }
             return true
@@ -110,10 +109,11 @@ extension CanvasController {
             store.ai.chosenConfig?.id == provider.id
         else { return false }
         // One waits at a time: a question asked while the sheet is up takes the first one's place.
-        aiHeld?.refused(self)
+        let noConsent = ProviderError.noConsent.errorDescription ?? ""
+        aiHeld?.refused(self, noConsent)
         let ask = AIConsentAsk(provider: provider.id, name: provider.name, host: host)
         // Where the sheet can't be seen nothing is asked, recorded or sent, and that's said.
-        if !raiseConsent(ask, for: AIHeldRequest(canvas: canvas, again: again, refused: refused)) { refused(self) }
+        if !raiseConsent(ask, for: held) { refused(self, noConsent) }
         return true
     }
 
@@ -123,7 +123,38 @@ extension CanvasController {
         let held = aiHeld
         endConsent()
         onSceneChange?(true)
-        held?.refused(self)
+        held?.refused(self, ProviderError.noConsent.errorDescription ?? "")
+    }
+
+    /// Why a request that waits can't be made any more: another canvas is shown, or its topic is gone.
+    func stale(_ held: AIHeldRequest) -> String? {
+        if held.canvas != canvasID { return Loc.t("The canvas changed, so nothing was sent.") }
+        return canvas.nodes[held.topic] == nil ? Loc.t("The topic is gone, so nothing was sent.") : nil
+    }
+
+    /// A request that waited isn't made: that's said, also where the chat it's kept in isn't in sight.
+    func refuse(_ held: AIHeldRequest, _ why: String) {
+        held.refused(self, why)
+        showToast(why)
+    }
+
+    /// The consent sheet asks about a request that can't be made any more: it comes down, and that is
+    /// said. Nothing is recorded or sent. Whether it was so.
+    @discardableResult
+    func dropStaleConsent() -> Bool {
+        guard aiConsent != nil, let held = aiHeld, let why = stale(held) else { return false }
+        endConsent()
+        onSceneChange?(true)
+        refuse(held, why)
+        return true
+    }
+
+    /// Whether the request that waits would be sent to the provider and host `ask` names, if the person
+    /// agreed. Not once the document is locked, or another provider is chosen, under the sheet.
+    func wouldSend(_ ask: AIConsentAsk) -> Bool {
+        store.ai.updateChoice()
+        guard let router = aiRouter, router.needsConsent else { return false }
+        return router.provider?.id == ask.provider && store.ai.chosenConfig?.host == ask.host
     }
 
     /// The document was sealed by its password: a request waiting for the sheet goes, and the
@@ -178,8 +209,8 @@ extension CanvasController {
     ) {
         if origin == .asked {
             guard aiCanRun(), !listed || canvas.nodes[anchor] != nil else { return }
-            let held = holdsAI(listed: listed) {
-                $0.showToast(ProviderError.noConsent.errorDescription ?? "")
+            let held = holdsAI(for: anchor, listed: listed) {
+                $0.showToast($1)
             } again: {
                 $0.beginGhosts(action, prompt: prompt, label: label, anchor: anchor, listed: true)
             }
@@ -225,7 +256,7 @@ extension CanvasController {
                 self?.ghosts = nil
                 // The guard's refusal of ideas nobody asked for is what D737 wants, not news.
                 let silent = origin == .byItself && (error as? ProviderError)?.staysOnDevice == true
-                if !(error is CancellationError), !silent {
+                if !(error is CancellationError), !Task.isCancelled, !silent {
                     // Never a key, even one a provider echoed (review F5).
                     self?.showToast(HostDevice.current.says(KeyRedaction.line(for: error)))
                 }
@@ -271,6 +302,19 @@ extension CanvasController {
         aiAvailability = ai.availability
         if ghosts?.ideas.isEmpty == true { ghosts = nil }
         refreshView()
+    }
+
+    /// Ideas and a plan's preview go, and the request for ideas if it's still running. The caller draws
+    /// the canvas again.
+    func dropIdeas() {
+        idleSuggestion?.cancel()
+        if ghosts?.loading == true {
+            aiTask?.cancel()
+            aiAvailability = ai.availability
+        }
+        ghosts = nil
+        previewPlan = nil
+        promptBar = nil
     }
 
     public func dismissGhosts() {
@@ -423,10 +467,17 @@ extension CanvasController {
 
     // MARK: AI panel (⇧⌘J)
 
-    public var chats: [AIChat] { store.model.chats.filter { $0.canvas == nil || $0.canvas == canvasID } }
+    public var chats: [AIChat] { chats(on: canvasID) }
 
-    public var currentChat: AIChat? {
-        chats.first { $0.id == activeChat } ?? chats.last
+    private func chats(on canvas: CanvasID) -> [AIChat] {
+        store.model.chats.filter { $0.canvas == nil || $0.canvas == canvas }
+    }
+
+    public var currentChat: AIChat? { currentChat(on: canvasID) }
+
+    private func currentChat(on canvas: CanvasID) -> AIChat? {
+        let chats = chats(on: canvas)
+        return chats.first { $0.id == activeChat } ?? chats.last
     }
 
     public func toggleAIPanel() {
@@ -446,15 +497,17 @@ extension CanvasController {
     }
 
     @discardableResult
-    public func newChat(title: String = "New chat") -> String {
+    public func newChat(title: String = "New chat") -> String { newChat(title: title, on: canvasID) }
+
+    private func newChat(title: String, on canvas: CanvasID) -> String {
         let id = store.model.makeChatID()
         var chat = AIChat(id: id, title: title)
-        chat.canvas = canvasID
+        chat.canvas = canvas
         chat.discussion = prefs.bool(AISettingsKeys.discussionDefault)
         chat.depth =
             MapContext.Depth(rawValue: prefs.string(AISettingsKeys.depth)) ?? .balanced
         store.updateDocument { $0.chats.append(chat) }
-        activeChat = id
+        if canvas == canvasID { activeChat = id }
         return id
     }
 
@@ -545,18 +598,22 @@ extension CanvasController {
         beginAsk(question, action: action, selected: selection.primary)
     }
 
-    /// The chat a question goes in, with the question added.
-    private func addQuestion(_ q: String) -> AIChat? {
-        let chatID = currentChat?.id ?? newChat(title: String(q.prefix(32)))
-        guard let chat = chats.first(where: { $0.id == chatID }) else { return nil }
+    /// The chat a question asked on `canvas` goes in, with the question added. The one shown, if that
+    /// canvas is gone and its chats with it.
+    private func addQuestion(_ q: String, on asked: CanvasID) -> AIChat? {
+        let canvas = store.canvas(asked) == nil ? canvasID : asked
+        let chatID = currentChat(on: canvas)?.id ?? newChat(title: String(q.prefix(32)), on: canvas)
+        guard let chat = chats(on: canvas).first(where: { $0.id == chatID }) else { return nil }
         if chat.messages.isEmpty, chat.title == "New chat" { updateChat(chatID) { $0.title = String(q.prefix(32)) } }
         updateChat(chatID) { $0.messages.append(AIMessage(role: "user", text: q)) }
         return chat
     }
 
-    /// Whether the person sees the AI panel now: the Mac's is beside the canvas, so not in the Outline.
+    /// Whether the person sees the AI panel now: the Mac's is beside the canvas, so not in the Outline,
+    /// and the guide takes its place.
     var seesAIPanel: Bool {
-        aiPanelVisible && !zen && present == nil && !(HostDevice.current == .mac && viewMode == .outline)
+        aiPanelVisible && !guideVisible && !zen && present == nil
+            && !(HostDevice.current == .mac && viewMode == .outline)
     }
 
     /// A question that got no answer: why, in its chat, and in a toast while the chat isn't in sight.
@@ -566,20 +623,44 @@ extension CanvasController {
         if !seesAIPanel { showToast(line) }
     }
 
+    /// An answer came to a question asked on `canvas`: said while its chat isn't in sight.
+    private func answerCame(on canvas: CanvasID, in chat: String) {
+        guard !Task.isCancelled else { return }
+        aiAnswerWaits = seesAIPanel && canvasID == canvas ? nil : AIAnswerWaiting(canvas: canvas, chat: chat)
+    }
+
+    /// The panel came in sight: an answer that waited there is seen.
+    func aiAnswerSeen() {
+        if let a = aiAnswerWaits, seesAIPanel, canvasID == a.canvas { aiAnswerWaits = nil }
+    }
+
+    /// Shows the answer that waits, in the panel, beside the canvas it's about.
+    public func showAIAnswer() {
+        guard let a = aiAnswerWaits else { return }
+        aiAnswerWaits = nil
+        if store.canvas(a.canvas) != nil { switchCanvas(to: a.canvas) }
+        activeChat = a.chat
+        if HostDevice.current == .mac, viewMode == .outline { viewMode = .canvas }
+        aiPanelVisible = true
+    }
+
     private func beginAsk(_ question: String, action: AIAction?, selected: NodeID, listed: Bool = false) {
         guard aiCanRun(), !listed || canvas.nodes[selected] != nil else { return }
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty || action != nil else { return }
-        let held = holdsAI(listed: listed) {
-            // The question isn't lost, and the chat says why it has no answer.
-            guard let chat = $0.addQuestion(q) else { return }
-            $0.sayUnanswered(ProviderError.noConsent.errorDescription ?? "", in: chat.id)
+        let asked = canvasID
+        let held = holdsAI(for: selected, listed: listed) {
+            // The question isn't lost: it stays with the canvas it was asked on, whose chat says why it
+            // has no answer.
+            guard let chat = $0.addQuestion(q, on: asked) else { return }
+            $0.sayUnanswered($1, in: chat.id)
         } again: {
             $0.beginAsk(question, action: action, selected: selected, listed: true)
         }
         guard !held else { return }
         tellPassedOver()
-        guard let chat = addQuestion(q) else { return }
+        guard let chat = addQuestion(q, on: asked) else { return }
+        aiAnswerWaits = nil
         let chatID = chat.id
         let refs = MapContext.references(in: q, canvas: canvas)
         let anchor = refs.first ?? selected
@@ -612,19 +693,23 @@ extension CanvasController {
                     self?.updateChat(chatID) {
                         $0.messages.append(AIMessage(role: "assistant", text: answer, via: receipt.via))
                     }
+                    self?.answerCame(on: asked, in: chatID)
                 } else {
                     let d = try await engine.draft(req)
                     guard let self else { return }
-                    let plan = d.plan(in: self.canvas, anchor: anchor)
+                    // For the canvas it was asked on, which may not be the one shown by now.
+                    guard let about = self.store.canvas(asked) else { return }
+                    let plan = d.plan(in: about, anchor: anchor)
                     self.updateChat(chatID) {
                         $0.messages.append(
                             AIMessage(
                                 role: "assistant", text: d.answer, plan: plan.isEmpty || req.discussion ? nil : plan,
                                 via: receipt.via))
                     }
+                    self.answerCame(on: asked, in: chatID)
                 }
             } catch {
-                if !(error is CancellationError) {
+                if !(error is CancellationError), !Task.isCancelled {
                     // Saved in the document (`ai/chats.json`): never a key (review F5).
                     let why = HostDevice.current.says(KeyRedaction.line(for: error))
                     // With a badge only if the guard let the request through before it failed.
@@ -674,10 +759,18 @@ public struct AIConsentAsk: Equatable, Sendable {
 /// A request waiting for the consent sheet.
 struct AIHeldRequest {
     var canvas: CanvasID
+    /// The topic it's about.
+    var topic: NodeID
     /// Makes the request again from the start.
     var again: @MainActor (CanvasController) -> Void
-    /// The person didn't agree.
-    var refused: @MainActor (CanvasController) -> Void
+    /// It isn't made, and why: the person didn't agree, or it can't be made any more.
+    var refused: @MainActor (CanvasController, String) -> Void
+}
+
+/// An answer in a chat that isn't in sight.
+public struct AIAnswerWaiting: Equatable, Sendable {
+    var canvas: CanvasID
+    var chat: String
 }
 
 /// Settings › AI keys (artboard 29).

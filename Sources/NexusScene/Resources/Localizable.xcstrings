@@ -13421,6 +13421,10 @@
       "comment" : "UI text (StarterGalleryView.swift)",
       "extractionState" : "migrated"
     },
+    "Show Answer" : {
+      "comment" : "UI text (AIMessagesView.swift)",
+      "extractionState" : "migrated"
+    },
     "Show Legend" : {
       "comment" : "UI text (CanvasController+Legend.swift)",
       "extractionState" : "migrated"
@@ -14321,8 +14325,12 @@
       "comment" : "Text with values filled in (CanvasController+Sync.swift)",
       "extractionState" : "migrated"
     },
+    "The answer is in the AI panel." : {
+      "comment" : "UI text (AIMessagesView.swift)",
+      "extractionState" : "migrated"
+    },
     "The canvas changed, so nothing was sent." : {
-      "comment" : "UI text (AIConsentHost.swift)",
+      "comment" : "UI text (CanvasController+AI.swift)",
       "extractionState" : "migrated"
     },
     "The canvas “%@”" : {
@@ -14335,6 +14343,10 @@
     },
     "The causes behind one effect" : {
       "comment" : "Diagram type summary (starter picker)",
+      "extractionState" : "migrated"
+    },
+    "The topic is gone, so nothing was sent." : {
+      "comment" : "UI text (CanvasController+AI.swift)",
       "extractionState" : "migrated"
     },
     "The central topic can’t be deleted" : {

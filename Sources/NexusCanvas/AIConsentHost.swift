@@ -188,15 +188,17 @@ public final class AIConsentHost: AIConsentBaseView {
 
     /// The Send button's, or a ⌘↩ meant for the sheet, and the only place a consent is recorded: for
     /// the provider and the host the sheet named, under the text it showed, and only while that sheet
-    /// is on the screen; otherwise nothing happens. A request for a canvas that isn't shown any more
-    /// isn't sent, so nothing is agreed to for it. The request waiting then starts again from the
-    /// beginning; if another provider was chosen meanwhile, that one is asked about in turn.
+    /// is on the screen; otherwise nothing happens. None is recorded for a request that isn't sent there:
+    /// one whose canvas or topic is gone isn't made at all, and one the document's lock keeps here, or
+    /// for which another provider was chosen meanwhile, starts again without it, as every request does
+    /// from the beginning, and that provider is asked about in turn.
     private func agree() {
         guard let controller, let ask = controller.aiConsent, isShowing(ask) else { return }
-        guard !controller.dropConsentOfAnotherCanvas() else { return }
+        guard !controller.dropStaleConsent() else { return }
         let held = controller.aiHeld
+        let sends = controller.wouldSend(ask)
         controller.endConsent()
-        if let settings = controller.store.ai.settings, settings.config(ask.provider)?.host == ask.host {
+        if sends, let settings = controller.store.ai.settings, settings.config(ask.provider)?.host == ask.host {
             settings.recordConsent(for: ask.provider)
         }
         controller.onSceneChange?(true)
@@ -251,9 +253,9 @@ public final class AIConsentHost: AIConsentBaseView {
     /// A key pressed at `time`, by the event's own stamp, while the sheet is up. ⌘↩ agrees if it's
     /// meant for the sheet (above), and otherwise does nothing but bring the focus here, a repeat not
     /// even that; Esc cancels; ↩ alone does nothing, so the ↩ that asked can't also agree; nothing
-    /// else reaches the map. False for a key that isn't the sheet's (another ⌘-chord).
-    @discardableResult
-    func take(_ chord: KeyChord, at time: TimeInterval, isRepeat: Bool) -> Bool {
+    /// else reaches the map, ⌘Z neither. False for a key that is the app's or the window's (`passes`).
+    /// Only the ways an event comes in call it, with what the event says of itself.
+    fileprivate func take(_ chord: KeyChord, at time: TimeInterval, isRepeat: Bool) -> Bool {
         guard let controller, shown != nil else { return false }
         switch (chord.key, chord.modifiers) {
         case (.escape, []): controller.declineToSend()
@@ -264,10 +266,23 @@ public final class AIConsentHost: AIConsentBaseView {
             } else {
                 takeAnew()
             }
-        default: return !chord.modifiers.contains(.command)
+        default: return !Self.passes(chord)
         }
         return true
     }
+
+    /// Quit, close, hide, minimise, Settings and the next window: ⌘-chords that don't touch the map.
+    private static func passes(_ chord: KeyChord) -> Bool {
+        guard chord.modifiers.contains(.command), case .character(let c) = chord.key else { return false }
+        return "qwhm,`".contains(c)
+    }
+
+    #if DEBUG && os(iOS)
+    /// For the iPad's tests, which can't make a `UIPress`: what `pressesBegan` does with one.
+    func press(_ chord: KeyChord, at time: TimeInterval, isRepeat: Bool) -> Bool {
+        take(chord, at: time, isRepeat: isRepeat)
+    }
+    #endif
 
     #if os(macOS)
     /// The window's consent sheet, over `content`: installed after everything else in it.
@@ -304,11 +319,12 @@ public final class AIConsentHost: AIConsentBaseView {
         if !take(chord, at: event.timestamp, isRepeat: event.isARepeat) { super.keyDown(with: event) }
     }
 
-    /// ⌘↩ before the menu bar's own (Add Parent Topic), which would edit the map under the sheet.
+    /// ⌘-chords before the menu bar's own (Add Parent Topic, Undo), which would edit the map under the
+    /// sheet. Others get here too, before `keyDown`, and go on to it.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard shown != nil, canShow, let chord = KeyChord(event: event), chord == KeyChord([.command], .return)
+        guard shown != nil, canShow, let chord = KeyChord(event: event), chord.modifiers.contains(.command)
         else { return super.performKeyEquivalent(with: event) }
-        return take(chord, at: event.timestamp, isRepeat: event.isARepeat)
+        return take(chord, at: event.timestamp, isRepeat: event.isARepeat) || super.performKeyEquivalent(with: event)
     }
 
     public override func cancelOperation(_ sender: Any?) { controller?.declineToSend() }
@@ -439,16 +455,6 @@ extension CanvasController {
         onConsentPlace?()
         guard aiConsent != nil else { return }
         Task { @MainActor [weak self] in self?.keepConsentInSight() }
-    }
-
-    /// The sheet asks about a request for another canvas than the one shown now: it comes down, as
-    /// when it's cancelled, and that is said. Nothing is recorded or sent. Whether it was so.
-    @discardableResult
-    func dropConsentOfAnotherCanvas() -> Bool {
-        guard aiConsent != nil, let held = aiHeld, held.canvas != canvasID else { return false }
-        declineToSend()
-        showToast(Loc.t("The canvas changed, so nothing was sent."))
-        return true
     }
 
     /// A sheet nobody can see isn't left waiting: it moves, or counts as cancelled.
