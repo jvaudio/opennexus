@@ -1,0 +1,436 @@
+import Foundation
+import NexusFormat
+import Testing
+
+@testable import NexusCanvas
+@testable import NexusCore
+@testable import NexusReplica
+
+/// OPN-407: a file that holds AI chats opens where chats are kept on this Mac, which has some of its own
+/// for the document. Neither set is lost.
+extension SecondFileTests {
+    /// A chat as the panel makes it: each device counts its own, so the first is "chat1" on both.
+    static func asked(_ id: String, _ texts: String..., title: String = "New chat") -> AIChat {
+        var c = AIChat(id: id, title: title)
+        c.messages = texts.enumerated().map { AIMessage(role: $0 % 2 == 0 ? "user" : "assistant", text: $1) }
+        return c
+    }
+
+    /// A device that keeps chats in the document, which is the default.
+    func iPad() -> (mac: Mac, prefs: Preferences) {
+        let device = mac("iPad")
+        let inDocument = Preferences.isolated()
+        inDocument.set("privacy.keepChats", "document")
+        return (device, inDocument)
+    }
+
+    /// What each chat says, in order.
+    func texts(_ w: Window) -> [[String]] { w.store.model.chats.map { $0.messages.map(\.text) } }
+
+    /// The Mac keeps chat A. The iPad saves the file with chat B, which has the same id. The Mac shows both,
+    /// opening writes nothing, and its save keeps both.
+    @Test(arguments: [false, true]) func chatsInTheFileDontReplaceThoseKeptHere(_ password: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = password ? CollabMac.key() : nil
+        let (pad, inDocument) = iPad()
+        let mac = mac()
+        let url = try original(mac, key)
+        let w = try open(mac, url, key)
+        w.store.updateDocument { $0.chats = [Self.asked("chat1", "A?", "A.")] }
+        try w.save()
+        let p = try Window(pad, url, key, inDocument)
+        #expect(p.chats.isEmpty)
+        p.store.updateDocument { $0.chats = [Self.asked("chat1", "B?", "B.")] }
+        try p.save()
+        #expect(try Self.read(url, key).chats.count == 1)
+
+        let before = kept(mac, id)
+        for _ in 0..<2 {
+            let again = try open(mac, url, key)
+            #expect(texts(again) == [["B?", "B."], ["A?", "A."]])
+            #expect(Set(again.store.model.chats.map(\.id)).count == 2)
+            #expect(again.chats == ["New chat", "New chat 2"], "they can be told apart")
+            #expect(kept(mac, id) == before, "opening writes nothing")
+        }
+        try open(mac, url, key).save()
+        #expect(try Self.read(url, key).chats.isEmpty, "kept on this Mac")
+        let seal = key.map(FileSeal.key) ?? .plain
+        let onDisk = mac.use { ChatStore.load(documentID: id, seal: seal) }
+        #expect(onDisk.map { $0.messages.map(\.text) } == [["B?", "B."], ["A?", "A."]])
+        #expect(texts(try open(mac, url, key)) == [["B?", "B."], ["A?", "A."]])
+    }
+
+    /// The same chat went on elsewhere, or here: there's one of it, with everything said in it.
+    @Test(arguments: [false, true]) func oneChatThatWentOnIsntKeptTwice(_ here: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try original(mac)
+        let (short, long) = (Self.asked("chat1", "A?", "A."), Self.asked("chat1", "A?", "A.", "And?", "So."))
+        let w = try open(mac, url)
+        w.store.updateDocument { $0.chats = [here ? long : short] }
+        try w.save()
+        var m = try Self.read(url, nil)
+        m.chats = [here ? short : long]
+        try Self.write(m, to: url, nil)
+        for _ in 0..<2 {
+            let again = try open(mac, url)
+            #expect(again.store.model.chats == [long])
+            try again.save()
+        }
+    }
+
+    /// Chats were kept on this Mac, and are kept in the document now. What was kept comes into the file
+    /// once, however often it's opened and saved.
+    @Test func chatsKeptEarlierComeIntoTheDocumentOnce() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try original(mac)
+        let w = try open(mac, url)
+        w.store.updateDocument { $0.chats = [Self.asked("chat1", "A?", "A.")] }
+        try w.save()
+        var m = try Self.read(url, nil)
+        m.chats = [Self.asked("chat1", "B?", "B.")]
+        try Self.write(m, to: url, nil)
+        prefs.set("privacy.keepChats", "document")
+        for _ in 0..<3 {
+            let again = try open(mac, url)
+            #expect(texts(again) == [["B?", "B."], ["A?", "A."]])
+            try again.save()
+            #expect(try Self.read(url, nil).chats.count == 2)
+        }
+    }
+
+    /// A password is forgotten only when nothing kept for any document is sealed with it (slice 7): not
+    /// while another document's session files are, nor while another has snapshots from before they said
+    /// which password sealed them.
+    @Test(arguments: ["replica-sealed", "base.unopened", "snapshot"])
+    func aPasswordAnotherDocumentNeedsStaysRemembered(_ what: String) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        prefs.set("privacy.keepChats", "document")
+        let key = CollabMac.key()
+        let url = place("Plan.nexus")
+        var m = launchPlanDocument()
+        m.manifestExtra["documentID"] = .string(id)
+        try Self.write(m, to: url, key)
+        // The other document's own file isn't on this device any more.
+        let other = "doc-\(UUID().uuidString)"
+        let file: URL
+        let data: Data
+        if what == "snapshot" {
+            file = mac.kept.appending(path: "Snapshots/\(other)/20270115T080000_1t.nexuslock")
+            data = try PackageCrypto.seal(Data(Self.marker.utf8), with: key)
+        } else {
+            file = try #require(mac.center.directory).appending(path: "\(other).\(what)")
+            data = try PackageCrypto.seal(
+                Data(Self.marker.utf8), with: key, as: .init(document: other, role: "replica", version: 1))
+        }
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: file)
+        let secrets = MemorySecrets()
+        try RememberedPasswords.$current.withValue(.init(secrets: secrets)) {
+            var now = key
+            for next in ["Battery staple", "Third time lucky"] {
+                secrets.setSecret(Data("Correct horse".utf8), now.info.keychainAccount)
+                let w = try open(mac, url, now)
+                let new = CollabMac.key(next)
+                w.setPassword(new)
+                try w.save()
+                // A snapshot that doesn't say what sealed it may need any of them.
+                let needed = now.info == key.info || what == "snapshot"
+                #expect((secrets.secret(now.info.keychainAccount) != nil) == needed, "\(next)")
+                now = new
+            }
+        }
+        #expect(try Data(contentsOf: file) == data)
+    }
+}
+
+/// A Keychain that can be locked: nothing in it can be read or written then.
+final class LockableSecrets: SecretStore, @unchecked Sendable {
+    private let items = MemorySecrets()
+    private let lock = NSLock()
+    private var isLocked = false
+    var locked: Bool {
+        get { lock.withLock { isLocked } }
+        set { lock.withLock { isLocked = newValue } }
+    }
+    func secret(_ account: String) -> Data? { locked ? nil : items.secret(account) }
+    func lookUp(_ account: String) -> SecretLookup { locked ? .failed : items.lookUp(account) }
+    func setSecret(_ data: Data, _ account: String) { if !locked { items.setSecret(data, account) } }
+    func updateSecret(_ data: Data, _ account: String) -> Bool {
+        if locked { return false }
+        items.setSecret(data, account)
+        return true
+    }
+    func deleteSecret(_ account: String) { if !locked { items.deleteSecret(account) } }
+}
+
+/// The follow-ups from the confirming review of #114, and slice 6 of the design: which file goes on in a
+/// live session is asked wherever it can't be told.
+extension CollabFileTests {
+    /// The document's own file is saved as the app does it, with the id its window has.
+    func saveAsTheAppDoes(_ m: CollabMac) throws {
+        let url = try #require(m.fileURL)
+        let ticket = SessionFile.willSave(m.store, inPlace: true)
+        let written = SessionFile.modelForSaving(
+            m.store, documentID: try #require(m.currentID), fileURL: url, prefs: m.prefs)
+        try CollabMac.write(written, to: url)
+        SessionFile.wrote(m.store, ok: true, ticket: ticket, fileURL: url, center: m.center)
+    }
+
+    /// Ana's document in its session, closed, with everything sent.
+    func closedSession() async throws -> (a: CollabMac, b: CollabMac, id: String, url: URL) {
+        let (a, b) = try await session()
+        let id = try #require(a.currentID)
+        await whenSaved(try #require(a.session)) { $0.outbox.isEmpty }
+        try a.closeFile()
+        return (a, b, id, try #require(a.fileURL))
+    }
+
+    /// The question is open, the document is saved with its new id, and a chat is added. Rejoin before the
+    /// next save: the chat is still there, beside those from before.
+    @Test func rejoiningKeepsTheChatSinceTheLastSave() async throws {
+        let (a, _, id, url) = try await closedSession()
+        a.prefs.set("privacy.keepChats", "mac")
+        let chats = folder("Side").appending(path: "Chats")
+        var m = try a.readFile()
+        m.manifestExtra["documentID"] = .string("\(id)-new")
+        try CollabMac.write(m, to: url)
+        try ChatStore.$testDirectory.withValue(chats) {
+            ChatStore.save([SecondFileTests.chat("First")], documentID: id, seal: .plain)
+            #expect(try a.openFile() == nil)
+            #expect(a.store.passwordGone != nil)
+            try saveAsTheAppDoes(a)
+            a.store.updateDocument { $0.chats.append(SecondFileTests.chat("Newest")) }
+            #expect(SessionFile.answer(.rejoin, a.controller) != nil)
+            #expect(a.currentID == id && a.store.model.chats.map(\.title) == ["First", "Newest"])
+            try a.closeFile()
+        }
+    }
+
+    /// The session's file is replaced, its old one kept, while the Keychain can't be read. That isn't "no
+    /// session": the window says why it isn't in it, and once the Keychain is back it's asked about, also
+    /// when the file was saved in between.
+    @Test(arguments: [false, true])
+    func aReplacedFileIsAskedAboutOnceTheKeychainIsBack(_ saved: Bool) async throws {
+        let secrets = LockableSecrets()
+        let a = CollabMac("Ana", relay: relay, secrets: secrets)
+        let url = folder("Ana").appending(path: "Launch plan.nexus")
+        a.fileURL = url
+        let id = a.documentID
+        var m = launchPlanDocument()
+        m.manifestExtra["documentID"] = .string(id)
+        try CollabMac.write(m, to: url)
+        #expect(try a.openFile() == nil)
+        await whenSaved(try await a.start()) { $0.outbox.isEmpty }
+        try a.closeFile()
+        try FileManager.default.moveItem(at: url, to: folder("Ana").appending(path: "Plan old.nexus"))
+        try CollabMac.write(m, to: url)
+        let before = try keptOf(a, id)
+
+        secrets.locked = true
+        a.relaunch()
+        #expect(try a.openFile() == nil)
+        #expect(a.store.passwordGone == nil && a.currentID != id)
+        #expect(
+            a.controller.toast?.text
+                == "The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin.")
+        if saved { try saveAsTheAppDoes(a) }
+        SessionFile.closed(documentID: a.currentID, center: a.center)
+
+        secrets.locked = false
+        a.relaunch()
+        #expect(try keptOf(a, id) == before)
+        #expect(try a.openFile() == nil)
+        #expect(a.store.passwordGone?.documentID == id)
+        #expect(SessionFile.answer(.rejoin, a.controller) != nil)
+        #expect(a.currentID == id)
+        try a.closeFile()
+    }
+
+    /// The same for a copy elsewhere when no place is noted: it isn't taken for the session's file, now or
+    /// once the Keychain is back.
+    @Test func aCopyOpenedWhileTheKeychainCantBeReadIsntTheSessions() async throws {
+        let secrets = LockableSecrets()
+        let a = CollabMac("Ana", relay: relay, secrets: secrets)
+        let url = folder("Ana").appending(path: "Launch plan.nexus")
+        a.fileURL = url
+        let id = a.documentID
+        var m = launchPlanDocument()
+        m.manifestExtra["documentID"] = .string(id)
+        try CollabMac.write(m, to: url)
+        #expect(try a.openFile() == nil)
+        await whenSaved(try await a.start()) { $0.outbox.isEmpty }
+        try a.closeFile()
+        try FileManager.default.removeItem(at: try #require(a.center.places.file))
+        let copy = folder("Ana").appending(path: "Launch plan copy.nexus")
+        try FileManager.default.copyItem(at: url, to: copy)
+        secrets.locked = true
+        a.relaunch()
+        a.fileURL = copy
+        for _ in 0..<2 {
+            #expect(try a.openFile() == nil)
+            #expect(a.currentID != id && a.store.collab == nil)
+            SessionFile.closed(documentID: a.currentID, center: a.center)
+            secrets.locked = false
+            a.relaunch()
+        }
+        a.fileURL = url
+        #expect(try a.openFile() != nil)
+        try a.closeFile()
+    }
+
+    /// An encrypted document in a session is in the Trash, and a plain file with its id is in its place:
+    /// it's asked about, wherever the old one is (D877, D889).
+    @Test func aPlainFileForAnEncryptedOneInTheTrashIsAskedAbout() async throws {
+        let (a, _, _, id) = try await closedSealedSession()
+        let before = try keptOf(a, id)
+        let url = try #require(a.fileURL)
+        let trash = root.appending(path: ".Trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: url, to: trash.appending(path: url.lastPathComponent))
+        try plant(a, id)
+        for _ in 0..<2 {
+            #expect(try a.openFile() == nil)
+            let asked = try #require(a.store.passwordGone)
+            #expect(asked.documentID == id && asked.lostPassword)
+            #expect(a.store.collab == nil && a.center.sessions.isEmpty)
+            SessionFile.answer(.later, a.controller)
+            try a.closeFile()
+            #expect(try keptOf(a, id) == before)
+            a.relaunch()
+        }
+        #expect(try plainCopies(a).isEmpty)
+    }
+
+    /// Put off, and saved here since: the next question says that, and not that another device or app saved
+    /// the file. One whose id was changed elsewhere still says so.
+    @Test(arguments: [false, true]) func theNextQuestionSaysWhatHappened(_ elsewhere: Bool) async throws {
+        let (a, _, id, url) = try await closedSession()
+        var m = try a.readFile()
+        if elsewhere {
+            m.manifestExtra["documentID"] = .string("\(id)-new")
+        } else {
+            try FileManager.default.moveItem(at: url, to: folder("Ana").appending(path: "Plan old.nexus"))
+        }
+        try CollabMac.write(m, to: url)
+        #expect(try a.openFile() == nil)
+        SessionFile.answer(.later, a.controller)
+        for _ in 0..<2 {
+            try saveAsTheAppDoes(a)
+            SessionFile.closed(documentID: a.currentID, center: a.center)
+            a.relaunch()
+            #expect(try a.openFile() == nil)
+            let asked = try #require(a.store.passwordGone)
+            #expect(asked.explanation.contains("on another device or by another app") == elsewhere)
+            #expect(asked.explanation.contains("took the place of the one that was in the session") == !elsewhere)
+            SessionFile.answer(.later, a.controller)
+        }
+        SessionFile.closed(documentID: a.currentID, center: a.center)
+    }
+
+    // MARK: The session's file isn't found (slice 6)
+
+    /// The original was renamed, and nothing here says where it went. A copy of it opens: it never joins by
+    /// itself, and until the answer nothing is written for the session, whatever is saved.
+    @Test(arguments: PasswordGone.Answer.allCases)
+    func aCopyOfAFileThatIsntFoundIsAskedAbout(_ answer: PasswordGone.Answer) async throws {
+        let (a, b, id, url) = try await closedSession()
+        let pricing = try topic(a, "Pricing")
+        let before = try keptOf(a, id)
+        let renamed = folder("Ana").appending(path: "Renamed.nexus")
+        let copy = folder("Ana").appending(path: "Launch plan copy.nexus")
+        try FileManager.default.copyItem(at: url, to: copy)
+        try FileManager.default.moveItem(at: url, to: renamed)
+        try FileManager.default.removeItem(at: try #require(a.center.places.file))
+        a.fileURL = copy
+        for _ in 0..<2 {
+            #expect(try a.openFile() == nil)
+            let asked = try #require(a.store.passwordGone)
+            #expect(asked.documentID == id && asked.otherID == nil && !asked.lostPassword)
+            #expect(asked.title == "This document was in a live session here")
+            #expect(asked.explanation.hasPrefix("The file that was in the session can’t be found on this Mac"))
+            #expect(a.store.collab == nil && a.center.sessions.isEmpty)
+            guard answer == .later else { break }
+            SessionFile.answer(.later, a.controller)
+            a.rename(pricing, "Pricing (copy)")
+            try saveAsTheAppDoes(a)
+            SessionFile.closed(documentID: id, center: a.center)
+            #expect(try keptOf(a, id) == before)
+            a.relaunch()
+        }
+        switch answer {
+        case .later:
+            #expect(b.text(pricing) == "Pricing")
+            // Collaborate… asks as well, and starts no other session in its place.
+            #expect(try a.openFile() == nil)
+            a.controller.documentPath = copy.path(percentEncoded: false)
+            SessionFile.answer(.later, a.controller)
+            a.controller.openCollaborate()
+            #expect(a.controller.collabSheet == nil && a.store.passwordGone?.documentID == id)
+            SessionFile.closed(documentID: id, center: a.center)
+            // The original, back in its place, is in its session, and the copy isn't.
+            try FileManager.default.moveItem(at: renamed, to: url)
+            a.relaunch()
+            #expect(try a.openFile() == nil)
+            #expect(a.currentID != id && a.store.passwordGone == nil)
+            a.fileURL = url
+            #expect(try a.openFile() != nil && a.currentID == id)
+            try a.closeFile()
+        case .separate:
+            SessionFile.answer(.separate, a.controller)
+            let own = try #require(a.currentID)
+            try saveAsTheAppDoes(a)
+            SessionFile.closed(documentID: own, center: a.center)
+            #expect(try a.readFile().manifestExtra["documentID"] == .string(own))
+            #expect(own != id)
+            #expect(try a.openFile() == nil)
+            #expect(a.currentID == own && a.store.passwordGone == nil)
+            #expect(try keptOf(a, id) == before)
+        case .rejoin:
+            let s = try #require(SessionFile.answer(.rejoin, a.controller))
+            #expect(a.currentID == id && a.store.collab === s)
+            a.rename(pricing, "Pricing (copy)")
+            await whenChanged(b.store) { b.text(pricing) == "Pricing (copy)" }
+            try a.closeFile()
+            a.relaunch()
+            #expect(try a.openFile() != nil && a.store.passwordGone == nil, "answered")
+            try a.closeFile()
+        }
+    }
+
+    /// The original is in the Trash and a copy is asked about, put off and saved. The original, put back
+    /// somewhere else, is still told by its number: it's in its session without a question.
+    @Test func theSessionsFileIsKnownWhenItComesBack() async throws {
+        let (a, _, id, url) = try await closedSession()
+        let copy = folder("Ana").appending(path: "Launch plan copy.nexus")
+        try FileManager.default.copyItem(at: url, to: copy)
+        let trash = root.appending(path: ".Trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        let trashed = trash.appending(path: "Launch plan.nexus")
+        try FileManager.default.moveItem(at: url, to: trashed)
+        a.fileURL = copy
+        #expect(try a.openFile() == nil)
+        #expect(a.store.passwordGone?.documentID == id)
+        SessionFile.answer(.later, a.controller)
+        try saveAsTheAppDoes(a)
+        SessionFile.closed(documentID: id, center: a.center)
+        // Another copy: a second file, and asked about too.
+        let second = folder("Ana").appending(path: "Launch plan copy 2.nexus")
+        try FileManager.default.copyItem(at: trashed, to: second)
+        a.relaunch()
+        a.fileURL = second
+        #expect(try a.openFile() == nil)
+        #expect(a.store.passwordGone?.documentID == id && a.currentID != id)
+        SessionFile.closed(documentID: a.currentID, center: a.center)
+        let back = folder("Elsewhere").appending(path: "Plan.nexus")
+        try FileManager.default.createDirectory(at: folder("Elsewhere"), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: trashed, to: back)
+        a.relaunch()
+        a.fileURL = back
+        #expect(try a.openFile() != nil && a.currentID == id && a.store.passwordGone == nil)
+        try a.closeFile()
+    }
+}
