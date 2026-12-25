@@ -163,7 +163,7 @@ extension CollabCenter {
     func passwordGone(_ store: DocumentStore, documentID: String, fileURL: URL?) -> PasswordGone? {
         let seal = store.fileSeal.forSession(at: fileURL)
         let lost = isUnanswered(documentID, seal)
-        guard share.secrets.secret(Self.account(documentID)) != nil, isSessionsFile(fileURL, documentID),
+        guard mayHaveSecret(documentID), isSessionsFile(fileURL, documentID),
             lost || store.missingSession != nil
         else { return nil }
         let record = record(documentID)

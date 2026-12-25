@@ -260,6 +260,22 @@ extension SecondFileTests {
         #expect(AIChat.merging([a], into: [applied]) == [applied])
     }
 
+    /// Kept chats that went on are kept as they are now, each in its own place (`AIChat.updating`).
+    @Test func keptChatsAreUpdatedInPlace() {
+        let (a, b) = (Self.asked("chat1", "A?", "A."), Self.asked("chat2", "B?", "B."))
+        var later = Self.asked("chat9", "A?", "A.", "More?", title: "New chat 2")
+        #expect(AIChat.updating([a, b], with: [b]) == [a, b])
+        let now = AIChat.updating([a, b], with: [later])
+        #expect(now.map(\.id) == ["chat1", "chat2"] && now[0].messages == later.messages)
+        #expect(now[0].title == "New chat" && now[1] == b)
+        later.messages[0].text = "Another"
+        #expect(AIChat.updating([a, b], with: [later]) == [a, b, later])
+        #expect(AIChat.updating([], with: [a]) == [a])
+        // The same words in two chats: each stays itself.
+        let same = Self.asked("chat5", "A?", "A.")
+        #expect(AIChat.updating([a, same], with: [same, a]) == [a, same])
+    }
+
     /// Spotlight files each document's items under a key of its own, also while a copy still has its
     /// original's id, and the copy's key is the same at each opening (slice 6).
     @Test func spotlightKeepsTwoFilesWithOneIdApart() throws {
@@ -707,7 +723,7 @@ extension CollabFileTests {
             a.controller.toast?.text
                 == "The Keychain can’t be read, so a live session can’t start. Try again once it’s unlocked.")
         let store = a.store
-        await #expect(throws: CollabCenter.Failure.self) {
+        await #expect(throws: CollabCenter.Failure.keychainUnreadable) {
             _ = try await a.center.start(store: store, documentID: id, server: CollabMac.server)
         }
         #expect(a.center.sessions.isEmpty && store.collab == nil)

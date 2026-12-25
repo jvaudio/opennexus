@@ -207,13 +207,10 @@ struct Places {
             .max { $0.value.seen < $1.value.seen }?.key
     }
 
-    /// Whether the file of another document than `id` has a password with that key, and is still there.
+    /// Whether the file of another document than `id` had a password with that key when it was last seen. Also
+    /// when it isn't found: its disk may be away, and a password that's forgotten can't be had back (D892).
     func others(than id: String, haveTag tag: String) -> Bool {
-        all().contains { other, place in
-            other != id && place.tag == tag
-                && (Self.exists(URL(fileURLWithPath: place.path))
-                    || place.bookmark.flatMap(Self.resolve).map(Self.exists) == true)
-        }
+        all().contains { other, place in other != id && place.tag == tag }
     }
 
     static func path(_ url: URL) -> String {
@@ -328,8 +325,8 @@ extension SessionFile {
             }
             noteIt()
         }
-        // A sync library knows which file is which.
-        if let known = center.libraryPlace(id, url) {
+        // A sync library knows which file is which, of those that were in it.
+        if let known = center.libraryPlace(id, url), center.trustsLibrary(id, at: url) {
             if Places.same(known, url) { return noteIt() }
             if Places.exists(known) { return second(store, id, center) }
         }

@@ -84,6 +84,15 @@ public final class DocumentStore {
     @ObservationIgnored var shownChats: ShownChats?
     /// The chats the window shows that stay on this device, by id (D896).
     public internal(set) var heldChats: [String: HeldChat] = [:]
+    /// The window's chats as they go into a file, or anywhere else but this device.
+    var chatsForFile: [AIChat] {
+        model.chats.compactMap { chat -> AIChat? in
+            guard let held = heldChats[chat.id] else { return chat }
+            return held.inFile
+        }
+    }
+    /// Those are to be kept in the clear once a removed password's save has landed, as with `chatsWait`.
+    @ObservationIgnored var heldChatsWait = false
     /// Its live session has recorded another file, which isn't found, and nothing says this is that one
     /// (D876): the person says whether it goes on in the session.
     @ObservationIgnored var missingSession: Places.Missing?

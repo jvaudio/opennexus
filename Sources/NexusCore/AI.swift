@@ -620,6 +620,32 @@ extension AIChat {
         return out
     }
 
+    /// Whether this chat says all that the other does, and maybe more.
+    public func continues(_ other: AIChat) -> Bool {
+        messages.count >= other.messages.count && joined(with: other) != nil
+    }
+
+    /// `chats`, as kept, with `later` in place of those they continue, under the id and title each is kept
+    /// with, and beside them otherwise (D896). Any other stays as it is.
+    public static func updating(_ chats: [AIChat], with later: [AIChat]) -> [AIChat] {
+        var out = chats
+        var taken: Set<Int> = []
+        for chat in later {
+            func rank(_ i: Int) -> (Int, Int) { (out[i].messages.count, out[i].id == chat.id ? 1 : 0) }
+            let continued = out.indices.filter { !taken.contains($0) && chat.continues(out[$0]) }
+            guard let i = continued.max(by: { rank($0) < rank($1) }) else {
+                out = merging([chat], into: out)
+                continue
+            }
+            taken.insert(i)
+            var now = chat
+            now.id = out[i].id
+            if !out[i].messages.isEmpty { now.title = out[i].title }
+            out[i] = now
+        }
+        return out
+    }
+
     /// The two as one chat, when one says all that the other does; nil when they're different ones. It
     /// keeps this one's id. A plan applied in either is applied.
     private func joined(with other: AIChat) -> AIChat? {

@@ -397,6 +397,10 @@
       "comment" : "UI text (XmindSwitch.swift)",
       "extractionState" : "migrated"
     },
+    "Some chats are kept on this Mac, not in the document." : {
+      "comment" : "UI text (AIViews.swift)",
+      "extractionState" : "migrated"
+    },
     "Some of your edits were never sent to the session. They stay sealed with the old password, and rejoining doesn’t send them." : {
       "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
@@ -411,6 +415,10 @@
     },
     "The file that was in the session is still on this Mac, and this one is in its place. If you rejoin, this file goes into the session instead. If it’s a copy, make it a separate document." : {
       "comment" : "UI text (PasswordGone.swift)",
+      "extractionState" : "migrated"
+    },
+    "The Keychain can’t be read, so a live session can’t start. Try again once it’s unlocked." : {
+      "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
     "The Keychain can’t be read, so this document isn’t in its live session. Open it again to rejoin." : {
@@ -2887,6 +2895,10 @@
     },
     "Add three or more main topics" : {
       "comment" : "Guide step (Guide mode, mindmap)",
+      "extractionState" : "migrated"
+    },
+    "Add to Document" : {
+      "comment" : "UI text (AIViews.swift)",
       "extractionState" : "migrated"
     },
     "Add to Selection" : {
