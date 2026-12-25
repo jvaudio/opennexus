@@ -19,3 +19,18 @@ jobs:
           W="${RUNNER_WORKSPACE:-$PWD}"
           echo "runner: ${RUNNER_NAME:-?}"
           du -sh "$W" 2>/dev/null | cut -f1
+      - name: CI's own processes (counts only, by a fixed list of names)
+        run: |
+          echo "processes in all: $(ps -Ao pid= | wc -l | tr -d ' ')"
+          echo "threads in all:   $(ps -AMo pid= 2>/dev/null | wc -l | tr -d ' ')"
+          # Only names CI itself starts are counted; nothing else on the Mac is named.
+          for n in swift-build swift-test swift-frontend swiftc clang ld xctest swiftpm-testing-helper xcodebuild \
+                   XCBBuildService SWBBuildService simctl launchd_sim Simulator CoreSimulatorService \
+                   node chrome-headless-shell Chromium playwright Runner.Listener Runner.Worker \
+                   nexus-relay NexusRelay OpenNexus OpenNexusTests mdworker_shared mds_stores; do
+            ps -Ao pcpu=,rss=,comm= | awk -v n="$n" '{c=$3; sub(/.*\//,"",c); if (c==n) {k++; cpu+=$1; rss+=$2}} END {if (k) printf "%-26s count %-5d cpu %-8.0f rss_mb %.0f\n", n, k, cpu, rss/1024}'
+          done
+          echo "--- everything else, as one line"
+          ps -Ao pcpu=,rss= | awk '{cpu+=$1; rss+=$2} END {printf "all processes: cpu %.0f  rss_mb %.0f\n", cpu, rss/1024}'
+          echo "--- oldest CI test or simulator processes (age, name)"
+          ps -Ao etime=,comm= | awk '{c=$2; sub(/.*\//,"",c); if (c ~ /^(xctest|swiftpm-testing-helper|launchd_sim|node|chrome-headless-shell|swift-build|xcodebuild)$/) print $1, c}' | sort -r | head -12
