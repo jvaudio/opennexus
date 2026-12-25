@@ -17,13 +17,13 @@
   "id": "loginSession",
   "kicker": "STATE MACHINE",
   "name": "Login session",
-  "note": "What a session goes through, from the sign-in page to the end. The diamond is a guard: one event, three ways out. Set your own limits for tries and idle time, and check that every state has a way out.",
+  "note": "What a session goes through, from the sign-in page to the end. The diamond asks one thing and has four ways out, and no two can be true at once. Set your own limits for tries and idle time, and check that every state has a way out.",
   "order": 108,
   "outline": [
     "Login session",
     "  Start >start",
     "  Signed out",
-    "  Correct? >choice",
+    "  Password? >choice",
     "  Asking for code",
     "  New password",
     "  Locked",
@@ -43,37 +43,49 @@
       "from": "Signed out",
       "kind": "transition",
       "label": "submit",
-      "to": "Correct?"
+      "to": "Password?"
     },
     {
-      "from": "Correct?",
+      "from": "Password?",
       "kind": "transition",
-      "label": "[yes]",
+      "label": "[right, current]",
       "to": "Asking for code"
     },
     {
-      "from": "Correct?",
+      "from": "Password?",
       "kind": "transition",
-      "label": "[too old]",
+      "label": "[right, expired]",
       "to": "New password"
     },
     {
-      "from": "Correct?",
+      "from": "Password?",
       "kind": "transition",
-      "label": "[fifth miss]",
-      "to": "Locked"
+      "label": "[wrong, tries left]",
+      "to": "Signed out"
     },
     {
-      "from": "Asking for code",
+      "from": "Password?",
       "kind": "transition",
-      "label": "code fits",
-      "to": "Signed in"
+      "label": "[wrong, last try]",
+      "to": "Locked"
     },
     {
       "from": "New password",
       "kind": "transition",
       "label": "saved",
+      "to": "Asking for code"
+    },
+    {
+      "from": "Asking for code",
+      "kind": "transition",
+      "label": "right code",
       "to": "Signed in"
+    },
+    {
+      "from": "Asking for code",
+      "kind": "transition",
+      "label": "wrong code",
+      "to": "Signed out"
     },
     {
       "from": "Signed in",
@@ -94,10 +106,10 @@
       "to": "Revoked"
     },
     {
-      "from": "Idle",
+      "from": "Signed in",
       "kind": "transition",
-      "label": "25 min more",
-      "to": "Expired"
+      "label": "sign out",
+      "to": "End"
     },
     {
       "from": "Expired",
@@ -114,6 +126,18 @@
       "from": "Locked",
       "kind": "transition",
       "to": "End"
+    },
+    {
+      "from": "Idle",
+      "kind": "transition",
+      "label": "25 min more",
+      "to": "End"
+    },
+    {
+      "from": "Signed in",
+      "kind": "transition",
+      "label": "8 hours",
+      "to": "Expired"
     }
   ],
   "summary": "Sign in, idle, lock and expire",

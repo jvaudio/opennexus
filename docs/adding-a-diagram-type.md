@@ -156,7 +156,7 @@ Three optional keys on a node kind:
 steps:
 
 1. **Shape**, in `DiagramTypePackage.init`: missing or mistyped fields, an unknown key (a
-   typo), a file it names that isn't there, a starter of another type, a newer `format`.
+   typo), a file it names that isn't there, a newer `format`.
    The first problem is thrown with its path, for example
    `type.json.nodeKinds[0].look: “blob” isn’t a look`.
 2. **Fit**, in `DiagramKit.problems(_:)`: required parts, and parts that agree with each
@@ -173,7 +173,12 @@ The app's own packages are checked in two goes (OPN-323, D746). Finding the type
 starters, such as Quick Look's, never pays for them. The starters are read and checked the first
 time `DiagramTypePackage.starters` is asked for. A bad one is then left out and logged, and stops a
 debug build. `StarterStoreTests.everyBuiltInReadsWhole` reads every built-in with
-`load(folder:)`, starters and limits included, so a bad starter fails the tests before it ships.
+`load(folder:)`, limits included, and asks for its `checkedStarters`, which throws what is wrong
+with one, so a bad starter fails the tests before it ships.
+
+`load(folder:)`, for a package from elsewhere, reads the starters with the rest. A bad one is left
+out there too, the type and its other starters stay, and the first call to `starters` logs it
+without stopping anything (D894). `decode(manifest:files:source:)` refuses the whole package for it.
 
 Both throw a `DiagramKitError` naming the package. `load` also refuses a package of more
 than 256 files, with a file over 1 MB, or over 8 MB in all.
@@ -681,11 +686,13 @@ one it is a plain line. A boundary's `meaning` may be `group`, `zone`, `vpc`, `s
 - **Content rules** for new starters (`StarterContentTests.problems`): a `collection`, no
   `shelf` (Home's 25 stay as they are), two or more lower-case aliases, a root `note` that
   says how to use it, a kicker in capitals, a summary of six words or fewer with no full stop,
-  12–40 topics of six words or fewer with no repeats, a root topic that isn't the type's
+  12–40 topics of six words or fewer, a root topic that isn't the type's
   placeholder, only the type's own kinds, no placeholder text, and no real company, product or
   person (the test's `realNames`). `details`, `boundaries` and `lanes` name topics that are in
-  the outline, and so do `relationships` (`StarterLibraryTests`). Two exceptions are written
-  into the test:
+  the outline, and so do `relationships` (`StarterLibraryTests`). A text that one of these
+  names is in the outline once, since it is found by its text. No other text repeats either, but
+  for rows: a column or a member is unique in its box, and two boxes may have the same one (D895).
+  Two exceptions are written into the test:
   - In a sequence starter, each `relationships` entry (a message) counts towards the 12–40
     as well as each outline row.
   - An Architecture starter may also use the flowchart's and the threat model's kinds,
@@ -742,7 +749,7 @@ A built-in package that fails its checks is left out, and its `DiagramKitError` 
   the canvas, every edit is turned away and nothing is saved. A missing folder counts as a
   failure too ("its package is missing").
 
-A bad starter is not a bad type (OPN-323): the type loads, and the starter is left out when the
+A bad starter is not a bad type (OPN-323, D894): the type loads, and the starter is left out when the
 starters are first read. A debug build, and so the tests, stops on it as above.
 
 This works only for ids in `DiagramKit.builtInIDs` (step 1). A type id the build doesn't

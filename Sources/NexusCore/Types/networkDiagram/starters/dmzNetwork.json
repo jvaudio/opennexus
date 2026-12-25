@@ -109,12 +109,12 @@
     },
     {
       "from": "Data switch",
-      "kind": "trunk",
+      "kind": "link",
       "to": "Database server"
     },
     {
       "from": "Data switch",
-      "kind": "trunk",
+      "kind": "link",
       "to": "Backup storage"
     }
   ],

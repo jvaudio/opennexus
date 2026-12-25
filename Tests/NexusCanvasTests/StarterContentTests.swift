@@ -58,6 +58,30 @@ import Testing
         text.range(of: "\\b\(NSRegularExpression.escapedPattern(for: word))\\b", options: .regularExpression) != nil
     }
 
+    /// Texts that repeat where they may not (D895). Lines, details and boundaries find their topic
+    /// by its text, so one they name is unique in the whole starter. A row inside a box (a column,
+    /// a member) is otherwise unique in its box only: two tables may each have a `user_id`. Every
+    /// other topic's text is unique among the topics that aren't rows.
+    static func repeats(_ s: Starter, _ rows: [(text: String, depth: Int, type: String?)]) -> [String] {
+        var out: [String] = []
+        let named = Set(
+            s.relationships.flatMap { [$0.from, $0.to] } + s.details.map(\.topic)
+                + (s.boundaries + s.lanes).flatMap(\.topics))
+        let count = Dictionary(rows.map { ($0.text, 1) }, uniquingKeysWith: +)
+        for t in named.sorted() where count[t, default: 0] > 1 { out.append("“\(t)” is named, and repeats") }
+        let boxed = !DiagramDescriptor[s.type].compartments.isEmpty
+        var box = ""
+        var seen: [String: Set<String>] = [:]
+        for r in rows {
+            let isRow = boxed && r.depth > 1
+            if !isRow { box = r.text }
+            if !seen[isRow ? "in \(box)" : "", default: []].insert(r.text).inserted {
+                out.append(isRow ? "“\(r.text)” repeats in \(box)" : "“\(r.text)” repeats")
+            }
+        }
+        return out
+    }
+
     /// What's wrong with a new starter, by the authors' rules.
     static func problems(_ s: Starter) -> [String] {
         var out: [String] = []
@@ -84,7 +108,7 @@ import Testing
             }
         }
         let texts = rows.map(\.text)
-        if Set(texts).count != texts.count { bad("topic texts repeat") }
+        out += repeats(s, rows)
         if texts.first == DiagramDescriptor[s.type].rootText { bad("the root is the placeholder; name it") }
         let text = allText(s)
         for w in placeholders + realNames where contains(w, in: text) { bad("“\(w)”") }
@@ -121,6 +145,36 @@ import Testing
             let p = Self.problems(s)
             #expect(p.isEmpty, "\(s.id): \(p.joined(separator: "; "))")
         }
+    }
+
+    /// Rows of different boxes may repeat; a row within its box, and any text a line, a detail or a
+    /// boundary names, may not (D895).
+    @Test func onlyRowsOfDifferentBoxesMayRepeat() throws {
+        let roles = try #require(Self.templates.first { $0.id == "rolesSchema" })
+        let texts = roles.outline.map { Self.row($0).text }
+        #expect(texts.count { $0 == "int role_id PK, FK" } == 2, "two tables with the same column")
+        #expect(Self.problems(roles).isEmpty)
+        func problems(_ edit: (inout Starter) -> Void) -> [String] {
+            var s = roles
+            edit(&s)
+            return Self.problems(s)
+        }
+        func add(_ row: String, under box: String, _ s: inout Starter) {
+            s.outline.insert("    " + row, at: s.outline.firstIndex(of: "  " + box)! + 1)
+        }
+        #expect(problems { add("string role_name", under: "ROLE", &$0) } == ["“string role_name” repeats in ROLE"])
+        #expect(problems { add("string role_name", under: "USER", &$0) } == [], "a column of another table")
+        // A line ends on USER, and would find whichever comes first.
+        #expect(problems { add("USER", under: "SESSION", &$0) } == ["“USER” is named, and repeats"])
+        #expect(
+            problems { s in
+                s.boundaries = [Starter.Grouping(title: "Keys", topics: ["int role_id PK, FK"])]
+            } == ["“int role_id PK, FK” is named, and repeats"])
+        #expect(problems { $0.outline.append("  ROLE") }.contains("“ROLE” repeats"), "a table twice")
+        // Where nothing is drawn in rows, no text repeats at any depth.
+        var flow = try #require(Self.added.first { $0.type == .mindmap })
+        flow.outline += ["  Same words", "    Same words"]
+        #expect(Self.problems(flow).contains("“Same words” repeats"))
     }
 
     /// The 25 keep the rules they already met: aliases, short topics, no placeholders.
@@ -173,7 +227,8 @@ import Testing
     }
 
     /// No two topics overlap in any starter's laid-out canvas (a matrix cell holds its
-    /// topics, and a class or an entity its rows, so a cell and what's in it don't count).
+    /// topics, and a class or an entity its rows, so a cell or a box and what's in it don't count).
+    /// The canvas's title is over no box (D895's review).
     @Test func noTopicsOverlap() {
         for s in Self.templates {
             let h = CanvasHarness(model: s.document(today: Self.today), width: 880, height: 560)
@@ -188,11 +243,12 @@ import Testing
                 return false
             }
             let nodes = h.controller.scene.nodes.map { ($0.key, $0.value.frame.rect.insetBy(dx: 1, dy: 1)) }
-            let holds = s.type == .matrix || !DiagramDescriptor[s.type].compartments.isEmpty
+            let owners = c.compartmentOwners(parents: parents)
             var overlaps: [String] = []
             for (i, a) in nodes.enumerated() {
                 for b in nodes[(i + 1)...] where a.1.intersects(b.1) {
-                    if holds && (ancestor(a.0, of: b.0) || ancestor(b.0, of: a.0)) { continue }
+                    if s.type == .matrix && (ancestor(a.0, of: b.0) || ancestor(b.0, of: a.0)) { continue }
+                    if owners[a.0] == b.0 || owners[b.0] == a.0 { continue }
                     overlaps.append("“\(c.nodes[a.0]?.text ?? "")” and “\(c.nodes[b.0]?.text ?? "")”")
                 }
             }

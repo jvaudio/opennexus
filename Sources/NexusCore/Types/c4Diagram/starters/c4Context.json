@@ -11,85 +11,85 @@
   "id": "c4Context",
   "kicker": "C4 DIAGRAM",
   "name": "C4 system context",
-  "note": "Level 1 of C4: one box for your system, and round it everyone who uses it and every system it talks to. No technology yet. If a new colleague can follow it without you, it is done; then open the container starter for what is inside.",
+  "note": "Level 1 of C4: one box for your system, and round it everyone who uses it and every system it talks to. A neighbour of a neighbour goes in only if it explains something. No technology yet. If a new colleague can follow it without you, it is done; then open the container starter for what is inside.",
   "order": 113,
   "outline": [
-    "Clinic booking in context",
+    "Clinic bookings in context",
     "  Patient >person",
     "  Receptionist >person",
     "  Doctor >person",
-    "  Clinic booking\nBooks and reminds >system",
+    "  Bookings\nTakes and moves visits >system",
     "  Practice manager >person",
-    "  Reporting tool\nMonthly figures >externalSystem",
-    "  Identity service\nStaff sign-in >externalSystem",
+    "  Hospital lab\nSends results >externalSystem",
+    "  Health records\nPatient history >externalSystem",
+    "  Insurer portal\nChecks cover >externalSystem",
     "  Payment service\nTakes deposits >externalSystem",
     "  Message service\nTexts and email >externalSystem",
-    "  Health records\nPatient history >externalSystem",
-    "  Insurer portal\nChecks cover >externalSystem"
+    "  Bank\nHolds the account >externalSystem"
   ],
   "relationships": [
     {
       "from": "Patient",
       "kind": "relationship",
       "label": "Books visits",
-      "to": "Clinic booking\nBooks and reminds"
+      "to": "Bookings\nTakes and moves visits"
     },
     {
       "from": "Receptionist",
       "kind": "relationship",
       "label": "Moves visits",
-      "to": "Clinic booking\nBooks and reminds"
+      "to": "Bookings\nTakes and moves visits"
     },
     {
       "from": "Doctor",
       "kind": "relationship",
       "label": "Sees the day",
-      "to": "Clinic booking\nBooks and reminds"
+      "to": "Bookings\nTakes and moves visits"
     },
     {
-      "from": "Practice manager",
-      "kind": "relationship",
-      "label": "Reads",
-      "to": "Reporting tool\nMonthly figures"
-    },
-    {
-      "from": "Clinic booking\nBooks and reminds",
-      "kind": "relationship",
-      "label": "Sends counts",
-      "to": "Reporting tool\nMonthly figures"
-    },
-    {
-      "from": "Clinic booking\nBooks and reminds",
-      "kind": "relationship",
-      "label": "Signs in with",
-      "to": "Identity service\nStaff sign-in"
-    },
-    {
-      "from": "Clinic booking\nBooks and reminds",
-      "kind": "relationship",
-      "label": "Charges",
-      "to": "Payment service\nTakes deposits"
-    },
-    {
-      "from": "Clinic booking\nBooks and reminds",
-      "kind": "relationship",
-      "label": "Reminds by",
-      "to": "Message service\nTexts and email"
-    },
-    {
-      "from": "Clinic booking\nBooks and reminds",
+      "from": "Bookings\nTakes and moves visits",
       "kind": "relationship",
       "label": "Reads history",
       "to": "Health records\nPatient history"
     },
     {
-      "from": "Clinic booking\nBooks and reminds",
+      "from": "Bookings\nTakes and moves visits",
       "kind": "relationship",
       "label": "Asks",
       "to": "Insurer portal\nChecks cover"
+    },
+    {
+      "from": "Bookings\nTakes and moves visits",
+      "kind": "relationship",
+      "label": "Charges",
+      "to": "Payment service\nTakes deposits"
+    },
+    {
+      "from": "Bookings\nTakes and moves visits",
+      "kind": "relationship",
+      "label": "Reminds by",
+      "to": "Message service\nTexts and email"
+    },
+    {
+      "from": "Hospital lab\nSends results",
+      "kind": "relationship",
+      "label": "Adds results",
+      "to": "Health records\nPatient history"
+    },
+    {
+      "from": "Practice manager",
+      "kind": "relationship",
+      "label": "Checks payouts",
+      "to": "Payment service\nTakes deposits"
+    },
+    {
+      "from": "Payment service\nTakes deposits",
+      "kind": "relationship",
+      "label": "Pays out to",
+      "to": "Bank\nHolds the account"
     }
   ],
   "summary": "The system, its people and neighbours",
-  "title": "Clinic booking in context",
+  "title": "Clinic bookings in context",
   "type": "c4Diagram"
 }

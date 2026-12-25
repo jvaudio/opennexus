@@ -14,7 +14,8 @@
         "Visit controller\n[Go]\nHandles requests",
         "Staff controller\n[Go]\nChecks sign-in",
         "Booking rules\n[Go]\nFinds free slots",
-        "Payment client\n[Go]\nTakes deposits",
+        "Billing client\n[Go]\nDeposits and cover",
+        "Records client\n[Go]\nReads history",
         "Booking store\n[Go]\nSaves visits",
         "Reminder planner\n[Go]\nQueues reminders"
       ]
@@ -34,10 +35,13 @@
     "  Visit controller\n[Go]\nHandles requests >component",
     "  Staff controller\n[Go]\nChecks sign-in >component",
     "  Booking rules\n[Go]\nFinds free slots >component",
-    "  Payment client\n[Go]\nTakes deposits >component",
+    "  Billing client\n[Go]\nDeposits and cover >component",
+    "  Records client\n[Go]\nReads history >component",
     "  Booking store\n[Go]\nSaves visits >component",
     "  Reminder planner\n[Go]\nQueues reminders >component",
     "  Payment service >externalSystem",
+    "  Insurer portal >externalSystem",
+    "  Health records >externalSystem",
     "  Booking database\n[SQL] >db",
     "  Reminder queue\n[AMQP] >queue"
   ],
@@ -69,8 +73,14 @@
     {
       "from": "Booking rules\n[Go]\nFinds free slots",
       "kind": "relationship",
-      "label": "Charges by",
-      "to": "Payment client\n[Go]\nTakes deposits"
+      "label": "Bills by",
+      "to": "Billing client\n[Go]\nDeposits and cover"
+    },
+    {
+      "from": "Booking rules\n[Go]\nFinds free slots",
+      "kind": "relationship",
+      "label": "Looks up by",
+      "to": "Records client\n[Go]\nReads history"
     },
     {
       "from": "Booking rules\n[Go]\nFinds free slots",
@@ -85,15 +95,27 @@
       "to": "Reminder planner\n[Go]\nQueues reminders"
     },
     {
-      "from": "Payment client\n[Go]\nTakes deposits",
+      "from": "Billing client\n[Go]\nDeposits and cover",
       "kind": "relationship",
-      "label": "Pays [HTTPS]",
+      "label": "Charges [HTTPS]",
       "to": "Payment service"
+    },
+    {
+      "from": "Billing client\n[Go]\nDeposits and cover",
+      "kind": "relationship",
+      "label": "Asks [HTTPS]",
+      "to": "Insurer portal"
+    },
+    {
+      "from": "Records client\n[Go]\nReads history",
+      "kind": "relationship",
+      "label": "Reads [HTTPS]",
+      "to": "Health records"
     },
     {
       "from": "Booking store\n[Go]\nSaves visits",
       "kind": "relationship",
-      "label": "Writes [SQL]",
+      "label": "Reads, writes [SQL]",
       "to": "Booking database\n[SQL]"
     },
     {

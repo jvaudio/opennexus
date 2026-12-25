@@ -11,7 +11,7 @@
   "id": "rolesSchema",
   "kicker": "ER DIAGRAM",
   "name": "Users and roles schema",
-  "note": "Give permissions to roles and roles to people, never permissions to people. The two tables in the middle hold the pairs. A leaver loses everything when their USER_ROLE rows go; sessions end with them.",
+  "note": "Give permissions to roles and roles to people, never permissions to people. The two tables in the middle hold the pairs. When someone leaves, delete their USER_ROLE rows and their SESSION rows too: a session belongs to the user, not to a role, and lasts until it expires.",
   "order": 106,
   "outline": [
     "Access database",
@@ -31,8 +31,8 @@
     "    int role_id PK",
     "    string role_name",
     "  ROLE_PERMISSION",
+    "    int role_id PK, FK",
     "    int permission_id PK, FK",
-    "    int role_id FK, PK",
     "  PERMISSION",
     "    int permission_id PK",
     "    string action"
