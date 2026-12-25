@@ -181,6 +181,34 @@ import Testing
         try roundTrip(c)
     }
 
+    /// A relationship ends on what it says it does, a topic or a zone, when the topic's id is what a zone
+    /// is called in the text.
+    @Test func aTopicCalledAsAZoneIsATopic() throws {
+        var e = blank("flowchart", "Start")
+        let inside = try e.addChild(of: e.canvas.root, text: "Inside")
+        try e.detach(inside, at: CanvasPoint(x: 500, y: 0))
+        let zone = e.addZone(title: "Area", origin: CanvasPoint(x: 420, y: -80), members: [inside])
+        var c = e.canvas
+        let topic = NodeID("zone_\(zone)")
+        c.nodes[topic] = Node(text: "Topic", kind: .topic)
+        c.nodes[c.root]?.children = [topic]
+        c.relationships = [
+            Relationship(id: "r1", from: .topic(c.root), to: .topic(topic), label: "to the topic"),
+            Relationship(id: "r2", from: .topic(c.root), to: .zone(zone), label: "to the zone"),
+            Relationship(id: "r3", from: .zone(zone), to: .topic(topic), label: "both"),
+        ]
+        let text = MermaidFormat.export(c)
+        #expect(
+            text.hasSuffix(
+                """
+                    n1 -.->|to the topic| zone_\(zone)
+                    n1 -.->|to the zone| Gzone_\(zone)
+                    Gzone_\(zone) -.->|both| zone_\(zone)
+
+                """), "\(text)")
+        try roundTrip(c)
+    }
+
     /// Mermaid's words and brackets in a mind map, whose ordinary names stand alone.
     @Test func mindMapNames() throws {
         var e = blank("mindmap", "Say \"hi\" (now)")
@@ -382,6 +410,10 @@ import Testing
         #expect(c.boundaries.count == 100 && c.boundaries.allSatisfy { $0.nodes.count == 2 })
         #expect(report.skipped.isEmpty)
         #expect(throws: ImportError.invalid("f", "its subgraphs are more than 100 deep")) { try load(nested(101)) }
+        // By the file's name, not the title it gives itself.
+        #expect(throws: ImportError.invalid("f", "its subgraphs are more than 100 deep")) {
+            try load("---\ntitle: Mine\n---\n" + nested(101))
+        }
         let many = (1...300).map { "n\($0)" }.joined(separator: " & ")
         #expect(throws: ImportError.invalid("f", "it has more than 50000 lines")) {
             try load("flowchart TD\n\(mark)\(many) --> \(many)\n")
