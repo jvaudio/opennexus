@@ -274,7 +274,8 @@ extension HostedTests {
             let front = ws.keyWindow
             let window = UIWindow(windowScene: ws)
             let root = UIHostingController(
-                rootView: TouchDocumentScreen(model: m).environment(\.horizontalSizeClass, compact ? .compact : .regular))
+                rootView: TouchDocumentScreen(model: m).environment(
+                    \.horizontalSizeClass, compact ? .compact : .regular))
             window.rootViewController = root
             window.makeKeyAndVisible()
             defer {

@@ -62,7 +62,8 @@ public enum MapContext {
     /// `notes: false` keeps notes out (Settings › Privacy & Data › Let AI read notes). `cut`
     /// shortens a long note: for a request, `Masker.cut`, since the request is masked only later
     /// and half an address isn't recognised as one.
-    public static func outline(_ c: Canvas, from top: NodeID? = nil, depth: Depth = .balanced, notes: Bool = true,
+    public static func outline(
+        _ c: Canvas, from top: NodeID? = nil, depth: Depth = .balanced, notes: Bool = true,
         cut: (String, Int) -> String = { String($0.prefix($1)) }
     ) -> String {
         var lines: [String] = []
