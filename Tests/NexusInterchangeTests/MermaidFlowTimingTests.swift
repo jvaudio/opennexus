@@ -55,6 +55,21 @@ import TimingBudget
         let measured = timed("\(name), \(kind)", ms, under: Self.limit)
         #expect(ms < Self.limit, "\(measured)")
     }
+    /// One group opened in itself 20,000 times is refused at the hundred and first: read to its end it took
+    /// a C4 file 23 seconds and a state machine 28.
+    @Test(arguments: MermaidFlowTests.nesting) func openedInItselfIsRefusedAtOnce(_ kind: String, _ what: String) throws
+    {
+        let data = Data(MermaidFlowTests.reopened(kind, 20_000).utf8)
+        var refusal: ImportError?
+        let took = ContinuousClock().measure {
+            do { _ = try Interchange.importFile(name: "f.mmd", data: data) } catch { refusal = error as? ImportError }
+        }
+        #expect(refusal == .invalid("f", "its \(what) are more than 100 deep"))
+        let ms = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
+        let measured = timed("20,000 reopened, \(kind)", ms, under: 1_000)
+        #expect(ms < 1_000, "\(measured)")
+    }
+
     // MARK: Names that are nothing
 
     /// What an import gives, or nil when it hasn't ended in twenty seconds. It has a thread of its own, so

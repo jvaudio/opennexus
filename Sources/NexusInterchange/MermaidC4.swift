@@ -255,10 +255,13 @@ public enum MermaidC4 {
     static var otherArguments: String { CoreText.t("Other C4 arguments") }
 
     /// Reads a C4 diagram's text (its header line already read). Nil when no such type is loaded.
-    static func parse(_ lines: [String], title: String, report: inout ImportReport) -> ICanvas? {
+    static func parse(_ lines: [String], title: String, report: inout ImportReport) throws -> ICanvas? {
         guard let type = self.type else { return nil }
         var reader = Reader(rest: lines.joined(separator: "\n")[...], report: report)
         reader.read()
+        if reader.isTooDeep {
+            throw ImportError.invalid(title, "its boundaries are more than \(MermaidFlowReader.maxDepth) deep")
+        }
         report = reader.report
 
         var groups: [ICanvas.Group] = []
@@ -340,6 +343,8 @@ public enum MermaidC4 {
         /// The boundaries open here, outermost first.
         var open: [String] = []
         var place = 0
+        /// Whether more boundaries are open at once than are read (D908).
+        var isTooDeep = false
 
         /// Takes `pattern` from the start of the text.
         mutating func take<T>(_ pattern: Regex<T>) -> T? {
@@ -355,7 +360,7 @@ public enum MermaidC4 {
         }
 
         mutating func read() {
-            while true {
+            while !isTooDeep {
                 rest = rest.drop(while: \.isWhitespace)
                 if rest.isEmpty { return }
                 let start = rest
@@ -494,6 +499,10 @@ public enum MermaidC4 {
 
         mutating func boundary(_ macro: String, _ arguments: [Argument]) -> Bool {
             guard take(/\s*\{/) != nil else { return false }
+            guard open.count < MermaidFlowReader.maxDepth else {
+                isTooDeep = true
+                return true
+            }
             let own = MermaidC4.boundaries.first { $0.macro == macro }?.meaning
             let isNode = macro.contains("Node")
             let f = fields(
@@ -551,6 +560,6 @@ extension MermaidFormat.Flavour {
     public static let c4 = MermaidFormat.Flavour(
         "c4", headers: ["C4Context", "C4Container", "C4Component"],
         opens: { ["c4context", "c4container", "c4component"].contains($0) }, note: MermaidC4.note,
-        write: { MermaidC4.export($0) }, read: { MermaidC4.parse($0, title: $1, report: &$2) },
+        write: { MermaidC4.export($0) }, read: { try MermaidC4.parse($0, title: $1, report: &$2) },
         plantUML: { PlantUMLFormat.graph($0) })
 }
