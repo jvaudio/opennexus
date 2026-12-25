@@ -3,8 +3,8 @@ import NexusFormat
 
 /// Set Password… and Remove Password, as the Mac's and the iPad's documents both do them: the
 /// new key is derived, and it's remembered when asked and Settings › Files allows. The old key's
-/// Keychain item stays until everything it opened has been written again (D788):
-/// `SessionFile.wrote` forgets it. Refused while the document is read-only (OPN-297), before
+/// Keychain item stays until everything it opened has been written again (D788), and after a
+/// removal for good (OPN-385): `SessionFile.wrote` forgets it. Refused while the document is read-only (OPN-297), before
 /// anything changes: no save would write the file with the new key, so the file would keep the
 /// old password while the one remembered for it was gone.
 ///

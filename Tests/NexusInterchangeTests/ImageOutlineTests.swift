@@ -857,6 +857,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         image.draw(in: CGRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
         let im = try Interchange.importFile(name: "garden.png", data: rep.representation(using: .png, properties: [:])!)
+        #expect(VisionProbe.failed(in: im.report.approximationLines) == nil, "\(VisionProbe.broke)")
         #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         let c = im.canvases[0]
         func children(_ id: NodeID) -> [String] { c.nodes[id]?.children.compactMap { c.nodes[$0]?.text } ?? [] }
@@ -948,6 +949,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
     func fishboneSubCausesReadBack(headRight: Bool) throws {
         let png = Self.fishboneWithSubCauses(headRight: headRight)
         let im = try Interchange.importFile(name: "fishbone.png", data: png)
+        #expect(VisionProbe.failed(in: im.report.approximationLines) == nil, "\(VisionProbe.broke)")
         #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         let c = im.canvases[0]
         func outline(_ id: NodeID, _ d: Int = 0) -> String {
@@ -989,6 +991,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
                 ("Pasta", 48, 26),
             ], size: CGSize(width: 700, height: 360))
         let im = try Interchange.importFile(name: "trip.png", data: png)
+        #expect(VisionProbe.failed(in: im.report.approximationLines) == nil, "\(VisionProbe.broke)")
         #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         #expect(im.report.format == "Image")
         let c = im.canvases[0]
@@ -1023,6 +1026,7 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         }
         pdf.closePDF()
         let im = try Interchange.importFile(name: "garden.pdf", data: data as Data)
+        #expect(VisionProbe.failed(in: im.report.approximationLines) == nil, "\(VisionProbe.broke)")
         #expect(im.report.approximationLines.isEmpty, "Vision's accurate recogniser failed; the fast one read this")
         let c = im.canvases[0]
         #expect(c.nodes[c.root]?.text == "Garden")
@@ -1128,8 +1132,37 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
             im.canvases.map(texts) == [
                 ["Kickoff", "First point"], ["Kickotf", "First point"], ["Kickotf", "First point"],
             ])
-        #expect(im.report.approximationLines == ["Text read with the faster recogniser, which can be rougher ×2"])
+        #expect(
+            im.report.approximationLines == [
+                "Text on pages 2–3 read with the faster recogniser, which can be rougher"
+            ])
         #expect(r.calls == [.accurate, .accurate, .fast, .fast])
+    }
+
+    /// OPN-360: which pages to look at again.
+    @Test(arguments: [([2], "page 2"), ([1, 2, 3, 5], "pages 1–3, 5"), ([4, 1], "pages 1, 4"), ([7, 7], "page 7")])
+    func pagesAreNamedByTheirNumbers(_ pages: [Int], _ said: String) {
+        #expect(ImageImport.named(pages) == said)
+    }
+
+    /// OPN-360: several files' reports as one, each line saying which file it's about.
+    @Test func reportsOfFilesMergedTogetherBecomeOne() throws {
+        var a = ImportReport(source: "a.xmind", format: "Xmind")
+        a.topics = 3
+        a.skip("Audio note", 2)
+        var b = ImportReport(source: "b.pdf", format: "Image")
+        b.topics = 4
+        b.canvases = 1
+        b.approximate("Text on page 2 read with the faster recogniser, which can be rougher")
+        #expect(ImportReport.merged([]) == nil)
+        #expect(ImportReport.merged([a]) == a, "one file's report is as File › Import… shows it")
+        let both = try #require(ImportReport.merged([a, b]))
+        #expect(both.source == "a.xmind, b.pdf" && both.topics == 7 && both.canvases == 1)
+        #expect(both.lines == ["a.xmind: Audio note ×2"])
+        #expect(
+            both.approximationLines == [
+                "b.pdf: Text on page 2 read with the faster recogniser, which can be rougher"
+            ])
     }
 
     @Test func theReportSaysNothingWhileTheAccurateRecogniserWorks() throws {

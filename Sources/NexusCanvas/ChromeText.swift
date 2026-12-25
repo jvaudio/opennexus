@@ -137,15 +137,19 @@ extension View {
 
 /// The chrome's secondary and tertiary text: greys darker than the system's (lighter in Dark
 /// Mode), so small text keeps 4.5:1 against the chrome's backgrounds, which the iPad's
-/// accessibility audit checks (M47b, D402). The Mac's secondary text uses the same grey, as
-/// the system's `.secondary` is under 4:1 in Light Mode (OPN-287, D732); its tertiary text is
-/// still the system's `.tertiary`.
+/// accessibility audit checks (M47b, D402). The Mac uses the same greys, as the system's
+/// `.secondary` is under 4:1 in Light Mode (OPN-287, D732) and its `.tertiary` under 2:1
+/// (OPN-354). On a selected row's accent colour no grey can be read, so there both are the
+/// colour the system gives a selected row's text (OPN-362).
 public struct ChromeTextStyle: ShapeStyle {
     let level: Int
 
     public func resolve(in environment: EnvironmentValues) -> some ShapeStyle {
         #if os(macOS)
-        level == 2 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.settingsSecondary)
+        if environment.backgroundProminence == .increased {
+            return Color(nsColor: .alternateSelectedControlTextColor)
+        }
+        return level == 2 ? Color(nsColor: .chromeTertiary) : Color.settingsSecondary
         #else
         Color(uiColor: level == 2 ? .chromeTertiary : .chromeSecondary)
         #endif
@@ -197,6 +201,13 @@ extension NSColor {
         NSColor(name: nil) {
             $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
                 ? NSColor(white: 0.70, alpha: 1) : NSColor(white: 0.36, alpha: 1)
+        }
+    }
+    /// The iPad's: 5:1 on white; 5.8:1 on Dark Mode's card background.
+    static var chromeTertiary: NSColor {
+        NSColor(name: nil) {
+            $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? NSColor(white: 0.60, alpha: 1) : NSColor(white: 0.43, alpha: 1)
         }
     }
 }

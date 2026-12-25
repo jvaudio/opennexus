@@ -53,7 +53,7 @@ public final class TouchScene: FileWindow {
     @ObservationIgnored private var placed = false
     /// The system closed the window, or reclaimed it: nothing opens in it any more.
     @ObservationIgnored private var gone = false
-    @ObservationIgnored private var disconnection: (any NSObjectProtocol)?
+    @ObservationIgnored private var sceneObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var openings: [Opening] = []
 
     public var heldFiles: [URL] { (document.map { [$0.document.fileURL] } ?? []) + openings.map(\.url) }
@@ -76,16 +76,36 @@ public final class TouchScene: FileWindow {
         placed = true
         gone = false
         Self.windows.add(self)
-        if let disconnection { NotificationCenter.default.removeObserver(disconnection) }
-        disconnection = NotificationCenter.default.addObserver(
-            forName: UIScene.didDisconnectNotification, object: s, queue: .main
-        ) { _ in MainActor.assumeIsolated { self.left() } }
+        stopObserving()
+        sceneObservers = [
+            NotificationCenter.default.addObserver(
+                forName: UIScene.didDisconnectNotification, object: s, queue: .main
+            ) { _ in MainActor.assumeIsolated { self.left() } },
+            NotificationCenter.default.addObserver(
+                forName: UIScene.didEnterBackgroundNotification, object: s, queue: .main
+            ) { _ in MainActor.assumeIsolated { self.enteredBackground() } },
+        ]
+    }
+
+    private func stopObserving() {
+        for o in sceneObservers { NotificationCenter.default.removeObserver(o) }
+        sceneObservers = []
     }
 
     private func left() {
-        if let disconnection { NotificationCenter.default.removeObserver(disconnection) }
-        disconnection = nil
+        stopObserving()
         Self.windows.windowGone(self)
+    }
+
+    /// The system may discard the app from here without another word, so the document is saved
+    /// now, with the text still being typed.
+    func enteredBackground(saved: @escaping @MainActor () -> Void = {}) {
+        guard let document else { return saved() }
+        let time = BackgroundTime()
+        document.saveInBackground {
+            time.end()
+            saved()
+        }
     }
 
     /// The window has gone (D784): its document is saved and closed, with time to finish if the
@@ -178,7 +198,12 @@ public final class TouchScene: FileWindow {
             say(Loc.f("“%@” looks like the file already open here, so it wasn’t opened again", Self.name(url)))
             return nil
         case .here:
-            if let o = openings.first(where: { FileIdentity.isSame($0.url, url) }) {
+            if let i = openings.firstIndex(where: { FileIdentity.isSame($0.url, url) }) {
+                // Asked for again: it's what the person wants here now, whatever came between.
+                let o = openings.remove(at: i)
+                shown.changed()
+                o.asked = shown.now
+                openings.append(o)
                 if let then { o.then.append(then) }
             } else if let document {
                 then?(document)
@@ -191,7 +216,7 @@ public final class TouchScene: FileWindow {
         case .open: break
         }
         shown.changed()
-        let opening = Opening(url: url, then: then.map { [$0] } ?? [])
+        let opening = Opening(url: url, asked: shown.now, then: then.map { [$0] } ?? [])
         openings.append(opening)
         home.downloading.insert(url)
         return run {
@@ -212,6 +237,12 @@ public final class TouchScene: FileWindow {
                 self.bringForward(other, showing: url)
                 return
             }
+            if self.movedOn(since: opening) {
+                await doc.closed()
+                self.reloadHome()
+                self.say(Loc.f("“%@” is ready · open it from Home", Self.name(url)))
+                return
+            }
             let m = self.show(doc)
             m.resumeSession()
             m.findConflictCopies(offer: true)
@@ -227,11 +258,21 @@ public final class TouchScene: FileWindow {
     /// A file on its way to this window's screen, and what to do once it's there.
     private final class Opening {
         let url: URL
+        /// When it was last asked for.
+        var asked: ShownDocument.Moment
         var then: [(TouchDocumentModel) -> Void]
-        init(url: URL, then: [(TouchDocumentModel) -> Void]) {
+        init(url: URL, asked: ShownDocument.Moment, then: [(TouchDocumentModel) -> Void]) {
             self.url = url
+            self.asked = asked
             self.then = then
         }
+    }
+
+    /// Whether the person has gone on to another map while this file was on its way, from iCloud
+    /// perhaps: it doesn't replace that one, as an import doesn't (D784, OPN-373). Having only
+    /// closed the map that was here isn't going on to another.
+    private func movedOn(since o: Opening) -> Bool {
+        !shown.isStill(o.asked) && (document != nil || openings.last !== o)
     }
 
     /// Activates the window that has the file; this one stays as it is and says why.
@@ -420,13 +461,19 @@ public final class TouchScene: FileWindow {
                 )
             return
         }
-        Task { @MainActor in
+        openSharedMap { try await center.importLink(link) }
+    }
+
+    /// The map a link carries, once `read` has it: on screen as an import's is, or only saved if
+    /// the person has opened something else meanwhile (OPN-373).
+    @discardableResult
+    func openSharedMap(_ read: @escaping @MainActor () async throws -> Imported) -> Task<Void, Never> {
+        let started = shown.now
+        return Task { @MainActor in
             do {
-                let imported = try await center.importLink(link)
-                self.newDocument(imported.document, named: imported.report.source, fresh: false) { m in
-                    if let first = imported.document.canvasOrder.first { m.controller.switchCanvas(to: first) }
-                    m.controller.showImportReport(imported.report)
-                }
+                let landing = self.land(try await read(), since: started)
+                self.landing = landing
+                await landing.value
             } catch {
                 self.error = Loc.t("Couldn’t open the share link") + "\n" + String(describing: error)
             }

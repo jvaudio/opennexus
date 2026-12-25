@@ -270,6 +270,12 @@ extension TouchCanvasView: UIGestureRecognizerDelegate, UIContextMenuInteraction
     @discardableResult
     func handle(_ chord: KeyChord, characters: String?) -> Bool {
         let chord = chord.escapeAlias
+        // The question about a lost password is up, and the canvas has the keys: Return and Escape are
+        // its default, and don't edit the map behind it (D877).
+        if controller.store.passwordGone != nil, chord.modifiers.isEmpty, chord.key == .return || chord.key == .escape {
+            SessionFile.answer(.later, controller)
+            return true
+        }
         switch controller.handleKey(chord, characters: characters) {
         case .handled:
             return true

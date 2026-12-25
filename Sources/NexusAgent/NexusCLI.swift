@@ -35,6 +35,8 @@ public enum NexusCLI {
         public var team: String?
         /// This binary's path, for the Git settings `nexus git setup` writes.
         public var executable: String?
+        /// How `export` puts a file where there was none.
+        var mover = NewFileMover()
         public init(cwd: URL, home: URL, variables: [String: String], team: String?, executable: String? = nil) {
             self.cwd = cwd
             self.home = home
@@ -319,16 +321,34 @@ public enum NexusCLI {
                 path: url.deletingPathExtension().lastPathComponent + suffix + "." + format.fileExtension)
         let target = out.map { file($0, env) } ?? beside
         guard force || refusals([target], io).isEmpty else { return 1 }
-        try MapFiles.write(data, to: target)
-        io.print(target.path)
-        return 0
+        return try write([(target, data)], force: force, io, env) ? 0 : 1
+    }
+
+    /// Writes an export's files and prints their paths. Without `--force` nothing is replaced,
+    /// not even a file that appears after the check (OPN-362): all the files are written or none.
+    static func write(_ files: [(url: URL, data: Data)], force: Bool, _ io: IO, _ env: Environment) throws -> Bool {
+        if force {
+            for f in files { try MapFiles.write(f.data, to: f.url) }
+        } else {
+            do { try env.mover.write(files) } catch let blocked as NewFileMover.Blocked {
+                guard blocked.error is NewFileMover.Exists else { throw blocked.error }
+                refuse(blocked.url, io)
+                return false
+            }
+        }
+        for f in files { io.print(f.url.path) }
+        return true
+    }
+
+    static func refuse(_ url: URL, _ io: IO) {
+        io.err("nexus export: \(url.path) already exists (use --force to replace it)\n")
     }
 
     /// The export's files that are already there, each named on stderr: without `--force`,
     /// nothing is written over them (OPN-294, D729).
     static func refusals(_ targets: [URL], _ io: IO) -> [URL] {
         let taken = targets.filter { FileManager.default.fileExists(atPath: $0.path) }
-        for t in taken { io.err("nexus export: \(t.path) already exists (use --force to replace it)\n") }
+        for t in taken { refuse(t, io) }
         return taken
     }
 
@@ -356,11 +376,7 @@ public enum NexusCLI {
         let targets = files.map { folder.appending(path: $0.name) }
         guard force || refusals(targets, io).isEmpty else { return 1 }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for (f, target) in zip(files, targets) {
-            try MapFiles.write(f.data, to: target)
-            io.print(target.path)
-        }
-        return 0
+        return try write(zip(targets, files.map(\.data)).map { ($0, $1) }, force: force, io, env) ? 0 : 1
     }
 
     // MARK: new and import

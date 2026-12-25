@@ -141,7 +141,8 @@ public final class ImageImportProgress: Identifiable {
     /// The reader is done, whatever is still to be shown: too late to ask for a window for
     /// taking long.
     @ObservationIgnored private var readerDone = false
-    @ObservationIgnored private var task: Task<Void, Never>?
+    /// The reading; it ends once its outcome has been told.
+    @ObservationIgnored private(set) var task: Task<Void, Never>?
     @ObservationIgnored private let read: Reader
 
     public init(name: String, read: Reader? = nil) {

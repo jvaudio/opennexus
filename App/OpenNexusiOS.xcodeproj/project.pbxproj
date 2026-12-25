@@ -17,6 +17,7 @@
 		A451D137E2B3FC01137483D5 /* NexusShared in Frameworks */ = {isa = PBXBuildFile; productRef = EB6456BF71AC62ED2158ED2E /* NexusShared */; };
 		AA7C7B35F94B5646905AEAE1 /* NexusTouchKit in Frameworks */ = {isa = PBXBuildFile; productRef = F7A579D56995C7805D9A56A8 /* NexusTouchKit */; };
 		BB06705CD68B93FFF85C19E6 /* OpenNexusKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5A000269FF747B8CCE0B264A /* OpenNexusKit */; };
+		C7D1A04E52B96F3388E1D26A /* VisionProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E90B3C41DA7F82662C4E57B /* VisionProbe.swift */; };
 		DE39BF511510BBB3B0D6DD32 /* NexusTouchKit in Frameworks */ = {isa = PBXBuildFile; productRef = E962BB190EDA913EC306F61D /* NexusTouchKit */; };
 		E3B063B5B359764606730078 /* Share.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1C1FA8CCF194EA87D265525 /* Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		F4B8D0B9CCD4433FB8B1D950 /* OpenNexusKit in Frameworks */ = {isa = PBXBuildFile; productRef = 2367ECEF38A9209978FC6B5C /* OpenNexusKit */; };
@@ -95,6 +96,7 @@
 		42D9833CC154912EF370005B /* Widgets.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = Widgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4B8AE1BCF3684B34EFCF8243 /* OpenNexus.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OpenNexus.entitlements; sourceTree = "<group>"; };
 		58D5C91323BC49D262E642E0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		5E90B3C41DA7F82662C4E57B /* VisionProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VisionProbe.swift; path = ../Tests/VisionProbe/VisionProbe.swift; sourceTree = "<group>"; };
 		8BC00FCF899E41710044A076 /* QuickLookPreview.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = QuickLookPreview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1C1FA8CCF194EA87D265525 /* Share.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = Share.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A4610D3AD0C88602BCC47964 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -198,6 +200,7 @@
 				24D7FE696B6E8874DC46BBEA /* OpenNexus */,
 				DA39E2827CE0251A55932821 /* Extensions */,
 				366CD11000D8F3F6E8F8F156 /* Tests */,
+				5E90B3C41DA7F82662C4E57B /* VisionProbe.swift */,
 				3A8A47BADCEC9C394EAEBEDD /* UITests */,
 				6F62444DEF9BC459860C3EB5 /* Support */,
 				AD76124CAB8534220753CC8A /* Base.xcconfig */,
@@ -627,6 +630,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C7D1A04E52B96F3388E1D26A /* VisionProbe.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

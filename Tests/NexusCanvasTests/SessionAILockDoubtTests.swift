@@ -42,12 +42,14 @@ extension CollabFileTests {
         let then = how == .end ? "The session ends once it has." : "You leave the session once it has."
         #expect(toast(locker) == "Your on-device AI setting hasn’t reached the others yet. " + then)
         #expect(!other.store.model.aiLocalOnly)
+        // Taken while the relay is still silent: once it answers, the session can end for the other at
+        // any moment, and asking for its session then is a race with that ending.
+        let others: CollabSession? = try how == .end ? #require(other.session) : nil
         relay.offline = false
         await whenLocked(other.store) { isLocked(other) }
         await whenReplica(s) { locker.store.collab == nil }
         #expect(isLocked(locker))
-        if how == .end {
-            let others = try #require(other.session)
+        if let others {
             await whenReplica(others) { other.store.collab == nil }
             #expect(isLocked(other))
         }

@@ -111,7 +111,12 @@ final class TouchTextEditor: UITextView, UITextViewDelegate {
         attributedText = style.uiAttributed(session.text, marks: session.marks, color: color)
         typingAttributes = style.uiAttributes(color: color)
         let length = (text as NSString).length
-        selectedRange = session.selectAll ? NSRange(location: 0, length: length) : NSRange(location: length, length: 0)
+        if let r = session.caret, NSMaxRange(r) <= length {
+            selectedRange = r
+        } else {
+            selectedRange =
+                session.selectAll ? NSRange(location: 0, length: length) : NSRange(location: length, length: 0)
+        }
         undoManager?.removeAllActions()
     }
 
@@ -246,6 +251,10 @@ final class TouchTextEditor: UITextView, UITextViewDelegate {
         case .tab where chord.modifiers.isEmpty: "\t"
         default: nil
         }
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        if node != nil { controller?.editorSelection = selectedRange }
     }
 
     func textViewDidChange(_ textView: UITextView) {
