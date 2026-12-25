@@ -65,5 +65,8 @@ jobs:
             [ "$n" -gt 0 ] && printf '%-18s items %-6s size %s\n' "$pat" "$n" "$(find "$T" -maxdepth 1 -name "$pat" -print0 2>/dev/null | xargs -0 du -sch 2>/dev/null | tail -1 | cut -f1)"
           done
           true
+          echo "--- the simulator CI itself uses (by its name), one total"
+          U=$(xcrun simctl list devices 2>/dev/null | sed -n 's/.*OpenNexus CI iPad (\([0-9A-F-]*\)).*/\1/p' | head -1)
+          if [ -n "$U" ]; then total "OpenNexus CI iPad" "$HOME/Library/Developer/CoreSimulator/Devices/$U"; else echo "OpenNexus CI iPad: not found"; fi
           echo "--- simulators: count of devices"
           xcrun simctl list devices 2>/dev/null | grep -c -E '\((Booted|Shutdown)\)' || true
