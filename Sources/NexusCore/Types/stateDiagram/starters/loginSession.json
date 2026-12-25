@@ -29,8 +29,8 @@
     "  Locked",
     "  Signed in",
     "  Idle",
-    "  Expired",
     "  Revoked",
+    "  Expired",
     "  End >end"
   ],
   "relationships": [
@@ -82,10 +82,10 @@
       "to": "Idle"
     },
     {
-      "from": "Signed in",
+      "from": "Idle",
       "kind": "transition",
-      "label": "8 hours",
-      "to": "Expired"
+      "label": "active again",
+      "to": "Signed in"
     },
     {
       "from": "Signed in",
@@ -97,7 +97,7 @@
       "from": "Idle",
       "kind": "transition",
       "label": "25 min more",
-      "to": "End"
+      "to": "Expired"
     },
     {
       "from": "Expired",

@@ -67,7 +67,7 @@
       "from": "On hold",
       "kind": "transition",
       "label": "cleared",
-      "to": "Shipped"
+      "to": "Packing"
     },
     {
       "from": "Packing",
