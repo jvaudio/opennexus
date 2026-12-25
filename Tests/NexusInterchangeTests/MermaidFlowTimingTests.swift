@@ -57,19 +57,12 @@ import TimingBudget
     }
     // MARK: Names that are nothing
 
-    /// What an import gives, or nil when it hasn't ended in twenty seconds. It has a thread of its own, so
-    /// one that never ends fails its test and not the run.
+    /// What an import gives, or nil when it hasn't ended in twenty seconds: one that never ends fails its
+    /// test and not the run.
     static func importedInTime(_ text: String) -> Result<Imported, any Error>? {
-        final class Box: @unchecked Sendable { var result: Result<Imported, any Error>? }
-        let box = Box()
-        let done = DispatchSemaphore(value: 0)
-        let thread = Thread {
-            box.result = Result { try Interchange.importFile(name: "f.mmd", data: Data(text.utf8)) }
-            done.signal()
+        SmallStack.run(bytes: 8 << 20, seconds: 20) {
+            try Interchange.importFile(name: "f.mmd", data: Data(text.utf8))
         }
-        thread.stackSize = 8 << 20
-        thread.start()
-        return done.wait(timeout: .now() + 20) == .success ? box.result : nil
     }
 
     /// After `subgraph`: blanks of every kind, nothing in quotes or brackets.
