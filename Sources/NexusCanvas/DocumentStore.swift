@@ -178,10 +178,13 @@ public final class DocumentStore {
     public enum ChangeKind: Sendable { case done, undone, redone, remote }
 
     /// A store for content in hand: its AI lock is `model`'s flag.
-    public init(model: DocumentModel) {
+    public convenience init(model: DocumentModel) { self.init(model: model, onDevice: AppleEngine()) }
+
+    /// The same, with `onDevice` standing in for Apple's model (tests).
+    package init(model: DocumentModel, onDevice: any AIEngine) {
         self.model = model
         fileHasLock = model.aiLocalOnly
-        ai = DocumentAI(read: model.aiLocalOnly)
+        ai = DocumentAI(read: model.aiLocalOnly, onDevice: onDevice)
     }
 
     /// A store for a document whose file isn't read yet (the app's documents, as they're made):

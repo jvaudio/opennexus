@@ -112,6 +112,46 @@ public enum Masker {
         return ns as String
     }
 
+    /// The start of `s`, at most `count` characters, for a text shortened before it is masked:
+    /// it ends before anything in `s` that masking would find and the shorter text would hold
+    /// only part of, or no longer be recognised in. Built-in patterns count whatever the
+    /// options say, so that turning one on before the request is masked changes nothing.
+    public static func cut(_ s: String, to count: Int, options: Options) -> String {
+        guard let end = s.index(s.startIndex, offsetBy: count, limitedBy: s.endIndex), end < s.endIndex else {
+            return s
+        }
+        var o = options
+        o.kinds.formUnion([.emails, .keys, .phones])
+        let found = ranges(s, o).sorted { $0.location < $1.location }
+        let whole = s as NSString
+        var at = NSRange(s.startIndex..<end, in: s).length
+        while at > 0 {
+            if let over = found.first(where: { $0.location < at && NSMaxRange($0) > at }) {
+                at = over.location
+                continue
+            }
+            let kept = ranges(whole.substring(to: at), o)
+            guard
+                let lost = found.first(where: { r in
+                    NSMaxRange(r) <= at && !kept.contains { NSIntersectionRange($0, r).length == r.length }
+                })
+            else { break }
+            at = lost.location
+        }
+        return whole.substring(to: at)
+    }
+
+    /// Everything `options` finds in `s`, also what another kind took first (`scan`).
+    private static func ranges(_ s: String, _ options: Options) -> [NSRange] {
+        let all =
+            patterns.filter { options.kinds.contains($0.0) }.map(\.1)
+            + (options.kinds.contains(.custom) ? options.custom.filter { !$0.isEmpty } : [])
+        let whole = NSRange(location: 0, length: (s as NSString).length)
+        let matched = all.compactMap { try? NSRegularExpression(pattern: $0) }
+            .flatMap { $0.matches(in: s, range: whole).map(\.range) }.filter { $0.length > 0 }
+        return matched + scan(s, node: "n", field: "text", options: options).map(\.range)
+    }
+
     static func scan(_ s: String, node: NodeID, field: String, options: Options = Options()) -> [Hit] {
         var hits: [Hit] = []
         let ns = s as NSString

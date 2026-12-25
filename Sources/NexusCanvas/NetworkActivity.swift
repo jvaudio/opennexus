@@ -55,9 +55,15 @@ public enum NetworkActivity {
     /// iPad's and the iPhone's say the app connects itself, and for what.
     public static func summary(_ prefs: Preferences, log: [NetLogEntry], on device: HostDevice) -> String {
         guard device == .mac else { return appSummary(prefs, log: log, on: device) }
-        var s = Loc.t(
-            "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus itself has no network permission, so macOS blocks any connection it might try."
-        )
+        var s =
+            chosenCloud(prefs, on: device).map {
+                $0 + " "
+                    + Loc.t(
+                        "OpenNexus itself has no network permission, so macOS blocks any connection it might try.")
+            }
+            ?? Loc.t(
+                "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus itself has no network permission, so macOS blocks any connection it might try."
+            )
         // Each sentence follows the switch the feature's own gate reads, so none can say the
         // service connects to nothing while one of them may connect (review on PR #30).
         // A local AI server is reached through the service with the network off (D563).
@@ -136,14 +142,31 @@ public enum NetworkActivity {
         return s
     }
 
+    /// The summary's first sentences while requests go to a cloud provider (D739): it's chosen in
+    /// Settings › AI and on. Nil otherwise, when no prompt leaves the device.
+    static func chosenCloud(_ prefs: Preferences, on device: HostDevice) -> String? {
+        ProviderSettings.chosenCloud(prefs, device: device).map {
+            device.says(
+                Loc.f(
+                    "Documents never leave this Mac unsealed. AI prompts go to %@ only because you chose it in Settings › AI, masked as set in Privacy & Data, and never for documents locked to this Mac.",
+                    $0))
+        }
+    }
+
     /// The iPad's and the iPhone's summary. There's no separate service and no network
     /// entitlement to withhold, so it says what the app connects for, and that the log holds
     /// every request; there are no update checks (the App Store updates the app).
     static func appSummary(_ prefs: Preferences, log: [NetLogEntry], on device: HostDevice) -> String {
-        var s = device.says(
-            Loc.t(
-                "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus connects only for what you turn on under Network, and logs every request it makes."
-            ))
+        var s =
+            chosenCloud(prefs, on: device).map {
+                $0 + " "
+                    + Loc.t(
+                        "OpenNexus connects only for what you turn on under Network, and logs every request it makes.")
+            }
+            ?? device.says(
+                Loc.t(
+                    "Documents, AI prompts and AI results never leave this Mac unsealed. OpenNexus connects only for what you turn on under Network, and logs every request it makes."
+                ))
         let uses = [
             prefs.bool("network.sharing") ? Loc.t("share links") : nil,
             prefs.bool("network.sync") ? Loc.t("library sync") : nil,

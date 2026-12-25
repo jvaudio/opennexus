@@ -256,10 +256,12 @@ extension CanvasController {
         let q = palette?.query.trimmingCharacters(in: .whitespaces) ?? ""
         let recent = recentCommands
         var rows: [(Int, PaletteRow)] = []
+        // On-device only while Apple's model is what answers (OPN-345, item 7).
+        let aiSection = aiIsOnDevice ? Loc.t("AI · ON-DEVICE") : Loc.t("AI")
         for d in registry.commands where canRun(d.id) {
             let keys = bindings(for: d.id).first?.glyphs
             let hyper = d.hyper.map { "✦ " + $0.glyphs.replacingOccurrences(of: "✦", with: "") }
-            let section = d.category == .ai ? Loc.t("AI · ON-DEVICE") : "COMMANDS"
+            let section = d.category == .ai ? aiSection : "COMMANDS"
             let rank = recent.firstIndex(of: d.id.rawValue).map { 2000 - $0 * 10 } ?? 0
             let base = PaletteRow(
                 id: d.id.rawValue, section: section, title: Self.paletteTitle(d.title),
@@ -309,7 +311,7 @@ extension CanvasController {
                     glyph: "⚙", keys: nil, hyper: nil, action: .rebind(id)))
         }
         // Sections in order; the top row overall is what ↩ runs.
-        let order = ["COMMANDS", Loc.t("AI · ON-DEVICE"), "SETTINGS"]
+        let order = ["COMMANDS", aiSection, "SETTINGS"]
         return Array(order.flatMap { s in out.filter { $0.section == s } }.prefix(40))
     }
 

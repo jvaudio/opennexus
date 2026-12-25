@@ -61,6 +61,51 @@ private func id(_ c: Canvas, _ text: String) -> NodeID { c.nodes.first { $0.valu
         #expect(try AIChat(json: chat.json, path: "c") == chat)
     }
 
+    /// OPN-170: what answered is kept with the answer. A value that can't be read (a later
+    /// version's, a damaged file's) shows no badge, never a wrong one, and loses no message.
+    @Test func whatAnsweredIsKeptWithTheAnswer() throws {
+        for via in [
+            AIVia(name: "Apple on-device", place: .device), AIVia(name: "Ollama", place: .server),
+            AIVia(name: "OpenAI", place: .cloud, masked: 3), AIVia(name: "OpenAI", place: .cloud),
+        ] {
+            let m = AIMessage(role: "assistant", text: "x", via: via)
+            #expect(try AIMessage(json: m.json, path: "m") == m)
+        }
+        #expect(try AIMessage(json: ["role": "assistant", "text": "x"], path: "m").via == nil)
+        let bad: [JSONValue] = [
+            "OpenAI", ["name": "OpenAI", "runs": "moon"], ["runs": "cloud"],
+            ["name": "OpenAI", "runs": "cloud", "masked": 1e300], ["name": "OpenAI", "runs": "cloud", "masked": -1],
+        ]
+        for v in bad {
+            let m = try AIMessage(json: ["role": "assistant", "text": "x", "via": v], path: "m")
+            #expect(m.via == nil && m.text == "x")
+        }
+    }
+
+    /// What answered isn't what was said: a build that doesn't know `via` drops it when it saves, and that
+    /// copy is still the same conversation (D891), which keeps it.
+    @Test func whatAnsweredDoesntMakeTwoOfOneChat() {
+        let via = AIVia(name: "OpenAI", place: .cloud, masked: 2)
+        func chat(_ id: String, _ via: AIVia?, more: Bool = false) -> AIChat {
+            var c = AIChat(id: id, title: "Plan")
+            c.messages = [AIMessage(role: "user", text: "Why?"), AIMessage(role: "assistant", text: "So.", via: via)]
+            if more { c.messages.append(AIMessage(role: "user", text: "And?")) }
+            return c
+        }
+        #expect(AIChat.merging([chat("chat1", via)], into: [chat("chat1", nil)]) == [chat("chat1", via)])
+        #expect(AIChat.merging([chat("chat1", nil)], into: [chat("chat1", via)]) == [chat("chat1", via)])
+        #expect(
+            AIChat.merging([chat("chat1", nil, more: true)], into: [chat("chat1", via)])
+                == [chat("chat1", via, more: true)])
+        #expect(
+            AIChat.updating([chat("chat1", via)], with: [chat("chat4", nil, more: true)])
+                == [chat("chat1", via, more: true)])
+        // What was said still tells two chats apart.
+        var other = chat("chat1", via)
+        other.messages[1].text = "Because."
+        #expect(AIChat.merging([other], into: [chat("chat1", via)]).count == 2)
+    }
+
     @Test func draftResolvesNames() {
         let c = sampleCanvas()
         let pricing = id(c, "Pricing")

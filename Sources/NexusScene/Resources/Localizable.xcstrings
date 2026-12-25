@@ -1,6 +1,254 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ is turned off below, so requests go to Apple’s on-device model." : {
+      "comment" : "Text with values filled in (ProviderChoice.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ is turned off in Settings › AI, so nothing was sent." : {
+      "comment" : "Text with values filled in (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ is turned off in Settings › AI, so requests go to Apple’s on-device model." : {
+      "comment" : "Text with values filled in (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ isn’t allowed yet. Allow it in Settings › AI." : {
+      "comment" : "Text with values filled in (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ · a server on this Mac" : {
+      "comment" : "Text with values filled in (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ · ready" : {
+      "comment" : "Text with values filled in (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ · runs in the cloud" : {
+      "comment" : "Text with values filled in (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "%@ · working" : {
+      "comment" : "Text with values filled in (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "%lld items masked" : {
+      "comment" : "Count phrase with plural variants (AIRoute.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld item masked"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld items masked"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "A server on this Mac. OpenNexus can’t see whether it forwards requests." : {
+      "comment" : "UI text (ProviderChoice.swift)",
+      "extractionState" : "migrated"
+    },
+    "AI for this document uses only on-device models, so cloud providers are off for it." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "AI: %@. %@." : {
+      "comment" : "Text with values filled in (DocumentWindowController.swift)",
+      "extractionState" : "migrated"
+    },
+    "API keys" : {
+      "comment" : "UI text (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "Add an API key for this provider in Settings › AI." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "Answered by %@" : {
+      "comment" : "Text with values filled in (AIViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "Choose a model for it below to use it." : {
+      "comment" : "UI text (ProviderChoice.swift)",
+      "extractionState" : "migrated"
+    },
+    "Couldn’t reach the provider: %@" : {
+      "comment" : "Text with values filled in (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "Documents never leave this Mac unsealed. AI prompts go to %@ only because you chose it in Settings › AI, masked as set in Privacy & Data, and never for documents locked to this Mac." : {
+      "comment" : "Text with values filled in (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "For documents not locked to this Mac, OpenNexus sends %@ the map’s titles, labels, to-do states, notes (if Let AI read notes is on), your question and any text you paste with it, and the chat’s earlier messages. %@ %@’s terms apply." : {
+      "comment" : "Text with values filled in (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "Leaves this Mac, masked first" : {
+      "comment" : "UI text (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "Leaves this Mac, nothing masked" : {
+      "comment" : "UI text (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "Not masked" : {
+      "comment" : "UI text (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "Nothing is masked first: Data masking is off in Privacy & Data." : {
+      "comment" : "UI text (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "OpenNexus can’t see whether it forwards requests." : {
+      "comment" : "UI text (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "OpenNexus connects only for what you turn on under Network, and logs every request it makes." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "OpenNexus couldn’t check where this model runs, so it’s off for this document, which uses only on-device AI." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "OpenNexus itself has no network permission, so macOS blocks any connection it might try." : {
+      "comment" : "UI text (NetworkActivity.swift)",
+      "extractionState" : "migrated"
+    },
+    "OpenNexus masks what it finds of these first: %@." : {
+      "comment" : "Text with values filled in (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "Requests go to %@, masked as set in Privacy & Data. OpenNexus asks you before the first one." : {
+      "comment" : "Text with values filled in (ProviderChoice.swift)",
+      "extractionState" : "migrated"
+    },
+    "Save an API key for it below to use it." : {
+      "comment" : "UI text (ProviderChoice.swift)",
+      "extractionState" : "migrated"
+    },
+    "Send AI requests to %@?" : {
+      "comment" : "Text with values filled in (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "Send to %@" : {
+      "comment" : "Text with values filled in (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "The answer stopped early. Try again." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "The answer was too large to read." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "The map is too long for this model. Try Quick depth or a smaller branch." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "The model’s answer couldn’t be used. Try again." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "The provider didn’t accept the API key. Check it in Settings › AI." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "The provider had a problem (%@). Try again in a moment." : {
+      "comment" : "Text with values filled in (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "The provider is busy. Try again in a moment." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "The provider refused the request." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "The provider refused the request: %@" : {
+      "comment" : "Text with values filled in (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "The provider stopped answering. Try again." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "This account has reached its usage limit with the provider." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "This model can’t %@." : {
+      "comment" : "Text with values filled in (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "This model runs in the cloud, so it’s off for this document, which uses only on-device AI." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "This provider is turned off in Settings › AI." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "This provider was set up for another document." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "Too many requests. Try again in %@ seconds." : {
+      "comment" : "Text with values filled in (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "Too many requests. Try again in a moment." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "Use %@ for AI" : {
+      "comment" : "Text with values filled in (AISettingsView.swift)",
+      "extractionState" : "migrated"
+    },
+    "You haven’t agreed to send AI requests to this provider yet." : {
+      "comment" : "UI text (Provider.swift)",
+      "extractionState" : "migrated"
+    },
+    "email addresses" : {
+      "comment" : "UI text (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "nothing masked" : {
+      "comment" : "UI text (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "person names" : {
+      "comment" : "UI text (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "phone numbers" : {
+      "comment" : "UI text (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
+    "via %@" : {
+      "comment" : "Text with values filled in (AIViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "your own patterns" : {
+      "comment" : "UI text (AIRoute.swift)",
+      "extractionState" : "migrated"
+    },
     "Apps, services and stores inside" : {
       "comment" : "Starter summary (Home's template shelf, starter picker)",
       "extractionState" : "migrated"
@@ -4135,10 +4383,6 @@
     },
     "AI that runs on this Mac, no credits" : {
       "comment" : "UI text (OnboardingViews.swift)",
-      "extractionState" : "migrated"
-    },
-    "AI: %@. Nothing leaves this Mac." : {
-      "comment" : "Text with values filled in (DocumentWindowController.swift)",
       "extractionState" : "migrated"
     },
     "Align" : {

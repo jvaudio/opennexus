@@ -122,6 +122,8 @@ public final class TouchDocumentModel {
     private func wire() {
         controller.onViewMode = { [weak self] m in self?.apply(m) }
         controller.onOpenAISettings = { [weak self] in self?.settingsPane = SettingsRequest(pane: "ai") }
+        // AI requests go where Settings › AI says (D736).
+        document.store.ai.follow(.shared) { .shared }
         controller.onRebind = { [weak self] id in self?.settingsPane = SettingsRequest(pane: "shortcuts", record: id) }
         controller.onOpenSettings = { [weak self] pane in self?.settingsPane = SettingsRequest(pane: pane) }
         controller.documentPath = document.fileURL.path

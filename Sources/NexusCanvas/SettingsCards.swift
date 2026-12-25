@@ -27,7 +27,7 @@ struct CardView: View {
         case .card("lookPreview"): LookPreview(prefs: prefs)
         case .card("snapshotUsage"): SnapshotUsageRow()
         case .card("recoveryList"): RecoveryList(onAction: onAction)
-        case .card("aiModels"): AISettingsPane(availability: availability)
+        case .card("aiModels"): AISettingsPane(availability: availability, settings: ProviderSettings.shared)
         case .card("aiProviders"): ProvidersCard(settings: ProviderSettings.shared, prefs: prefs)
         case .card("frames"): FramePicker(prefs: prefs)
         case .card("matColor"): MatColorRow(prefs: prefs)

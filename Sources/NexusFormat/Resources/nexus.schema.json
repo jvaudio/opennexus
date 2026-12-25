@@ -508,6 +508,30 @@
         },
         "text": {
           "type": "string"
+        },
+        "via": {
+          "description": "What answered (OPN-125): the provider's name, where its model runs, and how many items were masked before the request left the device. Absent from a question, and from a request that was refused before it was sent.",
+          "properties": {
+            "masked": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "runs": {
+              "enum": [
+                "device",
+                "server",
+                "cloud"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "runs"
+          ],
+          "type": "object"
         }
       },
       "required": [

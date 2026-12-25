@@ -13,6 +13,10 @@ public struct GhostState: Equatable, Sendable {
     public var action: AIAction
     /// "Breaking down…" while the work breakdown runs.
     public var label: String?
+    /// Where the request went, until something answered it.
+    var going: AIDestination?
+    /// What answered, as its guard reported it.
+    public var via: AIVia?
 }
 
 public struct PromptBarState: Equatable, Sendable {
@@ -26,18 +30,131 @@ extension CanvasController {
     public static func ghostIndex(_ id: NodeID) -> Int? { Ghost.index(id) }
 
     /// Checks the model before every entry point; when it can't run, the reason shows in
-    /// place (artboard 29) and nothing else happens.
+    /// place (artboard 29) and nothing else happens. `onDevice`: only Apple's own will do.
     @discardableResult
-    func aiCanRun() -> Bool {
+    func aiCanRun(onDevice: Bool = false) -> Bool {
+        store.ai.updateChoice()
         aiAvailability = ai.availability
-        guard aiAvailability.canRun else {
+        let now = onDevice ? aiRouter?.onDevice.availability ?? aiAvailability : aiAvailability
+        guard now.canRun else {
             // NexusCore writes "This Mac can’t run…": the iPad and the iPhone name themselves (OPN-54).
-            aiNotice = HostDevice.current.says(aiAvailability.explanation)
+            var why = HostDevice.current.says(now.explanation)
+            // The chosen provider would have answered, but for this.
+            if !onDevice, let route = aiRoute, let passed = route.passedOver {
+                why += " " + AIRoute.refused(passed, route.chosen)
+            }
+            aiNotice = why
             onSceneChange?(true)
             return false
         }
         aiNotice = nil
         return true
+    }
+
+    // MARK: Where requests go (OPN-125)
+
+    /// The document's router, when it's what answers here; nil for a stand-in (tests, the tour).
+    var aiRouter: AIRouter? { ai as? AIRouter }
+
+    /// Where the next request someone asks for goes; nil for a stand-in.
+    var aiRoute: AIRoute? { aiRouter === store.ai.router ? store.ai.route : nil }
+
+    /// The toolbar chip's text: the model that answers, and whether it's ready.
+    public var aiChip: String {
+        guard let route = aiRoute, route.place != .device else { return aiAvailability.chip }
+        let name = route.name(on: .current)
+        return aiAvailability == .working ? Loc.f("%@ · working", name) : Loc.f("%@ · ready", name)
+    }
+
+    /// Whether anything leaves the device with the next request, in a few words.
+    public var aiLeaves: String {
+        aiRoute?.leaves(on: .current) ?? HostDevice.current.says(Loc.t("Nothing leaves this Mac"))
+    }
+
+    /// Whether the next request is answered by Apple's model.
+    public var aiIsOnDevice: Bool { aiRoute.map { $0.place == .device } ?? true }
+
+    /// Holds a request back until it can be routed, and says whether it did:
+    /// - a local server that marks its cloud models is asked for its listing first, so that the
+    ///   route is decided on what it says (D753);
+    /// - a request that would be refused only for want of consent waits for the consent sheet
+    ///   (OPN-171), with nothing sent, kept or added to the chat meanwhile.
+    /// `again` then makes it from the start, so what it holds, where it goes and every check are
+    /// as they are at that moment. `refused` runs if the person doesn't agree.
+    private func holdsAI(
+        listed: Bool, refused: @escaping @MainActor (CanvasController) -> Void,
+        again: @escaping @MainActor (CanvasController) -> Void
+    ) -> Bool {
+        guard let router = aiRouter else { return false }
+        let canvas = canvasID
+        if !listed, router.needsListing {
+            aiTask?.cancel()
+            aiAvailability = .working
+            let sealed = store.ai.sealed
+            aiTask = Task { @MainActor [weak self] in
+                await router.readListing()
+                guard let self else { return }
+                self.store.ai.listingWasRead()
+                guard !Task.isCancelled else { return }
+                self.aiAvailability = self.ai.availability
+                // Not for a document sealed meanwhile: what was asked was about what it held.
+                if self.canvasID == canvas, !self.store.ai.sealed || sealed { again(self) }
+            }
+            return true
+        }
+        guard router.needsConsent, let provider = router.provider, let host = store.ai.chosenConfig?.host,
+            store.ai.chosenConfig?.id == provider.id
+        else { return false }
+        // One waits at a time: a question asked while the sheet is up takes the first one's place.
+        aiHeld?.refused(self)
+        let ask = AIConsentAsk(provider: provider.id, name: provider.name, host: host)
+        // Where the sheet can't be seen nothing is asked, recorded or sent, and that's said.
+        if !raiseConsent(ask, for: AIHeldRequest(canvas: canvas, again: again, refused: refused)) { refused(self) }
+        return true
+    }
+
+    /// The consent sheet's Send button or its ⌘↩, and the only place a consent is recorded: for
+    /// the provider and the host the sheet named, under the text it showed, and only while that
+    /// sheet is on the screen (`AIConsentHost.isShowing`); otherwise nothing happens. The request
+    /// waiting then starts again from the beginning; if another provider was chosen meanwhile,
+    /// that one is asked about in turn.
+    func agreeToSend() {
+        guard let ask = aiConsent, consentShowing != nil else { return }
+        let held = aiHeld
+        endConsent()
+        if let settings = store.ai.settings, settings.config(ask.provider)?.host == ask.host {
+            settings.recordConsent(for: ask.provider)
+        }
+        onSceneChange?(true)
+        if let held, held.canvas == canvasID { held.again(self) }
+    }
+
+    /// The consent sheet's Cancel button (Esc): nothing is recorded or sent.
+    func declineToSend() {
+        guard aiConsent != nil else { return }
+        let held = aiHeld
+        endConsent()
+        onSceneChange?(true)
+        held?.refused(self)
+    }
+
+    /// The document was sealed by its password: a request waiting for the sheet goes, and the
+    /// question in it, so neither button can put it in what's shown now (D730).
+    func dropHeldAI() {
+        guard aiConsent != nil || aiHeld != nil else { return }
+        endConsent()
+    }
+
+    /// Says, once each time the chosen provider is found turned off, that Apple's model answers
+    /// instead (OPN-345, item 2). The panel says so for as long as it's true.
+    private func tellPassedOver() {
+        guard let route = aiRoute, route.passedOver == .providerOff, let off = store.ai.chosenConfig?.id else {
+            store.ai.toldOff = nil
+            return
+        }
+        guard store.ai.toldOff != off else { return }
+        store.ai.toldOff = off
+        showToast(AIRoute.passedOver(.providerOff, route.chosen))
     }
 
     public func dismissAINotice() { aiNotice = nil }
@@ -47,9 +164,12 @@ extension CanvasController {
     {
         let c = canvas
         let n = c.nodes[anchor]
+        let masking = maskOptions
         return AIRequest(
             action: action, prompt: prompt,
-            outline: MapContext.outline(c, depth: depth, notes: prefs.bool("privacy.aiReadNotes")),
+            outline: MapContext.outline(
+                c, depth: depth, notes: prefs.bool("privacy.aiReadNotes"),
+                cut: { Masker.cut($0, to: $1, options: masking) }),
             anchorPath: MapContext.path(c, to: anchor), anchorText: n?.text ?? "",
             existingChildren: (n?.children ?? []).compactMap { c.nodes[$0]?.text }, depth: depth)
     }
@@ -59,20 +179,42 @@ extension CanvasController {
     /// Streams ideas under the selection; each arrives as a ghost (250 ms in).
     public func requestGhosts(_ action: AIAction = .ideas, prompt: String = "", label: String? = nil) {
         if mode == .edit { commitEdit() }
-        guard aiCanRun() else { return }
-        let anchor = selection.primary
+        beginGhosts(action, prompt: prompt, label: label, anchor: selection.primary)
+    }
+
+    /// Ghosts under `anchor`, asked for by the person or, `.byItself`, by nobody: those never
+    /// leave the device, and when the on-device model can't run they stay silent (D737).
+    func beginGhosts(
+        _ action: AIAction, prompt: String = "", label: String? = nil, anchor: NodeID, origin: AIOrigin = .asked,
+        listed: Bool = false
+    ) {
+        if origin == .asked {
+            guard aiCanRun(), !listed || canvas.nodes[anchor] != nil else { return }
+            let held = holdsAI(listed: listed) {
+                $0.showToast(ProviderError.noConsent.errorDescription ?? "")
+            } again: {
+                $0.beginGhosts(action, prompt: prompt, label: label, anchor: anchor, listed: true)
+            }
+            guard !held else { return }
+            tellPassedOver()
+        } else {
+            guard ownAIAvailability.canRun else { return }
+        }
         let req = request(action, anchor: anchor, prompt: prompt)
         aiTask?.cancel()
-        ghosts = GhostState(anchor: anchor, action: action, label: label)
+        let receipt = AIReceipt()
+        let routed = aiRouter?.routed(origin, receipt: receipt)
+        ghosts = GhostState(anchor: anchor, action: action, label: label, going: routed?.destination)
         aiAvailability = .working
         let start = Date()
         lastGhostLatency = nil
         refreshView()
-        let engine = ai
+        let engine = routed?.engine ?? ai
         aiTask = Task { @MainActor [weak self] in
             do {
                 for try await idea in engine.ideas(req) {
                     guard let self, self.ghosts?.anchor == anchor else { return }
+                    self.ghosts?.via = receipt.via
                     if self.lastGhostLatency == nil { self.lastGhostLatency = Date().timeIntervalSince(start) }
                     // No duplicates of existing children or earlier ghosts.
                     let existing = Set(
@@ -93,7 +235,9 @@ extension CanvasController {
                 }
             } catch {
                 self?.ghosts = nil
-                if !(error is CancellationError) {
+                // The guard's refusal of ideas nobody asked for is what D737 wants, not news.
+                let silent = origin == .byItself && (error as? ProviderError)?.staysOnDevice == true
+                if !(error is CancellationError), !silent {
                     // Never a key, even one a provider echoed (review F5).
                     self?.showToast(HostDevice.current.says(KeyRedaction.line(for: error)))
                 }
@@ -103,12 +247,19 @@ extension CanvasController {
         }
     }
 
+    /// What the model can do for a request nobody asked for.
+    private var ownAIAvailability: AIAvailability {
+        store.ai.updateChoice()
+        return aiRouter?.availability(for: .byItself) ?? ai.availability
+    }
+
     /// Settings › AI › “Suggest ideas after a pause when creating nodes” (off by default):
     /// 1.5 s after a new topic is named, with nothing else changed, ghosts appear under it.
-    /// When the model can't run this stays silent; the explicit entry points explain why.
+    /// When the model can't run this stays silent; the explicit entry points explain why. They
+    /// never leave the device, whatever provider is chosen (D737).
     func scheduleIdleSuggestion(for id: NodeID, after delay: Duration = .milliseconds(1500)) {
         idleSuggestion?.cancel()
-        guard prefs.bool(AISettingsKeys.suggestAfterPause), ai.availability.canRun else {
+        guard prefs.bool(AISettingsKeys.suggestAfterPause), ownAIAvailability.canRun else {
             return
         }
         let before = canvas
@@ -117,7 +268,7 @@ extension CanvasController {
             guard let self, !Task.isCancelled, self.mode == .select, self.edit == nil, self.ghosts == nil,
                 self.selection.primary == id, self.canvas == before
             else { return }
-            self.requestGhosts(.ideas)
+            self.beginGhosts(.ideas, anchor: id, origin: .byItself)
         }
     }
 
@@ -128,6 +279,7 @@ extension CanvasController {
         ghosts?.loading = false
         aiBusy = nil
         aiStreaming = nil
+        aiGoing = nil
         aiAvailability = ai.availability
         if ghosts?.ideas.isEmpty == true { ghosts = nil }
         refreshView()
@@ -402,27 +554,52 @@ extension CanvasController {
     /// Ask in the panel. `@Topic` references anchor the question; plans come back as a
     /// proposed change card (never applied without Apply).
     public func ask(_ question: String, action: AIAction? = nil) {
-        guard aiCanRun() else { return }
-        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty || action != nil else { return }
+        beginAsk(question, action: action, selected: selection.primary)
+    }
+
+    /// The chat a question goes in, with the question added.
+    private func addQuestion(_ q: String) -> AIChat? {
         let chatID = currentChat?.id ?? newChat(title: String(q.prefix(32)))
-        guard let chat = chats.first(where: { $0.id == chatID }) else { return }
+        guard let chat = chats.first(where: { $0.id == chatID }) else { return nil }
         if chat.messages.isEmpty, chat.title == "New chat" { updateChat(chatID) { $0.title = String(q.prefix(32)) } }
         updateChat(chatID) { $0.messages.append(AIMessage(role: "user", text: q)) }
+        return chat
+    }
+
+    private func beginAsk(_ question: String, action: AIAction?, selected: NodeID, listed: Bool = false) {
+        guard aiCanRun(), !listed || canvas.nodes[selected] != nil else { return }
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty || action != nil else { return }
+        let held = holdsAI(listed: listed) {
+            // The question isn't lost, and the chat says why it has no answer.
+            guard let chat = $0.addQuestion(q) else { return }
+            let why = Loc.f("Couldn’t answer: %@", ProviderError.noConsent.errorDescription ?? "")
+            $0.updateChat(chat.id) { $0.messages.append(AIMessage(role: "assistant", text: why)) }
+        } again: {
+            $0.beginAsk(question, action: action, selected: selected, listed: true)
+        }
+        guard !held else { return }
+        tellPassedOver()
+        guard let chat = addQuestion(q) else { return }
+        let chatID = chat.id
         let refs = MapContext.references(in: q, canvas: canvas)
-        let anchor = refs.first ?? selection.primary
+        let anchor = refs.first ?? selected
         // A free question gets an answer and, outside Discussion, a proposed change.
         let textOnly = action?.output == .text
         var req = request(action ?? .explain, anchor: anchor, prompt: q, depth: chat.depth)
         req.discussion = chat.discussion
         req.history = chat.messages
-        let engine = ai
+        let receipt = AIReceipt()
+        let routed = aiRouter?.routed(receipt: receipt)
+        let engine = routed?.engine ?? ai
+        aiGoing = routed?.destination
         aiBusy = action?.title ?? Loc.t("Thinking")
         aiAvailability = .working
         aiTask?.cancel()
         aiTask = Task { @MainActor [weak self] in
             defer {
                 self?.aiBusy = nil
+                self?.aiGoing = nil
                 self?.aiStreaming = nil
                 self?.aiAvailability = engine.availability
             }
@@ -433,7 +610,9 @@ extension CanvasController {
                         answer = part
                         self?.aiStreaming = answer
                     }
-                    self?.updateChat(chatID) { $0.messages.append(AIMessage(role: "assistant", text: answer)) }
+                    self?.updateChat(chatID) {
+                        $0.messages.append(AIMessage(role: "assistant", text: answer, via: receipt.via))
+                    }
                 } else {
                     let d = try await engine.draft(req)
                     guard let self else { return }
@@ -441,7 +620,8 @@ extension CanvasController {
                     self.updateChat(chatID) {
                         $0.messages.append(
                             AIMessage(
-                                role: "assistant", text: d.answer, plan: plan.isEmpty || req.discussion ? nil : plan))
+                                role: "assistant", text: d.answer, plan: plan.isEmpty || req.discussion ? nil : plan,
+                                via: receipt.via))
                     }
                 }
             } catch {
@@ -449,7 +629,9 @@ extension CanvasController {
                     // Saved in the document (`ai/chats.json`): never a key (review F5).
                     let why = HostDevice.current.says(KeyRedaction.line(for: error))
                     self?.updateChat(chatID) {
-                        $0.messages.append(AIMessage(role: "assistant", text: Loc.f("Couldn’t answer: %@", why)))
+                        // With a badge only if the guard let the request through before it failed.
+                        $0.messages.append(
+                            AIMessage(role: "assistant", text: Loc.f("Couldn’t answer: %@", why), via: receipt.via))
                     }
                 }
             }
@@ -483,6 +665,23 @@ extension CanvasController {
         if let first = added?.first { select(first) }
         refreshView()
     }
+}
+
+/// What the consent sheet asks about: the provider a request waits for, and the host it would be
+/// sent to.
+public struct AIConsentAsk: Equatable, Sendable {
+    public var provider: ProviderID
+    public var name: String
+    public var host: String
+}
+
+/// A request waiting for the consent sheet.
+struct AIHeldRequest {
+    var canvas: CanvasID
+    /// Makes the request again from the start.
+    var again: @MainActor (CanvasController) -> Void
+    /// The person didn't agree.
+    var refused: @MainActor (CanvasController) -> Void
 }
 
 /// Settings › AI keys (artboard 29).
