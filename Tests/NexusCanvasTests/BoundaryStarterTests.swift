@@ -43,4 +43,19 @@ import Testing
             #expect(count == Self.crossings[name], "\(name)")
         }
     }
+
+    /// The ones whose boundaries are apart anyway are laid out as if they weren't kept so, to the
+    /// point: a document that had no fault looks as it did.
+    @Test func whatIsApartStays() {
+        var moved: [String] = []
+        for (name, c) in Self.diagrams() {
+            let without = BoundaryLayoutTests.laidOutWithout(c)
+            guard without.isApart else {
+                moved.append(name)
+                continue
+            }
+            #expect(without.moved.isEmpty, "\(name): \(without.moved)")
+        }
+        #expect(moved.sorted() == ["sample C4", "sample network", "zeroTrust"], "what wasn't apart")
+    }
 }
