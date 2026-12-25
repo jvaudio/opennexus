@@ -265,6 +265,37 @@ extension SecondFileTests {
         }
     }
 
+    /// The setting says "This Mac" while a save is under way that has a question in it, and the answer comes
+    /// before the save ends. The file has the question from then on, so the next save leaves it there, and
+    /// what was said under "This Mac" stays out.
+    @Test func aQuestionThatASaveWroteStaysInTheFile() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try file([Self.asked("chat1", "B?", "B.")])
+        prefs.set("privacy.keepChats", "document")
+        let (w, _) = try window(mac, url)
+        let c = w.harness.controller
+        try await inFolders(mac) {
+            c.newChat()
+            let engine = WaitingEngine()
+            c.ai = engine
+            c.ask("Open?")
+            let ticket = SessionFile.willSave(w.store, inPlace: true)
+            let doc = SessionFile.modelForSaving(w.store, documentID: w.id ?? "", fileURL: url, prefs: prefs)
+            prefs.set("privacy.keepChats", "mac")
+            engine.arrive("Private answer")
+            await c.aiTask?.value
+            try Self.write(doc, to: url, nil)
+            SessionFile.wrote(w.store, ok: true, ticket: ticket, fileURL: url, center: mac.center)
+        }
+        #expect(said(try Self.read(url, nil).chats) == [["B?", "B."], ["Open?"]])
+        prefs.set("privacy.keepChats", "document")
+        try w.save()
+        #expect(said(try Self.read(url, nil).chats) == [["B?", "B."], ["Open?"]])
+        #expect(try !holds(url, "Private"))
+        #expect(said(keptHere(mac)).contains(["Open?", "Private answer"]))
+    }
+
     // MARK: The file's own stay in it (OPN-436)
 
     /// A second file, whose own chats are nowhere else, is saved while nothing can be kept here: they stay in
@@ -370,6 +401,24 @@ extension SecondFileTests {
         let again = try open(mac, duplicate)
         #expect(again.id != id && Set(again.chats) == ["New chat", "One", "Two"])
         #expect(try Data(contentsOf: place) == before)
+    }
+
+    /// What's sealed is never copied for a document without a password, so it doesn't matter there that it
+    /// can't be read: the plain chats are copied. For one with a password, the copy waits.
+    @Test func sealedChatsThatCantBeReadDontHoldUpPlainOnes() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let key = CollabMac.key()
+        try mac.use {
+            _ = ChatStore.save([Self.asked("chat1", "Plain?", "P.")], documentID: id, seal: .plain)
+            _ = ChatStore.save([Self.asked("chat2", "Sealed?", "S.")], documentID: id, seal: .key(key))
+            let sealed = ChatStore.url(id, key)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sealed.path)
+            #expect(ChatStore.take(from: id, to: "plain", open: [key], seal: nil))
+            #expect(said(ChatStore.load(documentID: "plain", seal: .plain)) == [["Plain?", "P."]])
+            #expect(!ChatStore.take(from: id, to: "sealed", open: [key], seal: key))
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sealed.path)
+        }
     }
 
     // MARK: A chat that's gone from the file (D904)

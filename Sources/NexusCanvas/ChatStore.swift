@@ -111,11 +111,11 @@ public enum ChatStore {
         var keys: [PackageCrypto.Key?] = open
         keys.append(nil)
         for key in keys {
+            if key != nil, seal == nil { continue }
             if isUnreadable(url(source, key)) { return false }
             guard let data = try? Data(contentsOf: url(source, key)), let found = content(data, source, key) else {
                 continue
             }
-            if key != nil, seal == nil { continue }
             return put(found, documentID, seal)
         }
         return true

@@ -142,6 +142,10 @@ public enum SessionFile {
         if let fileURL { store.savedAt = fileURL }
         if let saved = store.savedChats, saved.ticket == ticket {
             store.chatsOnDisk = saved.chats
+            // One that stays here since this save's contents were made: the file has what it wrote of it.
+            for chat in saved.chats where store.heldChats[chat.id] != nil {
+                store.heldChats[chat.id] = HeldChat(inFile: chat)
+            }
             // What went into the file is the file's from here on.
             let written = Set(saved.chats.map(\.id)).filter { store.heldChats[$0] == nil }
             store.chatsMadeHere.subtract(written)
