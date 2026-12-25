@@ -4717,6 +4717,10 @@
       "comment" : "UI text (TouchScene.swift)",
       "extractionState" : "migrated"
     },
+    "Couldn’t keep this document’s AI chats on this Mac · the next save tries again" : {
+      "comment" : "UI text (CollabFile.swift)",
+      "extractionState" : "migrated"
+    },
     "Couldn’t make the link: %@" : {
       "comment" : "Text with values filled in (ShareViews.swift)",
       "extractionState" : "migrated"

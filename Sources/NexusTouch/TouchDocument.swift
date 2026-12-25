@@ -76,11 +76,12 @@ public final class TouchDocument: UIDocument {
     func contentsOnMain() throws -> Any {
         if let lockedFiles { return NexusPackage.directoryWrapper(from: lockedFiles) }
         if isJSON { try SessionFile.checkSingleFile(store) }
-        let doc = modelForSaving()
-        diskBase = store.model
         // UIDocument writes only the document's own file (OPN-63). Its ticket goes to the
         // save's end (`save(to:for:)`); a save that made no contents (locked) has none.
+        // Before the contents, as on the Mac: the chats in them are this save's (OPN-410).
         saves.made(SessionFile.willSave(store, inPlace: true))
+        let doc = modelForSaving()
+        diskBase = store.model
         if isJSON {
             return Data(ViewerCopy.json(doc, pretty: prefs.string("files.jsonLayout") != "compact", prefs: prefs).utf8)
         }

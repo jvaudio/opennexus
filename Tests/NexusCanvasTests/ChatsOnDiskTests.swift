@@ -233,6 +233,52 @@ extension SecondFileTests {
         #expect(Set(said(try Self.read(url, nil).chats)) == [["B?", "B."], ["Q?", "Mine."]])
     }
 
+    /// The panel shows the last chat, and none was chosen. Reading the file again leaves it on that one, which
+    /// isn't in the file yet, beside those that are.
+    @Test func readingTheFileAgainKeepsThePanelsChat() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        prefs.set("privacy.keepChats", "document")
+        let url = try file([Self.asked("chat1", "A?", "A.")])
+        let w = try open(mac, url)
+        let c = w.harness.controller
+        c.aiPanelVisible = true
+        w.store.updateDocument { $0.chats.append(Self.asked("chat2", "Mine?", "Mine.")) }
+        #expect(c.activeChat == nil && c.currentChat?.id == "chat2")
+        try rewrite(url) { $0.append(Self.asked("chat5", "B?", "B.")) }
+        let doc = try Self.read(url, nil)
+        mac.use { SessionFile.read(w.store, doc, fileURL: url) }
+        #expect(Set(texts(w)) == [["A?", "A."], ["B?", "B."], ["Mine?", "Mine."]])
+        #expect(c.currentChat?.messages.map(\.text) == ["Mine?", "Mine."])
+    }
+
+    /// What merging says of a window's chats and its file's (`AIChat.merging(window:file:)`).
+    @Test func aWindowsChatsAndItsFilesMergeOnce() {
+        let (a, b) = (Self.asked("chat1", "A?", "A."), Self.asked("chat1", "B?", "B."))
+        let once = AIChat.merging(window: [a], file: [b], canvases: [])
+        #expect(once.chats.map(\.id) == ["chat1", "chat2"] && once.chats.map(\.title) == ["New chat", "New chat 2"])
+        #expect(once.ids == ["chat1": "chat2"])
+        let again = AIChat.merging(window: once.chats, file: once.chats, canvases: [])
+        #expect(again.chats == once.chats && again.ids.isEmpty)
+        // The file has it under another id: a question and its answer tell, a question alone doesn't.
+        var moved = a
+        moved.id = "chat4"
+        let found = AIChat.merging(window: [a], file: [b, moved], canvases: [])
+        #expect(found.chats == [b, moved] && found.ids == ["chat1": "chat4"])
+        let (q, other) = (Self.asked("chat1", "Q?"), Self.asked("chat2", "Q?"))
+        #expect(AIChat.merging(window: [q], file: [other], canvases: []).chats == [other, q])
+        // The window's depth and Discussion hold.
+        var deep = a
+        (deep.depth, deep.discussion) = (.deep, true)
+        #expect(AIChat.merging(window: [deep], file: [a], canvases: []).chats == [deep])
+        // While an answer arrives, the chat is the file's only if that has no more in it.
+        let more = Self.asked("chat1", "Q?", "Theirs.")
+        #expect(AIChat.merging(window: [q], file: [more], canvases: []).chats == [more])
+        #expect(AIChat.merging(window: [q], file: [q], canvases: [], answering: ["chat1"]).chats == [q])
+        let apart = AIChat.merging(window: [q], file: [more], canvases: [], answering: ["chat1"])
+        #expect(apart.chats.map(\.messages) == [more.messages, q.messages] && apart.ids == ["chat1": "chat2"])
+    }
+
     /// Two devices have the file open, and each starts a chat, both "chat1". However often each saves and
     /// hears of the other's save, there are two chats, with the same ids on both.
     @Test func twoDevicesSettleOnTheSameChats() throws {
