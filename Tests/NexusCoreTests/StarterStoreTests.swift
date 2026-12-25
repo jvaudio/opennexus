@@ -5,8 +5,8 @@ import Testing
 @testable import NexusCore
 
 /// OPN-323, D746: finding the diagram types reads no starter. A type's are read the first time
-/// they're asked for, once, and what is wrong with one is said then, or by `load(folder:)`, which
-/// reads everything.
+/// they're asked for, once, and what is wrong with one is said then; the others and the type stay
+/// (D894). `checkedStarters` throws it.
 @Suite struct StarterStoreTests {
     /// A folder of packages holding the data flow one, its starters changed by `edit` (file name
     /// to contents).
@@ -54,16 +54,45 @@ import Testing
         }
     }
 
-    /// Reading the package whole refuses it, with the reason: how the tests hold the built-ins to it.
-    @Test func aBadStarterFailsAWholeRead() throws {
+    /// A package read whole, as one installed from elsewhere is, keeps its type and its other
+    /// starters (D894), and `checkedStarters` refuses with the reason: how the tests hold the
+    /// built-ins to it.
+    @Test func aBadStarterIsLeftOutOfAWholeRead() throws {
+        for f in Self.faults {
+            let root = try Self.folder(f.edit)
+            let p = try DiagramKit.load(folder: root.appending(path: "dfd"))
+            try FileManager.default.removeItem(at: root)
+            #expect(p.id == "dfd" && p.starterStore.isRead, "\(f.name): read before its folder went")
+            let error = #expect(throws: DiagramKitError.self, "\(f.name)") { _ = try p.checkedStarters() }
+            #expect(error?.package == "dfd", "\(f.name)")
+            #expect(error?.problems.count == 1 && error?.problems[0].contains(f.says) == true, "\(f.name)")
+            // Loading didn't use up the news: the first to ask for them hears it, and only it.
+            #expect(p.starterStore.contents(saying: true).isNews, "\(f.name)")
+            #expect(!p.starterStore.contents(saying: true).isNews, "\(f.name)")
+            #expect(p.starters.count == 2, "\(f.name): \(p.starters.map(\.id))")
+        }
+    }
+
+    /// Asking for an installed package's starters says what is wrong, and doesn't stop a debug
+    /// build: the fault isn't the build's, as a built-in's is.
+    @Test func aBadStarterOfAnInstalledPackageDoesntStopTheApp() throws {
         for f in Self.faults {
             let root = try Self.folder(f.edit)
             defer { try? FileManager.default.removeItem(at: root) }
-            let error = #expect(throws: DiagramKitError.self, "\(f.name)") {
-                _ = try DiagramKit.load(folder: root.appending(path: "dfd"))
-            }
-            #expect(error?.problems.count == 1 && error?.problems[0].contains(f.says) == true, "\(f.name)")
+            let p = try DiagramKit.load(folder: root.appending(path: "dfd"))
+            #expect(p.starters.count == 2, "\(f.name)")
+            #expect(!p.starterStore.contents(saying: true).isNews, "\(f.name): said by then")
         }
+    }
+
+    /// The first lookup reads no starter of any type: the types are found, put in their places
+    /// and described, and each still has its starters to read.
+    @Test func theFirstLookupReadsNoStarterOfAnyType() throws {
+        let found = DiagramKit.loadAll(in: try #require(DiagramKit.builtInFolder))
+        let placed = DiagramKit.place(found.packages)
+        #expect(found.errors.isEmpty && placed.errors.isEmpty)
+        #expect(placed.packages.count == DiagramKit.builtInIDs.count)
+        for p in placed.packages { #expect(!p.starterStore.isRead, "\(p.id)'s starters were read") }
     }
 
     /// Every built-in package passes the whole read, starters, limits and all.
@@ -72,7 +101,7 @@ import Testing
         #expect(!DiagramKit.builtIns.isEmpty)
         for p in DiagramKit.builtIns {
             let whole = try DiagramKit.load(folder: types.appending(path: p.id))
-            #expect(whole.starters == p.starters && whole.id == p.id && whole.guide == p.guide, "\(p.id)")
+            #expect(try whole.checkedStarters() == p.starters && whole.id == p.id && whole.guide == p.guide, "\(p.id)")
         }
     }
 
@@ -170,7 +199,10 @@ import Testing
         }
         var (shipped, manifests, whole): ([Double], [Double], [Double]) = ([], [], [])
         for _ in 0..<9 {
-            shipped.append(milliseconds { DiagramKit.loadAll(in: types).packages.count })
+            shipped.append(
+                milliseconds {
+                    DiagramKit.loadAll(in: types).packages.count { !$0.starterStore.isRead }
+                })
             manifests.append(milliseconds { DiagramKit.loadAll(in: bare).packages.count })
             whole.append(
                 milliseconds {
