@@ -125,7 +125,7 @@ public enum Masker {
         let found = ranges(s, o).sorted { $0.location < $1.location }
         let whole = s as NSString
         var at = NSRange(s.startIndex..<end, in: s).length
-        while at < 0 {
+        while at > 0 {
             if let over = found.first(where: { $0.location < at && NSMaxRange($0) > at }) {
                 at = over.location
                 continue

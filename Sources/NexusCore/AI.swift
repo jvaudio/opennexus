@@ -734,18 +734,21 @@ extension AIChat {
             var now = chat
             now.id = out[i].id
             if !out[i].messages.isEmpty { now.title = out[i].title }
+            for (j, m) in out[i].messages.enumerated() where now.messages[j].via == nil { now.messages[j].via = m.via }
             out[i] = now
         }
         return out
     }
 
     /// The two as one chat, when one says all that the other does; nil when they're different ones. It
-    /// keeps this one's id. A plan applied in either is applied.
+    /// keeps this one's id. A plan applied in either is applied. What answered (`AIMessage.via`) isn't part of
+    /// what was said, since a build that doesn't know it drops it: the one that's there is kept.
     private func joined(with other: AIChat) -> AIChat? {
         func said(_ chat: AIChat) -> [AIMessage] {
             chat.messages.map { m in
                 var m = m
                 m.applied = false
+                m.via = nil
                 return m
             }
         }
@@ -759,6 +762,7 @@ extension AIChat {
         }
         for i in 0..<min(mine.count, theirs.count) {
             out.messages[i].applied = messages[i].applied || other.messages[i].applied
+            out.messages[i].via = messages[i].via ?? other.messages[i].via
         }
         return out
     }

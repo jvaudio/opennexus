@@ -85,7 +85,7 @@ enum AIConsentText {
     static func body(_ provider: String, masking: Masker.Options, on device: HostDevice) -> String {
         device.says(
             Loc.f(
-                "For documents not locked to this Mac, OpenNexus sends %@ the map’s titles, labels, to-do states, notes (if Let AI read notes is on), your question and the chat’s earlier messages. %@ %@’s terms apply.",
+                "For documents not locked to this Mac, OpenNexus sends %@ the map’s titles, labels, to-do states, notes (if Let AI read notes is on), your question and any text you paste with it, and the chat’s earlier messages. %@ %@’s terms apply.",
                 provider, maskingLine(masking), provider))
     }
 

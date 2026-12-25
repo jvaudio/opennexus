@@ -119,7 +119,7 @@ extension CanvasController {
     /// waiting then starts again from the beginning; if another provider was chosen meanwhile,
     /// that one is asked about in turn.
     func agreeToSend() {
-        guard let ask = aiConsent else { return }
+        guard let ask = aiConsent, consentShowing != nil else { return }
         let held = aiHeld
         endConsent()
         if let settings = store.ai.settings, settings.config(ask.provider)?.host == ask.host {

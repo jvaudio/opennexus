@@ -348,7 +348,10 @@ extension CanvasController {
         endConsent()
         aiConsent = ask
         aiHeld = held
-        _ = placeConsent()
+        guard placeConsent() else {
+            endConsent()
+            return false
+        }
         onSceneChange?(true)
         return true
     }
@@ -387,10 +390,12 @@ extension CanvasController {
     /// A key that went to the map, the Outline or the Gantt while the sheet is up. It can't agree:
     /// ⌘↩ gives the sheet the focus, Esc cancels, and nothing else reaches what's under it.
     func handleConsentKey(_ chord: KeyChord) -> Bool {
+        keepConsentInSight()
+        guard let host = consentShowing else { return true }
         if (chord.key, chord.modifiers) == (.return, [.command]) {
-            agreeToSend()
+            host.takeFocus()
             return true
         }
-        return consentShowing?.take(chord) ?? true
+        return host.take(chord)
     }
 }
