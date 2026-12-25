@@ -75,10 +75,9 @@ extension SessionFile {
         switch answer {
         case .later: return nil
         case .separate:
-            // It says that this file was never the session's document: the session's AI lock isn't
-            // its own, known or not. The file's is.
-            store.noDoubt()
-            CollabCenter.separate(store)
+            // Locked if the session was, or if that isn't known (D888): the file's own flag is what
+            // someone who replaced the file controls. The person can turn it off afterwards.
+            CollabCenter.separate(store, lock: controller.collabCenter.lockForCopy(of: asked.documentID))
             store.onNeedsSave?()
             return nil
         case .rejoin:

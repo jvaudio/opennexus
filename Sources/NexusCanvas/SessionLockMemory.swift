@@ -80,8 +80,8 @@ extension CollabCenter {
     }
 
     /// What's known of the AI lock of the session that document is or has been in, for a copy that
-    /// gets an id of its own at once (Duplicate, a snapshot opened as a copy; D876): nothing is
-    /// remembered under that one. Changes nothing.
+    /// gets an id of its own (Duplicate, a snapshot opened as a copy, D876; a document made a separate
+    /// one, D888): nothing is remembered under that one. Changes nothing.
     func lockForCopy(of documentID: String) -> SessionAILock {
         if let s = sessions[documentID] { return s.aiLock }
         switch share.secrets.lookUp(Self.lockAccount(documentID)) {

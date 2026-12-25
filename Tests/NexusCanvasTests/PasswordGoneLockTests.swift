@@ -56,34 +56,41 @@ extension CollabFileTests {
         #expect(!canChange(a), "nobody unlocks it in the session")
     }
 
-    /// Make It a Separate Document: its lock is what its own file says. What's remembered of the
-    /// session stays with the id it had, for the real file, which has Ben's lock when it's back.
-    @Test(arguments: [false, true]) func aSeparateDocumentHasItsOwnAILock(_ own: Bool) async throws {
+    enum Before: CaseIterable { case nobodyLocked, benLocked, unlockedHere }
+
+    /// Make It a Separate Document starts locked, and says why, whatever the file's own flag says
+    /// (D888): nothing here can tell whether the session is locked, and whoever replaced the file wrote
+    /// the flag. Unlocking it while the question waited doesn't change that. The person can turn it off
+    /// afterwards, for good. What's remembered of the session stays with the id it had, for the real file.
+    @Test(arguments: Before.allCases) func aSeparateDocumentStartsLocked(_ how: Before) async throws {
         let (a, b, key, id) = try await closedSealedSession()
-        try #require(b.store.setAILocalOnly(true))
+        if how == .benLocked { try #require(b.store.setAILocalOnly(true)) }
         let memory = lockMemory(a, id)
         try #require(memory != nil)
         let original = try a.read(key: key)
         try plant(a, id)
-        var planted = try a.readFile()
-        planted.aiLocalOnly = own
-        try a.write(planted, key: nil)
+        #expect(try !a.readFile().aiLocalOnly)
         #expect(try a.openFile() == nil)
-        #expect(a.store.ai.lock.read() == true)
+        if how == .unlockedHere { #expect(useControl(a) && a.store.ai.lock.read() == false) }
         SessionFile.answer(.separate, a.controller)
         let new = try #require(a.currentID)
         #expect(new != id)
-        #expect(a.store.ai.lock.read() == own && a.store.model.aiLocalOnly == own)
-        // Locked and unlocked by the person: nothing of that is the session's.
-        #expect(useControl(a) && useControl(a) && a.store.ai.lock.read() == own)
-        #expect(lockMemory(a, id) == memory && lockMemory(a, new) == nil)
+        try #require(isLocked(a), "it took the lock of a file that anyone may have written")
+        #expect(a.store.model.aiLockReason == "sessionUnknown")
+        let why =
+            "This copy couldn’t tell whether someone in its live session had turned this on, so it’s on. You can turn it off."
+        #expect(note(a) == why)
         try a.closeFile()
         #expect(try a.openFile() == nil)
-        #expect(a.store.ai.lock.read() == own)
+        #expect(isLocked(a) && note(a) == why, "in its file too")
+        #expect(useControl(a) && a.store.ai.lock.read() == false)
         try a.closeFile()
-        #expect(lockMemory(a, id) == memory)
+        #expect(try a.openFile() == nil)
+        #expect(a.store.ai.lock.read() == false, "turned off for good")
+        try a.closeFile()
+        #expect(lockMemory(a, id) == memory && lockMemory(a, new) == nil)
         try a.write(original, key: key)
         #expect(try a.open(key: key) != nil)
-        await whenLocked(a.store) { isLocked(a) }
+        if how == .benLocked { await whenLocked(a.store) { isLocked(a) } }
     }
 }
