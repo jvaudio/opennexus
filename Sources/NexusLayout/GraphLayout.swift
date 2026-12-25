@@ -430,7 +430,7 @@ public enum GraphLayout {
                 }
                 b.keepApart(
                     cross, across, rank: rank, ranks: ranks, layerStart: layerStart, layer: layer,
-                    neighbours: [allPred, allSucc], nodeGap: nodeGap, clear: clear,
+                    neighbours: (allPred, allSucc), nodeGap: nodeGap, clear: clear,
                     isRouted: !links.isEmpty)
                 if b.bands > 0 { bands = b }
             }

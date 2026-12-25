@@ -15,8 +15,6 @@ struct BoundaryBands {
     /// The same along the flow, where the gap between two ranks is too narrow for their boundaries.
     static let rankGap: CGFloat = 4
 
-    /// Temporary, for the before and after pictures.
-    nonisolated(unsafe) package static var isOff = false
     /// How many other orders are tried.
     static let orders = 2
 
@@ -149,13 +147,49 @@ struct BoundaryBands {
         return true
     }
 
+    /// Every node and boundary by `key`, then by number, merged in pairs: a sort with a closure takes
+    /// several times as long in an unoptimised build (OPN-147).
+    private func sorted(_ items: Ints, by key: Doubles) -> Ints {
+        let n = count + bands
+        var from = items
+        var to = scratch.take(n)
+        var width = 1
+        while width < n {
+            var start = 0
+            while start < n {
+                let middle = start + width < n ? start + width : n
+                let end = middle + width < n ? middle + width : n
+                var a = start
+                var b = middle
+                var k = start
+                while k < end {
+                    // The left one unless the right one is less: they start in order of number.
+                    if b == end || a < middle && key[from[a]] <= key[from[b]] {
+                        to[k] = from[a]
+                        a += 1
+                    } else {
+                        to[k] = from[b]
+                        b += 1
+                    }
+                    k += 1
+                }
+                start = end
+            }
+            let done = to
+            to = from
+            from = done
+            width *= 2
+        }
+        return from
+    }
+
     /// Everything in order across the flow: a node by its number, and where boundary `b` opens and
     /// closes as `count + b` and `count + bands + b`. Things side by side in one boundary go by
     /// their middle, a boundary's being the mean of its nodes', so it has one place in every rank.
     private func inOrder(_ cross: Doubles) -> Ints {
         let key = scratch.numbers(count + bands)
         let nodes = scratch.take(bands)
-        let items = scratch.take(count + bands)
+        var items = scratch.take(count + bands)
         var v = 0
         while v < count {
             key[v] = cross[v]
@@ -176,8 +210,7 @@ struct BoundaryBands {
             key[count + b] /= Double(nodes[b])
             b -= 1
         }
-        var all = UnsafeMutableBufferPointer(start: items, count: count + bands)
-        all.sort { key[$0] != key[$1] ? key[$0] < key[$1] : $0 < $1 }
+        items = sorted(items, by: key)
         // What each boundary holds, in that order; the canvas's own things come first.
         let around = scratch.take(count + bands)
         var i = 0
@@ -217,11 +250,12 @@ struct BoundaryBands {
     /// each keeps clear before and after it; `isRouted`: whether lines are routed after this.
     func keepApart(
         _ cross: Doubles, _ size: Doubles, rank: Ints, ranks: Int, layerStart: Ints, layer: Ints,
-        neighbours: [Neighbours], nodeGap: Double, clear: (before: Doubles, after: Doubles)?, isRouted: Bool
+        neighbours: (Neighbours, Neighbours), nodeGap: Double, clear: (before: Doubles, after: Doubles)?, isRouted: Bool
     ) {
-        guard !Self.isOff, bands > 0, !isApart(cross, size, layerStart: layerStart, layer: layer) else { return }
+        guard bands > 0, !isApart(cross, size, layerStart: layerStart, layer: layer) else { return }
         var order = inOrder(cross)
         let things = count + 2 * bands
+        let (ahead, behind) = neighbours
         let wanted = scratch.numbers(count)
         let one = scratch.numbers(count)
         let other = scratch.numbers(count)
@@ -311,14 +345,17 @@ struct BoundaryBands {
             var v = 0
             while v < count {
                 var sum = 0.0
-                var others = 0
-                for near in neighbours {
-                    var k = near.start[v]
-                    while k < near.start[v + 1] {
-                        sum += cross[near.list[k]]
-                        others += 1
-                        k += 1
-                    }
+                var k = ahead.start[v]
+                let before = ahead.start[v + 1] - k
+                while k < ahead.start[v + 1] {
+                    sum += cross[ahead.list[k]]
+                    k += 1
+                }
+                k = behind.start[v]
+                let others = before + behind.start[v + 1] - k
+                while k < behind.start[v + 1] {
+                    sum += cross[behind.list[k]]
+                    k += 1
                 }
                 wanted[v] = others == 0 ? cross[v] : cross[v] + (sum / Double(others) - cross[v]) * share
                 v += 1
@@ -341,7 +378,7 @@ struct BoundaryBands {
                 pass += 1
             }
             var length = 0.0
-            let near = neighbours[0]
+            let near = ahead
             var v = 0
             while v < count {
                 let at = cross[v]
@@ -384,7 +421,6 @@ struct BoundaryBands {
         _ cross: Doubles, _ size: Doubles, ranks: Int, layerStart: Ints, layer: Ints
     ) -> Doubles {
         let gaps = scratch.numbers(ranks)
-        if Self.isOff { return gaps }
         measure(cross, size)
         func need(_ r: Int, _ room: Double) {
             let room = room + Double(Self.rankGap)
