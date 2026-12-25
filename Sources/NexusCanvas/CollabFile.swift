@@ -69,7 +69,11 @@ public enum SessionFile {
         if let new = store.newID, !takeAlong(store) {
             // The file keeps the id it has, and nothing is kept under either: the next save tries again.
             doc.manifestExtra["documentID"] = .string(new.inFile)
-            doc.chats = prefs.string("privacy.keepChats") == "document" ? store.chatsForFile : []
+            switch prefs.string("privacy.keepChats") {
+            case "mac": doc.chats = store.chatsOnDisk ?? []
+            case "none": doc.chats = []
+            default: doc.chats = store.chatsForFile
+            }
             store.say(
                 Loc.t("Couldn’t copy this document’s AI chats and recovery snapshots · the next save tries again"))
             return doc
@@ -82,9 +86,9 @@ public enum SessionFile {
         case "mac":
             if case .removing = store.fileSeal {
                 // Nothing sealed is written over (D863), and nothing plain is written while the file
-                // still has its password.
+                // still has its password. The file's own stay in it until they're kept here (OPN-436).
                 store.chatsWait = true
-                doc.chats = []
+                doc.chats = store.chatsOnDisk ?? []
             } else {
                 let kept = ChatStore.save(doc.chats, documentID: documentID, seal: seal)
                 sayIfNotKept(store, kept)
@@ -134,7 +138,12 @@ public enum SessionFile {
         store.onWroteFile?(ticket, ok)
         guard ok else { return }
         if let fileURL { store.savedAt = fileURL }
-        if let saved = store.savedChats, saved.ticket == ticket { store.chatsOnDisk = saved.chats }
+        if let saved = store.savedChats, saved.ticket == ticket {
+            store.chatsOnDisk = saved.chats
+            // What went into the file is the file's from here on.
+            let written = Set(saved.chats.map(\.id)).filter { store.heldChats[$0] == nil }
+            store.chatsMadeHere.subtract(written)
+        }
         let center = center ?? store.center
         // Its file has the id now.
         let taken = store.newID
@@ -153,6 +162,7 @@ public enum SessionFile {
         default: break
         }
         guard store.newID == nil, let id = documentID(store) else { return }
+        store.idOnDisk = id
         SideFiles.claim(id, fileURL)
         if let fileURL {
             store.settledID = id
@@ -194,7 +204,7 @@ public enum SessionFile {
         let old = store.fileSeal.sealingKey
         // What the window is in the middle of goes on (OPN-410). A view-only one keeps its map, and all its
         // chats beside the file's.
-        let (window, held) = (store.model.chats, store.heldChats)
+        let (window, held, made) = (store.model.chats, store.heldChats, store.chatsMadeHere)
         let inUse = store.chatsInUse
         let isViewOnly = session(store)?.allowsEdits == false
         let going = window.filter { isViewOnly || inUse.answering.contains($0.id) || inUse.inView.contains($0.id) }
@@ -230,6 +240,7 @@ public enum SessionFile {
             store.say(Loc.t("This file isn’t encrypted: single-file documents (.nexusjson) can’t have a password"))
         }
         if !going.isEmpty {
+            store.chatsMadeHere = made.intersection(going.map(\.id))
             mergeChats(store, window: going, held: held, inUse: inUse, file: doc.chats, keptChats)
         }
         putBackChats(store, keptChats)
@@ -252,13 +263,14 @@ public enum SessionFile {
     private static func noteChatsInFile(_ store: DocumentStore, _ doc: DocumentModel) {
         store.shownChats = ShownChats(id: nil, inFile: doc.chats, shown: store.model.chats)
         store.heldChats = [:]
-        store.chatsOnDisk = doc.chats
+        (store.chatsOnDisk, store.chatsMadeHere) = (doc.chats, [])
+        store.idOnDisk = if case .string(let id)? = doc.manifestExtra["documentID"] { id } else { nil }
     }
 
     /// The open document's file holds other chats now: another device saved it (OPN-410). They're shown
     /// beside the window's, and go with its next save, as D891 says of two sets. The map has been merged by
     /// now. A chat that's gone from the file stays in the window: nobody says whether it was cleared, or the
-    /// other device never had it.
+    /// other device never had it (D904).
     private static func chatsChangedOnDisk(
         _ store: DocumentStore, _ file: [AIChat], _ keptChats: ((String) -> [AIChat])? = nil
     ) {
@@ -271,6 +283,58 @@ public enum SessionFile {
         }
         mergeChats(
             store, window: store.model.chats, held: store.heldChats, inUse: store.chatsInUse, file: file, keptChats)
+    }
+
+    // MARK: Chats the person changes (OPN-434)
+
+    /// The person's own change to the chats: a question, its answer, a title, one deleted. It isn't an edit of
+    /// the map, so nothing goes into undo, but it's saved all the same. Chats that go into the document make it
+    /// one that needs saving. Those that stay on this device are kept at once, and the file isn't written for
+    /// them; where that can't be done, they're kept with the document's next save, which is asked for.
+    static func editChats(_ store: DocumentStore, prefs: Preferences, _ body: (inout [AIChat]) -> Void) {
+        let before = store.model.chats
+        store.updateDocument { body(&$0.chats) }
+        // A locked document's window has a placeholder, and nothing is written for it (D730).
+        guard !store.fileSeal.isWithheld else { return }
+        let now = store.model.chats
+        // One with nothing in it says nothing yet.
+        let changed = now.filter { !$0.messages.isEmpty && !before.contains($0) }
+        let deleted = before.contains { chat in !chat.messages.isEmpty && !now.contains { $0.id == chat.id } }
+        guard deleted || !changed.isEmpty else { return }
+        switch prefs.string("privacy.keepChats") {
+        case "none": return
+        case "mac":
+            // It stays here whatever the setting says later, as long as the file holds chats (D896, OPN-432).
+            let onDisk = store.chatsOnDisk ?? []
+            for chat in changed {
+                store.chatsMadeHere.insert(chat.id)
+                guard !onDisk.isEmpty, store.heldChats[chat.id] == nil else { continue }
+                store.heldChats[chat.id] = HeldChat(inFile: onDisk.first { $0.id == chat.id && chat.continues($0) })
+            }
+            if !deleted, keepAtOnce(store) { return }
+        default:
+            if !deleted, changed.allSatisfy({ store.heldChats[$0.id] != nil }), keepAtOnce(store) { return }
+        }
+        store.onNeedsSave?()
+    }
+
+    /// Settings › Clear AI Chats, in an open document: its next save writes none.
+    public static func clearChats(_ store: DocumentStore) {
+        store.updateDocument { $0.chats = [] }
+        (store.heldChats, store.chatsMadeHere) = ([:], [])
+    }
+
+    /// Writes the chats that stay on this device, without a save of the document. Not while that would be under
+    /// an id its file doesn't have, or while its password is changing, or before the person has said which
+    /// document it is: the save does it then. False when they weren't written.
+    private static func keepAtOnce(_ store: DocumentStore) -> Bool {
+        guard store.newID == nil, !store.isNewCopy, store.passwordGone == nil, store.missingSession == nil,
+            store.fileSeal.isSettled, let url = store.savedAt, let id = documentID(store), id == store.idOnDisk
+        else { return false }
+        let stay = store.chatsMadeHere.union(store.heldChats.keys)
+        let kept = keepChats(store, stay, id, store.fileSeal.forSession(at: url))
+        if kept { SideFiles.claim(id, url) }
+        return kept
     }
 
     /// Whether the file's chat is that one, and says all of it.
@@ -287,7 +351,10 @@ public enum SessionFile {
         let before = store.shownChats
         // Which of the window's are kept here, and what the file would have to say for it to have them.
         var here: [String: AIChat] = [:]
-        for chat in window where held[chat.id] != nil { here[chat.id] = chat }
+        let made = file.isEmpty ? [] : store.chatsMadeHere
+        for chat in window where held[chat.id] != nil || made.contains(chat.id) && !chat.messages.isEmpty {
+            here[chat.id] = chat
+        }
         for chat in file.isEmpty ? [] : keptHere(store, keptChats).chats {
             // It was in the file when that was read, or the person has put it into the document since.
             if before?.inFile.contains(where: { says($0, chat) }) == true { continue }
@@ -313,6 +380,7 @@ public enum SessionFile {
         let files = Set(file.map(\.id)).union(were.map { ids[$0.id] ?? $0.id })
         let unchanged = before.map { $0.shown == window } ?? false
         store.heldChats = stays
+        store.chatsMadeHere = Set(store.chatsMadeHere.map { ids[$0] ?? $0 })
         store.setChats(chats, ids: ids, inUse: inUse)
         store.shownChats = ShownChats(
             id: before?.id, inFile: chats.filter { stays[$0.id] == nil && files.contains($0.id) },
@@ -351,15 +419,25 @@ public enum SessionFile {
     /// What was said since in the chats that stay on this device is kept with them.
     private static func keepHeldChats(_ store: DocumentStore, _ documentID: String, _ seal: FileSeal) {
         guard !seal.isWithheld else { return }
-        let kept = ChatStore.load(documentID: documentID, seal: seal)
-        let now = AIChat.updating(kept, with: store.model.chats.filter { store.heldChats[$0.id] != nil })
-        sayIfNotKept(store, now == kept || ChatStore.save(now, documentID: documentID, seal: seal))
+        keepChats(store, Set(store.heldChats.keys), documentID, seal)
+    }
+
+    /// Those of the window's chats, as they are now, beside the others that are kept.
+    @discardableResult
+    private static func keepChats(
+        _ store: DocumentStore, _ ids: Set<String>, _ documentID: String, _ seal: FileSeal
+    ) -> Bool {
+        let before = ChatStore.load(documentID: documentID, seal: seal)
+        let now = AIChat.updating(before, with: store.model.chats.filter { ids.contains($0.id) })
+        let kept = now == before || ChatStore.save(now, documentID: documentID, seal: seal)
+        sayIfNotKept(store, kept)
+        return kept
     }
 
     /// The person said that the chats kept on this device go into the document. What's kept here stays too.
     static func addKeptChats(_ store: DocumentStore) {
         guard !store.heldChats.isEmpty else { return }
-        store.heldChats = [:]
+        (store.heldChats, store.chatsMadeHere) = ([:], [])
         store.shownChats?.inFile = store.model.chats
         store.onNeedsSave?()
     }
@@ -506,6 +584,8 @@ public enum SessionFile {
         }
         if store.chatsWait, let id = documentID(store) {
             sayIfNotKept(store, ChatStore.save(store.model.chats, documentID: id, seal: store.fileSeal))
+            // The file still has its own: another save takes them out, or tries again to keep them (OPN-436).
+            if store.chatsOnDisk?.isEmpty == false { store.onNeedsSave?() }
         }
         if store.heldChatsWait, let id = documentID(store) { keepHeldChats(store, id, store.fileSeal) }
         (store.chatsWait, store.heldChatsWait) = (false, false)
@@ -773,7 +853,8 @@ public enum SessionFile {
     }
 
     /// The file presenter says that the file changed, and `disk` is what it holds now; the Mac and the iPad
-    /// alike. `base`: what the window knew it to hold.
+    /// alike. `base`: what the window knew it to hold. The apps take `disk` for the new base unless this says
+    /// `nothing`, so whatever else is to be learned from it, whichever part changed, comes first here.
     public static func diskChanged(
         _ store: DocumentStore, _ disk: DocumentModel, base: DocumentModel, focus: CanvasID
     ) -> DiskChange {

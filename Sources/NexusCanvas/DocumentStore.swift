@@ -104,6 +104,10 @@ public final class DocumentStore {
     @ObservationIgnored var shownChats: ShownChats?
     /// The chats its file holds as far as the window knows: when it was last read, or written (OPN-410).
     @ObservationIgnored var chatsOnDisk: [AIChat]?
+    /// The chats made or gone on with in this window while chats were to stay on this device (OPN-432).
+    @ObservationIgnored var chatsMadeHere: Set<String> = []
+    /// The id that its file has, once there is one: what's kept under it is found again.
+    @ObservationIgnored var idOnDisk: String?
     /// The save whose contents are being made, and the chats that the last one put into the file.
     @ObservationIgnored var savingChats: SaveTicket?
     @ObservationIgnored var savedChats: (ticket: SaveTicket, chats: [AIChat])?
@@ -336,6 +340,7 @@ public final class DocumentStore {
         else { return }
         let inUse = chatsInUse
         heldChats[id] = nil
+        chatsMadeHere.remove(id)
         setChats(model.chats.filter { $0.id != id }, ids: [id: other.id], inUse: inUse)
     }
 

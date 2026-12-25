@@ -322,7 +322,9 @@ extension CanvasController {
 
     /// Whether some of the chats shown stay on this device while the rest go into the document (D896).
     var keepsChatsApart: Bool {
-        !store.heldChats.isEmpty && prefs.string("privacy.keepChats") == "document"
+        // The setting may change while the panel shows.
+        let _ = prefsRevision
+        return !store.heldChats.isEmpty && prefs.string("privacy.keepChats") == "document"
     }
 
     @discardableResult
@@ -333,14 +335,14 @@ extension CanvasController {
         chat.discussion = prefs.bool(AISettingsKeys.discussionDefault)
         chat.depth =
             MapContext.Depth(rawValue: prefs.string(AISettingsKeys.depth)) ?? .balanced
-        store.updateDocument { $0.chats.append(chat) }
+        SessionFile.editChats(store, prefs: prefs) { $0.append(chat) }
         activeChat = id
         return id
     }
 
     func updateChat(_ id: String, _ body: (inout AIChat) -> Void) {
-        store.updateDocument { d in
-            if let i = d.chats.firstIndex(where: { $0.id == id }) { body(&d.chats[i]) }
+        SessionFile.editChats(store, prefs: prefs) { chats in
+            if let i = chats.firstIndex(where: { $0.id == id }) { body(&chats[i]) }
         }
     }
 

@@ -396,6 +396,42 @@ extension HostedTests {
             #expect(saved?.nodes[saved?.root ?? ""]?.text == (typing ? "Risks we kn" : "Risks"))
         }
 
+        /// A document with these chats, open on the iPad.
+        func withChats(_ chats: [String]) async throws -> (TouchDocumentModel, URL) {
+            var doc = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            doc.chats = chats.enumerated().map { i, text in
+                var chat = AIChat(id: "chat\(i + 1)", title: text)
+                chat.messages = [AIMessage(role: "user", text: text), AIMessage(role: "assistant", text: "Yes.")]
+                return chat
+            }
+            let url = FileManager.default.temporaryDirectory.appending(path: "chats-\(UUID().uuidString).nexus")
+            try NexusPackage.write(doc, to: url)
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            m.controller.ai = ScriptedEngine()
+            return (m, url)
+        }
+
+        func ask(_ m: TouchDocumentModel, _ question: String) async {
+            m.controller.ask(question)
+            await m.controller.aiTask?.value
+        }
+
+        /// Asking, without an edit to the map, is saved when the document closes (OPN-434).
+        @Test func aChatIsSavedWithoutAnEdit() async throws {
+            let (m, url) = try await withChats([])
+            #expect(!m.document.hasUnsavedChanges)
+            await ask(m, "Q?")
+            #expect(m.document.hasUnsavedChanges && m.document.undoManager?.canUndo != true)
+            let closed = closing(of: m)
+            m.close()
+            for await _ in closed {}
+            let chats = try NexusPackage.read(from: url).chats
+            #expect(chats.count == 1 && chats.first?.messages.first?.text == "Q?")
+            #expect(chats.first?.messages.count == 2, "and its answer")
+        }
+
         /// A topic that goes and comes back while a word is half typed: the iPad's editor opens again
         /// with the caret where it was.
         @Test func theEditorReopensWithTheCaretWhereItWas() async throws {

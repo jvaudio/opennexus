@@ -7,8 +7,8 @@ import Testing
 @testable import NexusCore
 @testable import NexusReplica
 
-/// OPN-432, OPN-434, OPN-436, OPN-437: a chat stays where the setting said when it was made, is saved without
-/// an edit to the map, stays in the file when it can't be kept here, and goes when it's cleared elsewhere.
+/// OPN-432, OPN-434, OPN-436: a chat stays where the setting said when it was made, is saved without
+/// an edit to the map, and stays in the file when it can't be kept here.
 /// Asked and answered through the panel, and read back from the disk.
 extension SecondFileTests {
     /// How often a window asked to be saved.
@@ -175,6 +175,28 @@ extension SecondFileTests {
         #expect(mac.use { !ChatStore.hasFiles(id) }, "nothing of it is kept here")
     }
 
+    /// A chat that's renamed or deleted counts as well, under either setting, and undo has nothing of it. Under
+    /// "This Mac" a new title is kept at once, and what's deleted goes with the save.
+    @Test(arguments: ["document", "mac"]) func aRenamedOrDeletedChatCounts(_ setting: String) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try original(mac)
+        prefs.set("privacy.keepChats", setting)
+        let (w, asked) = try window(mac, url)
+        let kept = setting == "mac"
+        mac.use { w.harness.controller.updateChat("One") { $0.messages.append(AIMessage(role: "user", text: "R?")) } }
+        #expect(asked.toSave == (kept ? 0 : 1))
+        mac.use { w.harness.controller.updateChat("One") { $0.title = "Renamed" } }
+        #expect(asked.toSave == (kept ? 0 : 2))
+        asked.toSave = 0
+        mac.use { SessionFile.editChats(w.store, prefs: prefs) { $0.removeAll { $0.id == "Two" } } }
+        #expect(asked.toSave == 1)
+        #expect(w.harness.undo.stack.undoStack.isEmpty)
+        try w.save()
+        #expect(said(kept ? keptHere(mac) : try Self.read(url, nil).chats) == [[Self.marker, "R?"]])
+        if !kept { #expect(try Self.read(url, nil).chats.map(\.title) == ["Renamed"]) }
+    }
+
     /// With "This Mac", a question and its answer are kept here at once, sealed as the document is, and the
     /// window closes without a save: they're there when it opens again, and the file is as it was.
     @Test(arguments: [false, true]) func aChatKeptHereNeedsNoSave(_ password: Bool) async throws {
@@ -288,109 +310,25 @@ extension SecondFileTests {
         #expect(said(keptHere(mac)) == [["B?", "B."], ["Private A?", "A."]])
     }
 
-    // MARK: Chats cleared on another device (OPN-437, D901)
+    // MARK: A chat that's gone from the file (D904)
 
-    /// The file held B and C when it was read. C went on here, and N was made here. Another device clears the
-    /// file's chats, or all but add one of its own. B goes from this window too; C and N stay, and are saved.
-    @Test(arguments: [false, true]) func aChatClearedElsewhereGoesHere(_ andNew: Bool) async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let mac = mac()
-        prefs.set("privacy.keepChats", "document")
-        let url = try file([Self.asked("chat1", "B?", "B."), Self.asked("chat2", "C?", "C.")])
-        let (w, _) = try window(mac, url)
-        let c = w.harness.controller
-        try await inFolders(mac) {
-            c.selectChat("chat2")
-            await ask(w, "And?", "So.")
-            c.newChat()
-            await ask(w, "N?", "N.")
-        }
-        try rewrite(url) { $0 = andNew ? [Self.asked("chat1", "E?")] : [] }
-        try diskChanged(w)
-        let now = (andNew ? [["E?"]] : []) + [["C?", "C.", "And?", "So."], ["N?", "N."]]
-        #expect(texts(w) == now)
-        try w.save()
-        #expect(said(try Self.read(url, nil).chats) == now)
-        #expect(try !holds(url, "B?"))
-        #expect(texts(try open(mac, url)) == now)
-    }
-
-    /// The panel shows the chat that's cleared elsewhere. It's empty then, and what the person asks next begins
-    /// a chat, and doesn't go into another.
-    @Test func theChatInThePanelIsEmptyOnceItsCleared() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let mac = mac()
-        prefs.set("privacy.keepChats", "document")
-        let url = try file([Self.asked("chat1", "B?", "B."), Self.asked("chat2", "C?", "C.")])
-        let (w, _) = try window(mac, url)
-        let c = w.harness.controller
-        c.aiPanelVisible = true
-        c.selectChat("chat1")
-        try rewrite(url) { $0.removeFirst() }
-        try diskChanged(w)
-        #expect(c.currentChat?.messages.isEmpty == true)
-        try await inFolders(mac) { await ask(w, "Next?", "Yes.") }
-        #expect(Set(texts(w)) == [["C?", "C."], ["Next?", "Yes."]])
-        try w.save()
-        #expect(try !holds(url, "B?"))
-    }
-
-    /// A chat kept on this Mac was put into the document, and is cleared there. The one kept here is this Mac's:
-    /// it's still shown, and doesn't go back into the file unasked.
-    @Test func aClearedChatThatsKeptHereStaysHere() throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let mac = mac()
-        let url = try keptEarlier(mac)
-        let (first, _) = try window(mac, url)
-        first.harness.controller.addKeptChatsToDocument()
-        try first.save()
-        let before = kept(mac, id)
-        let (w, _) = try window(mac, url)
-        #expect(w.store.heldChats.isEmpty)
-        try rewrite(url) { $0 = [] }
-        try diskChanged(w)
-        #expect(texts(w) == [["Private A?", "A."]])
-        #expect(w.harness.controller.keepsChatsApart)
-        try w.save()
-        #expect(try Self.read(url, nil).chats.isEmpty)
-        #expect(kept(mac, id) == before)
-    }
-
-    /// The chats are cleared here while another device goes on with one of them and saves. That one is back, with
-    /// all that was said (D891). The other, which nobody went on with, stays cleared.
-    @Test func clearingHereLeavesWhatWentOnElsewhere() throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let mac = mac()
-        prefs.set("privacy.keepChats", "document")
-        let url = try file([Self.asked("chat1", "B?", "B."), Self.asked("chat2", "C?", "C.")])
-        let (w, _) = try window(mac, url)
-        w.store.updateDocument { $0.chats = [] }
-        try rewrite(url) { $0[0] = Self.asked("chat1", "B?", "B.", "And?", "So.") }
-        try diskChanged(w)
-        #expect(texts(w) == [["B?", "B.", "And?", "So."]])
-        try w.save()
-        #expect(said(try Self.read(url, nil).chats) == [["B?", "B.", "And?", "So."]])
-    }
-
-    /// A chat saved from this window, that no other device is known to have seen: another one's save without it
-    /// doesn't say that it was cleared, so it stays (D901: what the file held when it was last read).
-    @Test func aChatOnlySavedHereIsntTakenForCleared() throws {
+    /// Another device saves the file without a chat that it held: it never had it, or keeps its chats elsewhere.
+    /// That doesn't say that anyone cleared it, so it stays in the window, and the next save writes it.
+    @Test(arguments: [false, true]) func aChatGoneFromTheFileStaysInTheWindow(_ andNew: Bool) throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let mac = mac()
         prefs.set("privacy.keepChats", "document")
         let url = try file([Self.asked("chat1", "B?", "B.")])
         let (w, _) = try window(mac, url)
-        w.store.updateDocument { $0.chats.append(Self.asked("chat2", "N?", "N.")) }
-        try w.save()
-        try rewrite(url) { $0.removeLast() }
-        try diskChanged(w)
-        #expect(texts(w) == [["B?", "B."], ["N?", "N."]])
-        // It's written again, and read back: now the file is known to hold it.
+        // Read back as well: that this window knows the file to hold it changes nothing.
         try w.save()
         try diskChanged(w)
-        try rewrite(url) { $0.removeLast() }
+        try rewrite(url) { $0 = andNew ? [Self.asked("chat2", "E?")] : [] }
         try diskChanged(w)
-        #expect(texts(w) == [["B?", "B."]])
+        let now = (andNew ? [["E?"]] : []) + [["B?", "B."]]
+        #expect(texts(w) == now)
+        try w.save()
+        #expect(said(try Self.read(url, nil).chats) == now)
     }
 
     // MARK: A file sealed with another key
