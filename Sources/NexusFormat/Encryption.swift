@@ -402,6 +402,39 @@ public enum SnapshotStore {
         return left
     }
 
+    /// Copies the snapshots kept for `source` to `documentID`, a document with an id of its own from now
+    /// on (D876): those its own keys `open` open, and plain ones, written as its file will be (`seal`).
+    /// What's sealed is never written in the clear (D863). False when one couldn't be written.
+    public static func take(
+        from source: String, to documentID: String, open: [PackageCrypto.Key], seal: PackageCrypto.Key?,
+        base: URL? = nil
+    ) -> Bool {
+        let dir = directory(documentID: documentID, base: base)
+        // Sealed ones first: a plain one of the same moment is from before it was sealed.
+        let all = list(documentID: source, base: base).sorted { $0.encrypted && !$1.encrypted }
+        for s in all where !s.encrypted || seal != nil {
+            guard var data = try? Data(contentsOf: s.url) else { continue }
+            if s.encrypted {
+                // One that's damaged, or that another password sealed, stays where it is.
+                let keys = open.filter { s.tag == nil || s.tag == $0.info.tag }
+                guard belongs(data, to: s),
+                    let content = keys.lazy.compactMap({ try? PackageCrypto.open(data, with: $0) }).first
+                else { continue }
+                data = content
+            }
+            let to = dir.appending(path: fileName(s.name, seal))
+            guard !FileManager.default.fileExists(atPath: to.path(percentEncoded: false)) else { continue }
+            do {
+                if let seal { data = try PackageCrypto.seal(data, with: seal, as: binding(documentID, s.name)) }
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try data.write(to: to, options: .atomic)
+            } catch {
+                return false
+            }
+        }
+        return true
+    }
+
     /// The names of those kept for that id that a document with `key` isn't shown: sealed with another
     /// one, or set aside.
     public static func hidden(documentID: String, for key: PackageCrypto.Key?, base: URL? = nil) -> [String] {
@@ -431,18 +464,24 @@ public enum SnapshotStore {
     }
 
     /// Whether any snapshot is sealed with that key, whichever document it's of (a copy may have an id
-    /// of its own by now). One of `documentID` that doesn't say what it's sealed with counts.
+    /// of its own by now). One that doesn't say what it's sealed with (from before D788) counts.
     public static func keepsAny(sealedWith info: PackageCrypto.Info, documentID: String, base: URL? = nil) -> Bool {
         let root = directory(documentID: documentID, base: base).deletingLastPathComponent()
-        let ids = (try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []
+        guard let ids = Self.names(in: root) else { return true }
         return ids.contains { id in
-            let folder = root.appending(path: id).path(percentEncoded: false)
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            guard let names = Self.names(in: root.appending(path: id)) else { return true }
             return names.contains { name in
-                name.contains(".\(info.tag).")
-                    || (id == documentID && name.split(separator: ".").dropFirst().first == "nexuslock")
+                name.contains(".\(info.tag).") || name.split(separator: ".").dropFirst().first == "nexuslock"
             }
         }
+    }
+
+    /// The names in a folder: none when there's no such folder, nil when it can't be read.
+    public static func names(in folder: URL) -> [String]? {
+        let path = folder.path(percentEncoded: false)
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: path) { return names }
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && isFolder.boolValue ? nil : []
     }
 
     /// How many are kept set aside for a document.
