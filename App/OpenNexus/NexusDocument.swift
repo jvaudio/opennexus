@@ -166,19 +166,8 @@ final class NexusDocument: FileBaseDocument {
         guard let url = fileURL, lockedFiles == nil, let base = diskBase else { return }
         var disk: DocumentModel?
         var coordError: NSError?
-        let key = cryptoKey
         NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: url, options: [], error: &coordError) { u in
-            if u.pathExtension.lowercased() == "nexusjson" {
-                disk = (try? Data(contentsOf: u)).flatMap { try? DocumentJSON.parse($0, name: u.lastPathComponent) }
-                return
-            }
-            guard let w = try? FileWrapper(url: u, options: [.immediate]) else { return }
-            var files = NexusPackage.flatten(w)
-            if PackageCrypto.isEncrypted(files) {
-                guard let key, let opened = try? PackageCrypto.decrypt(files, with: key) else { return }
-                files = opened
-            }
-            disk = try? NexusPackage.read(files: files)
+            disk = SessionFile.changedFile(store, at: u)
         }
         guard let disk else { return }
         let wasClean = !isDocumentEdited

@@ -1,6 +1,7 @@
 import Foundation
 import NexusCore
 import NexusFormat
+import NexusInterchange
 import NexusScene
 
 #if os(macOS)
@@ -748,6 +749,27 @@ public enum SessionFile {
         case merged([String])
         /// The session dealt with it, and said so.
         case session
+    }
+
+    /// What the open document's file holds, now that the file presenter says it changed. Nil when it can't be
+    /// read, or is sealed with another key than the one in memory: it's passed over whole then, and no
+    /// remembered password is tried (D788, D790).
+    public static func changedFile(_ store: DocumentStore, at url: URL) -> DocumentModel? {
+        if isSingleFile(url) {
+            return (try? Data(contentsOf: url)).flatMap { try? DocumentJSON.parse($0, name: url.lastPathComponent) }
+        }
+        guard let wrapper = try? FileWrapper(url: url, options: [.immediate]) else { return nil }
+        if wrapper.isRegularFile, let data = wrapper.regularFileContents {
+            return try? DocumentJSON.parse(data, name: url.lastPathComponent)
+        }
+        var files = NexusPackage.flatten(wrapper)
+        if PackageCrypto.isEncrypted(files) {
+            guard let key = store.fileSeal.key, let opened = try? PackageCrypto.decrypt(files, with: key) else {
+                return nil
+            }
+            files = opened
+        }
+        return try? NexusPackage.read(files: files)
     }
 
     /// The file presenter says that the file changed, and `disk` is what it holds now; the Mac and the iPad

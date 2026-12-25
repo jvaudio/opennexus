@@ -298,15 +298,9 @@ public final class TouchDocument: UIDocument {
         guard lockedFiles == nil, let base = diskBase else { return }
         var disk: DocumentModel?
         var coordError: NSError?
-        let key = cryptoKey
         NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: fileURL, options: [], error: &coordError) {
             u in
-            let contents: Any? =
-                u.pathExtension.lowercased() == "nexusjson"
-                ? try? Data(contentsOf: u) : try? FileWrapper(url: u, options: [.immediate])
-            guard let contents, case .open(let m)? = try? Self.read(contents, name: u.lastPathComponent, key: key)
-            else { return }
-            disk = m
+            disk = SessionFile.changedFile(store, at: u)
         }
         guard let disk else { return }
         merge(disk, base: base)
