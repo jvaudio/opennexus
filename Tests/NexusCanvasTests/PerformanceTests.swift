@@ -100,9 +100,14 @@ func ms(_ d: Duration) -> Double {
     }
 
     /// The same for a technical canvas whose lines are routed (OPN-147): 1,000 classes, entities
-    /// or states, 1,200 relationships, 400 of them labelled, and one topic renamed.
+    /// or states, 1,200 relationships, each with a label, and one topic renamed. The bar counts
+    /// topics, rows among them (D890), so entities with columns are 200 with four each, and their
+    /// 240 relationships, as many to an entity as above, end on rows.
     @Test func reflow1000ClassesUnder50ms() { reflowTechnical("classes", Self.classes) }
     @Test func reflow1000EntitiesUnder50ms() { reflowTechnical("entities", Self.entities()) }
+    @Test func reflow200EntitiesWithColumnsUnder50ms() {
+        reflowTechnical("topics of entities with columns", Self.columned(lines: 240), lines: 240)
+    }
     @Test func reflow1000StatesUnder50ms() { reflowTechnical("states", Self.states) }
 
     static var classes: Canvas { RouteSamples.large(boxes: 1_000, lines: 1_200) }
@@ -111,16 +116,23 @@ func ms(_ d: Duration) -> Double {
             boxes: 1_000, lines: 1_200, RouteSamples.erType, tree: "exactlyOneToZeroOrMore",
             more: "zeroOrOneToZeroOrMore", rows: columns)
     }
+    /// 200 entities of four columns, 1,001 topics with the title, joined from row to row.
+    static func columned(lines: Int) -> Canvas {
+        RouteSamples.large(
+            boxes: 200, lines: lines, RouteSamples.erType, tree: "exactlyOneToZeroOrMore",
+            more: "zeroOrOneToZeroOrMore", rows: 4, onRows: true)
+    }
     static var states: Canvas {
         RouteSamples.large(
             boxes: 1_000, lines: 1_200, RouteSamples.stateType, tree: "transition", more: "transition")
     }
 
-    func reflowTechnical(_ what: String, _ c: Canvas, test: String = #function) {
+    func reflowTechnical(_ what: String, _ c: Canvas, lines: Int = 1_200, test: String = #function) {
         let controller = CanvasController(store: DocumentStore(model: DocumentModel(canvases: [c])))
         #expect(controller.scene.nodes.count == 1_001)
         // Every line but a topic's own loops, which these have none of, is routed.
-        #expect(controller.scene.relationships.filter { $0.route != nil }.count == 1_200)
+        #expect(controller.scene.relationships.filter { $0.route != nil }.count == lines)
+        #expect(controller.scene.relationships.allSatisfy { !$0.relationship.label.isEmpty })
         let target = c.nodes[c.root]!.children[3]
         let clock = SuspendingClock()
         var samples: [Duration] = []
@@ -135,11 +147,14 @@ func ms(_ d: Duration) -> Double {
         #expect(m < 50, "\(note)")
     }
 
-    /// Where that time goes, for each and for entities with four columns (5,001 topics), and with
-    /// the canvas's view drawing it. Printed only.
+    /// Where that time goes, for each, for the 200 entities with 1,200 relationships, and for 1,000
+    /// entities with four columns (5,001 topics, which no bar covers: D890), and with the canvas's
+    /// view drawing it. Printed only.
     @Test func technicalReflowIsBrokenDown() {
         for (what, c) in [
             ("classes", Self.classes), ("entities", Self.entities()), ("states", Self.states),
+            ("topics of entities with columns", Self.columned(lines: 240)),
+            ("topics of entities with columns, 1,200 lines", Self.columned(lines: 1_200)),
             ("entities of 4 columns", Self.entities(columns: 4)),
         ] {
             let clock = SuspendingClock()

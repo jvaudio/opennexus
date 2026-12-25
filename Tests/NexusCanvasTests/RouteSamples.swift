@@ -42,11 +42,12 @@ enum RouteSamples {
     }
 
     /// `boxes` classes in a random tree of associations, with more between any two of them,
-    /// `lines` in all, one in three with a label. Seeded. Of another type its boxes are that
-    /// type's, each with `rows` rows, and its lines are of the kinds named.
+    /// `lines` in all, every one with a label. Seeded. Of another type its boxes are that type's,
+    /// each with `rows` rows, and its lines are of the kinds named. `onRows`, each line goes from
+    /// its box's first row to one of the others' rows, as a foreign key's does.
     static func large(
         boxes: Int, lines: Int, _ type: DiagramType = classType, tree: String = "association",
-        more: String = "dependency", rows: Int = 0
+        more: String = "dependency", rows: Int = 0, onRows: Bool = false
     ) -> Canvas {
         var state: UInt64 = 204
         func random(_ n: Int) -> Int {
@@ -59,8 +60,14 @@ enum RouteSamples {
             let (a, b) = (random(boxes), random(boxes))
             if a != b { links.append(("Class \(a)", "Class \(b)", more, "")) }
         }
-        for i in links.indices where i % 3 == 0 { links[i].3 = "uses \(i)" }
+        for i in links.indices { links[i].3 = "uses \(i)" }
         let members = (0..<rows).map { "int column_\($0)" }
+        if onRows {
+            for i in links.indices {
+                links[i].0 += ".\(members[0])"
+                links[i].1 += ".\(members[1 + random(rows - 1)])"
+            }
+        }
         return build("Large", type, (0..<boxes).map { ("Class \($0)", members) }, links)
     }
 

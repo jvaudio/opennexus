@@ -160,6 +160,8 @@ import Testing
             let real = scenesLayout(model)
             #expect(real.frames == frames, "\(name): the graph is the one the scene laid out")
             #expect(!real.routes.isEmpty, "\(name): with its lines")
+            // What is drawn, labels included.
+            for id in model.canvasOrder { RouteSceneTests.expectGate("\(name) \(id)", model.canvases[id]!) }
         }
 
         for feedback in [RankRouter.Feedback.direct, .loop] {
