@@ -34,3 +34,36 @@ jobs:
           ps -Ao pcpu=,rss= | awk '{cpu+=$1; rss+=$2} END {printf "all processes: cpu %.0f  rss_mb %.0f\n", cpu, rss/1024}'
           echo "--- oldest CI test or simulator processes (age, name)"
           ps -Ao etime=,comm= | awk '{c=$2; sub(/.*\//,"",c); if (c ~ /^(xctest|swiftpm-testing-helper|launchd_sim|node|chrome-headless-shell|swift-build|xcodebuild)$/) print $1, c}' | sort -r | head -12
+  ci-footprint:
+    # On the runner that takes the real jobs. Sizes of the folders CI itself writes to, as single
+    # totals: nothing is listed and nothing else on the Mac is named.
+    runs-on: [self-hosted, macOS, ARM64, xcode27, gui]
+    timeout-minutes: 10
+    steps:
+      - name: What CI writes (one total per folder)
+        run: |
+          total() { if [ -e "$2" ]; then printf '%-34s %s\n' "$1" "$(du -sh "$2" 2>/dev/null | cut -f1)"; else printf '%-34s absent\n' "$1"; fi; }
+          W="${RUNNER_WORKSPACE:-$PWD}"
+          T="$(getconf DARWIN_USER_TEMP_DIR)"
+          df -h /System/Volumes/Data | tail -1
+          total "runner workspace"              "$W"
+          total "runner _work (all)"            "$W/.."
+          total "runner _diag logs"             "$W/../../_diag"
+          for d in "$W"/*/.build; do total "package build folder" "$d"; done
+          for d in "$W"/*/.build/ipad-dd "$W"/*/.build/ios-tests "$W"/*/.build/xcode "$W"/*/server/.build "$W"/*/web/node_modules; do total "  $(basename "$d")" "$d"; done
+          total "simulator devices"             "$HOME/Library/Developer/CoreSimulator/Devices"
+          total "simulator caches"              "$HOME/Library/Developer/CoreSimulator/Caches"
+          total "XCTestDevices"                 "$HOME/Library/Developer/XCTestDevices"
+          total "Xcode DerivedData (all)"       "$HOME/Library/Developer/Xcode/DerivedData"
+          total "Playwright browsers"           "$HOME/Library/Caches/ms-playwright"
+          total "SwiftPM cache"                 "$HOME/Library/Caches/org.swift.swiftpm"
+          total "crash and diagnostic reports"  "$HOME/Library/Logs/DiagnosticReports"
+          total "this account's temp folder"    "$T"
+          echo "--- in the temp folder: how many items the tests' own names account for, and their size"
+          for pat in 'nexus-*' 'opennexus*' 'OpenNexus*' 'xctest*' 'swiftpm*' 'playwright*' 'com.apple.dt.*' '*.xcresult'; do
+            n=$(find "$T" -maxdepth 1 -name "$pat" 2>/dev/null | wc -l | tr -d ' ')
+            [ "$n" -gt 0 ] && printf '%-18s items %-6s size %s\n' "$pat" "$n" "$(find "$T" -maxdepth 1 -name "$pat" -print0 2>/dev/null | xargs -0 du -sch 2>/dev/null | tail -1 | cut -f1)"
+          done
+          true
+          echo "--- simulators: count of devices"
+          xcrun simctl list devices 2>/dev/null | grep -c -E '\((Booted|Shutdown)\)' || true
