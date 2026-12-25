@@ -41,7 +41,9 @@ public enum MermaidNetwork {
 
     /// Whether a flowchart's lines, after its header, are a network's.
     static func claims(_ lines: [String]) -> Bool {
-        lines.contains { $0.trimmed.prefixMatch(of: /classDef[ \t]+openNexusNetwork(?![\w\-])/) != nil }
+        // Asked of every flowchart, so the pattern is made once and few lines get to it.
+        let ours = /classDef[ \t]+openNexusNetwork(?![\w\-])/
+        return lines.contains { $0.contains(mark) && $0.trimmed.prefixMatch(of: ours) != nil }
     }
 
     // MARK: Export
@@ -143,10 +145,10 @@ public enum MermaidNetwork {
                 report.skip(StateDiagramReport.styling)
             }
         }
-        // What is in each subgraph, and under "" what is in none, as placed.
-        var held: [String: [(place: Int, ref: String, isGroup: Bool)]] = [:]
-        for (ref, d) in devices { held[d.parent ?? "", default: []].append((d.place, ref, false)) }
-        for (ref, s) in reader.subgraphs { held[s.parent ?? "", default: []].append((s.place, ref, true)) }
+        // What is in each subgraph, and under nil what is in none, as placed.
+        var held: [String?: [(place: Int, ref: String, isGroup: Bool)]] = [:]
+        for (ref, d) in devices { held[d.parent, default: []].append((d.place, ref, false)) }
+        for (ref, s) in reader.subgraphs { held[s.parent, default: []].append((s.place, ref, true)) }
         var groups: [ICanvas.Group] = []
         var topics: [ITopic] = []
         // The topics as placed, those of each subgraph where that is; its own group comes before the
@@ -157,10 +159,10 @@ public enum MermaidNetwork {
             /// The end of a subgraph, whose group and first topic are these.
             case leave(group: Int, first: Int)
         }
-        func steps(in parent: String) -> [Step] {
+        func steps(in parent: String?) -> [Step] {
             (held[parent] ?? []).sorted { $0.place > $1.place }.map { .enter(ref: $0.ref, isGroup: $0.isGroup) }
         }
-        var todo = steps(in: "")
+        var todo = steps(in: nil)
         while let step = todo.popLast() {
             switch step {
             case .enter(let ref, isGroup: true):

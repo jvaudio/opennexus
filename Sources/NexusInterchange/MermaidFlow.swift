@@ -345,6 +345,9 @@ struct MermaidFlowReader {
         return next.first.map { $0 == "\n" || $0 == ";" } ?? true || next.hasPrefix("%%")
     }
 
+    /// The next character but blanks. Asked before a pattern that can't begin with it is tried.
+    private var next: Character? { rest.first { $0 != " " && $0 != "\t" } }
+
     private mutating func read() {
         while tooLarge == nil {
             rest = rest.drop { $0.isWhitespace || $0 == ";" }
@@ -418,7 +421,8 @@ struct MermaidFlowReader {
             title = MermaidFlow.quoted(m.1)
         } else if let m = take(patterns.title) {
             title = MermaidFlow.decoded(m.trimmed[...])
-            if !m.trimmed.contains(where: \.isWhitespace) { ref = m.trimmed }
+            // A title of nothing but blanks names nothing: it keeps the name made up for it.
+            if !m.trimmed.isEmpty, !m.trimmed.contains(where: \.isWhitespace) { ref = m.trimmed }
         }
         if subgraphs[ref] == nil {
             let depth = 1 + (open.last.flatMap { subgraphs[$0]?.depth } ?? 0)
@@ -453,7 +457,7 @@ struct MermaidFlowReader {
         var bent = 0
         var hidden = false
         while !isAtEnd {
-            let isHidden = take(patterns.hidden) != nil
+            let isHidden = next == "~" && take(patterns.hidden) != nil
             let line = isHidden ? nil : self.line()
             guard isHidden || line != nil, let to = nodes() else {
                 classes.removeSubrange(known...)
@@ -492,7 +496,7 @@ struct MermaidFlowReader {
     private mutating func nodes() -> [Named]? {
         guard let first = node() else { return nil }
         var out = [first]
-        while take(patterns.and) != nil {
+        while next == "&", take(patterns.and) != nil {
             guard let next = node() else { return nil }
             out.append(next)
         }
@@ -516,7 +520,7 @@ struct MermaidFlowReader {
         } else {
             (out.text, out.shape) = shape() ?? (nil, nil)
         }
-        while let m = take(patterns.classOf) {
+        while rest.hasPrefix(":::"), let m = take(patterns.classOf) {
             if dialect.classPrefix != nil { style(out.ref, String(m.1)) }
         }
         return out
@@ -555,7 +559,7 @@ struct MermaidFlowReader {
         let start = rest
         for b in Self.brackets where rest.hasPrefix(b.open) {
             _ = take(b.open)
-            if let m = take(patterns.quotedText) {
+            if next == "\"", let m = take(patterns.quotedText) {
                 for close in b.close where take(close) {
                     return (MermaidFlow.quoted(m.1), Self.name(b.open, close))
                 }
@@ -577,6 +581,8 @@ struct MermaidFlowReader {
         var kind = "link"
         var ends: [Substring] = []
         var label: String?
+        // A bracket that wasn't closed: no line begins with one.
+        guard let next, !"[({".contains(next) else { return nil }
         // An edge's own name (`A e1@--- B`).
         _ = take(patterns.edgeName)
         if let m = take(patterns.line) {
