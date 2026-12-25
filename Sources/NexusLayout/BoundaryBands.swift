@@ -15,6 +15,8 @@ struct BoundaryBands {
     /// The same along the flow, where the gap between two ranks is too narrow for their boundaries.
     static let rankGap: CGFloat = 4
 
+    /// Temporary, for the before and after pictures.
+    nonisolated(unsafe) package static var isOff = false
     /// How many other orders are tried.
     static let orders = 2
 
@@ -217,7 +219,7 @@ struct BoundaryBands {
         _ cross: Doubles, _ size: Doubles, rank: Ints, ranks: Int, layerStart: Ints, layer: Ints,
         neighbours: [Neighbours], nodeGap: Double, clear: (before: Doubles, after: Doubles)?, isRouted: Bool
     ) {
-        guard bands > 0, !isApart(cross, size, layerStart: layerStart, layer: layer) else { return }
+        guard !Self.isOff, bands > 0, !isApart(cross, size, layerStart: layerStart, layer: layer) else { return }
         var order = inOrder(cross)
         let things = count + 2 * bands
         let wanted = scratch.numbers(count)
@@ -382,6 +384,7 @@ struct BoundaryBands {
         _ cross: Doubles, _ size: Doubles, ranks: Int, layerStart: Ints, layer: Ints
     ) -> Doubles {
         let gaps = scratch.numbers(ranks)
+        if Self.isOff { return gaps }
         measure(cross, size)
         func need(_ r: Int, _ room: Double) {
             let room = room + Double(Self.rankGap)
