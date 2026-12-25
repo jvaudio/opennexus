@@ -206,7 +206,33 @@ public final class NodeMeasurer {
 
     public init() {}
 
-    public func clearCache() { cache.removeAll() }
+    public func clearCache() {
+        cache.removeAll()
+        widths.removeAll()
+    }
+
+    private struct WidthKey: Hashable {
+        var text: String
+        var font: SceneFont
+        var engine: Int
+    }
+
+    private var widths: [WidthKey: CGFloat] = [:]
+
+    /// One line's width in a font, remembered.
+    package func width(of text: String, in font: SceneFont) -> CGFloat {
+        let key = WidthKey(text: text, font: font, engine: TextEngines.installation.revision)
+        if let w = widths[key] { return w }
+        let w = text.width(in: font)
+        if widths.count > 20_000 { widths.removeAll(keepingCapacity: true) }
+        widths[key] = w
+        return w
+    }
+
+    /// `Scene.labelSize`, remembered: a canvas's labels are measured at every edit.
+    package func labelSize(_ r: Relationship) -> CGSize {
+        Scene.labelSize(textWidth: width(of: r.label, in: Scene.labelFont(r)))
+    }
 
     /// Size of the text block (not including padding).
     public func textSize(_ text: String, style: NodeTextStyle, marks: [TextMark] = []) -> CGSize {

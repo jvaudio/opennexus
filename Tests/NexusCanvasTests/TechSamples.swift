@@ -133,7 +133,7 @@ enum TechSamples {
             try add(&e, worker, "payments", "saas", label: "HTTPS")
             let ids = e.canvas.nodes.filter {
                 ["auth", "sessions", "orders", "postgres", "order-events", "fulfil-worker"].contains($0.value.text)
-            }.map(\.key)
+            }.map(\.key).sorted()  // a dictionary's order varies, and exports keep the boundary's
             let priv = try e.addBoundary(around: ids, title: "Private subnet")
             e.updateBoundary(priv) { $0.meaning = "subnet" }
             let vpc = try e.addBoundary(around: ids + [gw], title: "prod 10.0.0.0/16")

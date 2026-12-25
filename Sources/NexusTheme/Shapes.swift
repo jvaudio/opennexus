@@ -51,8 +51,18 @@ public enum ShapeLibrary {
     /// Shapes with no fillable outline (text sits on a line or alone).
     public static let openShapes: Set<String> = ["underline", "text", "brackets"]
 
+    /// The shapes whose text fills their box as it is and sits in its middle, as most topics' does.
+    private static let plain: Set<String> = [
+        "rounded", "rectangle", "pill", "underline", "text", "squircle", "brackets",
+    ]
+
     /// Extra room a shape needs around the text so it stays inside the outline.
     public static func size(for shape: String, content c: CGSize) -> CGSize {
+        if plain.contains(shape) { return c }
+        return roomySize(for: shape, content: c)
+    }
+
+    private static func roomySize(for shape: String, content c: CGSize) -> CGSize {
         switch shape {
         case "diamond": CGSize(width: max(176, c.width * 1.5), height: max(88, c.height * 2))
         case "ellipse": CGSize(width: c.width * 1.22, height: c.height * 1.3)
@@ -75,6 +85,11 @@ public enum ShapeLibrary {
 
     /// Vertical offset of the text centre inside the shape (folders, speech bubbles…).
     public static func textOffset(for shape: String, height h: CGFloat) -> CGFloat {
+        if plain.contains(shape) { return 0 }
+        return roomyTextOffset(for: shape, height: h)
+    }
+
+    private static func roomyTextOffset(for shape: String, height h: CGFloat) -> CGFloat {
         switch shape {
         case "triangle": h * 0.18
         case "speech": -5
