@@ -409,6 +409,8 @@ final class RoutedCanvas {
             "ollama", model: "plain:latest", responses: Array(repeating: Self.tags, count: 4))
         // Choosing the provider asked for its listing too, which may have been read by now.
         r.prefs.cloudListings["ollama"].forget()
+        // The root: every canvas has a topic with its id, the placeholder too.
+        r.c.select(r.h.canvas.root)
         r.c.ask("Summarize", action: .summarize)
         #expect(r.c.aiTask != nil && r.c.chats.isEmpty, "waiting for the listing")
         r.h.store.seal(showing: .blank())
