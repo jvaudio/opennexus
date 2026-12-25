@@ -106,6 +106,8 @@ public final class DocumentStore {
     @ObservationIgnored var chatsOnDisk: [AIChat]?
     /// The chats made or gone on with in this window while chats were to stay on this device (OPN-432).
     @ObservationIgnored var chatsMadeHere: Set<String> = []
+    /// How many saves had been started when each of those last went on: a save that's under way hasn't got it.
+    @ObservationIgnored var chatsMadeAfter: [String: Int] = [:]
     /// The id that its file has, once there is one: what's kept under it is found again.
     @ObservationIgnored var idOnDisk: String?
     /// The save whose contents are being made, and the chats that the last one put into the file.

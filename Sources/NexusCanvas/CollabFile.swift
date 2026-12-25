@@ -146,6 +146,15 @@ public enum SessionFile {
             for chat in saved.chats where store.heldChats[chat.id] != nil {
                 store.heldChats[chat.id] = HeldChat(inFile: chat)
             }
+            // Nor did it write what was said under "This Mac" after it started. While the file held no chats,
+            // nothing held that back yet; it holds some now (D896).
+            for chat in store.model.chats where store.chatsMadeHere.contains(chat.id) {
+                guard !saved.chats.isEmpty, store.heldChats[chat.id] == nil,
+                    store.chatsMadeAfter[chat.id, default: 0] >= ticket.number
+                else { continue }
+                store.heldChats[chat.id] = HeldChat(
+                    inFile: saved.chats.first { $0.id == chat.id && chat.continues($0) })
+            }
             // What went into the file is the file's from here on.
             let written = Set(saved.chats.map(\.id)).filter { store.heldChats[$0] == nil }
             store.chatsMadeHere.subtract(written)
@@ -314,6 +323,7 @@ public enum SessionFile {
             let onDisk = store.chatsOnDisk ?? []
             for chat in changed {
                 store.chatsMadeHere.insert(chat.id)
+                store.chatsMadeAfter[chat.id] = store.savesStarted
                 guard !onDisk.isEmpty, store.heldChats[chat.id] == nil else { continue }
                 store.heldChats[chat.id] = HeldChat(inFile: onDisk.first { $0.id == chat.id && chat.continues($0) })
             }
