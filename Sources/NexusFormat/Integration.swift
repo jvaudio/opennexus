@@ -211,6 +211,19 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         return inbox == other.inbox && inboxCount == other.inboxCount && recents == other.recents
     }
 
+    /// The Inbox's topics as the widgets show them, newest first.
+    public static func inbox(of model: DocumentModel?, sealed: Bool) -> [String] {
+        guard let c = model?.orderedCanvases.first else { return [] }
+        return c.nodes[c.root]?.children.reversed().compactMap { c.nodes[$0]?.text } ?? []
+    }
+
+    /// A refresh: written when the widgets would show something else. True when they're to be reloaded.
+    public func publish(to container: URL) -> Bool {
+        guard !showsTheSame(as: Self.read(from: container)) else { return false }
+        try? write(to: container)
+        return true
+    }
+
     public func write(to container: URL) throws {
         let dir = Self.directory(in: container)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

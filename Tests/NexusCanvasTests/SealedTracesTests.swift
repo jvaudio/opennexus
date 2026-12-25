@@ -145,6 +145,51 @@ extension SecondFileTests {
         #expect(found == ["sealed": root.appending(path: "Files").appending(path: "sealed")])
     }
 
+    enum Leftover: CaseIterable {
+        /// The map was renamed, and then given a password: its picture has the old name's token.
+        case renamed
+        /// The map was given a password on another device after it left the recent ones.
+        case leftTheRecents
+    }
+
+    /// A picture that no map in the snapshot has goes at each refresh, also when the widgets would show the
+    /// same as before, and when the snapshot can't be written.
+    @Test(arguments: Leftover.allCases, [true, false])
+    func aRefreshRemovesPicturesOfNoRecentMap(_ leftover: Leftover, _ canWrite: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (group, url) = (root.appending(path: "Group"), place("New name.nexus"))
+        let widgets = WidgetSnapshot.directory(in: group)
+        try FileManager.default.createDirectory(at: widgets, withIntermediateDirectories: true)
+        try Self.write(launchPlanDocument(), to: url, CollabMac.key())
+        // As a refresh makes it: the map under the name it has now, locked, or not among them any more.
+        var recents = [WidgetSnapshot.Map(token: "other", title: "Other", detail: "", thumbnail: "other.png")]
+        if leftover == .renamed {
+            let thumb = WidgetSnapshot.thumbnail(of: url, token: "new", sealed: false, in: group)
+            recents.append(.init(token: "new", title: "New name", detail: "Locked", thumbnail: thumb))
+        }
+        let snap = WidgetSnapshot(inbox: [], inboxCount: 0, recents: recents)
+        let file = widgets.appending(path: "snapshot.json")
+        if canWrite {
+            #expect(snap.publish(to: group), "the widgets show it from now on")
+        } else {
+            // A folder in the file's place: writing it fails.
+            try FileManager.default.createDirectory(
+                at: file.appending(path: "in the way"), withIntermediateDirectories: true)
+        }
+        for name in ["old.png", "other.png"] { try Data("picture".utf8).write(to: widgets.appending(path: name)) }
+        #expect(snap.publish(to: group) == !canWrite)
+        #expect(
+            Set(try FileManager.default.contentsOfDirectory(atPath: widgets.path)) == ["snapshot.json", "other.png"])
+    }
+
+    /// The Inbox has a password and is open: its topics aren't handed to the widgets from the window.
+    @Test func anInboxWithAPasswordShowsNothingInTheWidgets() {
+        let model = launchPlanDocument()
+        #expect(WidgetSnapshot.inbox(of: model, sealed: false).contains("Pricing"))
+        #expect(WidgetSnapshot.inbox(of: model, sealed: true).isEmpty)
+        #expect(WidgetSnapshot.inbox(of: nil, sealed: false).isEmpty)
+    }
+
     /// The widgets' picture of a map goes with its password, from the folder and from what they show; another
     /// map's stays.
     @Test func settingAPasswordRemovesItsWidgetThumbnail() throws {
