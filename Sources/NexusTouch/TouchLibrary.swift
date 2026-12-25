@@ -76,6 +76,10 @@ public final class TouchLibrary {
         defaults.set(bookmarks, forKey: Self.recentsKey)
     }
 
+    /// Whether a file is still in iCloud, and its download (tests put their own here).
+    @ObservationIgnored var isPending: (URL) -> Bool = { CloudDownload.isPending($0) }
+    @ObservationIgnored var download: @MainActor (URL) async throws -> Void = { try await CloudDownload.download($0) }
+
     /// Makes and opens a document from a model (a starter, an import, a joined session).
     public func create(_ model: DocumentModel, named name: String, fresh: Bool) async throws -> TouchDocument {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -91,7 +95,7 @@ public final class TouchLibrary {
     /// first if it isn't here yet.
     public func open(_ url: URL) async throws -> TouchDocument {
         let scoped = url.startAccessingSecurityScopedResource()
-        if CloudDownload.isPending(url) { try await CloudDownload.download(url) }
+        if isPending(url) { try await download(url) }
         let doc = TouchDocument(fileURL: url)
         let ok = await doc.open()
         if scoped { url.stopAccessingSecurityScopedResource() }
@@ -126,7 +130,7 @@ public final class TouchLibrary {
                     switch outcome {
                     case .imported(let im): done(.success(im))
                     case .failed(let error): done(.failure(error))
-                    case .cancelled: break
+                    case .cancelled: done(.failure(CancellationError()))
                     }
                 }
             case .failure(let error): done(.failure(error))

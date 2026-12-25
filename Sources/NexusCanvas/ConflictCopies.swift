@@ -135,17 +135,19 @@ public enum ConflictCopies {
     /// at `url` that `read` can read is merged into `store` three ways against `base`, both
     /// sides of a clash kept (this copy's in place, the version's beside it). Only those are
     /// resolved, against a fresh list (`ConflictVersions.resolve`), so a version that can't be
-    /// read, or that arrives meanwhile, stays offered (OPN-302). Returns the clashes. A
-    /// read-only document (OPN-297) takes none, so none is resolved: each would be read over
-    /// the one before and never saved. Nor is a version that brings a canvas whose type didn't
-    /// load merged, which would make the document read-only: it stays iCloud's, and `unloaded`
-    /// hears of it. Nor is one whose merge did so (node ids renamed in a merge can change a
-    /// canvas's type) resolved, or any after it, which would be read over it, or any before
-    /// it: what they brought is never saved either.
+    /// read, or that arrives meanwhile, stays offered (OPN-302). `focus`: the canvas in view,
+    /// which stays in view (D882). Returns the clashes. A read-only document (OPN-297) takes
+    /// none, so none is resolved: each would be read over the one before and never saved. Nor
+    /// is a version that brings a canvas whose type didn't load merged, which would make the
+    /// document read-only: it stays iCloud's, and `unloaded` hears of it. Nor is one whose
+    /// merge did so (node ids renamed in a merge can change a canvas's type) resolved, or any
+    /// after it, which would be read over it, or any before it: what they brought is never
+    /// saved either.
     @MainActor
     public static func mergeVersions(
-        of url: URL, into store: DocumentStore, base: DocumentModel, versions: any ConflictVersions = ICloudVersions(),
-        read: (URL) -> DocumentModel?, unloaded: (ConflictCopy) -> Void = { _ in }
+        of url: URL, into store: DocumentStore, base: DocumentModel, focus: CanvasID? = nil,
+        versions: any ConflictVersions = ICloudVersions(), read: (URL) -> DocumentModel?,
+        unloaded: (ConflictCopy) -> Void = { _ in }
     ) -> [String] {
         guard store.readOnlyMessage == nil else { return [] }
         var conflicts: [String] = []
@@ -163,7 +165,8 @@ public enum ConflictCopies {
                 continue
             }
             conflicts += store.mergeExternal(
-                m, base: base, focus: store.model.canvasOrder.first ?? "c1", keepBoth: Loc.t("iCloud version"))
+                m, base: base, focus: focus ?? store.model.canvasOrder.first ?? "c1",
+                keepBoth: Loc.t("iCloud version"))
             guard store.readOnlyMessage == nil else {
                 stopped = true
                 unloaded(v)

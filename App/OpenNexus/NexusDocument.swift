@@ -19,8 +19,6 @@ final class NexusDocument: FileBaseDocument {
     /// only, by the store, so its live session's files are sealed with it too: D730). It changes
     /// through `SessionFile`: read, unlocked, locked, passwordChanged.
     var cryptoKey: PackageCrypto.Key? { store.fileSeal.key }
-    /// An encrypted package waiting for its password (the window shows the unlock prompt).
-    nonisolated(unsafe) var lockedFiles: [String: Data]?
     private var snapshotTimer: Timer?
     private var lastSnapshotRevision = -1
     /// What's on disk as far as this document knows (last read or written): the base for
@@ -77,6 +75,7 @@ final class NexusDocument: FileBaseDocument {
             store.updateDocument { $0.repairs = [] }
         }
         store.onNotice = { [weak wc] in wc?.controller.showToast($0) }
+        store.onNeedsSave = { [weak self] in self?.updateChangeCount(.changeDone) }
         // Copies other apps' sync left beside it (M45).
         wc.findConflictCopies(offer: true)
         // A document in a live session reconnects (M46).
@@ -132,9 +131,6 @@ final class NexusDocument: FileBaseDocument {
             completionHandler(error)
         }
     }
-
-    /// A locked document is written back exactly as it was read: its base stays.
-    override var savesStoreModel: Bool { lockedFiles == nil }
 
     // MARK: Handoff
 
@@ -254,7 +250,9 @@ final class NexusDocument: FileBaseDocument {
             // Reverting an unlocked document whose password is the same: the key in memory opens
             // it, whatever Touch ID and the Keychain say.
             let reread = try MainActor.assumeIsolated {
-                guard let doc = try SessionFile.readWithKeyInMemory(store, files) else { return false }
+                guard let doc = try SessionFile.readWithKeyInMemory(store, files, fileURL: fileURL) else {
+                    return false
+                }
                 diskBase = doc
                 return true
             }
@@ -268,7 +266,8 @@ final class NexusDocument: FileBaseDocument {
                 let doc = try NexusPackage.read(files: opened)
                 MainActor.assumeIsolated {
                     isFreshBlank = false
-                    SessionFile.read(store, doc, key: PackageCrypto.derive(password: pw, info: info))
+                    SessionFile.read(
+                        store, doc, key: PackageCrypto.derive(password: pw, info: info), fileURL: fileURL)
                     diskBase = doc
                 }
                 return
@@ -300,10 +299,26 @@ final class NexusDocument: FileBaseDocument {
 
     // MARK: Closing and saving
 
+    /// The canvases this document's windows show.
+    var controllers: [CanvasController] {
+        windowControllers.compactMap { ($0 as? DocumentWindowController)?.controller }
+    }
+
+    /// What's typed and not yet in the document goes in (D882). True when that was an edit.
+    @discardableResult
+    func keepTypedText() -> Bool {
+        let before = store.revision
+        for c in controllers {
+            TypedText.keep(c, undoManager: undoManager) { updateChangeCount(.changeDone) }
+        }
+        return store.revision != before
+    }
+
     /// Settings › Files › Ask before closing unsaved new documents (off: they close quietly).
     override func canClose(
         withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?, contextInfo: UnsafeMutableRawPointer?
     ) {
+        keepTypedText()
         if fileURL == nil, !prefs.bool("files.askBeforeClosing"), let sel = shouldCloseSelector {
             let obj = delegate as AnyObject
             typealias Callback =
@@ -369,7 +384,7 @@ final class NexusDocument: FileBaseDocument {
             store, doc, key: key, rejoin: (windowControllers.first as? DocumentWindowController)?.controller,
             fileURL: fileURL)
         if remember && prefs.bool("files.keychain") { Keychain.setPassword(password, account: info.keychainAccount) }
-        lastActivity = Date()
+        use.used()
     }
 
     /// Whether it's a single file, or a new document that will be saved as one: no password (D787).
@@ -423,15 +438,12 @@ final class NexusDocument: FileBaseDocument {
         }
     }
 
-    private var lastActivity = Date()
+    private var use = IdleClock()
     private var lastSnapshotAt = Date()
     private var prefsObserver: (any NSObjectProtocol)?
-    private var seenRevision = -1
 
     func tick(every: Double) {
-        if store.revision != seenRevision {
-            seenRevision = store.revision
-            lastActivity = Date()
+        if use.look(revision: store.revision, typed: controllers.reduce(0) { $0 + $1.typedCount }) {
             userActivity?.needsSave = true
         }
         if Date().timeIntervalSince(lastSnapshotAt) >= every - 1 {
@@ -439,14 +451,16 @@ final class NexusDocument: FileBaseDocument {
             writeSnapshot()
         }
         let idle = Double(prefs.string("files.lockAfter")) ?? 0
-        if idle > 0, cryptoKey != nil, lockedFiles == nil, Date().timeIntervalSince(lastActivity) > idle * 60 {
+        if idle > 0, cryptoKey != nil, lockedFiles == nil, use.isIdle(minutes: idle) {
             lockNow()
         }
     }
 
     /// Locks an encrypted document: its content leaves memory until the password (or
     /// Touch ID) unlocks it again.
+    /// What's being typed, or shown in a card, goes into the document first (D882).
     func lockNow() {
+        if cryptoKey != nil, lockedFiles == nil { keepTypedText() }
         guard let key = cryptoKey, let sealed = try? PackageCrypto.encrypt(packageFiles(), with: key) else { return }
         autosave(withImplicitCancellability: false) { _ in }
         lockedFiles = sealed

@@ -153,28 +153,46 @@ extension CanvasController {
 
     func commitElementText(_ ref: ElementRef, _ text: String) {
         onEditChange?(nil)
-        switch ref {
-        case .relationship(let id) where id.hasPrefix("t:"):
-            // A tree edge drawn as a flow: its label lives on the child.
-            let child = NodeID(String(id.dropFirst(2)))
-            perform(Loc.t("Label")) { $0.update(child) { $0.edgeLabel = text.isEmpty ? nil : text } }
-        case .relationship(let id):
-            // A class diagram's relationship: its kind's name or arrow sets the kind (OPN-138).
-            // Its label committed unchanged is a label, even when it reads like a kind, unless
-            // it was picked from the suggestions.
-            let unchanged = !suggestionPicked && canvas.relationships.first { $0.id == id }?.label == text
-            if !unchanged, let found = Self.relationshipKind(text, among: relationshipKinds) {
-                setRelationshipKind(id, found.kind, label: found.label, dash: found.dash)
-            } else {
-                perform(Loc.t("Label")) { $0.updateRelationship(id) { $0.label = text } }
-            }
-        case .boundary(let id): perform(Loc.t("Boundary Title")) { $0.updateBoundary(id) { $0.title = text } }
-        case .zone(let id):
-            perform(Loc.t("Zone Title")) { $0.updateZone(id) { $0.title = text.isEmpty ? Loc.t("Zone") : text } }
-        default: break
+        if case .relationship(let id) = ref, let found = kind(named: text, by: id, in: canvas) {
+            setRelationshipKind(id, found.kind, label: found.label, dash: found.dash)
+        } else if let name = Self.elementTextAction(ref) {
+            perform(name) { Self.setElementText(ref, text, in: &$0) }
         }
         selectedElement = ref
         onSceneChange?(true)
+    }
+
+    typealias NamedKind = (kind: DiagramTypePackage.EdgeKind, label: String?, dash: String?)
+
+    /// A class diagram's relationship: its kind's name or arrow, typed as its label, sets the kind
+    /// (OPN-138). Its label committed unchanged is a label, even when it reads like a kind, unless
+    /// it was picked from the suggestions. Nil when `text` is a label.
+    func kind(named text: String, by id: String, in c: NexusCore.Canvas) -> NamedKind? {
+        guard !id.hasPrefix("t:"), suggestionPicked || c.relationships.first(where: { $0.id == id })?.label != text
+        else { return nil }
+        return Self.relationshipKind(text, among: Self.relationshipKinds(on: c.type))
+    }
+
+    /// The undo step's name for an element's text; nil for an element without one.
+    static func elementTextAction(_ ref: ElementRef) -> String? {
+        switch ref {
+        case .relationship: Loc.t("Label")
+        case .boundary: Loc.t("Boundary Title")
+        case .zone: Loc.t("Zone Title")
+        default: nil
+        }
+    }
+
+    static func setElementText(_ ref: ElementRef, _ text: String, in e: inout CanvasEditor) {
+        switch ref {
+        case .relationship(let id) where id.hasPrefix("t:"):
+            // A tree edge drawn as a flow: its label lives on the child.
+            e.update(NodeID(String(id.dropFirst(2)))) { $0.edgeLabel = text.isEmpty ? nil : text }
+        case .relationship(let id): e.updateRelationship(id) { $0.label = text }
+        case .boundary(let id): e.updateBoundary(id) { $0.title = text }
+        case .zone(let id): e.updateZone(id) { $0.title = text.isEmpty ? Loc.t("Zone") : text }
+        default: break
+        }
     }
 
     // MARK: Element commands

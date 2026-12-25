@@ -188,7 +188,7 @@ public final class TouchDocument: UIDocument {
             lockedFiles = nil
             // A revert in a live session goes to the others (OPN-63). Chats kept on this device
             // come back with it.
-            SessionFile.read(store, model, key: cryptoKey)
+            SessionFile.read(store, model, key: cryptoKey, fileURL: fileURL)
             diskBase = model
         }
     }
@@ -221,7 +221,7 @@ public final class TouchDocument: UIDocument {
         let doc = try NexusPackage.read(files: opened)
         lockedFiles = nil
         // Chats kept on this device come back with it (OPN-349).
-        SessionFile.unlocked(store, doc, key: key)
+        SessionFile.unlocked(store, doc, key: key, fileURL: fileURL)
         diskBase = doc
         if remember && prefs.bool("files.keychain") {
             Self.passwords.setSecret(Data(password.utf8), info.keychainAccount)
@@ -358,9 +358,14 @@ public final class TouchDocument: UIDocument {
         merge(disk, base: base)
     }
 
+    /// The canvas the window shows (its model sets it): a change made elsewhere leaves the person
+    /// there (D882).
+    var canvasInView: () -> CanvasID? = { nil }
+    private var focus: CanvasID { canvasInView() ?? store.model.canvasOrder.first ?? "c1" }
+
     func merge(_ disk: DocumentModel, base: DocumentModel) {
         let wasClean = !hasUnsavedChanges
-        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: store.model.canvasOrder.first ?? "c1")
+        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: focus)
         diskBase = disk
         // A view-only session copy can't take the change: the session kept it and said so.
         guard let conflicts = merged else { return }
@@ -386,7 +391,7 @@ public final class TouchDocument: UIDocument {
         // removed only when a fresh list has nothing else (OPN-302).
         var unloaded = false
         let conflicts = ConflictCopies.mergeVersions(
-            of: fileURL, into: store, base: diskBase ?? store.model,
+            of: fileURL, into: store, base: diskBase ?? store.model, focus: focus,
             read: { u in
                 let contents: Any? = isJSON ? try? Data(contentsOf: u) : try? FileWrapper(url: u, options: [.immediate])
                 guard let contents,
