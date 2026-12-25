@@ -149,12 +149,72 @@ extension CollabCenter {
     func isUnanswered(_ documentID: String, _ seal: FileSeal) -> Bool {
         if seal.isWithheld { return false }
         guard let key = seal.sealingKey else { return wasSealed(documentID) }
+        takePasswordsSet(documentID, for: key.info.tag)
         return versions(documentID)?.unansweredKeys?.contains(key.info.tag) == true
     }
 
     /// Records that the document has no password any more, and that the person knows (D877).
     func passwordRemoved(_ documentID: String) {
         recordVersions(documentID, now: true) { $0.passwordRemoved() }
+        forgetPasswordsSet(documentID)
+    }
+
+    // MARK: Passwords set while the Keychain can't be read (OPN-424)
+    //
+    // That a password set meanwhile is no answer (D880) is kept in the Keychain. When it can't be read or
+    // written, a note beside the session's files says which password was set, until the Keychain has it.
+    // All the note can do is make the app ask.
+
+    /// A password that was set, by its key's tag, and the one the document had until then.
+    struct PasswordSet: Codable, Equatable {
+        var before: String?
+        var key: String
+    }
+
+    private func passwordsSetFile(_ documentID: String) -> URL { file(documentID, "unanswered") }
+
+    /// The person set a password while the question had no answer, or while it can't be told whether there
+    /// is one to ask.
+    func passwordSet(_ documentID: String, _ key: PackageCrypto.Key, before: PackageCrypto.Key?) {
+        let url = passwordsSetFile(documentID)
+        let earlier = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([PasswordSet].self, from: $0) }
+        let all = (earlier ?? []) + [PasswordSet(before: before?.info.tag, key: key.info.tag)]
+        if let data = try? JSONEncoder().encode(all) { try? writeFile(data, url) }
+        takePasswordsSet(documentID, for: key.info.tag)
+    }
+
+    /// Moves what the note says into the Keychain, if it can be read by now. Whether there was a question is
+    /// told here, by what the Keychain says of the session's files: a document that never had a password
+    /// before isn't asked about. The note goes once the Keychain has it.
+    private func takePasswordsSet(_ documentID: String, for key: String) {
+        guard let data = try? Data(contentsOf: passwordsSetFile(documentID)), versions(documentID) != nil else {
+            return
+        }
+        // One that's damaged counts for the password the document has.
+        let all =
+            (try? JSONDecoder().decode([PasswordSet].self, from: data)) ?? [PasswordSet(before: nil, key: key)]
+        for set in all {
+            let unanswered =
+                if let before = set.before {
+                    versions(documentID)?.unansweredKeys?.contains(before) == true
+                } else {
+                    wasSealed(documentID)
+                }
+            if unanswered { recordVersions(documentID, now: true) { $0.passwordSetUnanswered(set.key) } }
+        }
+        secretWriter.finish()
+        let kept: SessionFileVersions? =
+            switch share.secrets.lookUp(Self.versionsAccount(documentID)) {
+            case .found(let data): try? JSONDecoder().decode(SessionFileVersions.self, from: data)
+            case .missing: SessionFileVersions()
+            case .failed: nil
+            }
+        if let kept, kept == versions(documentID) { forgetPasswordsSet(documentID) }
+    }
+
+    /// The question has its answer, or there's no session to ask about.
+    func forgetPasswordsSet(_ documentID: String) {
+        try? FileManager.default.removeItem(at: passwordsSetFile(documentID))
     }
 
     /// The question before another session starts in the place of one whose files were sealed
@@ -175,6 +235,7 @@ extension CollabCenter {
 
     func forgetVersions(_ documentID: String) {
         fileVersions[documentID] = nil
+        forgetPasswordsSet(documentID)
         secretWriter.drop(Self.versionsAccount(documentID))
         share.secrets.deleteSecret(Self.versionsAccount(documentID))
     }

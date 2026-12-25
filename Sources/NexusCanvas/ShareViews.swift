@@ -588,8 +588,15 @@ struct ShareDestinationsCard: View {
                     .font(.chrome(12.5)).foregroundStyle(r.ok ? Color.green : Color.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if center.credential(d) == nil {
-                Text("No credential saved").font(.chrome(12)).foregroundStyle(.orange)
+            if let problem = center.credentialProblem(d) {
+                Group {
+                    if problem == .keychainUnreadable {
+                        Text(verbatim: problem.description)
+                    } else {
+                        Text("No credential saved")
+                    }
+                }
+                .font(.chrome(12)).foregroundStyle(.orange)
             }
         }
         .padding(.vertical, 10)

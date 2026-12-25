@@ -210,23 +210,49 @@ public final class SyncCenter {
         secrets.secret("synckey:\(lib.id)").flatMap { $0.count == 32 ? SymmetricKey(data: $0) : nil }
     }
 
-    /// Saves a library. A nil `secret` keeps the saved one; an encrypted library without a
-    /// key gets a new one, or `recoveryKey`'s (another Mac's library).
     public enum AddError: Error, Equatable { case badRecoveryKey }
 
+    /// Saves a library. A nil `secret` keeps the saved one; an encrypted library without a
+    /// key gets a new one, or `recoveryKey`'s (another Mac's library).
+    /// A Keychain that can't be read isn't one without a key: the library's documents in the bucket are
+    /// sealed with the key it may have, so nothing is changed then, and the error says why (OPN-423).
     public func save(_ lib: SyncLibrary, secret: String?, recoveryKey: String? = nil) throws {
+        let (keyAccount, secretAccount) = ("synckey:\(lib.id)", "sync:\(lib.id)")
+        var newKey: Data?
         if let text = recoveryKey, !text.trimmingCharacters(in: .whitespaces).isEmpty {
             guard let k = RecoveryKey.key(text) else { throw AddError.badRecoveryKey }
-            let data = k.withUnsafeBytes { Data($0) }
+            newKey = k.withUnsafeBytes { Data($0) }
+        }
+        let (oldKey, oldSecret) = (secrets.lookUp(keyAccount), secrets.lookUp(secretAccount))
+        guard oldKey != .failed, oldSecret != .failed else { throw ShareCenter.Failure.keychainUnreadable }
+        if newKey == nil, lib.encrypted {
+            switch oldKey {
+            case .missing: newKey = Sealed.newKey().withUnsafeBytes { Data($0) }
+            // What's there makes no sense, which isn't "there is none" either.
+            case .found(let data) where data.count != 32: throw ShareCenter.Failure.keychainUnreadable
+            case .found, .failed: break
+            }
+        }
+        // The library's key goes last: once it's written, nothing after it can fail.
+        if let secret, !secrets.updateSecret(Data(secret.utf8), secretAccount) {
+            throw ShareCenter.Failure.keychainUnreadable
+        }
+        if let newKey, oldKey != .found(newKey) {
+            guard secrets.updateSecret(newKey, keyAccount) else {
+                if secret != nil {
+                    if case .found(let data) = oldSecret {
+                        secrets.updateSecret(data, secretAccount)
+                    } else {
+                        secrets.deleteSecret(secretAccount)
+                    }
+                }
+                throw ShareCenter.Failure.keychainUnreadable
+            }
             // Another library's key: what this Mac synced under the old one no longer applies.
-            if let old = secrets.secret("synckey:\(lib.id)"), old != data, let d = directory?.appending(path: lib.id) {
+            if case .found = oldKey, let d = directory?.appending(path: lib.id) {
                 try? FileManager.default.removeItem(at: d)
             }
-            secrets.setSecret(data, "synckey:\(lib.id)")
-        } else if lib.encrypted, key(lib) == nil {
-            secrets.setSecret(Sealed.newKey().withUnsafeBytes { Data($0) }, "synckey:\(lib.id)")
         }
-        if let secret { secrets.setSecret(Data(secret.utf8), "sync:\(lib.id)") }
         if let i = libraries.firstIndex(where: { $0.id == lib.id }) {
             libraries[i] = lib
         } else {

@@ -207,8 +207,10 @@ private struct LibraryEditor: View {
                     do {
                         try center.save(library, secret: secret.isEmpty ? nil : secret, recoveryKey: recovery)
                         onClose()
-                    } catch {
+                    } catch SyncCenter.AddError.badRecoveryKey {
                         self.error = Loc.t("That isn’t a recovery key: check it for typos.")
+                    } catch {
+                        self.error = String(describing: error)
                     }
                 }
                 .keyboardShortcut(.defaultAction)

@@ -32,6 +32,7 @@ final class Integrations {
             MainActor.assumeIsolated { Integrations.shared.settingChanged(key) }
         }
         writeExtensionSettings()
+        removeSealedItems()
         scheduleWidgetRefresh()
     }
 
@@ -65,21 +66,60 @@ final class Integrations {
         index(m.document)
         scheduleWidgetRefresh()
         m.document.store.addObserver(self) { _ in Integrations.shared.scheduleWidgetRefresh() }
+        m.document.store.onSealChange = { [weak document = m.document] in
+            if let document { Integrations.shared.passwordChanged(document) }
+        }
+    }
+
+    /// It was given a password, or rid of one, and again once its file says so: what Spotlight and the
+    /// widgets have of it goes, or comes back (OPN-380).
+    func passwordChanged(_ doc: TouchDocument) {
+        index(doc)
+        if Self.isSealed(doc) {
+            let token = Self.token(doc.fileURL)
+            if let group = AppGroup.container, WidgetSnapshot.removeThumbnail(token: token, in: group) {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+            removeSealedItems()
+        }
+        scheduleWidgetRefresh()
+    }
+
+    /// It has a password, locked or not, or its file still has one.
+    static func isSealed(_ doc: TouchDocument) -> Bool {
+        doc.lockedFiles != nil || SessionFile.isSealed(doc.store)
     }
 
     // MARK: Spotlight
 
+    private let search = SearchItems { keys, done in
+        CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: keys) { @Sendable _ in
+            Task { @MainActor in done() }
+        }
+    }
+
     /// One item per topic; choosing one opens the map at that topic. Encrypted documents
-    /// are never indexed (D117).
+    /// are never indexed, and lose the items they had (D117, OPN-380).
     func index(_ doc: TouchDocument) {
-        guard prefs.bool("integrations.spotlight"), !doc.isEncrypted, doc.lockedFiles == nil else { return }
         let url = doc.fileURL
-        let domain = Self.token(url)
-        rememberToken(url)
-        let items = Self.searchableItems(doc.store.model, url: url)
-        let index = CSSearchableIndex.default()
-        index.deleteSearchableItems(withDomainIdentifiers: [domain]) { _ in
-            index.indexSearchableItems(items) { _ in }
+        SessionFile.index(
+            doc.store, at: url, isOn: prefs.bool("integrations.spotlight"), locked: doc.lockedFiles != nil,
+            in: search, key: Self.token(url)
+        ) { _, _ in
+            rememberToken(url)
+            let items = Self.searchableItems(doc.store.model, url: url)
+            return { CSSearchableIndex.default().indexSearchableItems(items) { @Sendable _ in } }
+        }
+    }
+
+    /// Items left by documents that have a password now, open or not: `rememberToken` noted the file of
+    /// every one that was ever indexed.
+    func removeSealedItems() {
+        let known = UserDefaults.standard.dictionary(forKey: Self.tokensKey) as? [String: Data] ?? [:]
+        guard !known.isEmpty else { return }
+        Task {
+            let sealed = await Task.detached(priority: .utility) { SearchItems.sealed(among: known) }.value
+            for (token, url) in sealed { search.remove([token], of: url) }
         }
     }
 
@@ -162,11 +202,8 @@ final class Integrations {
             rememberToken(url)
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            var thumb: String?
-            if let data = try? Data(contentsOf: url.appending(path: NexusPackage.previewName)) {
-                thumb = "\(token).png"
-                try? data.write(to: dir.appending(path: "\(token).png"), options: .atomic)
-            }
+            let sealed = openDocument(url).map { Self.isSealed($0.document) } == true
+            let thumb = WidgetSnapshot.thumbnail(of: url, token: token, sealed: sealed, in: group)
             let doc = try? NexusPackage.read(from: url)
             let detail =
                 doc.map {

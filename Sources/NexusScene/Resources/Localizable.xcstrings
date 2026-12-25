@@ -417,6 +417,10 @@
       "comment" : "UI text (PasswordGone.swift)",
       "extractionState" : "migrated"
     },
+    "The Keychain can’t be read. Try again once it’s unlocked." : {
+      "comment" : "UI text (Sharing.swift)",
+      "extractionState" : "migrated"
+    },
     "The Keychain can’t be read, so a live session can’t start. Try again once it’s unlocked." : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"

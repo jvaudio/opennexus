@@ -199,12 +199,19 @@ struct Places {
     /// The document that was at that place until now, when `id` isn't noted there: its file isn't
     /// anywhere else, as far as can be told.
     func previous(at url: URL, for id: String) -> String? {
-        all().filter { $0.key != id && Self.same(URL(fileURLWithPath: $0.value.path), url) }
-            .filter { _, place in
-                guard let file = place.file else { return true }
-                return file == FileNumber(url) || file.isStillThere(near: url) != true
-            }
-            .max { $0.value.seen < $1.value.seen }?.key
+        noted(at: url).filter { $0.key != id }.max { $0.value.seen < $1.value.seen }?.key
+    }
+
+    /// The documents noted at that place whose file isn't anywhere else, as far as can be told: the one there
+    /// now, also when it's locked and can't say which it is, and those it took the place of.
+    func ids(at url: URL) -> [String] { noted(at: url).keys.sorted() }
+
+    private func noted(at url: URL) -> [String: Place] {
+        all().filter { _, place in
+            guard Self.same(URL(fileURLWithPath: place.path), url) else { return false }
+            guard let file = place.file else { return true }
+            return file == FileNumber(url) || file.isStillThere(near: url) != true
+        }
     }
 
     /// Whether the file of another document than `id` had a password with that key when it was last seen. Also
@@ -224,18 +231,38 @@ struct Places {
         return x == FileNumber(b)
     }
 
-    /// One place in an app's own folder, whose path changes when the app is updated (iOS).
-    static func sameInContainer(_ a: URL, _ b: URL, wasInThisApp: Bool?, own: [URL] = []) -> Bool {
-        func inside(_ url: URL) -> Substring? {
-            let path = path(url)
-            let folder = "/Containers/(Data/Application|Shared/AppGroup)/[0-9A-Fa-f-]{36}/"
-            return path.range(of: folder, options: .regularExpression).map { path[$0.upperBound...] }
-        }
-        guard let place = inside(a) else { return false }
-        return place == inside(b)
+    /// This app's own folders: its container, and the one it shares with its extensions.
+    static let ownFolders: [URL] =
+        [URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)] + (AppGroup.container.map { [$0] } ?? [])
+
+    /// Where a path is inside an app's folder (iOS): which folder that is, and the rest of the path.
+    private static func inContainer(_ url: URL) -> (folder: String, kind: Substring, rest: String)? {
+        let path = Self.path(url) + "/"
+        let folder = "/Containers/(Data/Application|Shared/AppGroup)/[0-9A-Fa-f-]{36}/"
+        guard let found = path.range(of: folder, options: .regularExpression) else { return nil }
+        // The folder's own name is a UUID of 36 characters, with a slash after it.
+        let (folderPath, rest) = (path[found], path[found.upperBound...])
+        return (
+            folderPath.dropLast().suffix(36).uppercased(), folderPath.dropLast(37),
+            rest.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        )
     }
 
-    static func isInThisApp(_ url: URL, own: [URL] = []) -> Bool? { nil }
+    /// Whether that's in this app's own folder now, and not in another app's; nil for a path in no app's.
+    static func isInThisApp(_ url: URL, own: [URL] = ownFolders) -> Bool? {
+        guard let place = inContainer(url) else { return nil }
+        return own.contains { inContainer($0)?.folder == place.folder }
+    }
+
+    /// One place in this app's own folder, whose path changes when the app is updated (iOS): `recorded`, from
+    /// before, and `url`, now. Another app's folder has the same look and never counts (OPN-418).
+    /// `wasInThisApp`: what the record says of its path; nil in one from before it did, which can't be told.
+    static func sameInContainer(_ recorded: URL, _ url: URL, wasInThisApp: Bool?, own: [URL] = ownFolders) -> Bool {
+        guard wasInThisApp != false, isInThisApp(url, own: own) == true, let before = inContainer(recorded),
+            let now = inContainer(url)
+        else { return false }
+        return before.kind == now.kind && before.rest == now.rest
+    }
 
     /// Whether that's in a Trash: the person has done with it.
     static func isInTrash(_ url: URL) -> Bool { url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" } }
@@ -459,10 +486,14 @@ extension SessionFile {
     /// `old`: what they were under until then.
     public static func searchKeys(_ store: DocumentStore, at url: URL) -> (key: String, old: String?)? {
         guard let id = documentID(of: store) else { return nil }
-        let digest = SHA256.hash(data: Data(Places.path(url).utf8)).prefix(8)
-        let unsaved = "unsaved-" + digest.map { String(format: "%02x", $0) }.joined()
+        let unsaved = searchKey(unsavedAt: url)
         if let new = store.newID, new.inFile != new.id { return (unsaved, nil) }
         return (id, unsaved)
+    }
+
+    static func searchKey(unsavedAt url: URL) -> String {
+        let digest = SHA256.hash(data: Data(Places.path(url).utf8)).prefix(8)
+        return "unsaved-" + digest.map { String(format: "%02x", $0) }.joined()
     }
 
     /// The question for a file that was in a live session here until its id was changed elsewhere: the

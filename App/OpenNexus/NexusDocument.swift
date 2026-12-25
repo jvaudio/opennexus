@@ -60,6 +60,9 @@ final class NexusDocument: FileBaseDocument {
         }
         store.onNotice = { [weak wc] in wc?.controller.showToast($0) }
         store.onNeedsSave = { [weak self] in self?.updateChangeCount(.changeDone) }
+        store.onSealChange = { [weak self] in
+            if let self { Integrations.shared.passwordChanged(self) }
+        }
         // Copies other apps' sync left beside it (M45).
         wc.findConflictCopies(offer: true)
         // A document in a live session reconnects (M46).
@@ -369,6 +372,9 @@ final class NexusDocument: FileBaseDocument {
         if remember && prefs.bool("files.keychain") { Keychain.setPassword(password, account: info.keychainAccount) }
         use.used()
     }
+
+    /// It has a password, locked or not, or its file still has one.
+    var isSealed: Bool { lockedFiles != nil || SessionFile.isSealed(store) }
 
     /// Whether it's a single file, or a new document that will be saved as one: no password (D787).
     var isSingleFile: Bool { SessionFile.isSingleFile(fileURL) || fileType == Self.jsonType }
