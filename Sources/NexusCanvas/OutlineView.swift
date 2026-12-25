@@ -377,7 +377,7 @@ final class OutlineDocumentView: NSView, NSTextViewDelegate, ContextMenuTarget, 
             return
         }
         controller.outlineFocused = true
-        switch controller.handleKey(chord, characters: event.characters) {
+        switch controller.handleKey(chord, characters: event.characters, isRepeat: event.isARepeat) {
         case .handled: break
         case .beginTyping:
             pendingTypingEvent = event

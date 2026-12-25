@@ -57,7 +57,19 @@ final class CanvasHarness {
     func text(_ id: NodeID) -> String { canvas.nodes[id]?.text ?? "∅" }
 
     /// Sends one chord, e.g. `"tab"`, `"shift+return"`, `"opt+cmd+up"`.
-    func press(_ spec: String) {
+    /// `after`: stamped that many seconds from now. `isRepeat`: a held key's.
+    func press(_ spec: String, after: TimeInterval = 0, isRepeat: Bool = false) {
+        guard let e = event(spec, after: after, isRepeat: isRepeat) else { return }
+        (window.firstResponder as? NSResponder ?? host.canvasView).keyDown(with: e)
+    }
+
+    /// The same, as the window offers a ⌘-chord to its views before the menu bar and `keyDown` get
+    /// it. Whether one of them took it.
+    func pressEquivalent(_ spec: String, after: TimeInterval = 0, isRepeat: Bool = false) -> Bool {
+        event(spec, after: after, isRepeat: isRepeat).map { window.performKeyEquivalent(with: $0) } ?? false
+    }
+
+    private func event(_ spec: String, after: TimeInterval, isRepeat: Bool) -> NSEvent? {
         guard let chord = KeyChord(spec), let code = chord.keyCode else { fatalError("bad key \(spec)") }
         let chars: String =
             switch chord.key {
@@ -73,7 +85,8 @@ final class CanvasHarness {
             case .right: "\u{F703}"
             default: ""
             }
-        send(chars: chars, keyCode: code, flags: chord.eventModifierFlags)
+        return event(
+            chars: chars, keyCode: code, flags: chord.eventModifierFlags, after: after, isRepeat: isRepeat)
     }
 
     /// The US key a shifted punctuation character is typed on.
@@ -90,18 +103,18 @@ final class CanvasHarness {
             let base = Self.shifted[ch].map(String.init) ?? lower
             let code = KeyChord.ansi.first { String($0.value) == base }?.key ?? kVK_Space
             let flags: NSEvent.ModifierFlags = s != base ? [.shift] : []
-            send(chars: s, keyCode: UInt16(code), flags: flags)
+            guard let e = event(chars: s, keyCode: UInt16(code), flags: flags) else { continue }
+            (window.firstResponder as? NSResponder ?? host.canvasView).keyDown(with: e)
         }
     }
 
-    private func send(chars: String, keyCode: UInt16, flags: NSEvent.ModifierFlags) {
-        guard
-            let e = NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, characters: chars,
-                charactersIgnoringModifiers: chars, isARepeat: false, keyCode: keyCode)
-        else { return }
-        (window.firstResponder as? NSResponder ?? host.canvasView).keyDown(with: e)
+    private func event(
+        chars: String, keyCode: UInt16, flags: NSEvent.ModifierFlags, after: TimeInterval = 0, isRepeat: Bool = false
+    ) -> NSEvent? {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags,
+            timestamp: ProcessInfo.processInfo.systemUptime + after, windowNumber: window.windowNumber, context: nil,
+            characters: chars, charactersIgnoringModifiers: chars, isARepeat: isRepeat, keyCode: keyCode)
     }
 
     /// Captures the window as the compositor draws it (for visual review). Shows the

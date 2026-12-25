@@ -98,7 +98,11 @@ extension CanvasController {
                 guard !Task.isCancelled else { return }
                 self.aiAvailability = self.ai.availability
                 // Not for a document sealed meanwhile: what was asked was about what it held.
-                if self.canvasID == canvas, !self.store.ai.sealed || sealed { again(self) }
+                guard !self.store.ai.sealed || sealed else { return }
+                guard self.canvasID == canvas else {
+                    return self.showToast(Loc.t("The canvas changed, so nothing was sent."))
+                }
+                again(self)
             }
             return true
         }
@@ -111,22 +115,6 @@ extension CanvasController {
         // Where the sheet can't be seen nothing is asked, recorded or sent, and that's said.
         if !raiseConsent(ask, for: AIHeldRequest(canvas: canvas, again: again, refused: refused)) { refused(self) }
         return true
-    }
-
-    /// The consent sheet's Send button or its ⌘↩, and the only place a consent is recorded: for
-    /// the provider and the host the sheet named, under the text it showed, and only while that
-    /// sheet is on the screen (`AIConsentHost.isShowing`); otherwise nothing happens. The request
-    /// waiting then starts again from the beginning; if another provider was chosen meanwhile,
-    /// that one is asked about in turn.
-    func agreeToSend() {
-        guard let ask = aiConsent, consentShowing != nil else { return }
-        let held = aiHeld
-        endConsent()
-        if let settings = store.ai.settings, settings.config(ask.provider)?.host == ask.host {
-            settings.recordConsent(for: ask.provider)
-        }
-        onSceneChange?(true)
-        if let held, held.canvas == canvasID { held.again(self) }
     }
 
     /// The consent sheet's Cancel button (Esc): nothing is recorded or sent.
@@ -566,6 +554,17 @@ extension CanvasController {
         return chat
     }
 
+    /// Whether the person sees the AI panel now: the Mac's is beside the canvas, so not in the Outline.
+    var seesAIPanel: Bool {
+        aiPanelVisible && !zen && present == nil && !(HostDevice.current == .mac && viewMode == .outline)
+    }
+
+    /// A question that got no answer: why, in its chat, and in a toast while the chat isn't in sight.
+    private func sayUnanswered(_ why: String, in chat: String, via: AIVia? = nil) {
+        let line = Loc.f("Couldn’t answer: %@", why)
+        updateChat(chat) { $0.messages.append(AIMessage(role: "assistant", text: line, via: via)) }
+    }
+
     private func beginAsk(_ question: String, action: AIAction?, selected: NodeID, listed: Bool = false) {
         guard aiCanRun(), !listed || canvas.nodes[selected] != nil else { return }
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -573,8 +572,7 @@ extension CanvasController {
         let held = holdsAI(listed: listed) {
             // The question isn't lost, and the chat says why it has no answer.
             guard let chat = $0.addQuestion(q) else { return }
-            let why = Loc.f("Couldn’t answer: %@", ProviderError.noConsent.errorDescription ?? "")
-            $0.updateChat(chat.id) { $0.messages.append(AIMessage(role: "assistant", text: why)) }
+            $0.sayUnanswered(ProviderError.noConsent.errorDescription ?? "", in: chat.id)
         } again: {
             $0.beginAsk(question, action: action, selected: selected, listed: true)
         }
@@ -628,11 +626,8 @@ extension CanvasController {
                 if !(error is CancellationError) {
                     // Saved in the document (`ai/chats.json`): never a key (review F5).
                     let why = HostDevice.current.says(KeyRedaction.line(for: error))
-                    self?.updateChat(chatID) {
-                        // With a badge only if the guard let the request through before it failed.
-                        $0.messages.append(
-                            AIMessage(role: "assistant", text: Loc.f("Couldn’t answer: %@", why), via: receipt.via))
-                    }
+                    // With a badge only if the guard let the request through before it failed.
+                    self?.sayUnanswered(why, in: chatID, via: receipt.via)
                 }
             }
         }

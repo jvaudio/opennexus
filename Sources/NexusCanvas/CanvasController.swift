@@ -51,7 +51,12 @@ let signposter = OSSignposter(subsystem: "com.opennexus.canvas", category: .poin
 public final class CanvasController {
     public let store: DocumentStore
     public private(set) var canvasID: CanvasID {
-        didSet { if canvasID != oldValue { presenceDidChange() } }
+        didSet {
+            guard canvasID != oldValue else { return }
+            presenceDidChange()
+            // The consent sheet asks for the canvas it came up on; once the switch is done, it goes.
+            if aiConsent != nil { Task { @MainActor [weak self] in self?.dropConsentOfAnotherCanvas() } }
+        }
     }
     public internal(set) var mode: CanvasMode = .select
     public internal(set) var selection: Selection {
@@ -304,7 +309,10 @@ public final class CanvasController {
     // MARK: Views & navigation (M5)
     /// Canvas, Outline, Split or Gantt (⌘1–4).
     public var viewMode: CanvasViewMode = .canvas {
-        didSet { if viewMode != oldValue { onViewMode?(viewMode) } }
+        didSet {
+            guard viewMode != oldValue else { return }
+            onViewMode?(viewMode)
+        }
     }
     public internal(set) var palette: PaletteState?
     public internal(set) var jump: JumpState?
@@ -845,11 +853,12 @@ public final class CanvasController {
         case ignored
     }
 
-    /// Select-mode key handling. The view calls this for every key down.
-    public func handleKey(_ chord: KeyChord, characters: String?) -> KeyResult {
+    /// Select-mode key handling. The view calls this for every key down. `isRepeat`: a held key's, or
+    /// one that may be.
+    public func handleKey(_ chord: KeyChord, characters: String?, isRepeat: Bool = false) -> KeyResult {
         if !hasPressedKey { hasPressedKey = true }
         if tip != nil { tip = nil }
-        if aiConsent != nil { return handleConsentKey(chord) ? .handled : .ignored }
+        if aiConsent != nil { return handleConsentKey(chord, isRepeat: isRepeat) ? .handled : .ignored }
         if palette != nil { return handlePaletteKey(chord, characters: characters) ? .handled : .ignored }
         if jump != nil { return handleJumpKey(chord, characters: characters) ? .handled : .ignored }
         if present != nil, mode == .select {

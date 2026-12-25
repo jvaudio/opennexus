@@ -264,6 +264,27 @@ private enum FirstGhostBudget {
         #expect(Masker.cut("key sk_live_abcdefghijklmnop now", to: 14, options: o) == "key ")
     }
 
+    /// Every AI request cuts its long notes on the main actor: a megabyte of one takes less than a
+    /// frame.
+    @Test func aMegabyteNoteIsCutWithinAFrame() {
+        let line = "Ask dana.ruiz@example.com, or call +1 (415) 555-0134 about the plan for next week. "
+        let note = String(repeating: line, count: 1_000_000 / line.count)
+        let options = Self.options()
+        let clock = SuspendingClock()
+        let times = (0..<5).map { _ in clock.measure { _ = Masker.cut(note, to: 240, options: options) } }.sorted()
+        let ms = times[2] / .milliseconds(1)
+        let budget = timed("1 MB note cut median", ms, under: 16)
+        #expect(ms < 16, "\(budget)")
+    }
+
+    /// A provider's message is cut the same way: a piece of a key or an address isn't left at its end.
+    @Test func aProvidersMessageIsCutOutsideWhatWouldBeMasked() {
+        let before = String(repeating: "ab ", count: 50)
+        #expect(ProviderHTTP.short(before + "dana.ruiz@example.com and more") == before + "…")
+        #expect(ProviderHTTP.short(before + "plain words to the end of it") == before + "plain word…")
+        #expect(ProviderHTTP.short("short\nand more") == "short")
+    }
+
     /// A pattern of the person's own that reads past the cut: what it hides goes too.
     @Test func aPatternThatNeedsTheRestCounts() {
         let o = Self.options(custom: [#"T-\d+(?= secret)"#, #"Project \w+"#])

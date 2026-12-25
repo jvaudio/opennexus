@@ -307,7 +307,12 @@ extension HostedTests {
                 #expect(ask(), "\(mode)")
                 let host = try #require(c.consentShowing, "\(mode)")
                 #expect(host.holdsFocus, "\(mode)")
-                #expect(host.take(KeyChord([.command], .return)))
+                let since = try #require(host.focusedAt, "\(mode)")
+                // Pressed as the sheet came up: meant for the map.
+                #expect(host.take(KeyChord([.command], .return), at: since, isRepeat: false))
+                #expect(host.take(KeyChord([.command], .return), at: since + 5, isRepeat: true))
+                #expect(answers.sent == i && c.aiConsent != nil, "\(mode)")
+                #expect(host.take(KeyChord([.command], .return), at: since + 1, isRepeat: false))
                 #expect(answers.sent == i + 1 && c.aiConsent == nil, "\(mode)")
             }
 
@@ -325,10 +330,91 @@ extension HostedTests {
                 c.aiPanelVisible = true
                 await wait { c.consentShowing.map { $0 !== screen } ?? false }
                 #expect(c.consentShowing?.holdsFocus == true && c.aiConsent != nil)
-                c.consentShowing?.take(KeyChord([], .escape))
+                c.consentShowing?.take(KeyChord([], .escape), at: 0, isRepeat: false)
                 #expect(answers.refused == 1 && c.aiConsent == nil)
             }
             c.onConsentPlace = nil
+            await m.document.close()
+        }
+
+        /// The key as UIKit hands it over: a press with a key and a stamp. One stamped before the sheet had
+        /// the keyboard agrees to nothing.
+        @Test func aKeyPressedBeforeTheConsentSheetDoesntAgree() async throws {
+            let scene = TouchScene()
+            await scene.open(try map("press"))?.value
+            let m = try #require(scene.document)
+            let c = m.controller
+            let ws = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let front = ws.keyWindow
+            let window = UIWindow(windowScene: ws)
+            let root = UIViewController()
+            window.rootViewController = root
+            let host = AIConsentHost(controller: c)
+            host.frame = window.bounds
+            root.view.addSubview(host)
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                front?.makeKey()
+            }
+            let answers = Answers()
+            #expect(
+                c.raiseConsent(
+                    AIConsentAsk(provider: "openai", name: "OpenAI", host: "api.openai.com"),
+                    for: AIHeldRequest(
+                        canvas: c.canvasID, again: { _ in answers.sent += 1 }, refused: { _ in answers.refused += 1 })))
+            let since = try #require(host.focusedAt)
+            for time in [since - 1, since] {
+                host.pressesBegan([CommandReturn(at: time)], with: nil)
+                #expect(answers.sent == 0 && c.aiConsent != nil)
+            }
+            host.pressesBegan([CommandReturn(at: since + 1)], with: nil)
+            #expect(answers.sent == 1 && c.aiConsent == nil)
+            await m.document.close()
+        }
+
+        /// ⌘↩ on a hardware keyboard, pressed at a time of the test's choosing.
+        final class CommandReturn: UIPress {
+            final class Key: UIKey {
+                override var keyCode: UIKeyboardHIDUsage { .keyboardReturnOrEnter }
+                override var modifierFlags: UIKeyModifierFlags { .command }
+                override var characters: String { "\r" }
+                override var charactersIgnoringModifiers: String { "\r" }
+            }
+            private let time: TimeInterval
+            private let pressed = Key()
+            init(at time: TimeInterval) {
+                self.time = time
+                super.init()
+            }
+            override var timestamp: TimeInterval { time }
+            override var key: UIKey? { pressed }
+        }
+
+        /// What AI says is there in words in every view of the iPad and the iPhone, whose canvas has the
+        /// toast and the ideas and nowhere the notice.
+        @Test(arguments: [CanvasViewMode.canvas, .outline, .split, .gantt])
+        func whatAISaysIsSeenInEveryView(_ mode: CanvasViewMode) async throws {
+            let scene = TouchScene()
+            await scene.open(try map("said"))?.value
+            let m = try #require(scene.document)
+            let c = m.controller
+            m.setViewMode(mode)
+            func height(_ place: AIMessagesView.Place) -> CGFloat {
+                UIHostingController(rootView: AIMessagesView(controller: c, place: place))
+                    .sizeThatFits(in: CGSize(width: 390, height: 800)).height
+            }
+            let away = mode == .outline || mode == .gantt
+            let (none, noneInPanel) = (height(.window), height(.panelSheet))
+            c.useScriptedAI(ScriptedEngine())
+            c.requestGhosts()
+            #expect((c.ghosts != nil) && (height(.window) > none) == away, "ideas")
+            c.dismissGhosts()
+            c.aiNotice = "Can’t run"
+            #expect(height(.window) > none && height(.panelSheet) > noneInPanel, "the notice")
+            c.dismissAINotice()
+            c.showToast("Refused")
+            #expect((height(.window) > none) == away && height(.panelSheet) > noneInPanel, "a refusal")
             await m.document.close()
         }
 

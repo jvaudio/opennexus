@@ -197,7 +197,8 @@ public final class TouchGanttView: UIScrollView, UIScrollViewDelegate {
     @objc func runKeyCommand(_ sender: UIKeyCommand) {
         guard let spec = sender.propertyList as? String, let chord = KeyChord(spec) else { return }
         controller.ganttFocused = true
-        _ = controller.handleKey(chord, characters: sender.input)
+        // A held key repeats as the same command, so this may be one.
+        _ = controller.handleKey(chord, characters: sender.input, isRepeat: true)
     }
 
     // MARK: Touch

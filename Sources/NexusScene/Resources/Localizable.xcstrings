@@ -14321,6 +14321,10 @@
       "comment" : "Text with values filled in (CanvasController+Sync.swift)",
       "extractionState" : "migrated"
     },
+    "The canvas changed, so nothing was sent." : {
+      "comment" : "UI text (AIConsentHost.swift)",
+      "extractionState" : "migrated"
+    },
     "The canvas “%@”" : {
       "comment" : "Text with values filled in (SyncViews.swift)",
       "extractionState" : "migrated"

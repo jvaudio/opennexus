@@ -268,7 +268,7 @@ extension TouchCanvasView: UIGestureRecognizerDelegate, UIContextMenuInteraction
 
     /// A chord as the Mac's `keyDown` handles it. False when nothing took it.
     @discardableResult
-    func handle(_ chord: KeyChord, characters: String?) -> Bool {
+    func handle(_ chord: KeyChord, characters: String?, isRepeat: Bool = false) -> Bool {
         let chord = chord.escapeAlias
         // The question about a lost password is up, and the canvas has the keys: Return and Escape are
         // its default, and don't edit the map behind it (D877).
@@ -276,7 +276,7 @@ extension TouchCanvasView: UIGestureRecognizerDelegate, UIContextMenuInteraction
             SessionFile.answer(.later, controller)
             return true
         }
-        switch controller.handleKey(chord, characters: characters) {
+        switch controller.handleKey(chord, characters: characters, isRepeat: isRepeat) {
         case .handled:
             return true
         case .beginTyping:
@@ -324,7 +324,8 @@ extension TouchCanvasView: UIGestureRecognizerDelegate, UIContextMenuInteraction
     @objc func runKeyCommand(_ sender: UIKeyCommand) {
         keyboardDriven = true
         guard let spec = sender.propertyList as? String, let chord = KeyChord(spec) else { return }
-        handle(chord, characters: sender.input)
+        // A held key repeats as the same command, so this may be one.
+        handle(chord, characters: sender.input, isRepeat: true)
     }
 }
 
