@@ -75,6 +75,18 @@ public final class DocumentStore {
     /// Where the document's file was when it was last opened or saved: an answer to `passwordGone` is
     /// about that file only (D880).
     @ObservationIgnored var savedAt: URL?
+    /// Its id is settled in memory, and not in its file yet (D876).
+    @ObservationIgnored var newID: NewID?
+    /// The id it was found to have when it opened (`SessionFile.identify`), or was given since.
+    @ObservationIgnored var settledID: String?
+    /// The id its chats were kept for on this device, if they weren't in its file.
+    @ObservationIgnored var chatsKeptFor: String?
+    /// Its file is the one noted for its id, told by its number on its volume (`Places`).
+    @ObservationIgnored var isNotedFile = false
+    /// The person said that it doesn't go back into the session its file was in (`PasswordGone.otherID`).
+    @ObservationIgnored var staysSeparate = false
+    /// The center it was opened with, for what's kept about it when no other is named.
+    @ObservationIgnored weak var center: CollabCenter?
     /// It was just made as a copy of another document (Duplicate): it takes an id of its own once its
     /// content is read, and unlocked (D876).
     @ObservationIgnored var isNewCopy = false

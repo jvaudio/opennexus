@@ -450,7 +450,9 @@ final class NexusDocument: FileBaseDocument {
     }
 
     func writeSnapshot() {
-        guard prefs.bool("files.snapshots"), lockedFiles == nil, store.revision != lastSnapshotRevision else { return }
+        guard prefs.bool("files.snapshots"), lockedFiles == nil, SessionFile.maySnapshot(store),
+            store.revision != lastSnapshotRevision
+        else { return }
         lastSnapshotRevision = store.revision
         try? SnapshotStore.write(
             packageFiles(), documentID: documentID, topics: store.model.topicCount,
@@ -458,7 +460,7 @@ final class NexusDocument: FileBaseDocument {
     }
 
     var snapshots: [RecoverySnapshot] {
-        SnapshotStore.list(documentID: documentID, for: store.fileSeal.sealingKey)
+        SessionFile.snapshots(store, documentID: documentID)
     }
 
     /// Restore is one undo step.

@@ -90,6 +90,25 @@ public enum ChatStore {
         return result
     }
 
+    /// Copies the chats kept for `source` to `documentID`, a document with an id of its own from now on
+    /// (D876): those its own keys `open` open, or plain ones, written as its file will be (`seal`). What's
+    /// sealed is never written in the clear (D863). False when they couldn't be written.
+    static func take(
+        from source: String, to documentID: String, open: [PackageCrypto.Key], seal: PackageCrypto.Key?
+    ) -> Bool {
+        guard !exists(url(documentID, seal)) else { return true }
+        var keys: [PackageCrypto.Key?] = open
+        keys.append(nil)
+        for key in keys {
+            guard let data = try? Data(contentsOf: url(source, key)), let found = content(data, source, key) else {
+                continue
+            }
+            if key != nil, seal == nil { continue }
+            return put(found, documentID, seal)
+        }
+        return true
+    }
+
     /// The names of those kept for that id that a document with `key` isn't shown: sealed with another
     /// one, or set aside.
     static func hidden(_ documentID: String, for key: PackageCrypto.Key?) -> [String] {

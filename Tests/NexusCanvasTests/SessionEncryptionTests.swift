@@ -492,7 +492,8 @@ extension CollabFileTests {
         let original = try #require(a.fileURL)
         let (replica, base) = (try a.sessionFile("replica"), try a.sessionFile("base"))
         let doc = try a.read(key: key)
-        try FileManager.default.moveItem(at: original, to: folder("Elsewhere.nexus"))
+        // Gone, so this may be the session's own file, moved: a renamed one would be found (D876).
+        try FileManager.default.removeItem(at: original)
         a.fileURL = folder("Copy").appending(path: "Secret plan.nexus")
         let other = CollabMac.key("Battery staple")
         try a.write(doc, key: other)
