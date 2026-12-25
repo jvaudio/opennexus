@@ -143,7 +143,9 @@ public enum SessionFile {
         if let saved = store.savedChats, saved.ticket == ticket {
             store.chatsOnDisk = saved.chats
             // One that stays here since this save's contents were made: the file has what it wrote of it.
+            // Another device's change may have given that id to another chat meanwhile.
             for chat in saved.chats where store.heldChats[chat.id] != nil {
+                guard store.model.chats.contains(where: { $0.id == chat.id && $0.continues(chat) }) else { continue }
                 store.heldChats[chat.id] = HeldChat(inFile: chat)
             }
             // Nor did it write what was said under "This Mac" after it started. While the file held no chats,
@@ -344,14 +346,27 @@ public enum SessionFile {
     /// this device, and one more try doesn't keep them. They're never put into the file without the person
     /// saying so (D906), so the app asks before it closes.
     public static func losesChats(_ store: DocumentStore, prefs: Preferences) -> Bool {
-        guard mayLoseChats(store), prefs.string("privacy.keepChats") != "none" else { return false }
-        func lost() -> Bool {
-            let there = (store.chatsOnDisk ?? []) + keptHere(store, nil).chats
-            return store.model.chats.contains { chat in
-                !chat.messages.isEmpty && !there.contains { $0.continues(chat) }
-            }
+        let setting = prefs.string("privacy.keepChats")
+        guard mayLoseChats(store), setting != "none" else { return false }
+        let lost = chatsNowhere(store)
+        guard !lost.isEmpty else {
+            store.chatsNotKept = nil
+            return false
         }
-        return lost() && !(keepAtOnce(store) && !lost())
+        // Under "This Mac" every one of them is to be kept here, also one that was asked before the setting said so.
+        if keepAtOnce(store, also: setting == "mac" ? lost : []), chatsNowhere(store).isEmpty { return false }
+        // Asked now, and again at the next closing if the person keeps it open.
+        store.chatsNotKept = store.chatsNotKept ?? store.savesStarted
+        return true
+    }
+
+    /// The window's chats that are neither in its file nor kept on this device.
+    private static func chatsNowhere(_ store: DocumentStore) -> Set<String> {
+        let there = (store.chatsOnDisk ?? []) + keptHere(store, nil).chats
+        let lost = store.model.chats.filter { chat in
+            !chat.messages.isEmpty && !there.contains { $0.continues(chat) }
+        }
+        return Set(lost.map(\.id))
     }
 
     /// Settings › Clear AI Chats, in an open document: its next save writes none.
@@ -362,12 +377,12 @@ public enum SessionFile {
 
     /// Writes the chats that stay on this device, without a save of the document. Not while that would be under
     /// an id its file doesn't have, or while its password is changing, or before the person has said which
-    /// document it is: the save does it then. False when they weren't written.
-    private static func keepAtOnce(_ store: DocumentStore) -> Bool {
+    /// document it is: the save does it then. False when they weren't written. `also`: others to keep with them.
+    private static func keepAtOnce(_ store: DocumentStore, also: Set<String> = []) -> Bool {
         guard store.newID == nil, !store.isNewCopy, store.passwordGone == nil, store.missingSession == nil,
             store.fileSeal.isSettled, let url = store.savedAt, let id = documentID(store), id == store.idOnDisk
         else { return false }
-        let stay = store.chatsMadeHere.union(store.heldChats.keys)
+        let stay = store.chatsMadeHere.union(store.heldChats.keys).union(also)
         let kept = keepChats(store, stay, id, store.fileSeal.forSession(at: url))
         if kept { SideFiles.claim(id, url) }
         return kept
@@ -466,7 +481,8 @@ public enum SessionFile {
         let before = ChatStore.load(documentID: documentID, seal: seal)
         let now = AIChat.updating(before, with: store.model.chats.filter { ids.contains($0.id) })
         let kept = now == before || ChatStore.save(now, documentID: documentID, seal: seal)
-        sayIfNotKept(store, kept)
+        // These are kept, but one that couldn't be earlier may still be nowhere: that isn't forgotten.
+        if !kept || chatsNowhere(store).isEmpty { sayIfNotKept(store, kept) }
         return kept
     }
 

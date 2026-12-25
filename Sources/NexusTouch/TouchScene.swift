@@ -177,6 +177,7 @@ public final class TouchScene: FileWindow {
         let root = model.orderedCanvases.first.flatMap { $0.nodes[$0.root]?.text }
         let startInEdit = fresh ?? Preferences.shared.bool("editing.startInEdit")
         run {
+            guard await self.documentMayGo() else { return }
             let doc = try await self.library.create(model, named: name ?? root ?? Loc.t("Untitled"), fresh: startInEdit)
             if self.gone {
                 await doc.closed()
@@ -241,6 +242,12 @@ public final class TouchScene: FileWindow {
                 await doc.closed()
                 self.reloadHome()
                 self.say(Loc.f("“%@” is ready · open it from Home", Self.name(url)))
+                return
+            }
+            let goes = await self.documentMayGo()
+            if self.gone || !goes {
+                await doc.closed()
+                self.reloadHome()
                 return
             }
             let m = self.show(doc)
@@ -371,7 +378,7 @@ public final class TouchScene: FileWindow {
     private func land(_ imported: Imported, since started: ShownDocument.Moment) -> Task<Void, Never> {
         run {
             let doc = try await self.library.create(imported.document, named: imported.report.source, fresh: false)
-            if !self.gone, self.shown.isStill(started) {
+            if !self.gone, self.shown.isStill(started), await self.documentMayGo(), !self.gone {
                 self.show(doc).controller.presentImport(imported)
                 return
             }
@@ -386,11 +393,24 @@ public final class TouchScene: FileWindow {
     public func join(_ link: String) {
         library.join(link) { [weak self] doc in
             guard let self else { return }
-            self.show(doc).resumeSession()
+            self.run {
+                let goes = await self.documentMayGo()
+                if self.gone || !goes {
+                    await doc.closed()
+                    self.reloadHome()
+                    self.say(Loc.f("“%@” is ready · open it from Home", Self.name(doc.fileURL)))
+                    return
+                }
+                self.show(doc).resumeSession()
+            }
         } failed: { [weak self] why in
             self?.error = Loc.t("Couldn’t join the live session") + "\n" + why
         }
     }
+
+    /// Whether the document that's here may give way to another. When chats that couldn't be kept on this device
+    /// would be lost with it, the person is asked first, as when they close it (D906).
+    private func documentMayGo() async -> Bool { await document?.mayGo() ?? true }
 
     @discardableResult
     func show(_ doc: TouchDocument) -> TouchDocumentModel {

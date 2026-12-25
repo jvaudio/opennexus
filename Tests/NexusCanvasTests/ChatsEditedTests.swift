@@ -522,6 +522,67 @@ extension SecondFileTests {
         #expect(mac.use { !SessionFile.losesChats(w.store, prefs: prefs) })
     }
 
+    /// A question asked under "In the document", and the setting says "This Mac" before it's saved: the save can't
+    /// keep it. Closing would lose it, however often the person is asked and keeps the document open, also
+    /// when another chat could be kept meanwhile. Once it can be kept, it is.
+    @Test(arguments: [false, true]) func aChatAskedBeforeTheSettingIsLostEachTime(_ another: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try file([])
+        prefs.set("privacy.keepChats", "document")
+        let (w, _) = try window(mac, url)
+        let chats = mac.kept.appending(path: "Chats")
+        try setWritable(chats, false)
+        func loses() -> Bool { mac.use { SessionFile.losesChats(w.store, prefs: prefs) } }
+        try await inFolders(mac) { await ask(w, "Mine?", "Mine.") }
+        prefs.set("privacy.keepChats", "mac")
+        try w.save()
+        #expect(try Self.read(url, nil).chats.isEmpty)
+        if !another {
+            for n in 1...3 { #expect(SessionFile.mayLoseChats(w.store) && loses(), "closing \(n)") }
+        }
+        try setWritable(chats, true)
+        if another {
+            try await inFolders(mac) {
+                w.harness.controller.newChat()
+                await ask(w, "Later?", "L.")
+            }
+            #expect(said(keptHere(mac)) == [["Later?", "L."]])
+            #expect(SessionFile.mayLoseChats(w.store), "the first is still nowhere")
+        }
+        #expect(!loses() && !SessionFile.mayLoseChats(w.store))
+        #expect(Set(said(keptHere(mac))) == (another ? [["Mine?", "Mine."], ["Later?", "L."]] : [["Mine?", "Mine."]]))
+        #expect(try Self.read(url, nil).chats.isEmpty, "never put into the file unasked")
+    }
+
+    /// While a save is under way, another device's change gives a chat that stays here the id of another one that
+    /// the save wrote. The file's part of it isn't taken for that one: the next save writes each chat once.
+    @Test func aHeldChatIsntTakenForAnotherWithItsId() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let b = Self.asked("chat1", "B?", "B.")
+        let url = try file([b, Self.asked("chat2", "P?", "P.")])
+        mac.use { _ = ChatStore.save([Self.asked("chat2", "P?", "P.", "Hidden?")], documentID: id, seal: .plain) }
+        prefs.set("privacy.keepChats", "document")
+        let (w, _) = try window(mac, url)
+        #expect(Array(w.store.heldChats.keys) == ["chat2"])
+        w.store.updateDocument { $0.chats.append(Self.asked("chat3", "X?", "X.")) }
+        let (ticket, made) = mac.use {
+            let ticket = SessionFile.willSave(w.store, inPlace: true)
+            return (ticket, SessionFile.modelForSaving(w.store, documentID: id, fileURL: url, prefs: prefs))
+        }
+        try rewrite(url) { $0 = [b, Self.asked("chat3", "P?", "P.")] }
+        try diskChanged(w)
+        #expect(Array(w.store.heldChats.keys) == ["chat3"])
+        try Self.write(made, to: url, nil)
+        mac.use { SessionFile.wrote(w.store, ok: true, ticket: ticket, fileURL: url, center: mac.center) }
+        edit(w, "One")
+        try w.save()
+        let chats = said(try Self.read(url, nil).chats)
+        #expect(chats.count == 3 && Set(chats) == [["B?", "B."], ["P?", "P."], ["X?", "X."]])
+        #expect(try !holds(url, "Hidden?"))
+    }
+
     // MARK: A chat that's gone from the file (D904)
 
     /// Another device saves the file without a chat that it held: it never had it, or keeps its chats elsewhere.
@@ -652,6 +713,46 @@ extension NewCopyTests {
             try setWritable(true)
             #expect(await doc.mayClose() && CopiedDocument.asked == 2, "kept now")
             #expect(ChatStore.load(documentID: id, seal: .plain).contains { $0.messages.map(\.text) == ["Q?", "A."] })
+        }
+    }
+
+    /// The chat was asked under "In the document", and the setting changed before the save. Keep Open doesn't settle
+    /// it: the next closing asks again, and so would quitting, which asks these two questions of each document.
+    @Test func closingAsksEachTimeWhileAChatWouldBeLost() async throws {
+        try await inFolder {
+            CopiedDocument.prefs.set("privacy.keepChats", "document")
+            let doc = try original()
+            defer { doc.close() }
+            let c = CanvasController(store: doc.store)
+            c.prefs = CopiedDocument.prefs
+            let folder = root.appending(path: "Chats")
+            func setWritable(_ on: Bool) throws {
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: on ? 0o755 : 0o555], ofItemAtPath: folder.path)
+            }
+            try setWritable(false)
+            defer { try? setWritable(true) }
+            let engine = WaitingEngine()
+            c.ai = engine
+            c.newChat()
+            c.ask("Q?")
+            engine.arrive("A.")
+            await c.aiTask?.value
+            // Only now is it edited for AppKit, which would autosave it under the setting before.
+            CopiedDocument.prefs.set("privacy.keepChats", "mac")
+            doc.updateChangeCount(.changeDone)
+            let failed: (any Error)? = await withCheckedContinuation { done in
+                doc.autosave(withImplicitCancellability: false) { done.resume(returning: $0) }
+            }
+            #expect(failed == nil)
+            for n in 1...3 {
+                #expect(await !doc.mayClose() && CopiedDocument.asked == n, "Keep Open \(n)")
+                #expect(SessionFile.mayLoseChats(doc.store) && doc.losesChatsOnClosing, "quitting asks")
+            }
+            try setWritable(true)
+            #expect(await doc.mayClose() && CopiedDocument.asked == 3, "kept now")
+            #expect(ChatStore.load(documentID: id, seal: .plain).contains { $0.messages.map(\.text) == ["Q?", "A."] })
+            #expect(try NexusPackage.read(from: try #require(doc.fileURL)).chats.isEmpty)
         }
     }
 

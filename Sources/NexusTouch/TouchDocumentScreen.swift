@@ -129,8 +129,8 @@ public struct TouchDocumentScreen: View {
             Text(verbatim: passwordMessage)
         }
         .alert(LosingChats.closeTitle, isPresented: $model.losingChats) {
-            Button(LosingChats.closeAnyway, role: .destructive) { model.close() }
-            Button(LosingChats.keepOpen, role: .cancel) {}
+            Button(LosingChats.closeAnyway, role: .destructive) { model.answerLosing(goes: true) }
+            Button(LosingChats.keepOpen, role: .cancel) { model.answerLosing(goes: false) }
         } message: {
             Text(verbatim: LosingChats.closeMessage)
         }

@@ -477,6 +477,70 @@ extension HostedTests {
             #expect(ChatStore.load(documentID: id, seal: .plain).contains { $0.messages.first?.text == "Q?" })
         }
 
+        /// Another document opens in the window of one whose chat can't be kept: it asks first, as closing does. Keep
+        /// Open leaves the first where it is; Close Anyway shows the other. Once the chat can be kept, the
+        /// other opens without a question.
+        @Test(arguments: [false, true])
+        func anotherDocumentAsksWhenAChatWouldBeLost(_ goes: Bool) async throws {
+            let (prefs, key) = (Preferences.shared, "privacy.keepChats")
+            let before = prefs.defaults.string(forKey: key)
+            prefs.set(key, "mac")
+            let folder = ChatStore.directory
+            func setWritable(_ on: Bool) throws {
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: on ? 0o755 : 0o555], ofItemAtPath: folder.path)
+            }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer {
+                try? setWritable(true)
+                if let before { prefs.set(key, before) } else { prefs.reset(key) }
+            }
+            let urls = (1...2).map { n in
+                FileManager.default.temporaryDirectory.appending(path: "asks-\(n)-\(UUID().uuidString).nexus")
+            }
+            for url in urls {
+                try NexusPackage.write(nodeStyleSampleDocument(theme: "classic", style: "soft"), to: url)
+            }
+            let scene = TouchScene()
+            await scene.open(urls[0])?.value
+            let m = try #require(scene.document)
+            m.controller.ai = ScriptedEngine()
+            try setWritable(false)
+            await ask(m, "Q?")
+
+            // Until it asks, or the other has opened without asking.
+            let opening = scene.open(urls[1])
+            let (settled, settle) = AsyncStream<Void>.makeStream()
+            withObservationTracking {
+                _ = m.losingChats
+            } onChange: {
+                settle.finish()
+            }
+            let opened = Task {
+                await opening?.value
+                settle.finish()
+            }
+            for await _ in settled {}
+            try #require(m.losingChats && scene.document === m)
+            m.losingChats = false
+            m.answerLosing(goes: goes)
+            await opened.value
+            #expect(try NexusPackage.read(from: urls[0]).chats.isEmpty, "never put into the file unasked")
+            if !goes {
+                #expect(scene.document === m && !m.document.documentState.contains(.closed))
+                try setWritable(true)
+                await scene.open(urls[1])?.value
+                #expect(!m.losingChats)
+                guard case .string(let id)? = m.document.store.model.manifestExtra["documentID"] else {
+                    Issue.record("it has no id")
+                    return
+                }
+                #expect(ChatStore.load(documentID: id, seal: .plain).contains { $0.messages.first?.text == "Q?" })
+            }
+            #expect(scene.document?.document.fileURL.lastPathComponent == urls[1].lastPathComponent)
+            await scene.document?.document.close()
+        }
+
         /// A topic that goes and comes back while a word is half typed: the iPad's editor opens again
         /// with the caret where it was.
         @Test func theEditorReopensWithTheCaretWhereItWas() async throws {

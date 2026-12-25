@@ -47,6 +47,8 @@ public final class TouchDocumentModel {
     /// Closing it loses chats that couldn't be kept on this device, so the person is asked.
     public var losingChats = false
     @ObservationIgnored private var closeWaits = false
+    /// Hears the answer when the window asks to show another document in its place (`mayGo`).
+    @ObservationIgnored private var leaving: ((Bool) -> Void)?
     public var settingsPane: SettingsRequest?
     public var choosingStarter = false
     /// The document camera is open (Scan Document…).
@@ -239,9 +241,7 @@ public final class TouchDocumentModel {
     /// doesn't keep them either it stays open and asks (`losingChats`).
     public func askToClose() {
         keepTyping()
-        // Until the save, it isn't known whether a chat that's new can be kept.
-        let isNew = document.hasUnsavedChanges && document.store.model.chats.contains { !$0.messages.isEmpty }
-        guard isNew || SessionFile.mayLoseChats(document.store) else { return close() }
+        guard chatsMayBeLost else { return close() }
         guard !closeWaits else { return }
         closeWaits = true
         document.autosave { _ in
@@ -256,6 +256,40 @@ public final class TouchDocumentModel {
         }
     }
 
+    private var chatsMayBeLost: Bool {
+        // Until the save, it isn't known whether a chat that's new can be kept.
+        let isNew = document.hasUnsavedChanges && document.store.model.chats.contains { !$0.messages.isEmpty }
+        return isNew || SessionFile.mayLoseChats(document.store)
+    }
+
+    /// Whether another document may take this one's place in the window: asked as closing it is (D906). It
+    /// isn't closed here. False while the person is being asked already.
+    func mayGo() async -> Bool {
+        keepTyping()
+        guard chatsMayBeLost else { return true }
+        guard !closeWaits, leaving == nil else { return false }
+        closeWaits = true
+        await withCheckedContinuation { (saved: CheckedContinuation<Void, Never>) in
+            document.autosave { _ in saved.resume() }
+        }
+        closeWaits = false
+        guard SessionFile.losesChats(document.store, prefs: controller.prefs) else { return true }
+        return await withCheckedContinuation { answer in
+            leaving = { answer.resume(returning: $0) }
+            losingChats = true
+        }
+    }
+
+    /// The person's answer to `losingChats`. For another document, the window goes on from here.
+    func answerLosing(goes: Bool) {
+        guard let leaving else {
+            if goes { close() }
+            return
+        }
+        self.leaving = nil
+        leaving(goes)
+    }
+
     /// Ends the document's session on this iPad: a last snapshot, the look remembered, the
     /// session kept for the next open. What was being typed is kept too. `saved` is called once
     /// the document has closed.
@@ -265,6 +299,8 @@ public final class TouchDocumentModel {
         snapshotTimer = nil
         document.writeSnapshot()
         controller.rememberLook()
+        // Closed while the person was being asked (the window has gone): nothing is left to keep open.
+        if leaving != nil { answerLosing(goes: true) }
         // The session waits on disk for the next opening; it hears that the last save went
         // through once the document has closed (the iPad has no other word of it).
         var found: String?
