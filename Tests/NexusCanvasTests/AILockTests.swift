@@ -45,7 +45,9 @@ final class Gate {
 @MainActor
 final class StandInRecorder: MapRecording {
     var onUpdate: ((String) -> Void)?
+    var onStopped: (() -> Void)?
     var elapsed: TimeInterval { 0 }
+    var isListening: Bool { microphone && !paused }
     private(set) var microphone = false
     private(set) var paused = false
     var starting: Gate?
@@ -70,6 +72,12 @@ final class StandInRecorder: MapRecording {
     }
 
     func cancel() { microphone = false }
+
+    /// The microphone stops without being told to.
+    func breakOff() {
+        microphone = false
+        onStopped?()
+    }
 }
 
 @MainActor
@@ -253,6 +261,54 @@ final class StandInRecorder: MapRecording {
         #expect(r.h.store.model == locked && r.c.ghosts == nil && r.c.aiNotice == nil)
     }
 
+    /// While the language is downloaded the microphone isn't open, so the document can still lock.
+    @Test func aDownloadIsntUse() async {
+        let microphone = StandInRecorder()
+        let gate = Gate()
+        microphone.starting = gate
+        let r = recording(microphone)
+        let start = r.c.startRecording()
+        await gate.reached()
+        #expect(r.c.recording != nil && !r.c.isRecording)
+        gate.open()
+        await start?.value
+        #expect(r.c.isRecording)
+    }
+
+    /// The microphone stops by itself: that ends the recording as Stop does, with what was said in the
+    /// map, it isn't use of the document any more, and it's said, until OK.
+    @Test func aMicrophoneThatStopsEndsTheRecording() async {
+        let microphone = StandInRecorder()
+        let r = recording(microphone)
+        let none = Self.height(r.c)
+        await r.c.startRecording()?.value
+        microphone.breakOff()
+        #expect(!r.c.isRecording)
+        await r.c.recordingEnding?.value
+        #expect(r.c.recording == nil && r.c.aiSheet == nil)
+        #expect(r.h.canvas.nodes[r.h.canvas.root]?.note?.text == StandInRecorder.words)
+        #expect(r.c.recordingCutOff && !r.c.recordingStopped && Self.height(r.c) > none)
+        r.c.recordingCutOff = false
+        #expect(Self.height(r.c) == none)
+    }
+
+    /// Locked while its last words are written down: what was said is dropped, and the lock is why.
+    @Test func aLockAfterTheMicrophoneStoppedDropsTheRecording() async throws {
+        let microphone = StandInRecorder()
+        let gate = Gate()
+        microphone.finishing = gate
+        let r = recording(microphone)
+        await r.c.startRecording()?.value
+        microphone.breakOff()
+        let ending = try #require(r.c.recordingEnding)
+        await gate.reached()
+        let locked = Self.placeholder(r.h.canvas.root)
+        r.h.store.seal(showing: locked)
+        gate.open()
+        await ending.value
+        #expect(r.h.store.model == locked && r.c.recordingStopped && !r.c.recordingCutOff)
+    }
+
     /// A lock with no recording says nothing of one.
     @Test func aLockWithoutARecordingSaysNothing() {
         let r = RoutedCanvas()
@@ -373,5 +429,181 @@ final class StandInRecorder: MapRecording {
         r.h.store.seal(showing: Self.placeholder(r.h.canvas.root))
         r.c.endPresent()
         #expect(r.c.toast == nil)
+    }
+
+    /// What AI made comes once Present ends, however it ends: until then the slides, the canvas shown and
+    /// the document are as they were, and no report shows. Locked meanwhile, it doesn't come at all.
+    @Test(arguments: [Kind.translation, .cutOut, .cutOutBesides, .sticker, .image], Ending.allCases)
+    func nothingArrivesDuringPresent(_ kind: Kind, _ ending: Ending) async {
+        let r = RoutedCanvas()
+        let c = r.c
+        let root = r.h.canvas.root
+        Self.answer(c)
+        if kind == .cutOut || kind == .cutOutBesides {
+            let name = c.storeAsset(Data("picture".utf8), ext: "png")
+            c.perform("Picture") { e in e.update(root) { $0.image = AssetRef(asset: name) } }
+        }
+        c.startPresent()
+        let before = r.h.store.model
+        switch kind {
+        case .translation: await c.translateMap(to: Locale.Language(identifier: "es"), options: .init())
+        case .cutOut: await c.removeBackground(root, replace: true)
+        case .cutOutBesides: await c.removeBackground(root, replace: false)
+        case .sticker: await c.applySticker(Data("sticker".utf8), to: root)
+        default: await c.importImage(Data(), name: "Plan.png").value
+        }
+        #expect(r.h.store.model == before && c.canvasID == "c1" && c.importReport == nil && c.toast == nil)
+        let locked = Self.placeholder(root)
+        switch ending {
+        case .end: c.endPresent()
+        case .onSlide: c.endPresentOnSlide()
+        case .locked:
+            r.h.store.seal(showing: locked)
+            c.endPresent()
+        }
+        if ending == .locked {
+            #expect(r.h.store.model == locked && c.canvasID == "c1" && c.importReport == nil && c.toast == nil)
+            return
+        }
+        #expect(c.present == nil && r.h.store.model != before)
+        #expect((c.importReport != nil) == (kind == .image))
+        #expect((c.canvasID != "c1") == (kind == .image || kind == .translation))
+        #expect(c.canvas.nodes[c.selection.primary] != nil)
+    }
+
+    enum Ending: CaseIterable {
+        case end, onSlide, locked
+    }
+
+    /// The system's models, answering at once.
+    static func answer(_ c: CanvasController) {
+        c.mediaAI.translate = { strings, _, _ in
+            Dictionary(strings.map { ($0, $0 + "!") }, uniquingKeysWith: { a, _ in a })
+        }
+        c.mediaAI.cutOut = { _ in Data("cut".utf8) }
+        c.mediaAI.readImage = { _, name, _, _, _ in
+            Imported(
+                canvases: [NexusCore.Canvas(id: "c1", title: "Read", rootText: "Read")],
+                report: ImportReport(source: name, format: "Image"))
+        }
+    }
+
+    /// An untouched map, which the picture's fills, isn't filled under the slide either.
+    @Test func anUntouchedMapIsntFilledDuringPresent() async {
+        let h = CanvasHarness()
+        Self.answer(h.controller)
+        let before = h.store.model
+        h.controller.startPresent()
+        await h.controller.importImage(Data(), name: "Plan.png").value
+        #expect(h.store.model == before && h.controller.importReport == nil)
+        h.controller.endPresent()
+        #expect(h.text(h.canvas.root) == "Read" && h.controller.canvasID == "c1")
+        #expect(h.controller.importReport != nil)
+    }
+
+    /// A recording whose microphone stopped during Present: its transcript, and the ideas, wait too.
+    @Test func aRecordingThatEndsDuringPresentWaits() async {
+        let microphone = StandInRecorder()
+        let r = recording(microphone)
+        await r.c.startRecording()?.value
+        r.c.startPresent()
+        let before = r.h.store.model
+        microphone.breakOff()
+        await r.c.recordingEnding?.value
+        #expect(r.c.recording == nil && r.h.store.model == before)
+        r.c.endPresent()
+        #expect(r.h.canvas.nodes[r.h.canvas.root]?.note?.text == StandInRecorder.words && r.c.recordingCutOff)
+    }
+
+    // MARK: Undo (D921)
+
+    /// What's done before the lock.
+    enum Step: CaseIterable {
+        case translationUndone, edit, editUndone
+    }
+
+    static func rename(_ c: CanvasController, _ text: String) {
+        c.perform("Rename") { e in e.update(e.canvas.root) { $0.text = text } }
+    }
+
+    /// A lock takes the undo and redo steps with it: each holds the document's content, and would put it
+    /// back over the placeholder. After the unlock the history starts empty, and works.
+    @Test(arguments: Step.allCases) func aLockForgetsTheSteps(_ step: Step) async {
+        let r = RoutedCanvas()
+        let store = r.h.store
+        Self.answer(r.c)
+        if step == .translationUndone {
+            await r.c.translateMap(to: Locale.Language(identifier: "es"), options: .init())
+        } else {
+            Self.rename(r.c, "The merger")
+        }
+        if step != .edit { #expect(r.h.undo.undo(store)) }
+        #expect(step == .edit ? r.h.undo.stack.canUndo : r.h.undo.stack.canRedo)
+        let document = store.model
+        let locked = Self.placeholder(r.h.canvas.root)
+        store.seal(showing: locked)
+        #expect(!r.h.undo.stack.canUndo && !r.h.undo.stack.canRedo)
+        #expect(!r.h.undo.redo(store) && !r.h.undo.undo(store))
+        #expect(store.model == locked && r.c.canvasID == "c1")
+        // Something put into the placeholder isn't a step of the document's either.
+        Self.rename(r.c, "Captured")
+        store.replace(with: document)
+        #expect(!r.h.undo.undo(store) && !r.h.undo.redo(store) && store.model == document)
+        Self.rename(r.c, "After")
+        #expect(r.h.undo.undo(store) && store.model.canvases == document.canvases)
+    }
+
+    /// The same through the undo manager that Edit › Undo and Redo ask, locked and unlocked as the Mac's
+    /// document does it (`NexusDocument.lockNow`, `unlock`). A text field's steps, which are on the same
+    /// manager and hold what was typed, go too.
+    @Test(arguments: Step.allCases) func theMenusUndoFindsNothingOnceLocked(_ step: Step) async {
+        let r = RoutedCanvas()
+        let store = r.h.store
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        let registrar = UndoManagerRegistrar { manager }
+        store.undoRegistrar = registrar
+        Self.answer(r.c)
+        let field = NSTextField(string: "The merger")
+        manager.beginUndoGrouping()
+        manager.registerUndo(withTarget: field) { f in MainActor.assumeIsolated { f.stringValue = "" } }
+        manager.endUndoGrouping()
+        manager.beginUndoGrouping()
+        if step == .translationUndone {
+            await r.c.translateMap(to: Locale.Language(identifier: "es"), options: .init())
+        } else {
+            Self.rename(r.c, "The merger")
+        }
+        manager.endUndoGrouping()
+        if step != .edit { manager.undo() }
+        #expect(manager.canUndo && manager.canRedo == (step != .edit))
+        let document = store.model
+        SessionFile.locked(store, placeholder: Self.placeholder(r.h.canvas.root))
+        let locked = store.model
+        #expect(!manager.canUndo && !manager.canRedo)
+        manager.redo()
+        manager.undo()
+        #expect(store.model == locked)
+        SessionFile.unlocked(store, document)
+        #expect(!manager.canUndo && !manager.canRedo)
+        manager.beginUndoGrouping()
+        Self.rename(r.c, "After")
+        manager.endUndoGrouping()
+        manager.undo()
+        #expect(store.model.canvases == document.canvases)
+        withExtendedLifetime(registrar) {}
+    }
+
+    /// A label still being typed: its editor's own steps go with it.
+    @Test func aLockForgetsTheTyping() throws {
+        let h = CanvasHarness(model: launchPlanDocument())
+        h.controller.select(h.canvas.root)
+        h.controller.beginEditing(replacingWith: "")
+        let typing = try #require(h.host.canvasView.editor.undoManager)
+        typing.registerUndo(withTarget: h.host.canvasView.editor) { e in
+            MainActor.assumeIsolated { e.string = "The merger" }
+        }
+        SessionFile.locked(h.store, placeholder: Self.placeholder(h.canvas.root))
+        #expect(h.controller.edit == nil && !typing.canUndo && !typing.canRedo)
     }
 }

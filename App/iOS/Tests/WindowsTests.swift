@@ -438,9 +438,39 @@ extension HostedTests {
             await m.document.close()
         }
 
+        /// Undo and Redo (⌘Z, ⇧⌘Z) find nothing in a locked map, nor after its password opened it again
+        /// (D921): it locks when the file it reads again was encrypted elsewhere.
+        @Test(arguments: [false, true]) func aLockForgetsUndoAndRedo(_ undone: Bool) async throws {
+            let scene = TouchScene()
+            await scene.open(try map("steps"))?.value
+            let m = try #require(scene.document)
+            let (store, manager) = (m.document.store, try #require(m.document.undoManager))
+            let count = store.model.canvases.count
+            m.controller.addCanvas(NexusCore.Canvas(id: "c9", title: "Translated", rootText: "Translated"))
+            // As the end of the turn does.
+            while manager.groupingLevel > 0 { manager.endUndoGrouping() }
+            #expect(store.model.canvases.count == count + 1 && manager.canUndo)
+            if undone {
+                #expect(m.undoOrRedo(.undo) && store.model.canvases.count == count && manager.canRedo)
+            }
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            let files = try PackageCrypto.encrypt(NexusPackage.files(for: store.model), with: key)
+            try m.document.loadOnMain(NexusPackage.directoryWrapper(from: files))
+            let locked = store.model
+            #expect(m.document.lockedFiles != nil && locked.canvasOrder == ["c1"])
+            #expect(!m.undoOrRedo(.undo) && !m.undoOrRedo(.redo) && !manager.canUndo && !manager.canRedo)
+            #expect(store.model == locked)
+            try m.document.unlock(password: "elsewhere")
+            #expect(store.model.canvases.count == (undone ? count : count + 1))
+            #expect(!m.undoOrRedo(.undo) && !m.undoOrRedo(.redo))
+            await m.document.close()
+        }
+
         final class Microphone: MapRecording {
             var onUpdate: ((String) -> Void)?
+            var onStopped: (() -> Void)?
             var elapsed: TimeInterval { 0 }
+            var isListening: Bool { open }
             private(set) var open = false
             func start() async throws { open = true }
             func pause() {}

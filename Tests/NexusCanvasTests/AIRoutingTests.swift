@@ -388,8 +388,62 @@ final class RoutedCanvas {
                 #expect(r.c.handleKey(chord, characters: nil) == .handled, "\(chord)")
             }
         }
+        // The Find panel's Replace and Replace All too (`noPanelShortcutActsUnderTheSheet`).
+        r.c.navTab = 1
+        r.c.updateSearch(query: "Pricing", replacement: "Price")
+        r.h.window.layoutIfNeeded()
+        r.h.host.layoutSubtreeIfNeeded()
+        for chord in ["opt+return", "opt+cmd+return"] { #expect(r.h.pressEquivalent(chord), "\(chord)") }
         #expect(r.h.canvas == before)
         #expect(r.c.aiConsent != nil && r.settings.consent(for: "openai") == nil)
+    }
+
+    /// A panel under the sheet, asked for each chord as SwiftUI's are for their buttons' shortcuts.
+    final class AskedPanel: NSView {
+        var asked: [String] = []
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            asked.append(KeyChord(event: event).map { "\($0)" } ?? "?")
+            return true
+        }
+    }
+
+    /// No panel's shortcut acts under the sheet, whatever has the focus: Replace and Replace All of the
+    /// Find panel, which work without it, nor the ↩ and Esc of the sheets that lie in the window (Export,
+    /// Merge, Task…).
+    @Test(arguments: [false, true]) func noPanelShortcutActsUnderTheSheet(_ outside: Bool) async {
+        let r = RoutedCanvas()
+        let find = {
+            r.c.navTab = 1
+            r.c.updateSearch(query: "Pricing", replacement: "Price")
+            r.h.window.layoutIfNeeded()
+            r.h.host.layoutSubtreeIfNeeded()
+        }
+        let before = r.h.canvas
+        for chord in ["opt+return", "opt+cmd+return"] {
+            find()
+            #expect(!r.c.search.matches.isEmpty)
+            #expect(r.h.pressEquivalent(chord) && r.h.canvas != before, "\(chord) works without the sheet")
+            #expect(r.h.undo.undo(r.h.store) && r.h.canvas.nodes == before.nodes)
+        }
+        find()
+        await r.ask()
+        let panel = AskedPanel(frame: .zero)
+        r.h.host.addSubview(panel, positioned: .below, relativeTo: nil)
+        if outside { r.h.window.makeFirstResponder(r.h.host.canvasView) } else { r.sheet.takeFocus() }
+        #expect(r.c.aiConsent != nil && r.sheet.holdsFocus == !outside && !r.c.search.matches.isEmpty)
+        let map = r.h.canvas
+        for chord in ["opt+return", "opt+cmd+return", "return", "shift+return", "cmd+d", "ctrl+1"] {
+            #expect(r.h.pressEquivalent(chord), "\(chord)")
+        }
+        #expect(panel.asked.isEmpty && r.h.canvas == map && r.c.aiConsent != nil)
+        #expect(r.settings.consent(for: "openai") == nil && r.transport.requests.isEmpty)
+        // Esc is the sheet's: it cancels what it asked, not the panel.
+        #expect(r.h.pressEquivalent("escape"))
+        #expect(r.c.aiConsent == nil && panel.asked.isEmpty && r.transport.requests.isEmpty)
+        // With the sheet gone a panel has its shortcuts again.
+        r.c.navTab = nil
+        r.h.window.layoutIfNeeded()
+        #expect(r.h.pressEquivalent("opt+return") && panel.asked.count == 1)
     }
 
     /// The topic is deleted under the sheet (a menu's Undo, someone in a live session): the request

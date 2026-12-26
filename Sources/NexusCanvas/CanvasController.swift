@@ -187,6 +187,10 @@ public final class CanvasController {
     public internal(set) var recordingError: String?
     /// The document was locked during a recording, until the person has read so.
     public internal(set) var recordingStopped = false
+    /// The microphone stopped by itself during a recording, until the person has read so.
+    public internal(set) var recordingCutOff = false
+    /// Ends a recording whose microphone stopped by itself.
+    @ObservationIgnored var recordingEnding: Task<Void, Never>?
     /// The system's models behind the AI sheets and Image to Map.
     @ObservationIgnored var mediaAI = MediaAI()
     /// How often the document was sealed: what was asked for before doesn't arrive after.

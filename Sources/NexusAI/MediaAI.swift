@@ -164,7 +164,11 @@ public enum MapTranslator {
 public protocol MapRecording: AnyObject {
     /// Called with all that was heard so far.
     var onUpdate: ((String) -> Void)? { get set }
+    /// Called when the microphone stops without being told to: another device was plugged in, or a call came.
+    var onStopped: (() -> Void)? { get set }
     var elapsed: TimeInterval { get }
+    /// The microphone is open and sound comes from it: not while the language is downloaded, or paused.
+    var isListening: Bool { get }
     func start() async throws
     func pause()
     func resume() throws
@@ -175,46 +179,128 @@ public protocol MapRecording: AnyObject {
     func cancel()
 }
 
+/// The microphone, as `MapRecorder` uses it: the audio engine's, or a stand-in in tests.
+@MainActor
+protocol MapMicrophone: AnyObject {
+    /// It's open and sound comes from it.
+    var isListening: Bool { get }
+    /// Called when it stops without being told to.
+    var onStopped: (() -> Void)? { get set }
+    /// Opens it. Its sound goes to `sound`, in `format`.
+    func open(for format: AVAudioFormat?, into sound: AsyncStream<AnalyzerInput>.Continuation) throws
+    func pause()
+    func resume() throws
+    /// Releases it, whether or not it was opened, or opened whole.
+    func close()
+}
+
+/// What writes down the microphone's sound for `MapRecorder`: the system's speech recognition, or a
+/// stand-in in tests.
+@MainActor
+protocol MapSpeech: AnyObject {
+    /// Gets the language, which can be a download, and says the format it wants the sound in.
+    func prepare() async throws -> AVAudioFormat?
+    func start(
+        _ sound: AsyncStream<AnalyzerInput>, heard: @escaping @MainActor (_ text: String, _ isFinal: Bool) -> Void
+    ) async throws
+    /// Writes down what's left once the sound has ended.
+    func finish() async
+    func cancel()
+}
+
 /// Live transcription from the microphone, on this Mac.
 @MainActor
 public final class MapRecorder: MapRecording {
     public private(set) var transcript = ""
     public private(set) var volatile = ""
     public var onUpdate: ((String) -> Void)?
-    private let engine = AVAudioEngine()
-    private var analyzer: SpeechAnalyzer?
+    public var onStopped: (() -> Void)?
+    private let microphone: any MapMicrophone
+    private let speech: any MapSpeech
     private var inputBuilder: AsyncStream<AnalyzerInput>.Continuation?
-    private var resultsTask: Task<Void, Never>?
     public private(set) var started: Date?
-    /// The microphone is being listened to.
-    private var tapped = false
     /// Stopped or cancelled: `start` opens nothing after that.
     private var over = false
 
-    public init() {}
+    public convenience init() { self.init(microphone: EngineMicrophone(), speech: SystemSpeech()) }
+
+    init(microphone: any MapMicrophone, speech: any MapSpeech) {
+        self.microphone = microphone
+        self.speech = speech
+        microphone.onStopped = { [weak self] in self?.onStopped?() }
+    }
 
     public var elapsed: TimeInterval { started.map { Date().timeIntervalSince($0) } ?? 0 }
+    public var isListening: Bool { microphone.isListening }
 
     public func start() async throws {
-        let locale = Locale.current
-        let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) ?? Locale(identifier: "en-US")
-        let transcriber = SpeechTranscriber(locale: supported, preset: .progressiveTranscription)
-        if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-            try await install.downloadAndInstall()
-        }
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        self.analyzer = analyzer
-        let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        let format = try await speech.prepare()
         // Stopped while the language was looked up or downloaded.
         guard !over else { throw CancellationError() }
         let (stream, builder) = AsyncStream<AnalyzerInput>.makeStream()
         inputBuilder = builder
+        try microphone.open(for: format, into: builder)
+        started = Date()
+        try await speech.start(stream) { [weak self] text, isFinal in self?.heard(text, isFinal: isFinal) }
+    }
+
+    private func heard(_ text: String, isFinal: Bool) {
+        if isFinal {
+            transcript += (transcript.isEmpty ? "" : " ") + text
+            volatile = ""
+        } else {
+            volatile = text
+        }
+        onUpdate?(transcript + (volatile.isEmpty ? "" : " " + volatile))
+    }
+
+    public func pause() { microphone.pause() }
+
+    public func resume() throws { try microphone.resume() }
+
+    /// Stops and returns the final transcript.
+    public func stop() async -> String {
+        release()
+        await speech.finish()
+        let t = (transcript + (volatile.isEmpty ? "" : " " + volatile)).trimmingCharacters(in: .whitespaces)
+        started = nil
+        return t
+    }
+
+    public func cancel() {
+        release()
+        speech.cancel()
+        onUpdate = nil
+        onStopped = nil
+        transcript = ""
+        volatile = ""
+        started = nil
+    }
+
+    private func release() {
+        over = true
+        microphone.close()
+        inputBuilder?.finish()
+    }
+}
+
+/// The audio engine's microphone.
+@MainActor
+final class EngineMicrophone: MapMicrophone {
+    var onStopped: (() -> Void)?
+    private let engine = AVAudioEngine()
+    /// The microphone is being listened to.
+    private var tapped = false
+
+    var isListening: Bool { tapped && engine.isRunning }
+
+    func open(for format: AVAudioFormat?, into sound: AsyncStream<AnalyzerInput>.Continuation) throws {
         let input = engine.inputNode
         let hw = input.outputFormat(forBus: 0)
         let converter = format.flatMap { AVAudioConverter(from: hw, to: $0) }
         input.installTap(onBus: 0, bufferSize: 4096, format: hw) { buffer, _ in
             guard let converter, let format else {
-                builder.yield(AnalyzerInput(buffer: buffer))
+                sound.yield(AnalyzerInput(buffer: buffer))
                 return
             }
             let ratio = format.sampleRate / hw.sampleRate
@@ -232,65 +318,64 @@ public final class MapRecorder: MapRecording {
                 status.pointee = .haveData
                 return buffer
             }
-            builder.yield(AnalyzerInput(buffer: out))
+            sound.yield(AnalyzerInput(buffer: out))
         }
         tapped = true
         engine.prepare()
         try engine.start()
-        started = Date()
-        resultsTask = Task { @MainActor [weak self] in
-            do {
-                for try await r in transcriber.results {
-                    guard let self else { return }
-                    let text = String(r.text.characters)
-                    if r.isFinal {
-                        self.transcript += (self.transcript.isEmpty ? "" : " ") + text
-                        self.volatile = ""
-                    } else {
-                        self.volatile = text
-                    }
-                    self.onUpdate?(self.transcript + (self.volatile.isEmpty ? "" : " " + self.volatile))
-                }
-            } catch {}
-        }
-        try await analyzer.start(inputSequence: stream)
     }
 
-    public func pause() {
-        engine.pause()
-    }
+    func pause() { engine.pause() }
 
-    public func resume() throws {
-        try engine.start()
-    }
+    func resume() throws { try engine.start() }
 
-    /// Stops and returns the final transcript.
-    public func stop() async -> String {
-        release()
-        try? await analyzer?.finalizeAndFinishThroughEndOfInput()
-        resultsTask?.cancel()
-        let t = (transcript + (volatile.isEmpty ? "" : " " + volatile)).trimmingCharacters(in: .whitespaces)
-        started = nil
-        return t
-    }
-
-    public func cancel() {
-        release()
-        resultsTask?.cancel()
-        onUpdate = nil
-        transcript = ""
-        volatile = ""
-        started = nil
-        if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
-    }
-
-    private func release() {
-        over = true
+    func close() {
         if tapped {
             engine.inputNode.removeTap(onBus: 0)
             tapped = false
         }
         engine.stop()
-        inputBuilder?.finish()
+    }
+}
+
+/// The system's speech recognition (`SpeechAnalyzer`), in this device's language.
+@MainActor
+final class SystemSpeech: MapSpeech {
+    private var transcriber: SpeechTranscriber?
+    private var analyzer: SpeechAnalyzer?
+    private var resultsTask: Task<Void, Never>?
+
+    func prepare() async throws -> AVAudioFormat? {
+        let locale = Locale.current
+        let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) ?? Locale(identifier: "en-US")
+        let transcriber = SpeechTranscriber(locale: supported, preset: .progressiveTranscription)
+        if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            try await install.downloadAndInstall()
+        }
+        self.transcriber = transcriber
+        analyzer = SpeechAnalyzer(modules: [transcriber])
+        return await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+    }
+
+    func start(
+        _ sound: AsyncStream<AnalyzerInput>, heard: @escaping @MainActor (_ text: String, _ isFinal: Bool) -> Void
+    ) async throws {
+        guard let transcriber, let analyzer else { return }
+        resultsTask = Task { @MainActor in
+            do {
+                for try await r in transcriber.results { heard(String(r.text.characters), r.isFinal) }
+            } catch {}
+        }
+        try await analyzer.start(inputSequence: sound)
+    }
+
+    func finish() async {
+        try? await analyzer?.finalizeAndFinishThroughEndOfInput()
+        resultsTask?.cancel()
+    }
+
+    func cancel() {
+        resultsTask?.cancel()
+        if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
     }
 }
