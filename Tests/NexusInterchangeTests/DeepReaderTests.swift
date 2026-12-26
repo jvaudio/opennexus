@@ -321,6 +321,37 @@ import Testing
         #endif
     }
 
+    // MARK: Xmind's JSON, without Foundation's reader
+
+    /// What a document keeps for Xmind may nest as deep as a document is read, which Foundation can't be given on a
+    /// small stack. Over the 64 levels an import keeps it is left out of the export, and the report says so.
+    static func keptDeep() throws {
+        for (depth, isWritten) in [(60, true), (500, false)] {
+            let result = SmallStack.run { () -> (Bool, Bool) in
+                var deep: JSONValue = 1
+                for _ in 0..<depth { deep = .array([deep]) }
+                var c = Canvas(id: "c1", title: "", rootText: "t1")
+                let kept: JSONValue = .object(["keys": .object(["other": deep]), "extensions": .array([deep])])
+                c.extra[XmindKept.key] = kept
+                c.nodes[c.root]?.extra[XmindKept.key] = kept
+                let made = XmindWriter.export(DocumentModel(canvases: [c]))
+                let json = try Zip.read(made.data)["content.json"] ?? Data()
+                let isIn = String(decoding: json, as: UTF8.self).contains("\"other\"")
+                return (isIn, made.report.text.contains("nested more than 64 levels"))
+            }
+            let (isIn, isSaid) = try #require(result, "\(depth) never ended").get()
+            #expect(isIn == isWritten && isSaid != isWritten, "\(depth)")
+        }
+    }
+
+    @Test func whatIsKeptTooDeepIsLeftOut() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { try DeepReaderTests.keptDeep() }
+        #else
+        try Self.keptDeep()
+        #endif
+    }
+
     // MARK: MindNode's property lists
 
     /// A binary list is known by its header: a `<` early in one, here in a title, doesn't make it XML.

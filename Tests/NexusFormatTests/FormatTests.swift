@@ -126,10 +126,22 @@ func reviewDocument() -> DocumentModel {
 }
 
 @Suite struct FormatTests {
-    /// What `JSONDecoder` makes of a text, or the words it refuses it in, and what `CanonicalJSON.parse` does.
+    /// What `JSONDecoder` makes of a text, or the kind of error it refuses it with and its words, and what
+    /// `CanonicalJSON.parse` does. Not all an error can say of itself: what is under it holds a dictionary, which is
+    /// written in any order.
     static func both(_ data: Data) -> (decoder: String, parse: String) {
         func say(_ body: () throws -> JSONValue) -> String {
-            do { return "\(try body())" } catch { return "\(error)" }
+            do {
+                return "\(try body())"
+            } catch let error as DecodingError {
+                switch error {
+                case .dataCorrupted(let c): return "corrupted: \(c.debugDescription)"
+                case .typeMismatch(_, let c): return "mismatch: \(c.debugDescription)"
+                case .valueNotFound(_, let c): return "no value: \(c.debugDescription)"
+                case .keyNotFound(_, let c): return "no key: \(c.debugDescription)"
+                @unknown default: return "\(error)"
+                }
+            } catch { return "\(error)" }
         }
         // Compared as values, not as text: a dictionary is written in any order.
         let a = Result { try JSONDecoder().decode(JSONValue.self, from: data) }
@@ -138,8 +150,8 @@ func reviewDocument() -> DocumentModel {
         return (say { try a.get() }, say { try b.get() })
     }
 
-    /// `CanonicalJSON.parse` reads without calling itself for each level (OPN-499), and gives and refuses exactly
-    /// what `JSONDecoder` does.
+    /// `CanonicalJSON.parse` reads without calling itself for each level (OPN-499), and gives what
+    /// `JSONDecoder` does, or refuses it in the same words.
     @Test func parsesAsTheDecoderDoes() throws {
         let deep: String = Self.levels(100)
         let texts: [String] = [

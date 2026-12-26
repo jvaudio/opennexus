@@ -170,6 +170,21 @@ import Testing
         if let f, let m { same(f, m, name) }
     }
 
+    /// An instruction's text counts in the text of what it is in, as a comment's does and as it did in the Mac's readers
+    /// before this one.
+    @Test func anInstructionsTextCounts() throws {
+        let root = try #require(MiniXML.parse(Self.text("<?p q?><a>x<?z w v?>y<b><?z  ?></b></a>")))
+        #expect(root.stringValue == "xw vy")
+        #expect(root.xmlString == "<a>x<?z w v?>y<b><?z?></b></a>")
+        #expect(root.kids("b").first?.stringValue == "")
+        // A topic's title with one in it.
+        let title: String = "<topic id=\"1\"><title>One<?z w?></title></topic>"
+        var z = ZipWriter()
+        z.add("content.xml", "<xmap-content><sheet id=\"s\">\(title)</sheet></xmap-content>")
+        let c = try Interchange.importFile(name: "f.xmind", data: z.finish()).canvases[0]
+        #expect(c.nodes[c.root]?.text == "Onew")
+    }
+
     /// A text a file names itself, used in an element's text or an attribute, is refused by its name and never left
     /// out: a parser under this can leave it out of an element's text and say nothing.
     @Test func anEntityOfTheFilesOwnIsRefused() {
