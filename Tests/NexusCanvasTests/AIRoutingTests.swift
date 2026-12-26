@@ -916,6 +916,23 @@ final class RoutedCanvas {
         #expect(r.settings.listingFailed == ["ollama"])
     }
 
+    /// A listing that failed is recorded after a test in Settings has read it: its row keeps what the
+    /// test found. And the other way round, one forgotten since is said to be unread.
+    @Test func aLateListingDoesntHideANewerOne() async throws {
+        let bad = Array(repeating: RecordedTransport.Response(status: 500, text: ""), count: 8)
+        let r = RoutedCanvas("ollama", model: "plain:latest", responses: bad)
+        let asked = try #require(r.h.store.ai.router.provider)
+        await asked.readListing()
+        #expect(asked.needsListing)
+        r.prefs.cloudListings["ollama"].record(.unmarked)
+        r.settings.listingWasRead("ollama", failed: false)
+        r.h.store.ai.listingWasRead(asked, in: r.settings)
+        #expect(r.settings.listingFailed.isEmpty)
+        r.prefs.cloudListings["ollama"].forget()
+        r.h.store.ai.listingWasRead(asked, in: r.settings)
+        #expect(r.settings.listingFailed == ["ollama"])
+    }
+
     /// The provider is changed to Apple's model, which is off, while one that's ready answers: once
     /// it has, the toolbar's chip says what the next request finds, not what the last one did.
     @Test(arguments: [true, false]) func theChipFollowsAChoiceMadeDuringARequest(_ ghosts: Bool) async {

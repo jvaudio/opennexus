@@ -576,16 +576,7 @@ public final class AIRouter: AIEngine, @unchecked Sendable {
     /// Reads the chosen provider's listing of its cloud models if it hasn't been read (D753).
     /// Await it before `routed()`: until the listing is read, a locked document's request is
     /// routed to the on-device model, and an unlocked one's is said to leave the device.
-    package func readListing() async { _ = await readListing(of: provider) }
-
-    /// The same for `asked`, the `provider` when it was found that its listing is needed: another
-    /// one may be chosen before this runs, or before the server answers. Which provider was asked,
-    /// and whether it still isn't known where its model runs; nil for the on-device model.
-    package func readListing(of asked: GuardedProvider?) async -> (provider: ProviderID, failed: Bool)? {
-        guard let asked else { return nil }
-        await asked.readListing()
-        return (asked.id, asked.needsListing)
-    }
+    package func readListing() async { await provider?.readListing() }
 
     /// `start` with the engine for the next request, chosen once the listing it depends on has
     /// been read: at once when it already has.

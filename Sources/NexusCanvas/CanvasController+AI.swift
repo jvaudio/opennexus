@@ -97,9 +97,9 @@ extension CanvasController {
             let sealed = store.ai.sealed
             let settings = store.ai.settings
             aiTask = Task { @MainActor [weak self] in
-                let read = await router.readListing(of: asked)
+                await asked?.readListing()
                 guard let self else { return }
-                self.store.ai.listingWasRead(read, in: settings)
+                self.store.ai.listingWasRead(asked, in: settings)
                 guard !Task.isCancelled else { return }
                 self.aiAvailability = self.ai.availability
                 // Not for a document sealed meanwhile: what was asked was about what it held.
