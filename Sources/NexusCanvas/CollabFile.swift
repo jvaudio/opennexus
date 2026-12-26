@@ -317,6 +317,8 @@ public enum SessionFile {
     /// the map, so nothing goes into undo, but it's saved all the same. Chats that go into the document make it
     /// one that needs saving. Those that stay on this device are kept at once, and the file isn't written for
     /// them; where that can't be done, they're kept with the document's next save, which is asked for.
+    /// A read-only document (OPN-297) is never saved: they're in its window only, and nothing is written or
+    /// asked for.
     static func editChats(_ store: DocumentStore, prefs: Preferences, _ body: (inout [AIChat]) -> Void) {
         let before = store.model.chats
         store.updateDocument { body(&$0.chats) }
@@ -342,13 +344,16 @@ public enum SessionFile {
         default:
             if !deleted, changed.allSatisfy({ store.heldChats[$0.id] != nil }), keepAtOnce(store) { return }
         }
+        guard store.readOnlyMessage == nil else { return }
         store.onNeedsSave?()
     }
 
     /// Whether some of the document's chats may be nowhere but in its window, though it's saved: they couldn't be
     /// kept on this device, or a second file has no id of its own to keep them under yet. `losesChats` tells.
+    /// Never those of a locked document, which aren't shown, or of a read-only one, whose closing asks nothing.
     public static func mayLoseChats(_ store: DocumentStore) -> Bool {
-        !store.fileSeal.isWithheld && (store.chatsNotKept != nil || store.newID != nil)
+        !store.fileSeal.isWithheld && store.readOnlyMessage == nil
+            && (store.chatsNotKept != nil || store.newID != nil)
     }
 
     /// Whether chats are lost if the document, as last saved, closes now: they're neither in its file nor kept on
@@ -386,10 +391,12 @@ public enum SessionFile {
 
     /// Writes the chats that stay on this device, without a save of the document. Not while that would be under
     /// an id its file doesn't have, or while its password is changing, or before the person has said which
-    /// document it is: the save does it then. False when they weren't written. `also`: others to keep with them.
+    /// document it is: the save does it then. Nor for a read-only document. False when they weren't written.
+    /// `also`: others to keep with them.
     private static func keepAtOnce(_ store: DocumentStore, also: Set<String> = []) -> Bool {
-        guard store.newID == nil, !store.isNewCopy, store.passwordGone == nil, store.missingSession == nil,
-            store.fileSeal.isSettled, let url = store.savedAt, let id = documentID(store), id == store.idOnDisk
+        guard store.readOnlyMessage == nil, store.newID == nil, !store.isNewCopy, store.passwordGone == nil,
+            store.missingSession == nil, store.fileSeal.isSettled, let url = store.savedAt, let id = documentID(store),
+            id == store.idOnDisk
         else { return false }
         let stay = store.chatsMadeHere.union(store.heldChats.keys).union(also)
         let kept = keepChats(store, stay, id, store.fileSeal.forSession(at: url))
@@ -903,7 +910,9 @@ public enum SessionFile {
     public enum DiskChange: Equatable, Sendable {
         /// The file says what the window knew.
         case nothing
-        /// Only its AI chats changed: they're beside the window's.
+        /// Only its AI lock changed. One set elsewhere is taken; one lifted there isn't (D684).
+        case lock
+        /// Only its AI chats changed, and maybe its lock: they're beside the window's.
         case chats
         /// Merged as one undo step, with the clashes that kept this copy's version.
         case merged([String])
@@ -938,9 +947,13 @@ public enum SessionFile {
     public static func diskChanged(
         _ store: DocumentStore, _ disk: DocumentModel, base: DocumentModel, focus: CanvasID
     ) -> DiskChange {
+        // Once `disk` is the base, a lock that wasn't taken from it never would be.
+        store.takeLock(from: disk, base: base)
         guard disk.canvases != base.canvases || disk.canvasOrder != base.canvasOrder || disk.theme != base.theme
         else {
-            guard disk.chats != store.chatsOnDisk ?? [] else { return .nothing }
+            guard disk.chats != store.chatsOnDisk ?? [] else {
+                return disk.aiLocalOnly == base.aiLocalOnly ? .nothing : .lock
+            }
             chatsChangedOnDisk(store, disk.chats)
             return .chats
         }

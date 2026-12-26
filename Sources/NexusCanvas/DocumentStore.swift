@@ -464,8 +464,11 @@ public final class DocumentStore {
         _ disk: DocumentModel, base: DocumentModel, focus: CanvasID, actionName: String = Loc.t("Change on Disk"),
         keepBoth: String? = nil
     ) -> [String] {
-        // A read-only document has no edits of its own to keep: it shows the file as it is.
+        // A read-only document has no edits of its own to keep: it shows the file as it is. Its chats
+        // aren't merged here, for it or any other (`SessionFile.changedOnDisk`, OPN-410).
         if readOnlyMessage != nil {
+            var disk = disk
+            disk.chats = model.chats
             replace(with: disk)
             return []
         }
