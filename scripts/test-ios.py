@@ -3,6 +3,8 @@
 
   scripts/test-ios.py        after `xcodebuild … -derivedDataPath .build/ipad-dd build-for-testing`
 
+OPENNEXUS_IPAD_DD names another build folder, as ios-build.yml does for next/0.5 (D918).
+
 What runs: every suite in App/iOS/Tests (target OpenNexusiOSTests), one at a time in the app.
 What doesn't, by name:
   - OpenNexusiOSUITests (App/iOS/UITests). These drive the app from outside, need Automation
@@ -39,6 +41,7 @@ from vision_down import PROBE_FAILED, SKIPPED, own_failures, recogniser_broke, t
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, ".build/ios-tests")
+DERIVED = os.environ.get("OPENNEXUS_IPAD_DD") or ".build/ipad-dd"
 TARGET = "OpenNexusiOSTests"
 APP = "com.opennexus.OpenNexus"
 # A simulator of CI's own: the app is removed from it before each run, so no map or Inbox idea
@@ -186,7 +189,7 @@ def run(device, results, skipped, number, end, only=TARGET):
     """One `xcodebuild` run. Its exit status, or why it was stopped."""
     args = [
         "xcodebuild", "-project", "App/OpenNexusiOS.xcodeproj", "-scheme", "OpenNexus iOS",
-        "-destination", f"platform=iOS Simulator,id={device}", "-derivedDataPath", ".build/ipad-dd",
+        "-destination", f"platform=iOS Simulator,id={device}", "-derivedDataPath", DERIVED,
         "-resultBundlePath", os.path.join(OUT, f"hosted-{number}.xcresult"),
         "-parallel-testing-enabled", "NO",
         # After a failure xcodebuild otherwise gathers a sysdiagnose, for minutes, saying nothing.
