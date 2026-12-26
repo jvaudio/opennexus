@@ -64,6 +64,9 @@ public final class DocumentStore {
     @ObservationIgnored public internal(set) var fileSeal: FileSeal = .plain {
         didSet { (collab as? CollabSession)?.seal = fileSeal }
     }
+    /// Its password was set, changed or removed, a save has written its file so, or it was read or unlocked
+    /// with one: what's kept outside the document for others to read follows (Spotlight, the widgets).
+    @ObservationIgnored public var onSealChange: (() -> Void)?
     /// Something to tell the person about this document, in its window (a toast). What was said
     /// before there was a window waits for it.
     @ObservationIgnored public var onNotice: ((String) -> Void)? {

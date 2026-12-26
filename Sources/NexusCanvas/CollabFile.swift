@@ -142,6 +142,9 @@ public enum SessionFile {
             // What the window shows is kept under it from here on.
             if let id = documentID(store) { store.shownChats?.id = id }
         }
+        let wasSettled = store.fileSeal.isSettled
+        // Last, when all of it is as it is now.
+        defer { if !wasSettled, store.fileSeal.isSettled { store.onSealChange?() } }
         switch store.fileSeal {
         case .removing(let old, let after) where ticket.number > after:
             store.fileSeal = .plain
@@ -191,6 +194,8 @@ public enum SessionFile {
         keptChats: ((String) -> [AIChat])? = nil
     ) {
         let old = store.fileSeal.sealingKey
+        let wasSealed = isSealed(store)
+        defer { if isSealed(store) != wasSealed { store.onSealChange?() } }
         // What the window is in the middle of goes on (OPN-410). A view-only one keeps its map, and all its
         // chats beside the file's.
         let (window, held) = (store.model.chats, store.heldChats)
@@ -415,6 +420,7 @@ public enum SessionFile {
         guard let placeholder else { return store.fileSeal = .withheld }
         locked(store, placeholder: placeholder)
         session(store)?.reverting = true
+        store.onSealChange?()
     }
 
     /// The key in memory, if it's the one for an encrypted file with these parameters: reading
@@ -472,18 +478,21 @@ public enum SessionFile {
             // A first password taken back before it was saved.
             store.fileSeal = .plain
         }
+        store.onSealChange?()
         return true
     }
 
     /// A password set, or changed again, before the question about a lost one has its answer: it isn't
-    /// one, so the next opening asks (D880). Said before the save with it, which may be the last.
+    /// one, so the next opening asks (D880). Said before the save with it, which may be the last. Also when
+    /// the Keychain can't say whether there's a question: that's told once it can (OPN-424).
     private static func markUnanswered(
         _ store: DocumentStore, _ key: PackageCrypto.Key, fileURL: URL?, center: CollabCenter
     ) {
-        guard session(store) == nil, let id = documentID(store), center.isUnanswered(id, store.fileSeal),
+        guard session(store) == nil, let id = documentID(store),
+            center.isUnanswered(id, store.fileSeal) || center.versions(id) == nil && center.keepsSession(id),
             center.isSessionsFile(fileURL, id)
         else { return }
-        center.recordVersions(id, now: true) { $0.passwordSetUnanswered(key.info.tag) }
+        center.passwordSet(id, key, before: store.fileSeal.sealingKey)
     }
 
     private static func documentID(_ store: DocumentStore) -> String? {
@@ -698,6 +707,8 @@ public enum SessionFile {
         rejoin controller: CanvasController? = nil, fileURL: URL? = nil,
         center: CollabCenter = .shared, keptChats: ((String) -> [AIChat])? = nil
     ) -> CollabSession? {
+        // It can say which document it is now.
+        defer { store.onSealChange?() }
         store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
         store.replace(with: doc)
         noteChatsInFile(store, doc)
