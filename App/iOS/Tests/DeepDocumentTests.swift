@@ -1,6 +1,7 @@
 import Darwin
 import NexusCore
 import NexusFormat
+import NexusScene
 import SwiftUI
 import Testing
 import UIKit
