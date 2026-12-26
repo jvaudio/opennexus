@@ -492,8 +492,7 @@ public final class CanvasController {
         // the toast says why.
         store.observeReadOnly(self) { [weak self] why in
             guard let self else { return }
-            _ = why
-            self.showToast(Loc.t("Read only: your changes aren’t kept"))
+            self.showToast(self.store.isLocked ? why : Loc.t("Read only: your changes aren’t kept"))
         }
         observePreferences()
     }

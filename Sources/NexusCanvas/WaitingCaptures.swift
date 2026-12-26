@@ -189,14 +189,28 @@ public struct WaitingCaptures: Sendable {
         guard !store.isLocked, let key = store.fileSeal.key else { return }
         let marks = FileIdentity.marks(manifest: store.model.manifestExtra, encryption: key.info)
         let found = find(path: url.map(Self.path), marks: marks)
-        var added = 0
-        for w in found.sure + found.unsure where Self.add(w.items, image: w.image, to: store) {
+        // Those the document has had before: a crash, or a lock, came between the save and the removal, or
+        // before the save.
+        let had = Self.landed(in: store)
+        for w in found.sure + found.unsure where had.contains(w.id) && store.landedCaptures[w.id] == nil {
+            // It was read from its file, which has it.
             remove(w)
-            added += 1
         }
-        guard added > 0 else { return }
-        store.onNeedsSave?()
-        store.say(Self.addedLine(added))
+        let kept = had.filter { isKept($0) || store.landedCaptures[$0] != nil }
+        if kept != had { Self.setLanded(kept, in: store) }
+        var added = 0
+        for w in found.sure where !had.contains(w.id) && put(w, in: store) { added += 1 }
+        store.askedCaptures = found.unsure.filter { !had.contains($0.id) }.map { AskedCapture(waiting: $0, from: self) }
+        var lines: [String] = []
+        if added > 0 {
+            store.onNeedsSave?()
+            lines.append(Self.addedLine(added))
+        }
+        if found.unreadable {
+            lines.append(
+                Loc.t("Captures are waiting for a locked map and can’t be opened right now. They’re kept."))
+        }
+        if !lines.isEmpty { store.say(lines.joined(separator: " · ")) }
     }
 
     static func addedLine(_ n: Int) -> String {

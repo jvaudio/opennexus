@@ -36,7 +36,10 @@ public struct PrivateFiles: Sendable {
     /// Whether `url` is a file made with `url(named:)` in this launch: directly in a folder that has a name
     /// this app gives, directly in this launch's own, none of them a link. It only looks.
     func owns(_ url: URL) -> Bool {
-        true
+        guard url.isFileURL else { return false }
+        let place = url.standardizedFileURL.deletingLastPathComponent()
+        return Self.isOwn(place) && Self.path(place.deletingLastPathComponent()) == Self.path(folder)
+            && Self.isFolder(all) && Self.isFolder(folder) && Self.isFolder(place)
     }
 
     /// Removes a file made with `url(named:)` in this launch, and its folder. Anything else is left alone,

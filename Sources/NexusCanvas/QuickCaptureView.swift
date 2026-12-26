@@ -37,7 +37,7 @@ public final class QuickCaptureModel {
     public func landed(_ landing: CaptureLanding, _ text: String, in name: String) {
         guard let line = landing.line(name) else { return }
         (saved, problem) = (nil, line)
-        if landing == .refused, self.text.isEmpty { self.text = text }
+        if landing == .refused { self.text = self.text.isEmpty ? text : text + "\n" + self.text }
     }
 }
 

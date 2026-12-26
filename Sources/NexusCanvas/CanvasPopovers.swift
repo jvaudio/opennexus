@@ -618,6 +618,11 @@ public final class AttachmentPreview: NSObject, QLPreviewPanelDataSource {
 
     /// The document was locked: its attachment leaves the screen, and the file goes.
     func close(for store: DocumentStore) {
+        guard owner === store else { return }
+        hidePanel()
+        shown = nil
+        removeFile()
+        owner = nil
     }
 
     private func removeFile() {
