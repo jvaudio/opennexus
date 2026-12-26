@@ -298,13 +298,14 @@ final class StandInNoteRecorder: NoteRecorder {
         #expect(landing == .waits && closed.model == blank && files().count == 1)
     }
 
-    /// `document` read from its file with `key`, by a later launch, and what waits for it looked for.
+    /// `document` read from its file with `key`, by a later launch, and what waits for it looked for: by the
+    /// read, as in the app. It would look among the app's own otherwise, and forget the ids of these.
     func opened(
         _ document: DocumentModel, _ key: PackageCrypto.Key?, at url: URL, _ waiting: WaitingCaptures
     ) -> DocumentStore {
         let store = DocumentStore(unread: .blank())
-        SessionFile.read(store, document, key: key)
-        waiting.landWaiting(in: store, at: url)
+        store.savedAt = url
+        WaitingCaptures.$current.withValue(waiting) { SessionFile.read(store, document, key: key) }
         return store
     }
 
