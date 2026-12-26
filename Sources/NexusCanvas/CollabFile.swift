@@ -2,6 +2,7 @@ import Foundation
 import NexusCore
 import NexusFormat
 import NexusInterchange
+import NexusReplica
 import NexusScene
 
 #if os(macOS)
@@ -1011,6 +1012,10 @@ public enum SessionFile {
         guard let conflicts = changedOnDisk(store, disk, base: base, focus: focus) else { return .session }
         return .merged(conflicts)
     }
+
+    /// Whether both have the same canvases, tab order and theme, as they'd be written: one that was written here and
+    /// one that was read of it are.
+    static func isSameContent(_ a: DocumentModel, _ b: DocumentModel) -> Bool { Reopening.sameShared(a, b) }
 
     /// The iPad starts closing the document; its last save is still to come. Returns the
     /// session, to hand to `closed` when the close is done.

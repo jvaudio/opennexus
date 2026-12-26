@@ -1553,6 +1553,10 @@
       "comment" : "UI text (DocumentStore.swift)",
       "extractionState" : "migrated"
     },
+    "AI requests for this document use only on-device models again. You had turned that off, but its file was changed somewhere else, where it’s still on. You can turn it off again." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
     "AI requests for this document use only on-device models again. You had turned that off, but it wasn’t saved before the document locked. You can turn it off again." : {
       "comment" : "UI text (DocumentStore.swift)",
       "extractionState" : "migrated"

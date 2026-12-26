@@ -184,6 +184,14 @@ public final class DocumentStore {
             ))
     }
 
+    /// The lock was turned off here, and a change came from a copy that has it (D938).
+    private func sayLockCameWithAChange() {
+        sayNext(
+            Loc.t(
+                "AI requests for this document use only on-device models again. You had turned that off, but its file was changed somewhere else, where it’s still on. You can turn it off again."
+            ))
+    }
+
     /// The document's contents are being made for its own file (`SessionFile.willSave`), for
     /// the save with that ticket.
     @ObservationIgnored public var onWillSaveFile: ((SaveTicket) -> Void)?
@@ -618,9 +626,19 @@ public final class DocumentStore {
 
     /// The file changed on disk: a lock set in it elsewhere is taken; one lifted elsewhere
     /// isn't: this copy stays locked until it's unlocked here (the lock fails closed, D684).
+    /// `base`: what the window last read of the file, or wrote. That had the lock too when it was turned off here
+    /// since: the lock is back with a change by another, as with any merge of two copies (D937, D938), and not when the
+    /// file only says again what was known of it.
     func takeLock(from disk: DocumentModel, base: DocumentModel) {
-        guard disk.aiLocalOnly, !base.aiLocalOnly, !ai.sealed else { return }
+        guard disk.aiLocalOnly, !model.aiLocalOnly, !ai.sealed else { return }
+        guard base.aiLocalOnly else {
+            lockCopy()
+            return
+        }
+        guard disk.chats != chatsOnDisk ?? [] || !SessionFile.isSameContent(disk, base) else { return }
         lockCopy()
+        // After an unlock there are words of its own (`sayLockIsBack`).
+        if !lockWasTurnedOff { sayLockCameWithAChange() }
     }
 
     /// Locks this copy to on-device AI because the live session or its file says so, not the
