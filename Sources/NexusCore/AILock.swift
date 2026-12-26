@@ -39,11 +39,8 @@ public enum AILock {
         return .object(file)
     }
 
-    /// Whether what's merged of two copies of a document is locked, wherever they come from (OPN-558). `base`: what
-    /// both came from; nil when that isn't known.
-    /// A lock on this side stays, also when the other side turned it off since: that's for each copy to do, as with
-    /// a file that changed (D684). One on the other side is taken, unless this side had it too and turned it off.
-    public static func merged(base: Bool?, mine: Bool, theirs: Bool) -> Bool {
-        mine || theirs && base != true
-    }
+    /// Whether what's merged of two copies of a document that both changed is locked, wherever they
+    /// come from: if either is, whichever of them merges, and whatever both came from (D937). What was
+    /// typed under the lock in one stays under it, though it was turned off in the other.
+    public static func merged(_ one: Bool, _ other: Bool) -> Bool { one || other }
 }

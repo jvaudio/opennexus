@@ -117,11 +117,13 @@ extension NexusCLI {
             let assets = (try? CanonicalJSON.parse(mine))?.objectValue?["assets"] != nil
             return (Data(DocumentJSON.export(m.model, pretty: pretty, assets: assets).utf8), m.conflicts)
         }
+        // The document's lock, which the manifest and each canvas say. Git merges them one at a time.
+        func isLocked() throws -> Bool {
+            func says(_ d: Data) throws -> Bool { AILock.isOn(try CanonicalJSON.parse(d)[AILock.key]) }
+            return AILock.merged(try says(mine), try says(theirs))
+        }
         if (path as NSString).deletingLastPathComponent.hasSuffix("canvases") {
             let id = (name as NSString).deletingPathExtension
-            // The document's lock, which each canvas repeats. Git merges the manifest apart from this, so it's kept
-            // here whatever that says.
-            func isLocked(_ d: Data) throws -> Bool { AILock.isOn(try CanonicalJSON.parse(d)[AILock.key]) }
             func canvas(_ d: Data) throws -> DocumentModel {
                 var c = try Canvas(json: try CanonicalJSON.parse(d), path: id)
                 _ = c.repair()
@@ -131,16 +133,17 @@ extension NexusCLI {
             guard let c = m.model.canvases[CanvasID(id)] ?? m.model.orderedCanvases.first else {
                 return (mine, ["the canvas"])
             }
-            let lock = AILock.merged(
-                base: try base.map(isLocked), mine: try isLocked(mine), theirs: try isLocked(theirs))
-            return (CanonicalJSON.data(AILock.setting(lock, inFile: c.json)), m.conflicts)
+            return (CanonicalJSON.data(AILock.setting(try isLocked(), inFile: c.json)), m.conflicts)
         }
         // manifest.json, theme.json: key by key.
         var clashes: [String] = []
         let merged = mergeJSON(
             try base.map { try CanonicalJSON.parse($0) }, try CanonicalJSON.parse(mine),
             try CanonicalJSON.parse(theirs), path: name == "manifest.json" ? "" : "theme", clashes: &clashes)
-        return (CanonicalJSON.data(merged ?? .object([:])), clashes)
+        guard name == "manifest.json", try isLocked() else {
+            return (CanonicalJSON.data(merged ?? .object([:])), clashes)
+        }
+        return (CanonicalJSON.data(AILock.setting(true, inFile: merged ?? .object([:]))), clashes)
     }
 
     /// Three-way merge of JSON: objects key by key, lists of strings (such as the canvas

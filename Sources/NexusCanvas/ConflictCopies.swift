@@ -172,7 +172,8 @@ public enum ConflictCopies {
                 unloaded(v)
                 continue
             }
-            // The version goes, so its chats are taken here. Its lock is by now.
+            // The version goes, so its lock and its chats are taken here, whatever both came from (D937).
+            if m.aiLocalOnly { store.lockCopy() }
             SessionFile.takeChats(store, from: m)
             merged.append(v)
         }
