@@ -13,6 +13,12 @@ final class TroubledSecrets: SecretStore, @unchecked Sendable {
     let items = MemorySecrets()
     private let lock = NSLock()
     private var state = (readable: true, refused: Set<String>(), jams: false, isJammed: false)
+    private var hidden: Set<String> = []
+    /// Accounts that can't be read, though others can.
+    var unreadable: Set<String> {
+        get { lock.withLock { hidden } }
+        set { lock.withLock { hidden = newValue } }
+    }
     var readable: Bool {
         get { lock.withLock { state.readable } }
         set { lock.withLock { state.readable = newValue } }
@@ -28,8 +34,9 @@ final class TroubledSecrets: SecretStore, @unchecked Sendable {
         set { lock.withLock { (state.jams, state.isJammed) = (newValue, false) } }
     }
     private var isJammed: Bool { lock.withLock { state.isJammed } }
-    func secret(_ account: String) -> Data? { readable ? items.secret(account) : nil }
-    func lookUp(_ account: String) -> SecretLookup { readable ? items.lookUp(account) : .failed }
+    private func reads(_ account: String) -> Bool { readable && !unreadable.contains(account) }
+    func secret(_ account: String) -> Data? { reads(account) ? items.secret(account) : nil }
+    func lookUp(_ account: String) -> SecretLookup { reads(account) ? items.lookUp(account) : .failed }
     func setSecret(_ data: Data, _ account: String) { updateSecret(data, account) }
     @discardableResult func updateSecret(_ data: Data, _ account: String) -> Bool {
         if isJammed || refused.contains(account) {
@@ -208,6 +215,28 @@ final class TroubledSecrets: SecretStore, @unchecked Sendable {
         } catch {
             return String(describing: error)
         }
+    }
+
+    /// Says yes to everything.
+    struct Agreeing: ShareTransport {
+        func perform(_ job: NetJob, body: Data) async -> NetReply { NetReply(ok: true) }
+    }
+
+    /// Only a server asks for a link's own secret: a bucket's or a gist's link can be turned off without it.
+    @Test(arguments: ShareDestination.Kind.allCases)
+    func onlyAServersLinkNeedsItsKeyToBeTurnedOff(_ kind: ShareDestination.Kind) async throws {
+        let center = ShareCenter(
+            store: ShareStore(file: nil), log: NetworkLog(file: nil), secrets: secrets, transport: Agreeing(),
+            prefs: prefs)
+        let place = ShareDestination(id: "place", kind: kind, name: "Place")
+        center.saveDestination(place, secret: "token")
+        let link = ShareRecord(
+            document: "Plan", path: nil, scope: ShareScope(kind: .document, title: "Plan"), destination: place.id)
+        center.store.put(link)
+        secrets.unreadable = [link.keyAccount]
+        let isServer = kind == .server
+        #expect(await failure { try await center.revoke(link) } == (isServer ? Self.says : nil))
+        #expect(center.store.links == (isServer ? [link] : []))
     }
 
     /// Neither a token nor a link's key is called missing while the Keychain can't be read, and the link stays.
