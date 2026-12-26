@@ -1051,6 +1051,93 @@ final class PlanDocument: FileBaseDocument {
         }
     }
 
+    @MainActor final class Said { var lines: [String] = [] }
+
+    /// The file has the lock, and so has the window that opens it. `body` gets what's said to the person, too.
+    func withLockedPlan(_ body: (PlanDocument, Said) async throws -> Void) async throws {
+        try await inFolder {
+            var plan = Self.plan()
+            plan.aiLocalOnly = true
+            try write(plan, nil)
+            let doc = PlanDocument()
+            try doc.open(url)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            let said = Said()
+            doc.store.onNotice = { said.lines.append($0) }
+            try #require(doc.store.model.aiLocalOnly)
+            try await body(doc, said)
+        }
+    }
+
+    enum Part: CaseIterable { case map, chats }
+
+    /// D938: the lock was turned off here, and the file, which still has it, was changed elsewhere. The change comes with
+    /// its lock: the window is locked again, and says why. What was typed here stays, and it can be turned off again.
+    @Test(arguments: Part.allCases) func aChangeFromALockedCopyLocksTheWindowAgain(_ part: Part) async throws {
+        try await withLockedPlan { doc, said in
+            #expect(doc.store.setAILocalOnly(false) && doc.store.ai.allowsCloud)
+            doc.title("Edited here")
+            var theirs = try inFile(nil)
+            switch part {
+            case .map:
+                theirs.canvases["c2"] = Canvas(id: "c2", title: "Risks", rootText: "Risks")
+                theirs.canvasOrder.append("c2")
+            case .chats: theirs.chats = [Self.chat("Asked elsewhere")]
+            }
+            try write(theirs, nil)
+            doc.mergeFromDisk()
+            await turn()
+            #expect(doc.store.model.aiLocalOnly && !doc.store.ai.allowsCloud)
+            #expect(
+                said.lines.count == 1 && said.lines.first?.contains("changed somewhere else") == true, "\(said.lines)")
+            try await doc.saved()
+            let saved = try inFile(nil)
+            #expect(saved.aiLocalOnly && title(saved) == "Edited here")
+            #expect(saved.canvases["c2"] != nil || !saved.chats.isEmpty)
+            #expect(doc.store.setAILocalOnly(false))
+            try await doc.saved()
+            #expect(try !inFile(nil).aiLocalOnly)
+        }
+    }
+
+    /// The window's own save, which had the lock, is seen again after it was turned off here: with the date it had, or
+    /// another. Nobody changed anything, so it stays off, and is saved so.
+    @Test(arguments: [true, false]) func itsOwnLockedSaveLocksNothingAgain(_ hasAnotherDate: Bool) async throws {
+        try await withLockedPlan { doc, said in
+            doc.title("Edited here")
+            try await doc.saved()
+            #expect(doc.store.setAILocalOnly(false))
+            if hasAnotherDate {
+                for name in try files().keys where !name.hasPrefix(".") {
+                    try FileManager.default.setAttributes(
+                        [.modificationDate: Date(timeIntervalSinceNow: 7)],
+                        ofItemAtPath: url.appending(path: name).path(percentEncoded: false))
+                }
+            }
+            doc.mergeFromDisk()
+            doc.title("Edited again")
+            doc.mergeFromDisk()
+            await turn()
+            #expect(!doc.store.model.aiLocalOnly && doc.store.ai.allowsCloud && said.lines.isEmpty, "\(said.lines)")
+            try await doc.saved()
+            let saved = try inFile(nil)
+            #expect(!saved.aiLocalOnly && title(saved) == "Edited again")
+        }
+    }
+
+    /// Turned off elsewhere, it stays on in a window that has it (D684).
+    @Test func aLockTurnedOffElsewhereStaysOnHere() async throws {
+        try await withLockedPlan { doc, said in
+            var theirs = try inFile(nil)
+            theirs.aiLocalOnly = false
+            theirs.canvases["c1"]?.title = "Changed elsewhere"
+            try write(theirs, nil)
+            doc.mergeFromDisk()
+            await turn()
+            #expect(doc.store.model.aiLocalOnly && title(doc.store.model) == "Changed elsewhere" && said.lines.isEmpty)
+        }
+    }
+
     enum Unrest: CaseIterable {
         /// It's written to whenever it's looked at.
         case always
