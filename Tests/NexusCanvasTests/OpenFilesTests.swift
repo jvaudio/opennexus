@@ -201,6 +201,8 @@ import Testing
         let renamed = folder.appending(path: "Launch.nexus")
         #expect(windows.holder(of: renamed, except: second) == nil)
         #expect(windows.holder(of: renamed, marks: marks, except: second) === first)
+        #expect(windows.file(renamed, marks: marks, heldBy: first) == folder.appending(path: "Plan.nexus"))
+        #expect(windows.file(renamed, marks: marks, heldBy: second) == nil)
     }
 
     /// Two files that can't be compared are told by name. When that keeps one from opening in
