@@ -91,9 +91,9 @@ import Testing
         }
     }
 
-    /// The backing has the canvas's colour, and hides the line, in every theme (PNG, and so PDF and
-    /// Present, which draw the same layers).
-    @Test(arguments: Theme.builtIn.map(\.id)) func theBackingIsTheCanvasInEveryTheme(_ theme: String) throws {
+    /// The backing has the colour of the background that is drawn, the canvas's on a transparent one, and
+    /// hides the line, in every theme: in SVG and PNG, and so PDF and Present, which draw the same layers.
+    @Test(arguments: Theme.builtIn.map(\.id)) func theBackingIsTheBackgroundInEveryTheme(_ theme: String) throws {
         let doc = Self.document()
         var o = ImageExporter.Options()
         o.theme = theme
@@ -101,15 +101,17 @@ import Testing
         let title = try #require(scene.boundaryTitles().values.first)
         #expect(title.isBacked)
         let rect = ImageExporter.contentRect(doc, canvas: doc.canvasOrder[0], o)
-        for background in [ImageExporter.Background.theme, .white, .transparent] {
+        for background in ImageExporter.Background.allCases {
             o.background = background
+            let color = background == .white ? RGBA(r: 1, g: 1, b: 1, a: 1) : scene.canvasColor
             let image = try #require(ImageExporter.image(doc, canvas: doc.canvasOrder[0], o))
-            #expect(Self.isBacked(image, title, in: rect, by: scene.canvasColor), "\(theme), \(background)")
+            #expect(Self.isBacked(image, title, in: rect, by: color), "PNG: \(theme), \(background)")
+            let svg = SVGExporter.export(doc, canvas: doc.canvasOrder[0], o)
+            let group = try #require(svg.components(separatedBy: "<g class=\"boundary-title\">").dropFirst().first)
+            #expect(
+                group.components(separatedBy: "</g>")[0].contains("fill=\"\(SVGExporter.hex(color))\""),
+                "SVG: \(theme), \(background)")
         }
-        o.background = .theme
-        let svg = SVGExporter.export(doc, canvas: doc.canvasOrder[0], o)
-        let group = try #require(svg.components(separatedBy: "<g class=\"boundary-title\">").dropFirst().first)
-        #expect(group.components(separatedBy: "</g>")[0].contains("fill=\"\(SVGExporter.hex(scene.canvasColor))\""))
     }
 
     @Test(arguments: [NodeStyle.outline, .sketch, .glow]) func theBackingIsTheCanvasInEachStyle(
@@ -135,6 +137,30 @@ import Testing
         #expect(parts[0].contains("class=\"relationship\"") && !parts[1].contains("class=\"relationship\""))
         #expect(parts[1].components(separatedBy: "</g>")[0].contains("fill=\"#FFFFFF\""))
         #expect(!parts[0].contains("The systems that the shop") && parts[1].contains("The systems that the shop"))
+    }
+
+    /// A label a title can't stay off is drawn over it, whole: the title is cut out round it.
+    @Test func aLabelShowsThroughATitle() throws {
+        var state: UInt64 = 416
+        var seen = 0
+        for _ in 0..<60 {
+            let c = BoundaryLayoutTests.random(.flowchart, &state)
+            let s = RouteSceneTests.scene(c)
+            let onLabels = s.boundaryTitles().filter { !$0.value.labels.isEmpty }
+            guard !onLabels.isEmpty else { continue }
+            let groups = Self.layers(s).elements.titlesLayer.sublayers ?? []
+            let masks = groups.compactMap { ($0.mask as? CAShapeLayer)?.path }
+            #expect(masks.count == onLabels.count)
+            for label in onLabels.values.flatMap(\.labels) {
+                let middle = CGPoint(x: label.rect.midX, y: label.rect.midY)
+                #expect(!masks.contains { $0.contains(middle) })
+            }
+            let svg = SVGExporter.export(
+                DocumentModel(canvases: [c]), canvas: c.id, ImageExporter.Options())
+            #expect(svg.components(separatedBy: "class=\"boundary-title\" clip-path=").count == onLabels.count + 1)
+            seen += 1
+        }
+        #expect(seen > 0)
     }
 
     /// VoiceOver reads the boundaries in the document's order, wherever their titles are drawn.

@@ -222,6 +222,8 @@ import Testing
 
     /// Nothing is drawn over a title's letters (OPN-416, D913): 60 seeded diagrams of each type laid out
     /// in ranks. How many titles slid, and how many have a backing for the lines under them, is printed.
+    /// A title's backing covers no label it could stay off. The few it can't are drawn over it: nearly all
+    /// on flowcharts, whose labels stand where a line enters a box hardly wider than its title.
     @Test(arguments: types + ["erDiagram"]) func nothingIsDrawnOverATitle(_ type: DiagramType) {
         var state: UInt64 = 416
         var (all, slid, backed, onLabels) = (0, 0, 0, 0)
@@ -234,10 +236,23 @@ import Testing
             for (id, title) in s.boundaryTitles() {
                 all += 1
                 let b = s.boundaries.first { $0.boundary.id == id }!
-                if title.isBacked && chips.contains(where: title.backing.intersects) { onLabels += 1 }
+                let hidden = chips.filter { title.isBacked && $0.intersects(title.backing.insetBy(dx: 0.01, dy: 0)) }
+                if !hidden.isEmpty {
+                    onLabels += 1
+                    // It has nowhere else to go, and knows them all.
+                    let clear = stride(from: b.rect.minX + 12, through: b.rect.maxX - 12 - title.rect.width, by: 1)
+                        .contains { x in
+                            let at = title.backing.offsetBy(dx: x - title.rect.minX, dy: 0).insetBy(dx: -1.5, dy: 0)
+                            return !chips.contains(where: at.intersects)
+                        }
+                    #expect(!clear, "\(type.rawValue) \(i): “\(b.title.text)” could stay off a label")
+                    #expect(title.labels.count == hidden.count, "\(type.rawValue) \(i): “\(b.title.text)”")
+                }
                 if title.isBacked { backed += 1 } else if title.rect.minX != b.rect.minX + 12 { slid += 1 }
             }
         }
+        let most = type == .flowchart ? 20 : 2
+        #expect(onLabels <= most, "\(type.rawValue): \(onLabels) backed titles meet a label")
         print("titles: \(type.rawValue), \(all); \(slid) slid, \(backed) backed, \(onLabels) of those over a label")
     }
 
