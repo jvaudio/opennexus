@@ -15,6 +15,26 @@ public enum AISheet: Equatable, Sendable {
     case removeBackground(NodeID)
 }
 
+/// What is chosen, typed and made in an AI+ sheet, from when it opens until it closes.
+@MainActor
+@Observable
+final class AISheetDraft {
+    /// The sheet's work is under way.
+    var busy = false
+    // Translate
+    var target = "es"
+    var options = MapTranslator.Options()
+    var preview: [String: String] = [:]
+    var previewFailed = false
+    /// The hits that aren't to be masked.
+    var excluded: Set<String> = []
+    // Sticker: `prompt` is nil until the sheet has filled it in from the topic.
+    var prompt: String?
+    var style = StickerMaker.Style.animation
+    var images: [Data] = []
+    var error: String?
+}
+
 /// The system's own models behind the AI sheets and Image to Map, so that tests can stand in for each.
 @MainActor
 struct MediaAI {
@@ -197,8 +217,9 @@ extension CanvasController {
         recorder.onStopped = { [weak self, weak session] in
             guard let self, let session, self.recording === session, !session.stopping else { return }
             self.recordingEnding = Task { @MainActor [weak self] in
-                // Unless the document was locked meanwhile, or the sheet closed.
-                if await self?.endRecording() == true { self?.recordingCutOff = true }
+                // Unless the document was locked meanwhile, or the sheet closed: another may be listening.
+                guard let self, self.recording === session else { return }
+                if await self.endRecording() { self.recordingCutOff = true }
             }
         }
         recording = session
