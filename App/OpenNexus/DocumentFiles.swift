@@ -345,6 +345,7 @@ extension DocumentWindowController {
 
     func promptUnlock() {
         guard window != nil, document_.lockedFiles != nil else { return }
+        guard endSheets() else { return }
         if document_.prefs.bool("files.touchID") {
             document_.unlockWithTouchID { [weak self] ok in
                 guard let self else { return }
@@ -368,6 +369,21 @@ extension DocumentWindowController {
         alert.beginSheetModal(for: window)
     }
 
+    /// The document locked: a sheet of its window (saving a starter, an export, a question) can show its
+    /// content, and would keep the password's from coming up. False if the password is asked for already.
+    private func endSheets() -> Bool {
+        guard let window else { return false }
+        if let asking = unlockSheet, window.sheets.contains(asking) { return false }
+        for sheet in window.sheets {
+            if let panel = sheet as? NSSavePanel {
+                panel.cancel(nil)
+            } else {
+                window.endSheet(sheet, returnCode: .cancel)
+            }
+        }
+        return true
+    }
+
     func promptPassword() {
         guard let window, let files = document_.lockedFiles else { return }
         let hint = PackageCrypto.info(files)?.hint
@@ -388,9 +404,11 @@ extension DocumentWindowController {
         alert.addButton(withTitle: Loc.t("Open"))
         alert.addButton(withTitle: Loc.t("Close Document"))
         alert.window.initialFirstResponder = field
+        unlockSheet = alert.window
         alert.beginSheetModal(for: window) { [weak self] r in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.unlockSheet = nil
                 guard r == .alertFirstButtonReturn else {
                     self.document_.close()
                     return

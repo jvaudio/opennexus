@@ -164,6 +164,12 @@ public final class DocumentStore {
     /// moving this person's canvas, selection or camera.
     @ObservationIgnored public private(set) var applyingRemote = false
 
+    /// The document's content is sealed by its password, and a placeholder is shown in its place. Nothing
+    /// goes into that: every edit is turned away until the password opens the document (`commit`).
+    public internal(set) var isLocked = false
+    /// What the person is told of an edit that is.
+    static var lockedMessage: String { Loc.t("Enter the document’s password to change this") }
+
     /// Changes under way, one inside another, and what waits for them to be whole.
     @ObservationIgnored private var changing = 0
     @ObservationIgnored private var afterwards: [() -> Void] = []
@@ -265,12 +271,16 @@ public final class DocumentStore {
     }
 
     /// Applies a new edit and registers it for undo. Turned away while the document is
-    /// read-only (`unloadedTypes`), or view only in a live session. Returns whether it applied
+    /// read-only (`unloadedTypes`) or locked, or view only in a live session. Returns whether it applied
     /// (an empty edit counts as applied). An edit that makes the document read-only (a change
     /// on disk bringing a type that didn't load) applies, and every undo step goes with it.
     @discardableResult
     public func commit(_ patch: Patch) -> Bool {
         guard !patch.isEmpty else { return true }
+        if isLocked {
+            refuseReadOnly(Self.lockedMessage)
+            return false
+        }
         if let why = readOnlyMessage {
             refuseReadOnly(why)
             return false
@@ -329,6 +339,7 @@ public final class DocumentStore {
         var model = model
         // Unlocked: what was put into the placeholder meanwhile isn't a step of the document's (D921).
         if ai.sealed { forgetHistory() }
+        isLocked = false
         fileHasLock = model.aiLocalOnly
         let kept = ai.read(fileFlag: model.aiLocalOnly)
         let lockKept = kept != model.aiLocalOnly
@@ -429,6 +440,10 @@ public final class DocumentStore {
     /// was turned away (`commit`).
     @discardableResult
     public func commitDocument(_ actionName: String, focus: CanvasID, _ body: (inout DocumentModel) -> Void) -> Patch? {
+        guard !isLocked else {
+            refuseReadOnly(Self.lockedMessage)
+            return nil
+        }
         var after = model
         body(&after)
         let patch = model.canvasSetPatch(to: after, focus: focus, actionName: actionName)

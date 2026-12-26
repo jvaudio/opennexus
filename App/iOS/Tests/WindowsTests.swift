@@ -466,6 +466,31 @@ extension HostedTests {
             await m.document.close()
         }
 
+        /// What shows a locked map's content besides the map goes: the attachment in Quick Look, whose file
+        /// isn't encrypted, and the questions about a canvas by its name.
+        @Test func aLockClosesWhatShowsTheContent() async throws {
+            let scene = TouchScene()
+            await scene.open(try map("shown"))?.value
+            let m = try #require(scene.document)
+            let (c, store) = (m.controller, m.document.store)
+            let root = c.canvas.root
+            let name = c.storeAsset(Data("The merger".utf8), ext: "txt")
+            _ = c.perform("Attach") { e in
+                e.update(root) { $0.attachments.append(AssetRef(asset: name, name: "M.txt")) }
+            }
+            m.handle(.attachment(root, 0))
+            let shown = try #require(m.quickLook)
+            #expect(FileManager.default.fileExists(atPath: shown.path(percentEncoded: false)))
+            m.renaming = "c1"
+            m.confirmingDelete = "c1"
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            let files = try PackageCrypto.encrypt(NexusPackage.files(for: store.model), with: key)
+            try m.document.loadOnMain(NexusPackage.directoryWrapper(from: files))
+            #expect(store.isLocked && m.quickLook == nil && m.renaming == nil && m.confirmingDelete == nil)
+            #expect(!FileManager.default.fileExists(atPath: shown.path(percentEncoded: false)))
+            await m.document.close()
+        }
+
         final class Microphone: MapRecording {
             var onUpdate: ((String) -> Void)?
             var onStopped: (() -> Void)?

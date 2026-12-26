@@ -16,6 +16,8 @@ public final class QuickCaptureModel {
     public var targets: CaptureTargets
     /// Shown briefly after saving ("Saved to Inbox map").
     public var saved: String?
+    /// Why it isn't in the map: it waits for the map's password, or it couldn't be added.
+    public var problem: String?
     @ObservationIgnored public var onSave: (String, CaptureTargets.Target) -> Void = { _, _ in }
     @ObservationIgnored public var onClose: () -> Void = {}
 
@@ -24,9 +26,17 @@ public final class QuickCaptureModel {
     public func save() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return onClose() }
-        onSave(t, targets.current)
+        problem = nil
         saved = Loc.f("Saved to %@", targets.current.title)
         text = ""
+        onSave(t, targets.current)
+    }
+
+    /// What became of `text`, saved for the map called `name`. What isn't kept is put back in the field.
+    public func landed(_ landing: CaptureLanding, _ text: String, in name: String) {
+        guard let line = landing.line(name) else { return }
+        (saved, problem) = (nil, line)
+        if landing == .refused, self.text.isEmpty { self.text = text }
     }
 }
 
@@ -57,9 +67,12 @@ public struct QuickCaptureView: View {
             }
             HStack(spacing: 6) {
                 Text("→").foregroundStyle(.chromeSecondary)
-                Text(model.saved ?? targetLine)
-                    .foregroundStyle(model.saved == nil ? Color.primary.opacity(0.75) : Color.green)
-                    .lineLimit(1)
+                Text(model.problem ?? model.saved ?? targetLine)
+                    .foregroundStyle(
+                        model.problem != nil
+                            ? Color.orange : model.saved == nil ? Color.primary.opacity(0.75) : Color.green
+                    )
+                    .lineLimit(model.problem == nil ? 1 : 2)
                 Spacer(minLength: 12)
                 Text("↩ save · ⇥ choose map").foregroundStyle(.chromeSecondary)
             }

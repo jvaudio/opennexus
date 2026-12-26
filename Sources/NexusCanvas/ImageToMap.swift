@@ -251,7 +251,7 @@ extension CanvasController {
         if mode == .edit { commitEdit() }
         sayAI(Loc.t("Reading the text in the image…"), progress: true)
         let refine = prefs.bool(ImageToMap.refineKey)
-        let (seals, read) = (aiSeals, mediaAI.readImage)
+        let (seals, read, asked) = (aiSeals, mediaAI.readImage, canvasID)
         return Task { @MainActor [weak self] in
             do {
                 let im = try await read(
@@ -265,7 +265,7 @@ extension CanvasController {
                     },
                     { Task { @MainActor in self?.sayAI(Loc.t("Grouping…"), progress: true, since: seals) } })
                 guard self?.aiSeals == seals else { return }
-                self?.landAI { $0.addImageCanvas(im) }
+                self?.landAI(on: asked) { $0.addImageCanvas(im, on: asked) }
             } catch {
                 self?.sayAI(
                     Loc.f("Couldn’t import “%@”: %@", name, String(describing: error)), since: seals)
@@ -282,12 +282,11 @@ extension CanvasController {
         importImage(data, name: name)
     }
 
-    /// Every page's canvas, after this one; the first fills this canvas while it is untouched.
-    func addImageCanvas(_ im: Imported) {
-        guard var first = im.canvases.first else { return }
-        let current = canvas
+    /// Every page's canvas, after `asked`, or this one; the first fills that canvas while it is untouched.
+    func addImageCanvas(_ im: Imported, on asked: CanvasID? = nil) {
+        guard var first = im.canvases.first, let current = store.canvas(asked ?? canvasID) else { return }
         let pristine = current.type == .mindmap && current.nodes.count == 1 && current.zones.isEmpty
-        var target = canvasID
+        var target = current.id
         let added = commitDocument(Loc.t("Image to Map"), focus: canvasID) { d in
             var rest = im.canvases
             if pristine {

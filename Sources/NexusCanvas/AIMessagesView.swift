@@ -122,6 +122,7 @@ struct RecordingStoppedCard: View {
                 Button(Loc.t("OK")) {
                     controller.recordingStopped = false
                     controller.recordingCutOff = false
+                    controller.recordingDropped = false
                 }
                 .buttonStyle(AIButtonStyle(fill: .black))
             }
@@ -134,6 +135,9 @@ struct RecordingStoppedCard: View {
 
     private var why: String? {
         if controller.recordingStopped { return Loc.t("The recording was stopped because the document was locked.") }
+        if controller.recordingDropped, !controller.store.isLocked {
+            return Loc.t("A recording was dropped because the document was locked before it could be added.")
+        }
         return controller.recordingCutOff ? Loc.t("The recording ended because the microphone stopped.") : nil
     }
 }

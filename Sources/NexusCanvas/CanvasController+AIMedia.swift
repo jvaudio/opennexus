@@ -38,12 +38,17 @@ struct MediaAI {
 @Observable
 public final class RecordingSession {
     @ObservationIgnored let recorder: any MapRecording
+    /// The canvas it was started on, whose root gets the transcript.
+    let canvas: CanvasID
     var text = ""
     var paused = false
     /// The last words are being written down.
     var stopping = false
 
-    init(recorder: any MapRecording) { self.recorder = recorder }
+    init(recorder: any MapRecording, canvas: CanvasID) {
+        self.recorder = recorder
+        self.canvas = canvas
+    }
 
     func togglePause() {
         if !paused {
@@ -84,7 +89,7 @@ extension CanvasController {
 
     /// Writes a translated copy as a new canvas; the original stays. One step.
     public func translateMap(to target: Locale.Language, options: MapTranslator.Options) async {
-        let c = canvas
+        let (c, asked) = (canvas, canvasID)
         let source = mapLanguage
         let seals = aiSeals
         do {
@@ -92,10 +97,10 @@ extension CanvasController {
             // Sealed by its password meanwhile: nothing made from it comes (D730).
             guard aiSeals == seals else { return }
             let name = Locale.current.localizedString(forLanguageCode: target.languageCode?.identifier ?? "") ?? ""
-            landAI { me in
+            landAI(on: asked) { me in
                 let copy = MapTranslator.translatedCopy(
                     c, options, translations: table, id: me.store.model.makeCanvasID(), language: name)
-                guard me.addCanvas(copy) else { return }
+                guard me.addCanvas(copy, after: asked) else { return }
                 me.sayAI(Loc.f("Translated to %@ · new canvas", name))
             }
         } catch {
@@ -106,13 +111,13 @@ extension CanvasController {
         }
     }
 
-    /// Adds a canvas after the current one, as one undo step, and shows it. False when the
+    /// Adds a canvas after `after`, or the current one, as one undo step, and shows it. False when the
     /// edit was turned away.
     @discardableResult
-    func addCanvas(_ c: Canvas, actionName: String = Loc.t("New Canvas")) -> Bool {
+    func addCanvas(_ c: Canvas, actionName: String = Loc.t("New Canvas"), after: CanvasID? = nil) -> Bool {
         var target = c.id
         let added = commitDocument(actionName, focus: canvasID) { d in
-            target = d.add([c], after: d.canvasOrder.firstIndex(of: canvasID))[0]
+            target = d.add([c], after: d.canvasOrder.firstIndex(of: after ?? canvasID))[0]
         }
         guard added != nil else { return false }
         switchCanvas(to: target)
@@ -143,13 +148,13 @@ extension CanvasController {
             sayAI(Loc.t("This topic has no image"))
             return
         }
-        let seals = aiSeals
+        let (seals, asked) = (aiSeals, canvasID)
         do {
             let png = try await mediaAI.cutOut(data)
             guard aiSeals == seals else { return }
-            landAI { me in
+            landAI(on: asked) { me in
                 let name = me.storeAsset(png, ext: "png")
-                me.perform(replace ? Loc.t("Remove Background") : Loc.t("Add Cut-out")) { e in
+                me.perform(replace ? Loc.t("Remove Background") : Loc.t("Add Cut-out"), on: asked) { e in
                     e.update(id) { n in
                         if replace {
                             n.image?.asset = name
@@ -168,12 +173,12 @@ extension CanvasController {
 
     /// The pick lands on the topic, with its background removed.
     public func applySticker(_ png: Data, to id: NodeID) async {
-        let seals = aiSeals
+        let (seals, asked) = (aiSeals, canvasID)
         let cut = (try? await mediaAI.cutOut(png)) ?? png
         guard aiSeals == seals else { return }
-        landAI { me in
+        landAI(on: asked) { me in
             let name = me.storeAsset(cut, ext: "png")
-            me.perform(Loc.t("Make Sticker")) { e in e.update(id) { $0.sticker = AssetRef(asset: name) } }
+            me.perform(Loc.t("Make Sticker"), on: asked) { e in e.update(id) { $0.sticker = AssetRef(asset: name) } }
         }
     }
 
@@ -190,7 +195,8 @@ extension CanvasController {
         recordingError = nil
         recordingStopped = false
         recordingCutOff = false
-        let session = RecordingSession(recorder: mediaAI.recorder())
+        recordingDropped = false
+        let session = RecordingSession(recorder: mediaAI.recorder(), canvas: canvasID)
         let recorder = session.recorder
         recorder.onUpdate = { [weak session] in session?.text = $0 }
         recorder.onStopped = { [weak self, weak session] in
@@ -224,7 +230,9 @@ extension CanvasController {
         guard recording === session else { return false }
         recording = nil
         closeAISheet(.record)
-        landAI { $0.finishRecording(transcript) }
+        let asked = session.canvas
+        let said = !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        landAI(on: asked, isTranscript: said) { $0.finishRecording(transcript, on: asked) }
         return true
     }
 
@@ -236,16 +244,20 @@ extension CanvasController {
 
     /// The transcript becomes the root's note (one undo); key points arrive as ghosts, by
     /// themselves, so what was said isn't sent off the device whatever provider is chosen (D737).
-    public func finishRecording(_ transcript: String) {
+    /// `asked`: the canvas it was made on. If another is shown, only the note is written there: ghosts
+    /// belong to the canvas that's shown.
+    public func finishRecording(_ transcript: String, on asked: CanvasID? = nil) {
         let t = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        let root = canvas.root
-        perform(Loc.t("Record to Map")) { e in
+        let asked = asked ?? canvasID
+        guard let root = store.canvas(asked)?.root else { return }
+        perform(Loc.t("Record to Map"), on: asked) { e in
             e.update(root) { n in
                 let before = n.note?.text ?? ""
                 n.note = Note(text: before.isEmpty ? t : before + "\n\n" + t)
             }
         }
+        guard asked == canvasID else { return }
         select(root)
         beginGhosts(
             .ideas, prompt: "Key points from this recording, as topics: \(t.prefix(4000))", anchor: root,

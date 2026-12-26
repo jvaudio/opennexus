@@ -39,7 +39,11 @@ final class Integrations {
         scenes.removeAll { $0.scene == nil }
         scenes.append(WeakScene(scene: scene))
         scene.onDocumentOpened = { [weak self] m in self?.documentOpened(m) }
-        scene.onCapture = { [weak self] text, target in self?.capture(text, to: target.url) }
+        scene.onCapture = { [weak self, weak scene] text, target in
+            self?.capture(text, to: target.url) { landing, _ in
+                scene?.capture?.landed(landing, text, in: target.title)
+            }
+        }
     }
 
     var frontScene: TouchScene? { scenes.last { $0.scene != nil }?.scene }
@@ -211,52 +215,69 @@ final class Integrations {
     }
 
     /// Quick Capture's idea (M47c), composed as a typed capture is.
-    func capture(_ text: String, to target: URL?) {
+    func capture(_ text: String, to target: URL?, landed: @escaping @MainActor (CaptureLanding, String) -> Void) {
         guard let r = CaptureComposer.compose(text, multiline: prefs.string("integrations.captureMultiline")) else {
             return
         }
-        add(r, to: target)
+        add(r, to: target, landed: landed)
     }
 
     /// Adds captured topics to a map (nil: the Inbox) as one undo step: the open document
-    /// if it is that map, otherwise the file itself, through file coordination.
-    func add(_ result: CaptureComposer.Result, to target: URL?, image: Data? = nil) {
+    /// if it is that map, otherwise the file itself, through file coordination. A locked one takes
+    /// nothing: the capture is kept until its password opens it (OPN-507). `landed` is told, once, what
+    /// became of it and the map's name; without it the person is, unless it's in the map.
+    func add(
+        _ result: CaptureComposer.Result, to target: URL?, image: Data? = nil,
+        landed: (@MainActor (CaptureLanding, String) -> Void)? = nil
+    ) {
         if case .map(let doc) = result {
             frontScene?.newDocument(doc)
+            landed?(.added, "")
             return
         }
-        guard case .items(var items) = result, !items.isEmpty else { return }
         let url = target ?? TouchLibrary.inboxURL
+        let name = url.deletingPathExtension().lastPathComponent
+        guard case .items(let items) = result, !items.isEmpty else {
+            landed?(.refused, name)
+            return
+        }
+        let done = landed ?? { [weak self] landing, name in self?.tell(landing, name, items, image) }
         if url == TouchLibrary.inboxURL { TouchLibrary.ensureInbox() }
         if let open = openDocument(url) {
-            let store = open.document.store
-            attach(image, to: &items, in: store)
-            if let canvas = store.model.orderedCanvases.first,
-                let patch = CaptureComposer.patch(adding: items, to: canvas)
-            {
-                store.commit(patch)
-                open.document.updateChangeCount(.done)
-            }
+            let landing = WaitingCaptures.current.land(
+                items, image: image, in: open.document.store, at: url, locked: open.document.lockedFiles)
+            if landing == .added { open.document.updateChangeCount(.done) }
+            done(landing, name)
         } else {
             let doc = TouchDocument(fileURL: url)
             // A recent map outside the app's folder is reached through its bookmark.
             let scoped = url.startAccessingSecurityScopedResource()
             Task { @MainActor in
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard await doc.open() else { return }
-                self.attach(image, to: &items, in: doc.store)
-                if let canvas = doc.store.model.orderedCanvases.first,
-                    let patch = CaptureComposer.patch(adding: items, to: canvas)
-                {
-                    doc.store.commit(patch)
-                    doc.updateChangeCount(.done)
-                }
+                guard await doc.open() else { return done(.refused, name) }
+                // With the password the person had remembered, as in a window.
+                if doc.lockedFiles != nil { _ = doc.unlockFromKeychain() }
+                let landing = WaitingCaptures.current.land(
+                    items, image: image, in: doc.store, at: url, locked: doc.lockedFiles)
+                if landing == .added { doc.updateChangeCount(.done) }
                 await doc.close()
                 self.scheduleWidgetRefresh()
+                done(landing, name)
             }
         }
         scheduleWidgetRefresh()
     }
+
+    /// A capture that isn't in its map, from somewhere that can't say so itself (Share): one that isn't
+    /// kept either opens as a map of its own.
+    private func tell(_ landing: CaptureLanding, _ name: String, _ items: [CaptureComposer.Item], _ image: Data?) {
+        guard let line = landing.line(name) else { return }
+        if landing == .refused { frontScene?.newDocument(WaitingCaptures.newMap(items, image: image)) }
+        frontScene?.tell(line)
+    }
+
+    /// Why nothing from outside goes into the map at `url` now: a window on it shows the consent sheet.
+    func consentRefusal(for url: URL) -> String? { openDocument(url)?.controller.consentRefusal }
 
     /// The window showing the document at `url`, if one is, however its path is spelled: a
     /// capture written to the file beside an open window would be the same double save (D731).
@@ -264,14 +285,5 @@ final class Integrations {
         scenes.compactMap { $0.scene?.document }.first {
             FileIdentity.isSame($0.document.fileURL, url)
         }
-    }
-
-    private func attach(_ image: Data?, to items: inout [CaptureComposer.Item], in store: DocumentStore) {
-        guard let image, !items.isEmpty else { return }
-        let name = CanvasController.storeAsset(image, ext: "png", in: store)
-        let size = UIImage(data: image)?.size
-        let w = size.map { min(Double($0.width), 200) }
-        let h = size.map { Double($0.height) * (w ?? 200) / max(Double($0.width), 1) }
-        items[0].image = AssetRef(asset: name, width: w, height: h)
     }
 }

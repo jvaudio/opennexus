@@ -326,36 +326,62 @@ final class Integrations: NSObject {
     }
 
     /// Adds captured topics to a map (nil: Settings › Send captures to) as one undo step,
-    /// or opens a new map. A map that wasn't open is saved and closed again.
-    func add(_ result: CaptureComposer.Result, to target: URL?, image: Data? = nil, title: String = Loc.t("Capture")) {
+    /// or opens a new map. A map that wasn't open is saved and closed again. A locked one takes nothing:
+    /// the capture is kept until its password opens it (OPN-507). `landed` is told, once, what became of
+    /// it and the map's name; without it the person is, unless it's in the map.
+    func add(
+        _ result: CaptureComposer.Result, to target: URL?, image: Data? = nil, title: String = Loc.t("Capture"),
+        landed: (@MainActor (CaptureLanding, String) -> Void)? = nil
+    ) {
         if case .map(let doc) = result {
             NewDocument.make(model: doc)
+            landed?(.added, title)
             return
         }
-        guard case .items(let items) = result, !items.isEmpty else { return }
         let url = target ?? defaultCaptureTarget()
+        let name = url.deletingPathExtension().lastPathComponent
+        guard case .items(let items) = result, !items.isEmpty else {
+            landed?(.refused, name)
+            return
+        }
+        let done = landed ?? { landing, name in Self.tell(landing, name, items, image) }
         if url == Inbox.url { Inbox.ensure() }
         let wasOpen = NSDocumentController.shared.document(for: url)
         NSDocumentController.shared.openDocument(withContentsOf: url, display: false) { doc, _, _ in
             MainActor.assumeIsolated {
-                guard let nx = doc as? NexusDocument, let canvas = nx.store.model.orderedCanvases.first else { return }
-                var items = items
-                if let image, !items.isEmpty {
-                    let name = CanvasController.storeAsset(image, ext: "png", in: nx.store)
-                    let size = NSImage(data: image)?.size
-                    let w = size.map { min(Double($0.width), 200) }
-                    let h = size.map { Double($0.height) * (w ?? 200) / max(Double($0.width), 1) }
-                    items[0].image = AssetRef(asset: name, width: w, height: h)
+                guard let nx = doc as? NexusDocument else { return done(.refused, name) }
+                let landing = WaitingCaptures.current.land(
+                    items, image: image, in: nx.store, at: url, locked: nx.lockedFiles)
+                if landing == .added {
+                    nx.updateChangeCount(.changeDone)
+                    Integrations.shared.scheduleWidgetRefresh()
                 }
-                guard let patch = CaptureComposer.patch(adding: items, to: canvas) else { return }
-                nx.store.commit(patch)
-                nx.updateChangeCount(.changeDone)
-                Integrations.shared.scheduleWidgetRefresh()
                 if wasOpen == nil {
-                    nx.autosave(withImplicitCancellability: false) { _ in MainActor.assumeIsolated { nx.close() } }
+                    if landing == .added {
+                        nx.autosave(withImplicitCancellability: false) { _ in MainActor.assumeIsolated { nx.close() } }
+                    } else {
+                        nx.close()
+                    }
                 }
+                done(landing, name)
             }
         }
+    }
+
+    /// A capture that isn't in its map, from somewhere that can't say so itself (Share, Services): one
+    /// that isn't kept either opens as a map of its own.
+    private static func tell(
+        _ landing: CaptureLanding, _ name: String, _ items: [CaptureComposer.Item], _ image: Data?
+    ) {
+        guard let line = landing.line(name) else { return }
+        if landing == .refused { NewDocument.make(model: WaitingCaptures.newMap(items, image: image)) }
+        CollabJoin.alert(Loc.t("Capture"), line)
+    }
+
+    /// Why nothing from outside goes into the map at `url` now: a window on it shows the consent sheet.
+    func consentRefusal(for url: URL) -> String? {
+        let open = NSDocumentController.shared.document(for: url) as? NexusDocument
+        return open?.controllers.lazy.compactMap(\.consentRefusal).first
     }
 
     func defaultCaptureTarget() -> URL {

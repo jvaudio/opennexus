@@ -71,11 +71,11 @@ final class CanvasPopovers: NSObject, NSPopoverDelegate {
                 let data = c.store.model.assets[n.attachments[index].asset]
             else { return }
             let name = n.attachments[index].name ?? n.attachments[index].asset
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            guard let url = try? c.privateFiles.url(named: name) else { return }
             try? data.write(to: url)
             // Quick Look, as on the iPad and Finder (artboard 24: "Quick Look · Space"); the
             // panel offers Open With for the file's own app.
-            AttachmentPreview.shared.show(url)
+            AttachmentPreview.shared.show(url, of: c)
         }
     }
 
@@ -125,7 +125,12 @@ final class CanvasPopovers: NSObject, NSPopoverDelegate {
     }
 
     /// The document locked: its content leaves the screen.
-    func locked() { if popover != nil { close() } }
+    func locked() {
+        player?.stop()
+        player = nil
+        if let view { AttachmentPreview.shared.close(for: view.controller) }
+        if popover != nil { close() }
+    }
 
     private func restoreFocus() {
         guard let v = anchorView ?? view else { return }
@@ -493,40 +498,6 @@ struct MarkerPopover: View {
 
 // MARK: - Audio
 
-@MainActor
-@Observable
-final class AudioRecorderModel {
-    var recording = false
-    var elapsed: Double = 0
-    private var recorder: AVAudioRecorder?
-    private var timer: Timer?
-    private let url = FileManager.default.temporaryDirectory.appendingPathComponent(
-        "opennexus-note-\(UUID().uuidString).m4a")
-
-    func start() {
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1,
-        ]
-        recorder = try? AVAudioRecorder(url: url, settings: settings)
-        guard recorder?.record() == true else { return }
-        recording = true
-        elapsed = 0
-        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.elapsed = self?.recorder?.currentTime ?? 0 }
-        }
-    }
-
-    func stop() -> (Data, Double)? {
-        let d = recorder?.currentTime ?? elapsed
-        recorder?.stop()
-        timer?.invalidate()
-        recording = false
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        try? FileManager.default.removeItem(at: url)
-        return (data, d)
-    }
-}
-
 struct AudioPopover: View {
     #if os(macOS)
     static var recordedHere: String { Loc.t("Recorded on this Mac. Transcription runs on-device (AI, M6).") }
@@ -540,19 +511,20 @@ struct AudioPopover: View {
     var controller: CanvasController
     let node: NodeID
     var close: () -> Void
-    @State private var model = AudioRecorderModel()
 
     var body: some View {
+        let recording = controller.audioNote
+        let elapsed = Int(recording?.elapsed ?? 0)
         VStack(spacing: 12) {
             Text("Audio note").font(.headline)
-            Text(String(format: "%02d:%02d", Int(model.elapsed) / 60, Int(model.elapsed) % 60))
+            Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
                 .font(.chrome(28, weight: .semibold, design: .monospaced))
-            Button(model.recording ? Loc.t("Stop and Save") : Loc.t("Record")) {
-                if model.recording {
-                    if let (data, d) = model.stop() { controller.setAudio(data, duration: d, on: node) }
+            Button(recording != nil ? Loc.t("Stop and Save") : Loc.t("Record")) {
+                if recording != nil {
+                    controller.finishAudioNote(on: node)
                     close()
                 } else {
-                    model.start()
+                    controller.startAudioNote()
                 }
             }
             .keyboardShortcut(.defaultAction)
@@ -560,6 +532,8 @@ struct AudioPopover: View {
                 .font(.chrome(11)).foregroundStyle(.chromeSecondary)
         }
         .padding(14)
+        // Closed without Stop and Save: the microphone goes, and the file.
+        .onDisappear { controller.cancelAudioNote() }
     }
 }
 
@@ -598,10 +572,15 @@ public final class AttachmentPreview: NSObject, QLPreviewPanelDataSource {
     private var requested: URL?
     private var shown: URL?
     private weak var controlled: QLPreviewPanel?
+    /// The window whose attachment it is, and the file made for it.
+    private weak var owner: CanvasController?
+    private var file: URL?
 
     public var hasItem: Bool { requested != nil || shown != nil }
 
-    func show(_ url: URL) {
+    func show(_ url: URL, of controller: CanvasController) {
+        removeFile()
+        (owner, file) = (controller, url)
         requested = url
         defer { requested = nil }
         guard let panel = QLPreviewPanel.shared() else {
@@ -623,6 +602,20 @@ public final class AttachmentPreview: NSObject, QLPreviewPanelDataSource {
             if panel.currentController == nil { panel.orderOut(nil) }
             NSWorkspace.shared.open(url)
         }
+    }
+
+    /// The document in `controller` was locked: its attachment leaves the screen, and the file goes.
+    func close(for controller: CanvasController) {
+        guard owner === controller else { return }
+        if let controlled, controlled.isVisible { controlled.orderOut(nil) }
+        shown = nil
+        removeFile()
+        owner = nil
+    }
+
+    private func removeFile() {
+        if let file { (owner?.privateFiles ?? .shared).remove(file) }
+        file = nil
     }
 
     public func begin(_ panel: QLPreviewPanel) {

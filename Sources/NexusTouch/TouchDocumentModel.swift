@@ -49,7 +49,9 @@ public final class TouchDocumentModel {
     /// The document camera is open (Scan Document…).
     public var scanning = false
     /// A file to preview (attachments) or hand to the share sheet.
-    public var quickLook: URL?
+    public var quickLook: URL? {
+        didSet { if let oldValue, oldValue != quickLook { controller.privateFiles.remove(oldValue) } }
+    }
     public var printing: PrintJob?
     public var error: String?
     /// The title it's shown under.
@@ -190,7 +192,7 @@ public final class TouchDocumentModel {
             guard let self else { return }
             self.document.restore(s, controller: self.controller)
         }
-        controller.onLocked = { [weak self] in if self?.request != nil { self?.closeRequest() } }
+        controller.onLocked = { [weak self] in self?.locked() }
         document.canvasInView = { [weak self] in self?.controller.canvasID }
         document.onLocked = { [weak self] in self?.needsPassword = true }
         document.store.onNotice = { [weak self] text in self?.controller.showToast(text) }
@@ -524,7 +526,7 @@ public final class TouchDocumentModel {
                 let data = controller.store.model.assets[n.attachments[index].asset]
             else { return }
             let name = n.attachments[index].name ?? n.attachments[index].asset
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            guard let url = try? controller.privateFiles.url(named: name) else { return }
             try? data.write(to: url)
             quickLook = url
             return
@@ -549,6 +551,12 @@ public final class TouchDocumentModel {
             return outlineView.convert(a, to: canvasView)
         }
         return canvasView.viewRect(of: id) ?? fallback
+    }
+
+    /// The document locked: what shows its content leaves the screen, and the file made for Quick Look
+    /// goes.
+    func locked() {
+        if request != nil { closeRequest() }
     }
 
     public func closeRequest() {

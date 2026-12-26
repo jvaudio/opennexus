@@ -175,6 +175,9 @@ public enum SessionFile {
         _ store: DocumentStore, _ doc: DocumentModel, key: PackageCrypto.Key? = nil, fileURL: URL? = nil,
         keptChats: ((String) -> [AIChat])? = nil
     ) {
+        // Its content is here again: in a live session it comes in as an edit.
+        store.isLocked = false
+        defer { WaitingCaptures.current.landWaiting(in: store, at: fileURL ?? store.savedAt) }
         let old = store.fileSeal.sealingKey
         if let key {
             // Asked about the plain file this one takes the place of (D880).
@@ -305,7 +308,9 @@ public enum SessionFile {
     /// version restored), so it locks as an idle one does: its content leaves the window, which
     /// shows this placeholder, and the app asks for the password.
     public static func openedLocked(_ store: DocumentStore, inWindow placeholder: DocumentModel? = nil) {
-        guard let placeholder else { return store.fileSeal = .withheld }
+        guard let placeholder else {
+            return store.fileSeal = .withheld
+        }
         locked(store, placeholder: placeholder)
         session(store)?.reverting = true
     }
@@ -593,6 +598,7 @@ public enum SessionFile {
         rejoin controller: CanvasController? = nil, fileURL: URL? = nil,
         center: CollabCenter = .shared, keptChats: ((String) -> [AIChat])? = nil
     ) -> CollabSession? {
+        defer { WaitingCaptures.current.landWaiting(in: store, at: fileURL ?? store.savedAt) }
         store.fileSeal = key.map(FileSeal.key) ?? (doc.encrypted ? .withheld : .plain)
         // A window that locked again reads back what it held, which its file may not have yet.
         let (open, inFile) = (store.ai.hasRead, store.fileHasLock)

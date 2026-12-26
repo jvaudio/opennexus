@@ -1917,6 +1917,10 @@
       "comment" : "Text with values filled in (TouchScene.swift)",
       "extractionState" : "migrated"
     },
+    "“%@” is locked. This is added once you open it with its password." : {
+      "comment" : "Text with values filled in (WaitingCaptures.swift)",
+      "extractionState" : "migrated"
+    },
     "“%@” is open in another window that couldn’t be brought forward" : {
       "comment" : "Text with values filled in (TouchScene.swift)",
       "extractionState" : "migrated"
@@ -3997,6 +4001,10 @@
       "comment" : "UI text (DFD.swift)",
       "extractionState" : "migrated"
     },
+    "A recording was dropped because the document was locked before it could be added." : {
+      "comment" : "UI text (AIMessagesView.swift)",
+      "extractionState" : "migrated"
+    },
     "A sample map in the chosen theme, node style and colour theme" : {
       "comment" : "UI text (SettingsCards.swift)",
       "extractionState" : "migrated"
@@ -4328,6 +4336,30 @@
     "Added %@ from another Mac" : {
       "comment" : "Text with values filled in (Sync.swift)",
       "extractionState" : "migrated"
+    },
+    "Added %lld captures that waited" : {
+      "comment" : "Count phrase with plural variants (WaitingCaptures.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Added %lld capture that waited"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Added %lld captures that waited"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "Advanced layout" : {
       "comment" : "UI text (FormatPanelMap.swift)",
@@ -11181,6 +11213,10 @@
       "comment" : "UI text (AppDelegate.swift)",
       "extractionState" : "migrated"
     },
+    "OpenNexus is asking whether to send an AI request. Answer that first." : {
+      "comment" : "UI text (CanvasController+Lock.swift)",
+      "extractionState" : "migrated"
+    },
     "OpenNexus is open source" : {
       "comment" : "UI text (AppPreferences.swift)",
       "extractionState" : "migrated"
@@ -14349,6 +14385,10 @@
       "comment" : "UI text (CanvasController+AI.swift)",
       "extractionState" : "migrated"
     },
+    "The canvas is gone, so what was made for it wasn’t added." : {
+      "comment" : "UI text (CanvasController.swift)",
+      "extractionState" : "migrated"
+    },
     "The canvas “%@”" : {
       "comment" : "Text with values filled in (SyncViews.swift)",
       "extractionState" : "migrated"
@@ -14589,6 +14629,10 @@
       "comment" : "UI text (CanvasController+Files.swift)",
       "extractionState" : "migrated"
     },
+    "This couldn’t be added to “%@”." : {
+      "comment" : "Text with values filled in (WaitingCaptures.swift)",
+      "extractionState" : "migrated"
+    },
     "This document" : {
       "comment" : "UI text (DocumentFiles.swift)",
       "extractionState" : "migrated"
@@ -14663,6 +14707,10 @@
     },
     "This Mac" : {
       "comment" : "Settings option",
+      "extractionState" : "migrated"
+    },
+    "This map is locked. Open it with its password first." : {
+      "comment" : "UI text (CanvasController+Lock.swift)",
       "extractionState" : "migrated"
     },
     "This map needs JavaScript to show." : {

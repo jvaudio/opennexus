@@ -376,6 +376,7 @@ public final class TouchDocument: UIDocument {
     /// iCloud kept other devices' versions of this document: each is merged in, then the
     /// conflict is resolved (M45's three-way merge, against what was last read here).
     public func resolveConflicts() {
+        guard lockedFiles == nil else { return }
         guard !(NSFileVersion.unresolvedConflictVersionsOfItem(at: fileURL) ?? []).isEmpty else { return }
         // A view-only session copy can't take them (D377): they stay iCloud's (OPN-63).
         if let s = store.collab as? CollabSession, !s.canEdit {

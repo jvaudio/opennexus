@@ -17,6 +17,7 @@ enum IntentFailure: Error, CustomLocalizedStringResourceConvertible {
     case noText
     case unreadable(String)
     case noDocument
+    case refused(String)
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
@@ -24,6 +25,7 @@ enum IntentFailure: Error, CustomLocalizedStringResourceConvertible {
         case .noText: "There's no text on the clipboard."
         case .unreadable(let why): "OpenNexus couldn't read that map: \(why)"
         case .noDocument: "Open a map in OpenNexus first."
+        case .refused(let why): "\(why)"
         }
     }
 }
@@ -95,8 +97,14 @@ struct AddIdeaToInbox: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         try checkIntentsEnabled()
         guard let r = CaptureComposer.compose(idea, multiline: "items") else { throw IntentFailure.noText }
-        Integrations.shared.add(r, to: Inbox.url)
-        return .result(dialog: "Added to your Inbox map.")
+        // Not while a window on it asks about an AI request: the question is about the map as it was.
+        if let why = Integrations.shared.consentRefusal(for: Inbox.url) { throw IntentFailure.refused(why) }
+        let (landing, name) = await withCheckedContinuation { landed in
+            Integrations.shared.add(r, to: Inbox.url) { landed.resume(returning: ($0, $1)) }
+        }
+        guard let line = landing.line(name) else { return .result(dialog: "Added to your Inbox map.") }
+        if landing == .refused { throw IntentFailure.refused(line) }
+        return .result(dialog: "\(line)")
     }
 }
 
@@ -217,7 +225,9 @@ struct RunCommand: AppIntent {
         try checkIntentsEnabled()
         guard let (_, wc) = AppPreferences.shared.frontDocument else { throw IntentFailure.noDocument }
         let id = CommandID(rawValue: command.id)
-        if !wc.controller.perform(id) { wc.runWindowCommand(id) }
+        if let why = wc.controller.runFromOutside(id, window: { wc.runWindowCommand($0) }) {
+            throw IntentFailure.refused(why)
+        }
         return .result()
     }
 }

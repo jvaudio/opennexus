@@ -25,6 +25,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     var tabsView: NSView?
     private var tabsHeight: NSLayoutConstraint?
     private var presenterWindow: NSWindow?
+    /// The question for the document's password, while it's up.
+    weak var unlockSheet: NSWindow?
     private var chromeBeforeImmersion: (panel: Bool, fullScreen: Bool, mode: CanvasViewMode)?
 
     init(document: NexusDocument) {
