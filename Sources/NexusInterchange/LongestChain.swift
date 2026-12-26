@@ -4,7 +4,7 @@ import NexusCore
 public enum LongestChain {
     /// The most topics in a row, each joined to the next. 5,000 import, come back when saved and opened again, and
     /// were drawn; drawing 20,000 ran out of the main thread's stack, and what uses it isn't known. This is the
-    /// one place the limit is: raise it when the scene-building ticket is done (D914).
+    /// one place the limit is: raise it when the scene-building ticket, OPN-489, is done (D914).
     public static let limit = 5_000
 
     static var reason: String { "it has a chain of more than \(limit) topics, each joined to the next" }

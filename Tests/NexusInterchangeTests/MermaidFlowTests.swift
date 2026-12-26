@@ -420,6 +420,40 @@ import Testing
         }
     }
 
+    /// One group opened in itself `n` times over, around A, as each kind of diagram writes it.
+    static func reopened(_ kind: String, _ n: Int) -> String {
+        let (header, opening, topic, closing) =
+            switch kind {
+            case "c4": ("C4Context\n", "Boundary(s, \"s\") {\n", "Person(A, \"A\")\n", "}\n")
+            case "state": ("stateDiagram-v2\n", "state s {\n", "A\n", "}\n")
+            case "network":
+                ("flowchart TD\nclassDef openNexusNetwork stroke-width:1px\n", "subgraph s\n", "A\n", "end\n")
+            default: ("flowchart TD\n", "subgraph s\n", "A\n", "end\n")
+            }
+        return header + String(repeating: opening, count: n) + topic + String(repeating: closing, count: n)
+    }
+
+    static let nesting = [
+        ("flowchart", "subgraphs"), ("network", "subgraphs"), ("c4", "boundaries"), ("state", "composite states"),
+    ]
+
+    /// A group opened again counts each time it is open, not only when its name is new (D908). It is still
+    /// one group, and may be opened any number of times one after another.
+    @Test(arguments: nesting) func aGroupOpenedInItselfIsCounted(_ kind: String, _ what: String) throws {
+        let (c, report) = try load(Self.reopened(kind, 100))
+        #expect(c.boundaries.map(\.title) == ["s"] && report.skipped.isEmpty, "\(report.lines)")
+        #expect(c.boundaries.first?.nodes.compactMap { c.nodes[$0]?.text } == ["A"])
+        #expect(throws: ImportError.invalid("f", "its \(what) are more than 100 deep")) {
+            try load(Self.reopened(kind, 101))
+        }
+        let once = Self.reopened(kind, 1).components(separatedBy: "\n")
+        let header = once.first ?? ""
+        let one = once.dropFirst(kind == "network" ? 2 : 1).joined(separator: "\n")
+        let mark = kind == "network" ? once[1] + "\n" : ""
+        let (many, _) = try load("\(header)\n\(mark)" + String(repeating: one, count: 150))
+        #expect(many.boundaries.count == 1)
+    }
+
     // MARK: Any name
 
     /// The names every flavour is tried with, a network's, and a flowchart's.

@@ -55,14 +55,36 @@ import TimingBudget
         let measured = timed("\(name), \(kind)", ms, under: Self.limit)
         #expect(ms < Self.limit, "\(measured)")
     }
+    /// One group opened in itself 20,000 times is refused at the hundred and first: read to its end it took
+    /// a C4 file 23 seconds and a state machine 28.
+    @Test(arguments: MermaidFlowTests.nesting) func openedInItselfIsRefusedAtOnce(_ kind: String, _ what: String) throws
+    {
+        let data = Data(MermaidFlowTests.reopened(kind, 20_000).utf8)
+        var refusal: ImportError?
+        let took = ContinuousClock().measure {
+            do { _ = try Interchange.importFile(name: "f.mmd", data: data) } catch { refusal = error as? ImportError }
+        }
+        #expect(refusal == .invalid("f", "its \(what) are more than 100 deep"))
+        let ms = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
+        let measured = timed("20,000 reopened, \(kind)", ms, under: 1_000)
+        #expect(ms < 1_000, "\(measured)")
+    }
+
     // MARK: Names that are nothing
 
-    /// What an import gives, or nil when it hasn't ended in twenty seconds: one that never ends fails its
-    /// test and not the run.
+    /// What an import gives, or nil when it hasn't ended in twenty seconds. It has a thread of its own, so
+    /// one that never ends fails its test and not the run.
     static func importedInTime(_ text: String) -> Result<Imported, any Error>? {
-        SmallStack.run(bytes: 8 << 20, seconds: 20) {
-            try Interchange.importFile(name: "f.mmd", data: Data(text.utf8))
+        final class Box: @unchecked Sendable { var result: Result<Imported, any Error>? }
+        let box = Box()
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            box.result = Result { try Interchange.importFile(name: "f.mmd", data: Data(text.utf8)) }
+            done.signal()
         }
+        thread.stackSize = 8 << 20
+        thread.start()
+        return done.wait(timeout: .now() + 20) == .success ? box.result : nil
     }
 
     /// After `subgraph`: blanks of every kind, nothing in quotes or brackets.

@@ -259,6 +259,9 @@ public enum MermaidC4 {
         guard let type = self.type else { return nil }
         var reader = Reader(rest: lines.joined(separator: "\n")[...], report: report)
         reader.read()
+        if reader.isTooDeep {
+            throw ImportError.invalid(title, "its boundaries are more than \(MermaidFlowReader.maxDepth) deep")
+        }
         report = reader.report
 
         // What is in each boundary, and under nil what is in none, as placed.
@@ -342,6 +345,8 @@ public enum MermaidC4 {
         /// The boundaries open here, outermost first.
         var open: [String] = []
         var place = 0
+        /// Whether more boundaries are open at once than are read (D908).
+        var isTooDeep = false
 
         /// Takes `pattern` from the start of the text.
         mutating func take<T>(_ pattern: Regex<T>) -> T? {
@@ -357,7 +362,7 @@ public enum MermaidC4 {
         }
 
         mutating func read() {
-            while true {
+            while !isTooDeep {
                 rest = rest.drop(while: \.isWhitespace)
                 if rest.isEmpty { return }
                 let start = rest
@@ -496,6 +501,10 @@ public enum MermaidC4 {
 
         mutating func boundary(_ macro: String, _ arguments: [Argument]) -> Bool {
             guard take(/\s*\{/) != nil else { return false }
+            guard open.count < MermaidFlowReader.maxDepth else {
+                isTooDeep = true
+                return true
+            }
             let own = MermaidC4.boundaries.first { $0.macro == macro }?.meaning
             let isNode = macro.contains("Node")
             let f = fields(

@@ -424,12 +424,14 @@ struct MermaidFlowReader {
             // A title of nothing but blanks names nothing: it keeps the name made up for it.
             if !m.trimmed.isEmpty, !m.trimmed.contains(where: \.isWhitespace) { ref = m.trimmed }
         }
+        // How deep the text is here, and how deep the subgraph is: one may be opened again in itself, or
+        // further out than it was first named.
+        let depth = 1 + (open.last.flatMap { subgraphs[$0]?.depth } ?? 0)
+        guard open.count < Self.maxDepth, subgraphs[ref] != nil || depth <= Self.maxDepth else {
+            tooLarge = "its subgraphs are more than \(Self.maxDepth) deep"
+            return true
+        }
         if subgraphs[ref] == nil {
-            let depth = 1 + (open.last.flatMap { subgraphs[$0]?.depth } ?? 0)
-            guard depth <= Self.maxDepth else {
-                tooLarge = "its subgraphs are more than \(Self.maxDepth) deep"
-                return true
-            }
             subgraphs[ref] = Subgraph(title: title, place: place, parent: open.last, depth: depth)
         }
         open.append(ref)
