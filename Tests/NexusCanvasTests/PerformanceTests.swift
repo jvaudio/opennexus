@@ -161,6 +161,24 @@ func ms(_ d: Duration) -> Double {
                 + "\(time([], routed: true)) without them")
     }
 
+    /// Placing 40 boundaries' titles clear of 1,200 lines: once for each scene (OPN-416), so part of a
+    /// change, never of a pan. Unoptimised on Linux it takes 12 to 20 ms for C4 and about 25 for a network.
+    @Test(arguments: [("c4Diagram", "relationship"), ("networkDiagram", "link")])
+    func titlesOf1000TopicsUnder30ms(_ type: String, _ kind: String) {
+        let s = RouteSceneTests.scene(RouteSamples.largeWithBoundaries(DiagramType(rawValue: type), kind: kind))
+        #expect(s.boundaries.count == 40)
+        let clock = SuspendingClock()
+        let samples = (0..<15).map { _ in
+            var scene = s
+            scene.placeTitlesAgain()
+            return clock.measure { _ = scene.boundaryTitles() }
+        }
+        let m = ms(median(samples))
+        print("40 titles, 1k topics, \(type): median \(m) ms")
+        let note = timed("40 titles, 1k topics, \(type)", m, under: 30)
+        #expect(m < 30, "\(note)")
+    }
+
     func reflowTechnical(
         _ what: String, _ c: Canvas, lines: Int = 1_200, under limit: Double = 50, test: String = #function
     ) {

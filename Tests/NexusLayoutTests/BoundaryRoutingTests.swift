@@ -93,6 +93,43 @@ import Testing
         return d
     }
 
+    /// A node on the very line a box's side is on isn't beside the box, a rounding error from inside it:
+    /// it stands clear along the flow. Seeded graphs whose sides line up: nodes all of one size, in boxes
+    /// that reach as far past them as the next node is.
+    @Test func noNodeTouchesABoundaryItIsNotIn() {
+        for direction in [GraphLayout.Direction.right, .down] {
+            var rng = RouteRandom(state: 400)
+            var touching: [String] = []
+            for i in 0..<1_000 {
+                var d = Self.random(&rng, direction)
+                for id in d.graph.order { d.graph.sizes[id] = CGSize(width: 120, height: 48) }
+                for b in d.graph.options.boundaries.indices {
+                    // As wide as the gap beside a node, and higher than the gap between ranks.
+                    d.graph.options.boundaries[b].across = (d.graph.options.nodeGap, d.graph.options.nodeGap)
+                    d.graph.options.boundaries[b].along = (d.graph.options.rankGap + 20, d.graph.options.rankGap + 20)
+                }
+                let r = d.layout(routed: false)
+                for (b, (nodes, box)) in zip(d.inside, d.boxes(r)).enumerated() {
+                    for id in d.graph.order where !nodes.contains(id) {
+                        let f = r.frames[id]!.rect
+                        // Beside the box's own ranks it may stand as near as a node may to another.
+                        let own = CGRect.enclosing(nodes.map { r.frames[$0]!.rect })
+                        let isBeside =
+                            direction == .down
+                            ? f.minY < own.maxY && f.maxY > own.minY : f.minX < own.maxX && f.maxX > own.minX
+                        if isBeside { continue }
+                        if min(f.maxX, box.maxX) - max(f.minX, box.minX) > -0.25,
+                            min(f.maxY, box.maxY) - max(f.minY, box.minY) > -0.25
+                        {
+                            touching.append("\(i): \(id.rawValue) on boundary \(b)")
+                        }
+                    }
+                }
+            }
+            #expect(touching.isEmpty, "\(direction), \(touching.count): \(touching.prefix(5))")
+        }
+    }
+
     /// How often straight lines go through boundaries on 300 seeded graphs each way (OPN-467). Exactly
     /// what it is today; with orders chosen by length alone it was 1,284 and 1,355.
     @Test func fewLinesGoThroughBoundaries() {

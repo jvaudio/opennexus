@@ -265,6 +265,39 @@ import Testing
         #expect(Self.overTitles(s).isEmpty)
     }
 
+    /// A title with a clear place along its box's edge is there, and has no backing (D913).
+    @Test func aTitleWithRoomBesideALineSlides() throws {
+        let c = RouteSamples.titleBesideALine()
+        let s = Base.scene(c)
+        let b = try #require(s.boundaries.first)
+        let title = try #require(s.boundaryTitles()[b.boundary.id])
+        let start = title.rect.offsetBy(dx: b.rect.minX + 12 - title.rect.minX, dy: 0)
+        let under = s.relationships.filter { Self.passes(Base.drawn(s, $0).path, start) }
+        #expect(under.count == 1, "a line comes in where the title starts")
+        #expect(title.rect.minX > start.minX && !title.isBacked && title.labels.isEmpty)
+        #expect(Self.overTitles(s).isEmpty)
+        // No further than it must: the line and its cap are less than 40 wide.
+        let x = Base.drawn(s, try #require(under.first)).end.x
+        #expect(title.rect.minX > x && title.rect.minX < x + 40)
+    }
+
+    /// Titles are placed once for a scene, whoever asks and however often, and again for another.
+    @Test func titlesArePlacedOncePerScene() {
+        let c = RouteSamples.c4Boundaries()
+        let s = Base.scene(c)
+        #expect(s.titleStore.placings == 0, "not before they are drawn")
+        let first = s.boundaryTitles()
+        let copy = s
+        #expect(copy.boundaryTitles() == first && s.boundaryTitles() == first)
+        #expect(s.titleStore.placings == 1 && copy.titleStore.placings == 1)
+        let other = Base.scene(Base.edit(c) { $0.setText(Base.node(c, "API"), "A much longer name for the API") })
+        _ = other.boundaryTitles()
+        #expect(other.titleStore.placings == 1 && other.titleStore !== s.titleStore)
+        var changed = s
+        changed.placeTitlesAgain()
+        #expect(changed.titleStore.placings == 0 && s.titleStore.placings == 1)
+    }
+
     /// A canvas of `type` with random topics, a few of them under others, and links between any of
     /// them; boundaries round some, some with more inside them, and topics in none.
     /// `topics`: how many, or 6 to 20. `parts`: how many boundaries side by side in each, four deep;

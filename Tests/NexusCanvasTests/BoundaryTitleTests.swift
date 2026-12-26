@@ -163,6 +163,30 @@ import Testing
         #expect(seen > 0)
     }
 
+    /// What changes no layout places no title again: another selection, a pan, a zoom, another update.
+    /// Another name does, once.
+    @Test func onlyAChangedSceneHasItsTitlesPlacedAgain() throws {
+        let c = RouteSamples.c4Boundaries()
+        let h = CanvasHarness(model: DocumentModel(canvases: [c]))
+        let v = h.host.canvasView
+        v.update(animated: false)
+        let store = h.controller.scene.titleStore
+        #expect(store.placings == 1)
+        for name in ["API", "Database", "Web app"] {
+            h.controller.select(RouteSceneTests.node(c, name))
+            v.update(animated: false)
+        }
+        var camera = v.camera
+        camera.offset.x += 40
+        v.setCamera(camera, animated: false)
+        v.zoom(by: 1.2)
+        #expect(h.controller.scene.titleStore === store && store.placings == 1)
+        h.controller.perform("Typing") { $0.setText(RouteSceneTests.node(c, "API"), "A longer name for it") }
+        v.update(animated: false)
+        v.update(animated: false)
+        #expect(h.controller.scene.titleStore !== store && h.controller.scene.titleStore.placings == 1)
+    }
+
     /// VoiceOver reads the boundaries in the document's order, wherever their titles are drawn.
     @Test func voiceOverReadsThemInTheSameOrder() throws {
         let c = RouteSamples.c4Boundaries()
