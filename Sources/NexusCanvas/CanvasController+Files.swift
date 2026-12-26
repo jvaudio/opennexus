@@ -764,7 +764,11 @@ extension CanvasController {
                 }
             } else {
                 let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                perform(Loc.t("Paste"), selectionAfter: { Selection($0) }) { e in try e.addChild(of: parent, text: line)
+                perform(Loc.t("Paste"), selectionAfter: { Selection($0) }) { e in
+                    let before = e.canvas
+                    let id = try e.addChild(of: parent, text: line)
+                    try LongestChain.checkPaste(from: before, to: e.canvas)
+                    return id
                 }
             }
             return
@@ -821,7 +825,7 @@ extension CanvasController {
         let same = pasteboard.string(forType: .nexusFragmentSource) == fragmentSource
         let p = floatingPlacement?() ?? defaultFloatingPoint()
         let ids = perform(f.zones.count > 1 ? Loc.t("Paste Zones") : Loc.t("Paste Zone")) { e in
-            e.pasteZones(f, at: CanvasPoint(x: Double(p.x), y: Double(p.y)), sameCanvas: same)
+            try e.pasteCheckedZones(f, at: CanvasPoint(x: Double(p.x), y: Double(p.y)), sameCanvas: same)
         }
         if let ids, !ids.isEmpty { selectZones(ids) }
     }

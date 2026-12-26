@@ -145,8 +145,9 @@ public enum MiniXML {
 
     /// The first entity a file uses that isn't one of XML's five or a character's number, in a file with a document
     /// type, which is where one could be given a text. `XMLParser` may put the text in an attribute and leave it out
-    /// of an element without a word, as it does on Linux, so such a file is refused (D920). None of the apps whose files are read
-    /// here writes one; and one can stand for another ten times over, and so on, for more text than there is room for.
+    /// of an element without a word, as it does on Linux, so such a file is refused (D923). None of the apps whose files
+    /// are read here is known to write one; and one can stand for another ten times over, and so on, for more text than
+    /// there is room for.
     private static func ownEntity(_ data: Data) -> String? {
         var data = data
         let head = [UInt8](data.prefix(2))
