@@ -1023,6 +1023,34 @@ final class PlanDocument: FileBaseDocument {
         }
     }
 
+    /// OPN-548: another device turned on the lock and changed a canvas in one save, and its files come one by one, the
+    /// manifest last, with a pause before it. The canvas says that the document is locked, so it's never here without
+    /// that, and the rest changes nothing about it.
+    @Test func aPausedWritersCanvasBringsItsLock() async throws {
+        try await inFolder {
+            try write(Self.plan(), nil)
+            let doc = PlanDocument()
+            try doc.open(url)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            let seen = watch(doc.store)
+            doc.title("Edited here")
+            var theirs = Self.plan()
+            theirs.canvases["c1"]?.nodes["n1"]?.text = "Changed elsewhere"
+            theirs.aiLocalOnly = true
+            let files = NexusPackage.files(for: theirs)
+            for name in ["canvases/c1.json", "manifest.json"] {
+                try #require(files[name]).write(to: url.appending(path: name))
+                doc.mergeFromDisk()
+                #expect(doc.store.model.canvases["c1"]?.nodes["n1"]?.text == "Changed elsewhere")
+                #expect(doc.store.model.aiLocalOnly && !doc.store.ai.allowsCloud && doc.store.ai.fileDoubt == nil)
+            }
+            #expect(seen.values.last != true)
+            try await doc.saved()
+            let saved = try inFile(nil)
+            #expect(saved.aiLocalOnly && title(saved) == "Edited here")
+        }
+    }
+
     enum Unrest: CaseIterable {
         /// It's written to whenever it's looked at.
         case always

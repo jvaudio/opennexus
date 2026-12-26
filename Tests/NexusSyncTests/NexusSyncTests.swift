@@ -668,4 +668,74 @@ enum Convergence {
         try await folder.write("Plan.nexus", stale, replacing: read)
         #expect(try await folder.read("Plan.nexus") == stale)
     }
+
+    /// Three Macs with one library, and "Plan" on the first two, which know the same version of it.
+    func threeMacs(locked: Bool = false) async throws -> (a: Replica, b: Replica, new: Replica) {
+        let (bucket, crypto) = (MemoryBucket(), LibraryCrypto(key: SymmetricKey(size: .bits256)))
+        let macs = ["Mac A", "Mac B", "New Mac"].map { Replica($0, bucket, crypto: crypto) }
+        var plan = Fixtures.plan()
+        plan.aiLocalOnly = locked
+        try await macs[0].folder.write("Plan.nexus", NexusPackage.files(for: plan), replacing: nil)
+        try await macs[0].sync()
+        try await macs[1].sync()
+        return (macs[0], macs[1], macs[2])
+    }
+
+    static func add(_ text: String, on mac: Replica) async throws {
+        try await mac.editCanvas { e in _ = try e.addChild(of: e.canvas.root, text: text) }
+    }
+
+    /// OPN-558: both Macs changed a document, and one of them turned on its AI lock. Whichever merges, the document
+    /// has the lock on both and on a Mac that gets it later.
+    @Test(arguments: [true, false]) func aMergeKeepsTheAILock(_ isMerging: Bool) async throws {
+        let (a, b, new) = try await threeMacs()
+        try await (isMerging ? a : b).edit { $0.aiLocalOnly = true }
+        try await Self.add("From B", on: b)
+        try await Self.add("From A", on: a)
+        try await b.sync()
+        let report = try await a.sync()
+        #expect(report.items.map(\.change) == [.merged(clashes: 0)])
+        try await b.sync()
+        try await new.sync()
+        for mac in [a, b, new] {
+            let m = try await mac.model()
+            #expect(m.aiLocalOnly && Fixtures.texts(m).isSuperset(of: ["From A", "From B"]), "\(mac.name)")
+        }
+    }
+
+    /// The lock was turned off on one Mac while the other changed the document. The Mac that merges keeps what it
+    /// says itself: off when it was turned off there, on when that was the other one.
+    @Test(arguments: [true, false]) func aLockTurnedOffIsTheMergingMacsToKeep(_ isMerging: Bool) async throws {
+        let (a, b, _) = try await threeMacs(locked: true)
+        try await (isMerging ? a : b).edit { $0.aiLocalOnly = false }
+        try await Self.add("From B", on: b)
+        try await Self.add("From A", on: a)
+        try await b.sync()
+        try await a.sync()
+        try await b.sync()
+        for mac in [a, b] {
+            let isLocked = try await mac.model().aiLocalOnly
+            #expect(isLocked == !isMerging, "\(mac.name)")
+        }
+    }
+
+    /// OPN-559: the chats that each Mac has are on both, and on a Mac that gets the document later.
+    @Test func aMergeKeepsTheChatsOfBothMacs() async throws {
+        let (a, b, new) = try await threeMacs()
+        for (mac, id) in [(a, "a"), (b, "b")] {
+            var chat = AIChat(id: id, title: "Chat")
+            chat.messages = [AIMessage(role: "user", text: "Asked on \(mac.name)")]
+            let one = chat
+            try await mac.edit { $0.chats = [one] }
+            try await Self.add("From \(mac.name)", on: mac)
+        }
+        try await b.sync()
+        try await a.sync()
+        try await b.sync()
+        try await new.sync()
+        for mac in [a, b, new] {
+            let asked = try await mac.model().chats.flatMap { $0.messages.map(\.text) }
+            #expect(Set(asked) == ["Asked on Mac A", "Asked on Mac B"] && asked.count == 2, "\(mac.name)")
+        }
+    }
 }

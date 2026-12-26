@@ -1,0 +1,14 @@
+{
+  "chats": [
+    {
+      "id": "chat1",
+      "messages": [
+        {
+          "role": "user",
+          "text": "Question"
+        }
+      ],
+      "title": "Chat"
+    }
+  ]
+}

@@ -52,6 +52,19 @@ import Testing
         }
     }
 
+    /// OPN-548: an app from before canvases had the lock in their files takes that key for one it doesn't know, and
+    /// brings it into a session with the canvas. It says nothing there of the document, whose lock is the session's.
+    @Test func aCanvassKeyFromAnOlderAppLocksNothing() throws {
+        let (_, seed) = Replica.seed(document(locked: false), id: "host01")
+        let canvas = try #require(document(locked: false).canvasOrder.first)
+        let late = Op(stamp(4_000_000_000_000), .set(.canvas(canvas, "ai"), ["localOnly": true]))
+        var r = joined(seed)
+        _ = r.receive([late])
+        #expect(r.aiLocalOnly == false && r.doc.canvases == joined(seed).doc.canvases)
+        let files = NexusPackage.files(for: r.doc)
+        #expect(try !NexusPackage.read(files: files).aiLocalOnly)
+    }
+
     /// Anything but a plain `false` locks, as in the document's file (D683): a removal, a number,
     /// a text.
     @Test func onlyAPlainFalseIsUnlocked() {

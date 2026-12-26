@@ -641,6 +641,29 @@ extension HostedTests {
             await m.document.close()
         }
 
+        /// The map's files come one by one from a device that turned on its lock and changed a canvas, the manifest
+        /// last: the canvas is never here without the lock (OPN-548).
+        @Test func aPausedWritersCanvasBringsItsLock() async throws {
+            let url = try map("paused")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            var theirs = try NexusPackage.read(from: url)
+            theirs.canvases["c1"]?.title = "Changed elsewhere"
+            theirs.aiLocalOnly = true
+            let files = NexusPackage.files(for: theirs)
+            for name in ["canvases/c1.json", "manifest.json"] {
+                try #require(files[name]).write(to: url.appending(path: name))
+                m.document.mergeFromDisk()
+                let store = m.document.store
+                #expect(store.model.canvases["c1"]?.title == "Changed elsewhere")
+                #expect(store.model.aiLocalOnly && !store.ai.allowsCloud)
+            }
+            #expect(await save(m))
+            #expect(try NexusPackage.read(from: url).aiLocalOnly)
+            await m.document.close()
+        }
+
         /// Something keeps changing the map's file, so its edits can't be saved: closing the map, or opening another
         /// in its place, asks, whether that began just now or a while ago. Once it's left alone, the save has both.
         @Test(arguments: [1, 12], [true, false])
