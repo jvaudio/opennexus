@@ -125,6 +125,7 @@ package final class SceneRenderer {
         world.addSublayer(edgesLayer)
         world.addSublayer(elements.summariesLayer)
         world.addSublayer(elements.relationshipsLayer)
+        world.addSublayer(elements.titlesLayer)
         world.addSublayer(elements.pointersLayer)
         world.addSublayer(nodesLayer)
         world.addSublayer(legendLayer)

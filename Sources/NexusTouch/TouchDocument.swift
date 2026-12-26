@@ -93,11 +93,12 @@ public final class TouchDocument: UIDocument {
     func contentsOnMain() throws -> Any {
         if let lockedFiles { return NexusPackage.directoryWrapper(from: lockedFiles) }
         if isJSON { try SessionFile.checkSingleFile(store) }
-        let doc = modelForSaving()
-        diskBase = store.model
         // UIDocument writes only the document's own file (OPN-63). Its ticket goes to the
         // save's end (`save(to:for:)`); a save that made no contents (locked) has none.
+        // Before the contents, as on the Mac: the chats in them are this save's (OPN-410).
         saves.made(SessionFile.willSave(store, inPlace: true))
+        let doc = modelForSaving()
+        diskBase = store.model
         if isJSON {
             return Data(ViewerCopy.json(doc, pretty: prefs.string("files.jsonLayout") != "compact", prefs: prefs).utf8)
         }
@@ -342,19 +343,11 @@ public final class TouchDocument: UIDocument {
         guard lockedFiles == nil, let base = diskBase else { return }
         var disk: DocumentModel?
         var coordError: NSError?
-        let key = cryptoKey
         NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: fileURL, options: [], error: &coordError) {
             u in
-            let contents: Any? =
-                u.pathExtension.lowercased() == "nexusjson"
-                ? try? Data(contentsOf: u) : try? FileWrapper(url: u, options: [.immediate])
-            guard let contents, case .open(let m)? = try? Self.read(contents, name: u.lastPathComponent, key: key)
-            else { return }
-            disk = m
+            disk = SessionFile.changedFile(store, at: u)
         }
-        guard let disk,
-            disk.canvases != base.canvases || disk.canvasOrder != base.canvasOrder || disk.theme != base.theme
-        else { return }
+        guard let disk else { return }
         merge(disk, base: base)
     }
 
@@ -365,10 +358,12 @@ public final class TouchDocument: UIDocument {
 
     func merge(_ disk: DocumentModel, base: DocumentModel) {
         let wasClean = !hasUnsavedChanges
-        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: focus)
+        let change = SessionFile.diskChanged(store, disk, base: base, focus: focus)
+        guard change != .nothing else { return }
         diskBase = disk
-        // A view-only session copy can't take the change: the session kept it and said so.
-        guard let conflicts = merged else { return }
+        // Chats alone are in the panel, and there's nothing to undo (OPN-410). A view-only session copy
+        // can't take the change to the map: the session kept it and said so.
+        guard case .merged(let conflicts) = change else { return }
         if wasClean && conflicts.isEmpty { updateChangeCount(.done) }
         onMerged?(conflicts)
     }

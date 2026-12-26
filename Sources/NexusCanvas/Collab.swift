@@ -28,6 +28,9 @@ public struct CollabRecord: Codable, Equatable, Sendable {
     /// The path of the document's own file, when known: a copy of it elsewhere (or a
     /// Duplicate) carries the same document id but isn't in the session.
     public var file: String?
+    /// Whether that was in this app's own folder, for a path in an app's folder (iOS), whose path changes
+    /// with an update; nil for any other, and in a record from before this was kept (OPN-418).
+    var inApp: Bool?
     /// For a document with a password: what shows that this is the latest record, and unaltered
     /// (`CollabCenter.trusts`, OPN-365).
     var seal: String?
@@ -198,12 +201,12 @@ public final class CollabCenter {
         // Already in it here: the same window.
         if let s = sessions.values.first(where: { $0.invite.room == invite.room }) { return s }
         let documentID = UUID().uuidString
+        // Without its secret there'd be no way back into it after a restart, as in `start` (OPN-428).
+        let secrets = (try? JSONEncoder().encode(CollabSecrets(fragment: invite.fragment, end: nil))) ?? Data()
+        guard share.secrets.updateSecret(secrets, Self.account(documentID)) else { throw Failure.keychainUnreadable }
         let session = CollabSession(
             center: self, documentID: documentID, invite: invite, endSecret: nil, isHost: false,
             replica: Replica(id: ReplicaID.make()), saved: .init())
-        share.secrets.setSecret(
-            (try? JSONEncoder().encode(CollabSecrets(fragment: invite.fragment, end: nil))) ?? Data(),
-            Self.account(documentID))
         remember(documentID, .open)
         sessions[documentID] = session
         session.client.start()
@@ -355,6 +358,7 @@ public final class CollabCenter {
                 passwordRemoved(documentID)
             } else {
                 recordVersions(documentID, now: true) { $0.answered() }
+                forgetPasswordsSet(documentID)
             }
         }
         var saved = record.saved
@@ -669,6 +673,11 @@ public final class CollabCenter {
             .filter { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
     }
 
+    /// Whether there's anything of a session of that document on this disk.
+    func keepsSession(_ documentID: String) -> Bool {
+        record(documentID) != nil || !contentPlaces(documentID).isEmpty
+    }
+
     /// Whether any document's session file is sealed with that key, those set aside included, as far as can be
     /// told: a password that's forgotten can't be had back (D892).
     func keepsAny(sealedWith info: PackageCrypto.Info) -> Bool {
@@ -801,9 +810,10 @@ public final class CollabCenter {
     /// Whether that document's live session has recorded another file than the one at `url`, and it isn't
     /// found: moved to where it can't be followed, in the Trash or deleted, or on a disk that's away.
     func isSessionsFileMissing(_ documentID: String, for url: URL) -> Bool {
-        guard mayHaveSecret(documentID), let path = record(documentID)?.file else { return false }
+        guard mayHaveSecret(documentID), let record = record(documentID), let path = record.file else { return false }
         let recorded = URL(fileURLWithPath: path)
-        return !Places.same(recorded, url) && !Places.exists(recorded) && !Places.sameInContainer(recorded, url)
+        return !Places.same(recorded, url) && !Places.exists(recorded)
+            && !Places.sameInContainer(recorded, url, wasInThisApp: record.inApp)
     }
 
     /// Whether the Keychain has that session's secret, or can't say: that isn't "there's no session".
@@ -908,7 +918,7 @@ public final class CollabCenter {
         var r = CollabRecord(
             documentID: s.documentID, server: s.invite.server, room: s.invite.room, host: s.isHost,
             replica: s.client.replica.id, saved: s.client.saved, started: s.started,
-            file: s.fileURL?.path(percentEncoded: false))
+            file: s.fileURL?.path(percentEncoded: false), inApp: s.fileURL.flatMap { Places.isInThisApp($0) })
         r.parting = s.parting
         writeRecord(r, seal)
         writeContent(replica, s.documentID, "replica", seal)
@@ -1341,7 +1351,7 @@ public final class CollabSession: CollabBinding {
         if !client.canEdit || r.themeClash {
             // With the chats the file had: those kept on this device aren't part of it (D896).
             var asRead = file
-            asRead.chats = store.shownChats.map(\.inFile) ?? store.chatsForFile
+            asRead.chats = store.chatsOnDisk ?? store.shownChats.map(\.inFile) ?? store.chatsForFile
             guard let url = keepCopyBeside(asRead) else {
                 done.leftSession = true
                 reopened = done

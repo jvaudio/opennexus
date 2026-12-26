@@ -35,7 +35,7 @@ extension CollabFileTests {
     @Test(arguments: Way.allCases) func aLockNotSentYetIsSentBeforeTheSessionEnds(_ how: Way) async throws {
         let (a, b) = try await unlockedSession()
         let (locker, other) = how == .end ? (a, b) : (b, a)
-        let s = try #require(locker.session)
+        try #require(locker.session != nil)
         try await lockUnheard(locker)
         await part(locker, how)
         try #require(locker.store.collab != nil, "the lock would be lost with the session")
@@ -47,7 +47,7 @@ extension CollabFileTests {
         let others: CollabSession? = try how == .end ? #require(other.session) : nil
         relay.offline = false
         await whenLocked(other.store) { isLocked(other) }
-        await whenReplica(s) { locker.store.collab == nil }
+        await whenOut(locker.store)
         #expect(isLocked(locker))
         if let others {
             await whenReplica(others) { other.store.collab == nil }
@@ -319,12 +319,11 @@ extension CollabFileTests {
         await a.controller.endCollab()
         try #require(a.store.collab != nil, "the lock would be lost with the session")
         #expect(!b.store.model.aiLocalOnly)
-        var last = anas
         if quits { try a.closeFile() }
         relay.offline = false
-        if quits { last = try #require(try a.openFile()) }
+        if quits { _ = try #require(try a.openFile()) }
         await whenLocked(b.store) { isLocked(b) }
-        await whenReplica(last) { a.store.collab == nil }
+        await whenOut(a.store)
         #expect(isLocked(a))
     }
 

@@ -27,14 +27,17 @@ public enum ChatStore {
 
     /// Written as `seal` says: sealed with the document's key while it has a password, and not
     /// at all while it's locked (D730). No chats don't make a file, or take the place of one that
-    /// can't be opened: that isn't the same as an empty one.
-    static func save(_ chats: [AIChat], documentID: String, seal: FileSeal) {
-        guard !seal.isWithheld else { return }
+    /// can't be opened: that isn't the same as an empty one. False when they couldn't be written, or
+    /// what's there can't be read now: that may be more than these, so nothing takes its place.
+    @discardableResult
+    static func save(_ chats: [AIChat], documentID: String, seal: FileSeal) -> Bool {
+        guard !seal.isWithheld else { return true }
         let place = url(documentID, seal.sealingKey)
         let old = try? Data(contentsOf: place)
-        if chats.isEmpty, old.flatMap({ parsed($0, documentID, seal.sealingKey) }) == nil { return }
-        if let old, parsed(old, documentID, seal.sealingKey) == nil, !setAside(place) { return }
-        put(encoded(chats), documentID, seal.sealingKey)
+        if chats.isEmpty, old.flatMap({ parsed($0, documentID, seal.sealingKey) }) == nil { return true }
+        if old == nil, exists(place) { return false }
+        if let old, parsed(old, documentID, seal.sealingKey) == nil, !setAside(place) { return false }
+        return put(encoded(chats), documentID, seal.sealingKey)
     }
 
     private static func encoded(_ chats: [AIChat]) -> Data {
@@ -52,6 +55,14 @@ public enum ChatStore {
         }
         return []
     }
+
+    /// Whether some are kept that can't be read now (the file's permissions, say), so `load` hasn't got them.
+    static func isUnreadable(documentID: String, seal: FileSeal) -> Bool {
+        guard !seal.isWithheld else { return false }
+        return [seal.sealingKey, nil].contains { isUnreadable(url(documentID, $0)) }
+    }
+
+    private static func isUnreadable(_ url: URL) -> Bool { exists(url) && (try? Data(contentsOf: url)) == nil }
 
     enum Settled { case nothingToTake, taken, failed }
 
@@ -92,7 +103,7 @@ public enum ChatStore {
 
     /// Copies the chats kept for `source` to `documentID`, a document with an id of its own from now on
     /// (D876): those its own keys `open` open, or plain ones, written as its file will be (`seal`). What's
-    /// sealed is never written in the clear (D863). False when they couldn't be written.
+    /// sealed is never written in the clear (D863). False when they couldn't be written, or read.
     static func take(
         from source: String, to documentID: String, open: [PackageCrypto.Key], seal: PackageCrypto.Key?
     ) -> Bool {
@@ -100,10 +111,11 @@ public enum ChatStore {
         var keys: [PackageCrypto.Key?] = open
         keys.append(nil)
         for key in keys {
+            if key != nil, seal == nil { continue }
+            if isUnreadable(url(source, key)) { return false }
             guard let data = try? Data(contentsOf: url(source, key)), let found = content(data, source, key) else {
                 continue
             }
-            if key != nil, seal == nil { continue }
             return put(found, documentID, seal)
         }
         return true
@@ -148,7 +160,6 @@ public enum ChatStore {
             .filter { $0.lastPathComponent != key.map { url(documentID, $0).lastPathComponent } }
     }
 
-    @discardableResult
     private static func put(_ content: Data, _ documentID: String, _ key: PackageCrypto.Key?) -> Bool {
         guard let out = sealed(content, documentID, key) else { return false }
         let place = url(documentID, key)

@@ -439,6 +439,8 @@ public final class ShareCenter {
         case networkOff
         case noDestination
         case noCredential(String)
+        /// That isn't "there's nothing in it".
+        case keychainUnreadable
         case failed(String)
 
         public var description: String {
@@ -447,6 +449,7 @@ public final class ShareCenter {
                 Loc.t("Share links use the network, which is off. Turn it on in Settings › Privacy & Data.")
             case .noDestination: Loc.t("Add a place to store links in Settings › Sharing.")
             case .noCredential(let name): Loc.f("%@ has no credential saved. Edit it in Settings › Sharing.", name)
+            case .keychainUnreadable: Loc.t("The Keychain can’t be read. Try again once it’s unlocked.")
             case .failed(let why): why
             }
         }
@@ -470,6 +473,13 @@ public final class ShareCenter {
 
     public func credential(_ d: ShareDestination) -> String? {
         secrets.secret("dest:\(d.id)").flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Why there's no credential for it, if there's none to use: none was saved, or the Keychain can't be
+    /// read (OPN-425).
+    func credentialProblem(_ d: ShareDestination) -> Failure? {
+        if credential(d) != nil { return nil }
+        return secrets.lookUp("dest:\(d.id)") == .failed ? .keychainUnreadable : .noCredential(d.name)
     }
 
     /// Saves a destination; a nil `secret` keeps the one already saved.
@@ -504,7 +514,8 @@ public final class ShareCenter {
         // A server's shares are changed with their own write secret, not the upload token.
         let usesWriteSecret = job.destination.kind == .server && (job.action == .update || job.action == .delete)
         if !usesWriteSecret, job.secret.isEmpty {
-            return .failed(Failure.noCredential(job.destination.name).description)
+            let why = credentialProblem(job.destination) ?? .noCredential(job.destination.name)
+            return .failed(why.description)
         }
         busy += 1
         defer { busy -= 1 }
@@ -547,6 +558,7 @@ public final class ShareCenter {
         guard networkOn else { throw Failure.networkOff }
         guard let d = store.destination(record.destination) else { throw Failure.noDestination }
         guard let s = linkSecrets(record) else {
+            if secrets.lookUp(record.keyAccount) == .failed { throw Failure.keychainUnreadable }
             throw Failure.failed(Loc.t("This link’s key is missing from the Keychain."))
         }
         let body = try Self.seal(bundle, s, expires: record.expires)
@@ -565,6 +577,8 @@ public final class ShareCenter {
     public func revoke(_ record: ShareRecord) async throws {
         guard networkOn else { throw Failure.networkOff }
         if let d = store.destination(record.destination) {
+            // It has the secret a server asks for.
+            guard secrets.lookUp(record.keyAccount) != .failed else { throw Failure.keychainUnreadable }
             var j = job(.delete, d, purpose: Loc.t("Revoke share link"))
             j.object = record.object
             j.writeSecret = linkSecrets(record)?.writeSecret

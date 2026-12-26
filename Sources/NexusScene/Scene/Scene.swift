@@ -333,6 +333,10 @@ public struct Scene {
     public var nodeTypes: [NodeID: NodeType] = [:]
     /// Its type's package names a router (D778).
     package var hasRouter = false
+    /// It is laid out in ranks, where a boundary's title keeps clear of what is drawn over it (D913).
+    package var slidesTitles = false
+    /// Where they are, worked out when first asked for.
+    package var titleStore = TitleStore()
     /// Each relationship's end that is a row folded away, by the topic still showing that it is
     /// folded into: the relationship is drawn to that one (D881).
     package var foldedRows: [NodeID: NodeID] = [:]
@@ -1235,6 +1239,7 @@ public struct SceneBuilder {
             canvas.style.elements.relationship.color.flatMap(RGBA.init(hexString:)) ?? env.theme.relationship
         // A row folded away with its entity has its relationships drawn to the entity (D881).
         scene.hasRouter = typeTraits.relationships.router != nil
+        scene.slidesTitles = technical && !lifelines
         if scene.hasRouter, let owners = techResult?.owners, !owners.isEmpty {
             for end in canvas.relationships.compactMap(\.topics).flatMap({ [$0.0, $0.1] })
             where scene.nodes[end] == nil && owners[end] != nil {

@@ -176,11 +176,56 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     public static func directory(in container: URL) -> URL { container.appending(path: "Widgets") }
 
+    /// A map's thumbnail for the widgets, from its package's Quick Look preview: the file's name. A map with a
+    /// password has none, and one from before goes (D117). `sealed`: it's open and has one, though its file
+    /// may not say so yet.
+    public static func thumbnail(of package: URL, token: String, sealed: Bool, in container: URL) -> String? {
+        let name = "\(token).png"
+        let file = directory(in: container).appending(path: name)
+        guard !sealed, !PackageCrypto.isEncrypted(at: package),
+            let data = try? Data(contentsOf: package.appending(path: NexusPackage.previewName))
+        else {
+            try? FileManager.default.removeItem(at: file)
+            return nil
+        }
+        try? data.write(to: file, options: .atomic)
+        return name
+    }
+
+    /// A map was given a password: its thumbnail goes now, from the snapshot too. True when the widgets
+    /// showed it.
+    public static func removeThumbnail(token: String, in container: URL) -> Bool {
+        try? FileManager.default.removeItem(at: directory(in: container).appending(path: "\(token).png"))
+        guard var snap = read(from: container),
+            let i = snap.recents.firstIndex(where: { $0.token == token && $0.thumbnail != nil })
+        else { return false }
+        snap.recents[i].thumbnail = nil
+        try? snap.write(to: container)
+        return true
+    }
+
     /// Whether the widgets would show the same thing (`updated` aside): the Inbox's
     /// count changes on its own when an older idea is filed away.
     public func showsTheSame(as other: WidgetSnapshot?) -> Bool {
         guard let other else { return false }
         return inbox == other.inbox && inboxCount == other.inboxCount && recents == other.recents
+    }
+
+    /// The Inbox's topics as the widgets show them, newest first. None when it's open and has a password
+    /// (`sealed`): what the widgets read isn't encrypted (OPN-380).
+    public static func inbox(of model: DocumentModel?, sealed: Bool) -> [String] {
+        guard !sealed, let c = model?.orderedCanvases.first else { return [] }
+        return c.nodes[c.root]?.children.reversed().compactMap { c.nodes[$0]?.text } ?? []
+    }
+
+    /// A refresh: written when the widgets would show something else. True when they're to be reloaded.
+    /// Pictures of any other map go each time, whatever is written: one may be under a name the map had
+    /// before, and have a password by now (OPN-380).
+    public func publish(to container: URL) -> Bool {
+        defer { removeOtherThumbnails(in: container) }
+        guard !showsTheSame(as: Self.read(from: container)) else { return false }
+        try? write(to: container)
+        return true
     }
 
     public func write(to container: URL) throws {
@@ -190,7 +235,12 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         enc.dateEncodingStrategy = .iso8601
         enc.outputFormatting = [.sortedKeys]
         try enc.encode(self).write(to: dir.appending(path: "snapshot.json"), options: .atomic)
-        // The thumbnails of maps that are no longer recent.
+        removeOtherThumbnails(in: container)
+    }
+
+    /// Removes the thumbnails of maps that are no longer recent.
+    private func removeOtherThumbnails(in container: URL) {
+        let dir = Self.directory(in: container)
         let kept = Set(recents.compactMap(\.thumbnail))
         for u in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         where u.pathExtension == "png" && !kept.contains(u.lastPathComponent) {

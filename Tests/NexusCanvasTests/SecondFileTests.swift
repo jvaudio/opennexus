@@ -724,7 +724,9 @@ extension CollabFileTests {
             let asked = try #require(a.store.passwordGone)
             #expect(asked.documentID == id && asked.otherID == other && !asked.lostPassword)
             #expect(asked.title == "This document was in a live session here")
+            #expect(isInDoubt(a), "unlocked while the question waits, or written down")
             SessionFile.answer(.later, a.controller)
+            #expect(isInDoubt(a), "Decide Later says nothing of the session's lock")
             // Saved in between: still asked.
             _ = SessionFile.modelForSaving(a.store, documentID: other, fileURL: a.fileURL, prefs: a.prefs)
             try a.closeFile()
@@ -734,7 +736,9 @@ extension CollabFileTests {
         }
         // Kept separate: not asked again.
         #expect(try a.openFile() == nil)
+        #expect(isInDoubt(a))
         SessionFile.answer(.separate, a.controller)
+        #expect(isLocked(a) && a.store.model.aiLockReason == "sessionUnknown", "locked, and says why (D888)")
         _ = SessionFile.modelForSaving(a.store, documentID: other, fileURL: a.fileURL, prefs: a.prefs)
         try a.closeFile()
         #expect(try a.openFile() == nil)
@@ -768,10 +772,12 @@ extension CollabFileTests {
             let asked = try #require(a.store.passwordGone)
             #expect(asked.documentID == id && asked.otherID == a.currentID && !asked.lostPassword)
             #expect(a.controller.toast == nil, "the question says it")
+            #expect(isInDoubt(a), "unlocked while the question waits, or written down")
             #expect(try keptOf(a, id) == before)
             guard answer == .later else { break }
             // Put off, saved meanwhile, and asked again.
             SessionFile.answer(.later, a.controller)
+            #expect(isInDoubt(a), "Decide Later says nothing of the session's lock")
             let own = try #require(a.currentID)
             _ = SessionFile.modelForSaving(a.store, documentID: own, fileURL: url, prefs: a.prefs)
             try a.closeFile()
@@ -782,16 +788,20 @@ extension CollabFileTests {
         case .later: break
         case .separate:
             SessionFile.answer(.separate, a.controller)
+            #expect(isLocked(a) && a.store.model.aiLockReason == "sessionUnknown", "locked, and says why (D888)")
             let own = try #require(a.currentID)
             _ = SessionFile.modelForSaving(a.store, documentID: own, fileURL: url, prefs: a.prefs)
             try a.closeFile()
             #expect(try a.openFile() == nil)
+            #expect(isLocked(a), "in its file too")
             #expect(own != id && a.currentID == own && a.store.passwordGone == nil)
             #expect(try keptOf(a, id) == before)
         case .rejoin:
             let s = try #require(SessionFile.answer(.rejoin, a.controller))
             #expect(a.currentID == id && a.store.collab === s)
+            #expect(a.store.ai.lock.read() == true, "unlocked before it had caught up")
             await whenChanged(b.store) { b.text(pricing) == "Pricing (iPad)" }
+            #expect(!b.store.model.aiLocalOnly, "the doubt locked everyone (D884)")
             try a.closeFile()
             #expect(try a.readFile().manifestExtra["documentID"] == .string(id))
             #expect(try a.openFile() != nil && a.store.passwordGone == nil)
