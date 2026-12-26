@@ -31,9 +31,10 @@ import Testing
     }
 
     /// The iPad's Resolve Conflicts. What's in a chat is there once, though both have it.
-    @Test func aVersionBringsItsLockAndItsChats() {
+    /// `wasLocked`: both had the lock, and it was turned off here (D937).
+    @Test(arguments: [true, false]) func aVersionBringsItsLockAndItsChats(_ wasLocked: Bool) {
         let shared = Self.chat("a", "Asked before")
-        let base = Self.plan("Plan", false, [shared])
+        let base = Self.plan("Plan", wasLocked, [shared])
         let store = DocumentStore(model: Self.plan("Plan, here", false, [shared, Self.chat("b", "Asked here")]))
         store.chatsOnDisk = store.model.chats
         var isToSave = false

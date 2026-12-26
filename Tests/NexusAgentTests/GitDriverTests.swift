@@ -224,10 +224,12 @@ import Testing
         #expect(clash.clashes == ["“Prices”"])
     }
 
-    /// OPN-558, OPN-559: two branches of a single-file document. The merge has the AI lock that either of them turned
-    /// on, and the chats of both.
-    @Test(arguments: [true, false]) func aSingleFilesMergeKeepsTheLockAndTheChats(_ isTheirs: Bool) throws {
-        let base = launchPlanDocument()
+    /// OPN-558, OPN-559: two branches of a single-file document. The merge has the AI lock that either of them has,
+    /// whether or not they started with it, and the chats of both.
+    @Test(arguments: [true, false], [true, false])
+    func aSingleFilesMergeKeepsTheLockAndTheChats(_ isTheirs: Bool, _ wasLocked: Bool) throws {
+        var base = launchPlanDocument()
+        base.aiLocalOnly = wasLocked
         func branch(_ name: String, _ isLocked: Bool) -> Data {
             var d = base
             d.canvases["c1"]?.title = name == "mine" ? "Mine" : "Launch plan"
@@ -244,8 +246,8 @@ import Testing
         #expect(doc.aiLocalOnly && doc.chats.map(\.id) == ["mine", "theirs"] && merged.clashes.isEmpty)
     }
 
-    /// OPN-548: Git merges a package one file at a time. A canvas that both branches changed has the lock when
-    /// either turned it on, and is without it only when this branch turned it off.
+    /// OPN-548, D937: Git merges a package one file at a time. A canvas or a manifest that both branches changed has
+    /// the lock if either branch's does, also when the other turned it off.
     @Test func aMergedCanvasKeepsTheLock() throws {
         func canvas(_ title: String, _ isLocked: Bool, _ topic: String) throws -> Data {
             var d = DocumentModel(canvases: [Canvas(id: "c1", title: title, rootText: topic)])
@@ -254,7 +256,7 @@ import Testing
         }
         let cases: [(base: Bool, mine: Bool, theirs: Bool, isLocked: Bool)] = [
             (false, false, true, true), (false, true, false, true), (true, true, false, true),
-            (true, false, true, false), (false, false, false, false),
+            (true, false, true, true), (true, false, false, false), (false, false, false, false),
         ]
         for c in cases {
             let merged = try NexusCLI.mergeFile(
@@ -264,6 +266,16 @@ import Testing
             let json = try CanonicalJSON.parse(merged.data)
             #expect(json["ai"] == (c.isLocked ? ["localOnly": true] : nil), "\(c)")
             #expect(json["title"] == "Mine", "\(c)")
+            func manifest(_ id: String, _ isLocked: Bool) throws -> Data {
+                var d = DocumentModel(canvases: [Canvas(id: "c1", title: "Plan"), Canvas(id: CanvasID(id), title: id)])
+                d.aiLocalOnly = isLocked
+                return try #require(NexusPackage.files(for: d)["manifest.json"])
+            }
+            let both = try NexusCLI.mergeFile(
+                "Launch.nexus/manifest.json", base: manifest("c2", c.base), mine: manifest("c3", c.mine),
+                theirs: manifest("c4", c.theirs))
+            #expect(both.clashes.isEmpty, "\(c)")
+            #expect(try CanonicalJSON.parse(both.data)["ai"] == json["ai"], "\(c)")
         }
     }
 

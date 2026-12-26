@@ -703,19 +703,25 @@ enum Convergence {
         }
     }
 
-    /// The lock was turned off on one Mac while the other changed the document. The Mac that merges keeps what it
-    /// says itself: off when it was turned off there, on when that was the other one.
-    @Test(arguments: [true, false]) func aLockTurnedOffIsTheMergingMacsToKeep(_ isMerging: Bool) async throws {
+    /// D937: the lock was turned off on one Mac while the other changed the document under it. It stays on, whichever
+    /// of them merges. Turned off once more, with nothing changed elsewhere, it's off on both.
+    @Test(arguments: [true, false]) func aLockTurnedOffOnOneMacStaysThroughAMerge(_ isMerging: Bool) async throws {
         let (a, b, _) = try await threeMacs(locked: true)
         try await (isMerging ? a : b).edit { $0.aiLocalOnly = false }
-        try await Self.add("From B", on: b)
-        try await Self.add("From A", on: a)
-        try await b.sync()
-        try await a.sync()
-        try await b.sync()
-        for mac in [a, b] {
-            let isLocked = try await mac.model().aiLocalOnly
-            #expect(isLocked == !isMerging, "\(mac.name)")
+        for isLocked in [true, false] {
+            if isLocked {
+                try await Self.add("From B", on: b)
+                try await Self.add("From A", on: a)
+            } else {
+                try await b.edit { $0.aiLocalOnly = false }
+            }
+            try await b.sync()
+            try await a.sync()
+            try await b.sync()
+            for mac in [a, b] {
+                let isOn = try await mac.model().aiLocalOnly
+                #expect(isOn == isLocked, "\(mac.name)")
+            }
         }
     }
 

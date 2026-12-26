@@ -24,20 +24,25 @@ import Testing
 
     static let cases: [Case] = [
         // Turned on since, on either side or both.
-        Case(false, false, true, true), Case(false, true, false, true), Case(false, true, true, true),
-        // Turned off here: it stays off. Turned off there: it stays on here, as with a file that changed (D684).
-        Case(true, false, true, false), Case(true, true, false, true), Case(true, false, false, false),
-        // Nobody can say which came first.
-        Case(nil, false, true, true), Case(nil, true, false, true),
-        // As it was.
-        Case(true, true, true, true), Case(false, false, false, false), Case(nil, false, false, false),
+        Case(false, false, true, true), Case(false, true, true, true),
+        // Turned off on one side, while the other changed under it.
+        Case(true, false, true, true),
+        // Off on both.
+        Case(true, false, false, false), Case(false, false, false, false),
+        // On all along.
+        Case(true, true, true, true),
+        // What both came from isn't known.
+        Case(nil, false, true, true), Case(nil, true, true, true), Case(nil, false, false, false),
     ]
 
-    @Test(arguments: cases) func theMergeKeepsTheLock(_ c: Case) {
-        let merge = DocumentMerge(
-            base: c.base.map { Self.document($0, "Plan") }, current: Self.document(c.mine, "Mine"),
-            disk: Self.document(c.theirs, "Theirs"))
-        #expect(merge.model.aiLocalOnly == c.isLocked, "\(c)")
+    /// D937: locked if either copy is, whichever of them is the one that merges.
+    @Test(arguments: cases) func theMergeIsLockedIfEitherCopyIs(_ c: Case) {
+        let base = c.base.map { Self.document($0, "Plan") }
+        for (mine, theirs) in [(c.mine, c.theirs), (c.theirs, c.mine)] {
+            let merge = DocumentMerge(
+                base: base, current: Self.document(mine, "Mine"), disk: Self.document(theirs, "Theirs"))
+            #expect(merge.model.aiLocalOnly == c.isLocked, "\(c), mine \(mine)")
+        }
     }
 
     /// Why it's on, when nobody chose it, comes with it.
