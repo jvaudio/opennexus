@@ -1044,7 +1044,7 @@ final class PlanDocument: FileBaseDocument {
                 #expect(doc.store.model.canvases["c1"]?.nodes["n1"]?.text == "Changed elsewhere")
                 #expect(doc.store.model.aiLocalOnly && !doc.store.ai.allowsCloud && doc.store.ai.fileDoubt == nil)
             }
-            #expect(seen.values.last != true)
+            #expect(!seen.values.contains(false), "\(seen.values)")
             try await doc.saved()
             let saved = try inFile(nil)
             #expect(saved.aiLocalOnly && title(saved) == "Edited here")

@@ -291,6 +291,9 @@ extension Canvas: JSONRepresentable {
         schedule = try r.raw("schedule").map { try WorkSchedule(json: $0, path: "\(path).schedule") } ?? WorkSchedule()
         if let l = r.raw("legend"), l != .null { legend = try Legend(json: l, path: "\(path).legend") }
         extra = r.leftovers
+        // The document's lock, which its files repeat (D936), is the document's to know. Without it here a canvas
+        // from another document, or from an older app, says nothing of this one, and equal canvases are equal.
+        extra[AILock.key] = AILock.setting(false, in: extra[AILock.key])
         nextSequence = Canvas.seed(for: nodes.keys)
         guard nodes[root] != nil else { throw ModelDecodingError(path: "\(path).root", "root node \(root) is missing") }
     }

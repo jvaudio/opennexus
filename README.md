@@ -395,6 +395,11 @@ A `.nexus` document is a folder package of canonical, diff-friendly JSON: `manif
 one `canvases/<id>.json` per canvas, `theme.json`, and `assets/`. See
 [`schema/nexus.schema.json`](schema/nexus.schema.json).
 
+A document that keeps AI on the device says so, as `"ai": {"localOnly": true}`, in `manifest.json`,
+in each canvas and in `ai/chats.json`, and is locked if any of them does: its files may arrive one
+at a time. A tool that turns this off has to take it out of all of them. Keys a tool doesn't know
+should stay as they are.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).

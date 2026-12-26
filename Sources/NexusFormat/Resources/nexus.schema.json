@@ -109,6 +109,16 @@
     "canvas": {
       "description": "One canvas (canvases/<id>.json): a graph of nodes and edges with a diagram type.",
       "properties": {
+        "ai": {
+          "description": "The document's AI lock, as in the manifest (D936): written here too while the document is locked, and absent when it isn't. A reader takes the document as locked if any of its files with content says so. Readers keep keys they don't know.",
+          "properties": {
+            "localOnly": {
+              "description": "AI requests for the document use only on-device models. Absent when false.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "boundaries": {
           "items": {
             "$ref": "#/$defs/boundary"
@@ -185,6 +195,10 @@
             }
           },
           "type": "object"
+        },
+        "madeUpRoot": {
+          "description": "True when an import made up the root to hold several topics, and only with it is the longest chain one step over the limit: the canvas can be pasted all the same (D935). Absent otherwise.",
+          "type": "boolean"
         },
         "nodes": {
           "additionalProperties": false,
@@ -544,6 +558,16 @@
     "chats": {
       "description": "ai/chats.json: the document's AI chats (kept outside undo).",
       "properties": {
+        "ai": {
+          "description": "The document's AI lock, as in the manifest (D936): written here too while the document is locked, and absent when it isn't. A reader takes the document as locked if any of its files with content says so. Readers keep keys they don't know.",
+          "properties": {
+            "localOnly": {
+              "description": "AI requests for the document use only on-device models. Absent when false.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "chats": {
           "items": {
             "properties": {
@@ -750,11 +774,11 @@
           "description": "AI settings of this document. Readers keep keys they don't know.",
           "properties": {
             "localOnly": {
-              "description": "AI requests for this document use only on-device models (OPN-126). Absent when false.",
+              "description": "AI requests for this document use only on-device models (OPN-126). Absent when false. While it's on, each canvas and ai/chats.json say it too; one of them is enough (D936), so whoever turns it off takes it out of all of them.",
               "type": "boolean"
             },
             "localOnlyReason": {
-              "description": "Why localOnly is on, when nobody chose it on this copy: \"session\" (someone in its live session did) or \"sessionUnknown\" (the copy couldn't tell). Absent otherwise.",
+              "description": "Why localOnly is on, when nobody chose it on this copy: \"session\" (someone in its live session did), \"sessionUnknown\" (the copy couldn't tell) or \"fileUnread\" (the document's file couldn't be read after it changed). Absent otherwise.",
               "type": "string"
             }
           },
@@ -925,6 +949,10 @@
         },
         "quickStyle": {
           "type": "string"
+        },
+        "sourcePlace": {
+          "description": "On a branch that an import continued in a tree of its own, and on its siblings that stayed: its place among them in the source, so that an export puts it back there (D935). Absent otherwise.",
+          "type": "number"
         },
         "sticker": {
           "type": "string"
@@ -1105,6 +1133,10 @@
         "color": {
           "description": "theme, source or a #RRGGBB colour.",
           "type": "string"
+        },
+        "continues": {
+          "description": "True on a relationship that stands for the line to a branch too deep for one tree, which goes on in a tree of its own (D912, D920): an export writes them as one branch. Absent otherwise.",
+          "type": "boolean"
         },
         "dash": {
           "type": "string"

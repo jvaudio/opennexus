@@ -119,6 +119,9 @@ extension NexusCLI {
         }
         if (path as NSString).deletingLastPathComponent.hasSuffix("canvases") {
             let id = (name as NSString).deletingPathExtension
+            // The document's lock, which each canvas repeats. Git merges the manifest apart from this, so it's kept
+            // here whatever that says.
+            func isLocked(_ d: Data) throws -> Bool { AILock.isOn(try CanonicalJSON.parse(d)[AILock.key]) }
             func canvas(_ d: Data) throws -> DocumentModel {
                 var c = try Canvas(json: try CanonicalJSON.parse(d), path: id)
                 _ = c.repair()
@@ -128,7 +131,9 @@ extension NexusCLI {
             guard let c = m.model.canvases[CanvasID(id)] ?? m.model.orderedCanvases.first else {
                 return (mine, ["the canvas"])
             }
-            return (CanonicalJSON.data(c.json), m.conflicts)
+            let lock = AILock.merged(
+                base: try base.map(isLocked), mine: try isLocked(mine), theirs: try isLocked(theirs))
+            return (CanonicalJSON.data(AILock.setting(lock, inFile: c.json)), m.conflicts)
         }
         // manifest.json, theme.json: key by key.
         var clashes: [String] = []
