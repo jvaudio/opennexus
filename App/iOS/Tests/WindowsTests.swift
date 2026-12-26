@@ -534,6 +534,34 @@ extension HostedTests {
             await m.document.close()
         }
 
+        /// A map that locks as its file is read again leaves nothing of what it held in memory, and a save of it
+        /// once its file is gone says that nothing was saved.
+        @Test func aLockedMapKeepsNothingAndSaysItWasntSaved() async throws {
+            let url = try map("emptied")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            #expect(m.document.diskBase != nil)
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            try lockElsewhere(url, key)
+            let files = NexusPackage.flatten(try FileWrapper(url: url, options: [.immediate]))
+            try m.document.loadOnMain(NexusPackage.directoryWrapper(from: files))
+            #expect(m.document.store.isLocked && m.document.diskBase == nil && m.needsPassword)
+            // Read once more, it's still a map in a window, whose password is asked for.
+            m.needsPassword = false
+            try m.document.loadOnMain(NexusPackage.directoryWrapper(from: files))
+            #expect(m.document.store.isLocked && m.needsPassword)
+            try FileManager.default.removeItem(at: url)
+            m.document.updateChangeCount(.done)
+            #expect(await !save(m))
+            #expect(m.error != nil && m.document.hasUnsavedChanges)
+            #expect(!FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
+            m.error = nil
+            #expect(m.unlock("elsewhere", remember: false))
+            #expect(m.document.diskBase?.canvases["c1"]?.title == "Changed elsewhere")
+            await m.document.close()
+        }
+
         /// OPN-514: an open map's file is replaced by one with the AI lock and another password. No request may
         /// leave the iPad and nothing is saved over the file until that password is entered, which is asked for
         /// at once and again at closing. Then the lock is the map's, and what was edited here is saved.
