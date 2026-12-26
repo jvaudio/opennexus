@@ -20,13 +20,23 @@ import TimingBudget
     static func time(_ kind: (name: String, header: String, line: @Sendable (Int) -> String), _ count: Int) throws
         -> Double
     {
-        let data = Data((kind.header + "\n" + (1...count / 2).map(kind.line).joined()).utf8)
+        let half: Int = count / 2
+        var text: String = "\(kind.header)\n"
+        for i in 1...half { text += kind.line(i) }
+        let data = Data(text.utf8)
         var topics = 0
         let took = try ContinuousClock().measure {
             topics = try Interchange.importFile(name: "f.mmd", data: data).canvases[0].nodes.count
         }
         #expect(topics == count + 1)
-        return Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
+        return Self.milliseconds(of: took)
+    }
+
+    /// A duration in milliseconds.
+    static func milliseconds(of took: Duration) -> Double {
+        let seconds = Double(took.components.seconds)
+        let rest = Double(took.components.attoseconds)
+        return seconds * 1_000 + rest / 1e15
     }
 
     /// Four times the names took 6.6 to 8.4 times as long while each was looked for among the others.
@@ -40,23 +50,25 @@ import TimingBudget
 
     /// How long `body` takes, in milliseconds.
     static func milliseconds(_ body: () throws -> Void) rethrows -> Double {
-        let took = try ContinuousClock().measure(body)
-        return Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
+        return milliseconds(of: try ContinuousClock().measure(body))
     }
 
     /// Five thousand summaries on one XMind 8 topic. Each looked through all the others' topics.
     @Test func summariesOnOneTopic() throws {
         let n = 5_000
         func topics(_ prefix: String) -> String {
-            (0..<n).map { "<topic id=\"\(prefix)\($0)\"><title>t</title></topic>" }.joined()
+            var text = ""
+            for i in 0..<n { text += "<topic id=\"\(prefix)\(i)\"><title>t</title></topic>" }
+            return text
         }
-        let summaries = (0..<n).map { "<summary id=\"y\($0)\" range=\"(\($0),\($0))\" topic-id=\"s\($0)\"/>" }
+        var summaries = ""
+        for i in 0..<n { summaries += "<summary id=\"y\(i)\" range=\"(\(i),\(i))\" topic-id=\"s\(i)\"/>" }
+        let attached: String = "<topics type=\"attached\">\(topics("a"))</topics>"
+        let over: String = "<topics type=\"summary\">\(topics("s"))</topics>"
+        let kids: String = "<children>\(attached)\(over)</children><summaries>\(summaries)</summaries>"
+        let topic: String = "<topic id=\"r\"><title>r</title>\(kids)</topic>"
         var zip = ZipWriter()
-        zip.add(
-            "content.xml",
-            "<xmap-content><sheet id=\"s\"><topic id=\"r\"><title>r</title><children><topics type=\"attached\">"
-                + topics("a") + "</topics><topics type=\"summary\">" + topics("s") + "</topics></children><summaries>"
-                + summaries.joined() + "</summaries></topic></sheet></xmap-content>")
+        zip.add("content.xml", "<xmap-content><sheet id=\"s\">\(topic)</sheet></xmap-content>")
         let data = zip.finish()
         var made = 0
         let ms = try Self.milliseconds {

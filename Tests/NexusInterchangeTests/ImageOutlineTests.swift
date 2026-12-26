@@ -56,8 +56,12 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
     static func deep() throws {
         let n = LongestChain.limit
         let result = SmallStack.run { () -> [Int] in
-            let boxes = (0..<n).map { box("Line \($0)", Double($0) * 20, Double($0) * 40, 60, 16) }
-            let image = RecognisedImage(width: Double(n) * 20 + 100, height: Double(n) * 40, boxes: boxes)
+            let boxes: [TextBox] = (0..<n).map { i in
+                let (x, y): (Double, Double) = (Double(i) * 20, Double(i) * 40)
+                return box("Line \(i)", x, y, 60, 16)
+            }
+            let (width, height): (Double, Double) = (Double(n) * 20 + 100, Double(n) * 40)
+            let image = RecognisedImage(width: width, height: height, boxes: boxes)
             return ImageOutline.build(image, title: "x").units.map(\.depth)
         }
         #expect(try #require(result, "never ended").get() == Array(0..<n))

@@ -11,7 +11,7 @@ import Testing
 /// As in `DeepImportTests`, a stack that runs out ends the process, so on the Mac each has one of its own.
 @Suite struct DeepReaderTests {
     /// The formats, with what in each may nest: topics, and for some what a topic holds.
-    static let kinds = [
+    static let kinds: [String] = [
         "opml", "freemind", "freemind note", "mindmanager", "mindmanager task", "mindmanager note", "mindnode", "xmind",
         "xmind comments", "xmind kept", "xmind summaries", "xmind 8", "xmind 8 note", "xmind 8 callouts", "word",
         "draw.io", "markdown", "markdown comment", "text", "xmind dependencies", "xmind assignees",
@@ -21,11 +21,17 @@ import Testing
 
     /// What crashed the first of them, what JSON's parser still reads, as deep as a chain may be long, past it, and
     /// the ticket's 5,000.
-    static let depths = [25, 100, 160, 250, 256, LongestChain.limit, LongestChain.limit + 1, LongestChain.limit * 10]
+    static let depths: [Int] = [
+        25, 100, 160, 250, 256, LongestChain.limit, LongestChain.limit + 1, LongestChain.limit * 10,
+    ]
 
     /// `open` for each level, `middle`, and `close` as often.
     static func nested(_ n: Int, _ open: (Int) -> String, _ middle: String = "", _ close: String) -> String {
-        (1...n).map(open).joined() + middle + String(repeating: close, count: n)
+        var text = ""
+        for i in 1...n { text += open(i) }
+        text += middle
+        text += String(repeating: close, count: n)
+        return text
     }
 
     static func zip(_ files: [(String, String)]) -> Data {
@@ -59,11 +65,11 @@ import Testing
                 n, { "<ap:Topic OId=\"\($0)\"><ap:Text PlainText=\"t\($0)\"/><ap:SubTopics>" }, "",
                 "</ap:SubTopics></ap:Topic>")
             // The last topic waits for the first, which is found and changed once all are read.
-            let link =
-                kind == "mindmanager"
-                ? ""
-                : "<ap:Relationship DependencyType=\"FS\"><ap:ObjectReference OIdRef=\"1\"/>"
-                    + "<ap:ObjectReference OIdRef=\"\(n)\"/></ap:Relationship>"
+            let ends: String = "<ap:ObjectReference OIdRef=\"1\"/><ap:ObjectReference OIdRef=\"\(n)\"/>"
+            var link = ""
+            if kind != "mindmanager" {
+                link = "<ap:Relationship DependencyType=\"FS\">\(ends)</ap:Relationship>"
+            }
             let map = "<ap:Map xmlns:ap=\"x\"><ap:OneTopic>\(topics)</ap:OneTopic>\(link)</ap:Map>"
             return ("f.mmap", zip([("Document.xml", map)]))
         case "mindmanager note":
@@ -84,12 +90,14 @@ import Testing
         case "xmind kept":
             return ("f.xmind", zen("{\"id\":\"1\",\"title\":\"t1\",\"other\":\(nested(n, { _ in "[" }, "1", "]"))}"))
         case "xmind summaries":
-            let topics = nested(
-                n,
-                {
-                    "{\"id\":\"\($0)\",\"title\":\"t\($0)\",\"summaries\":[{\"range\":\"(0,0)\",\"topicId\":\"\($0 + 1)\"}],"
-                        + "\"children\":{\"attached\":[{\"id\":\"a\($0)\",\"title\":\"a\"}],\"summary\":["
-                }, "", "]}}")
+            func level(_ i: Int) -> String {
+                let next: Int = i + 1
+                let ranges: String = "[{\"range\":\"(0,0)\",\"topicId\":\"\(next)\"}]"
+                let kid: String = "[{\"id\":\"a\(i)\",\"title\":\"a\"}]"
+                let head: String = "{\"id\":\"\(i)\",\"title\":\"t\(i)\",\"summaries\":\(ranges),"
+                return "\(head)\"children\":{\"attached\":\(kid),\"summary\":["
+            }
+            let topics = nested(n, level, "", "]}}")
             return ("f.xmind", zen(topics))
         case "xmind 8":
             let topics = nested(
@@ -117,12 +125,9 @@ import Testing
         case "xmind dependencies", "xmind assignees":
             let key = kind == "xmind assignees" ? "assignees" : "dependencies"
             let task = "{\"\(key)\":\(nested(n, { _ in "[" }, "\"1\"", "]"))}"
-            return (
-                "f.xmind",
-                zen(
-                    "{\"id\":\"1\",\"title\":\"t1\",\"children\":{\"attached\":[{\"id\":\"2\",\"title\":\"t2\","
-                        + "\"extensions\":[{\"provider\":\"org.xmind.ui.task\",\"content\":\(task)}]}]}}")
-            )
+            let own: String = "[{\"provider\":\"org.xmind.ui.task\",\"content\":\(task)}]"
+            let second: String = "{\"id\":\"2\",\"title\":\"t2\",\"extensions\":\(own)}"
+            return ("f.xmind", zen("{\"id\":\"1\",\"title\":\"t1\",\"children\":{\"attached\":[\(second)]}}"))
         case "xmind comments file":
             let comments = nested(n, { _ in "{\"comments\":" }, "{\"1\":[{\"content\":\"c\"}]}", "}")
             return (
@@ -158,8 +163,9 @@ import Testing
             }
         case "text": return ("f.txt", Data(DeepImportTests.indented(n, "").utf8))
         default:
-            let comment = kind == "markdown" ? "" : "\n## Comments\n\n- **t\(n)** · Ana · 2026-10-20T14:03:00Z: Why?\n"
-            return ("f.md", Data((DeepImportTests.indented(n, "- ") + comment).utf8))
+            var text: String = DeepImportTests.indented(n, "- ")
+            if kind != "markdown" { text += "\n## Comments\n\n- **t\(n)** · Ana · 2026-10-20T14:03:00Z: Why?\n" }
+            return ("f.md", Data(text.utf8))
         }
     }
 
@@ -174,10 +180,15 @@ import Testing
                     case "paste": try Canvas(json: CanonicalJSON.parse(data), path: "clipboard")
                     default: try Interchange.importFile(name: name, data: data).canvases[0]
                     }
-                let comments = c.nodes.values.reduce(0) { $0 + $1.comments.count }
-                let waits = c.nodes.values.reduce(0) { $0 + ($1.todo?.after.count ?? 0) }
-                return "\(c.nodes.count) topics" + (comments > 0 ? ", \(comments) comments" : "")
-                    + (waits > 0 ? ", \(waits) waits" : "")
+                var (comments, waits) = (0, 0)
+                for node in c.nodes.values {
+                    comments += node.comments.count
+                    waits += node.todo?.after.count ?? 0
+                }
+                var said = "\(c.nodes.count) topics"
+                if comments > 0 { said += ", \(comments) comments" }
+                if waits > 0 { said += ", \(waits) waits" }
+                return said
             } catch { return "\(error)" }
         }
         return try #require(result, "\(kind), \(n) deep, never ended").get()
@@ -204,13 +215,18 @@ import Testing
             }
         for n in depths {
             let made = try answer(kind, n)
-            let why = made.split(separator: ": ").last.map(String.init) ?? ""
+            let why: String = made.split(separator: ": ").last.map(String.init) ?? ""
             // JSON's own parser says it in its words, some of which the importers pass on.
-            let refusals = ["it is nested too deep to be read", LongestChain.reason, "not an OpenNexus JSON document"]
-            let isJSON = ["share link", "nexus", "paste"].contains(kind) && made.contains("not valid JSON")
-            #expect(made == imported(n) || refusals.contains(why) || isJSON, "\(kind), \(n) deep: \(made)")
+            let refusals: [String] = [
+                "it is nested too deep to be read", LongestChain.reason, "not an OpenNexus JSON document",
+            ]
+            let kindsOfJSON: [String] = ["share link", "nexus", "paste"]
+            let isJSON: Bool = kindsOfJSON.contains(kind) && made.contains("not valid JSON")
+            let whole: String = imported(n)
+            let isRefused: Bool = refusals.contains(why)
+            #expect(made == whole || isRefused || isJSON, "\(kind), \(n) deep: \(made)")
             // JSON's parser reads 512 levels, and an Xmind topic is three.
-            if n <= 160 { #expect(made == imported(n), "\(kind), \(n) deep: \(made)") }
+            if n <= 160 { #expect(made == whole, "\(kind), \(n) deep: \(made)") }
         }
     }
 
@@ -226,14 +242,17 @@ import Testing
     /// is `CanonicalJSON`'s, before this.
     static func shareLink() throws {
         let n = 250
-        var outline: JSONValue = ["id": .string("\(n)"), "children": []]
-        for i in (1..<n).reversed() { outline = ["id": .string("\(i)"), "children": [outline]] }
-        let topics = Dictionary(
-            uniqueKeysWithValues: (1...n).map { ("\($0)", JSONValue.object(["text": .string("t\($0)")])) })
-        let bundle: JSONValue = [
-            "format": "opennexus-viewer",
-            "canvases": [["id": "c", "title": "", "outline": [outline], "topics": .object(topics)]],
-        ]
+        var outline: JSONValue = .object(["id": .string("\(n)"), "children": .array([])])
+        for i in (1..<n).reversed() { outline = .object(["id": .string("\(i)"), "children": .array([outline])]) }
+        var topics: [String: JSONValue] = [:]
+        for i in 1...n {
+            let text: JSONValue = .string("t\(i)")
+            topics["\(i)"] = .object(["text": text])
+        }
+        let canvas: JSONValue = .object([
+            "id": .string("c"), "title": .string(""), "outline": .array([outline]), "topics": .object(topics),
+        ])
+        let bundle: JSONValue = .object(["format": .string("opennexus-viewer"), "canvases": .array([canvas])])
         let result = SmallStack.run { try ViewerBundleImport.parse(bundle, name: "f").canvases[0].nodes.count }
         #expect(try #require(result, "never ended").get() == n)
     }
@@ -254,16 +273,17 @@ import Testing
         let style = "<extension provider=\"\(XmindStyle.provider)\"><content><![CDATA[\(text)]]></content></extension>"
         let styled = "<topic id=\"1\"><title>t1</title><extensions>\(style)</extensions></topic>"
         let sheet = "<sheet id=\"s\">\(styled)<extensions>\(style)</extensions></sheet>"
-        let opml =
-            "<opml version=\"2.0\" xmlns:nexus=\"https://opennexus.app/ns/opml\"><body><outline text=\"t1\" "
-            + "nexus:comments=\"\(XML.escape(text))\"/></body></opml>"
-        return [
+        let outline: String = "<outline text=\"t1\" nexus:comments=\"\(XML.escape(text))\"/>"
+        let space: String = "xmlns:nexus=\"https://opennexus.app/ns/opml\""
+        let opml: String = "<opml version=\"2.0\" \(space)><body>\(outline)</body></opml>"
+        let files: [(name: String, data: Data)] = [
             ("f.json", Data(text.utf8)), ("f.nexus", zip([("manifest.json", text)])),
             ("f.xmind", zip([("content.json", text)])),
             ("comments.xmind", zip([("content.json", topic), ("comments.json", text)])),
             ("style.xmind", zip([("content.xml", "<xmap-content>\(sheet)</xmap-content>")])),
             ("f.opml", Data(opml.utf8)),
         ]
+        return files
     }
 
     /// Foundation's `JSONDecoder` crashes on a text that ends as its 513th level opens. No way in for a file gets one
@@ -279,13 +299,12 @@ import Testing
                         } catch let error as ImportError { return error.description }
                     }
                     let answer = try #require(made, "\(name) never ended").get()
-                    let expected =
+                    let why: String = n > 512 ? "it is nested too deep to be read" : "content.json is not valid JSON"
+                    let expected: String =
                         switch name {
                         case "f.json": "f.json: not an OpenNexus JSON document"
                         case "f.nexus": "f.nexus: manifest.json is not valid JSON."
-                        case "f.xmind":
-                            "f.xmind: "
-                                + (n > 512 ? "it is nested too deep to be read" : "content.json is not valid JSON")
+                        case "f.xmind": "f.xmind: \(why)"
                         default: "1 topics"
                         }
                     #expect(answer == expected, "\(name), \(n) of \(open)")
@@ -306,9 +325,10 @@ import Testing
 
     /// A binary list is known by its header: a `<` early in one, here in a title, doesn't make it XML.
     @Test func aBinaryListWithAnAngleBracket() throws {
-        for (format, title) in [(PropertyListSerialization.PropertyListFormat.binary, "<"), (.xml, "a")] {
-            let data = try PropertyListSerialization.data(
-                fromPropertyList: ["mainNodes": [["title": title]]], format: format, options: 0)
+        let formats: [(PropertyListSerialization.PropertyListFormat, String)] = [(.binary, "<"), (.xml, "a")]
+        for (format, title) in formats {
+            let list: [String: [[String: String]]] = ["mainNodes": [["title": title]]]
+            let data = try PropertyListSerialization.data(fromPropertyList: list, format: format, options: 0)
             try #require(data.prefix(64).contains(UInt8(ascii: "<")))
             var report = ImportReport(source: "", format: "")
             let ic = try MindNodeFormat.parse(files: ["contents.xml": data], name: "f", report: &report)[0]
@@ -318,24 +338,38 @@ import Testing
 
     /// A task's state is a number, or true and false; folded either.
     @Test func aTasksStateMayBeTrueOrFalse() throws {
-        let states = ["<true/>", "<false/>", "<integer>1</integer>", "<integer>0</integer>", "<integer>2</integer>"]
-        let topics = states.map {
-            "<dict><key>title</key><string>t</string><key>task</key><dict><key>state</key>\($0)</dict>"
-                + "<key>folded</key>\($0)</dict>"
+        let states: [String] = [
+            "<true/>", "<false/>", "<integer>1</integer>", "<integer>0</integer>", "<integer>2</integer>",
+        ]
+        var topics = ""
+        for state in states {
+            let task: String = "<key>task</key><dict><key>state</key>\(state)</dict>"
+            topics += "<dict><key>title</key><string>t</string>\(task)<key>folded</key>\(state)</dict>"
         }
-        let xml = "<plist version=\"1.0\"><dict><key>mainNodes</key><array>\(topics.joined())</array></dict></plist>"
+        let xml: String = "<plist version=\"1.0\"><dict><key>mainNodes</key><array>\(topics)</array></dict></plist>"
         var report = ImportReport(source: "", format: "")
         let ic = try MindNodeFormat.parse(files: ["contents.xml": Data(xml.utf8)], name: "f", report: &report)[0]
-        let read = [ic.root] + ic.floating
-        #expect(read.map(\.todo) == [true, false, true, false, false])
-        #expect(read.map(\.folded) == [true, false, true, false, false])
+        var read: [ITopic] = ic.floating
+        read.insert(ic.root, at: 0)
+        let todo: [Bool?] = read.map(\.todo)
+        let folded: [Bool] = read.map(\.folded)
+        #expect(todo == [true, false, true, false, false])
+        #expect(folded == [true, false, true, false, false])
         // What was read before, through Foundation. On Linux its true isn't a 1.
         #if os(macOS)
         let list = try PropertyListSerialization.propertyList(from: Data(xml.utf8), format: nil) as? [String: Any]
         let nodes = try #require(list?["mainNodes"] as? [[String: Any]])
-        #expect(
-            nodes.map { (($0["task"] as? [String: Any])?["state"] as? Int ?? 0) == 1 } == read.map { $0.todo == true })
-        #expect(nodes.map { $0["folded"] as? Bool ?? false } == read.map(\.folded))
+        var wasDone: [Bool] = []
+        var wasFolded: [Bool] = []
+        for node in nodes {
+            let task = node["task"] as? [String: Any]
+            let state: Int = task?["state"] as? Int ?? 0
+            wasDone.append(state == 1)
+            wasFolded.append(node["folded"] as? Bool ?? false)
+        }
+        let isDone: [Bool] = todo.map { $0 == true }
+        #expect(wasDone == isDone)
+        #expect(wasFolded == folded)
         #endif
     }
 
@@ -345,22 +379,27 @@ import Testing
     /// had, one to where it is pasted, and no other (OPN-490).
     @Test func aPastedChainAddsNoConnection() throws {
         let n = 450
-        let text = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        var text = "flowchart TD\n"
+        for i in 1..<n { text += "a\(i) --> a\(i + 1)\n" }
         let (ic, _) = try #require(Interchange.parsePasted(text))
         var c = Canvas(id: "c1", title: "", rootText: "Map")
         var undo = UndoStack()
         try c.edit("Paste", undo: &undo) { e in
             e.addFloating(at: CanvasPoint(x: 5, y: 5), text: "Aside")
             let host = try e.addChild(of: e.canvas.root, text: "Host")
-            let f = CanvasBuilder.fragment(ic, id: "c1", levels: Canvas.maxDepth - e.canvas.depth(of: host) - 1)
-            let ids = try e.paste(f, under: host)
-            #expect(ids.map { e.canvas.nodes[$0]?.text } == ["a1", "a255"])
+            let levels: Int = Canvas.maxDepth - e.canvas.depth(of: host) - 1
+            let f = CanvasBuilder.fragment(ic, id: "c1", levels: levels)
+            let ids: [NodeID] = try e.paste(f, under: host)
+            let texts: [String?] = ids.map { e.canvas.nodes[$0]?.text }
+            #expect(texts == ["a1", "a255"])
         }
         var made = DeepImportTests.Made()
         made.read(c)
-        let expected = ["Map Host ", "Host a1 "] + (1..<n).map { "a\($0) a\($0 + 1) " }
+        var expected: [String] = ["Map Host ", "Host a1 "]
+        for i in 1..<n { expected.append("a\(i) a\(i + 1) ") }
         #expect(made.connections.sorted() == expected.sorted())
-        #expect(c.floating.count == 2 && Set(c.floating.compactMap { c.nodes[$0]?.position }).count == 2)
+        let places = Set(c.floating.compactMap { c.nodes[$0]?.position })
+        #expect(c.floating.count == 2 && places.count == 2)
         #expect(c.validate().isEmpty && c.repair().isEmpty)
     }
 
@@ -370,9 +409,10 @@ import Testing
     /// again, three times, it is the same topics and the same connections (OPN-491).
     static func trips() throws {
         let n = 300
-        let chain =
-            "flowchart TD\na1[\"A & B\"]\n" + (1..<n).map { "a\($0) -->|to \($0 + 1)| a\($0 + 1)\n" }.joined()
-            + "a254 --> b1 --> b2 --> b3\na3 -.->|see| a280\n"
+        var steps = ""
+        for i in 1..<n { steps += "a\(i) -->|to \(i + 1)| a\(i + 1)\n" }
+        let ends: String = "a254 --> b1 --> b2 --> b3\na3 -.->|see| a280\n"
+        let chain: String = "flowchart TD\na1[\"A & B\"]\n\(steps)\(ends)"
         let outline = indented(n)
         let kinds: [(name: String, text: String, write: @Sendable (Canvas) -> String)] = [
             ("f.mmd", chain, { MermaidFormat.export($0) }), ("f.drawio", chain, { DrawIOFormat.export($0) }),
@@ -397,8 +437,8 @@ import Testing
             }
             let trips = try #require(result, "\(name) never ended").get()
             let first = trips[0]
-            #expect(
-                first.topics.count == (text == chain ? n + 3 : n) && first.relationships > 0 && first.repairs.isEmpty)
+            let count: Int = text == chain ? n + 3 : n
+            #expect(first.topics.count == count && first.relationships > 0 && first.repairs.isEmpty)
             for (i, trip) in trips.enumerated().dropFirst() {
                 #expect(trip.topics.count == first.topics.count, "\(name), trip \(i)")
                 #expect(trip.connections.sorted() == first.connections.sorted(), "\(name), trip \(i)")

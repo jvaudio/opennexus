@@ -83,23 +83,54 @@ import Testing
         }
     }
 
+    static func text(_ s: String) -> Data { Data(s.utf8) }
+
+    static func bytes(_ bytes: [UInt8]) -> Data { Data(bytes) }
+
+    static func joined(_ parts: Data...) -> Data {
+        var out = Data()
+        for part in parts { out.append(part) }
+        return out
+    }
+
+    /// A text in UTF-16.
+    static func utf16(_ s: String, bigEndian: Bool = false, mark: Bool = true) -> Data {
+        var units: [UInt16] = Array(s.utf16)
+        if mark { units.insert(0xFEFF, at: 0) }
+        var out: [UInt8] = []
+        for unit in units {
+            let high = UInt8(truncatingIfNeeded: unit >> 8)
+            let low = UInt8(truncatingIfNeeded: unit)
+            out.append(bigEndian ? high : low)
+            out.append(bigEndian ? low : high)
+        }
+        return Data(out)
+    }
+
+    /// A text of ASCII's characters in UTF-32, without a mark.
+    static func utf32(_ s: String, bigEndian: Bool) -> Data {
+        let zeros: [UInt8] = [0, 0, 0]
+        var out: [UInt8] = []
+        for byte in s.utf8 {
+            if bigEndian { out += zeros }
+            out.append(byte)
+            if !bigEndian { out += zeros }
+        }
+        return Data(out)
+    }
+
     /// What the Mac's reader knew that no fixture shows (D920): each is read as Foundation reads it.
     static let cases: [(name: String, data: Data)] = {
-        func text(_ s: String) -> Data { Data(s.utf8) }
-        func utf16(_ s: String, bigEndian: Bool, mark: Bool) -> Data {
-            let units = (mark ? [0xFEFF] : []) + Array(s.utf16)
-            return Data(
-                units.flatMap { u in
-                    let (high, low) = (UInt8(u >> 8), UInt8(u & 255))
-                    return bigEndian ? [high, low] : [low, high]
-                })
-        }
         let wide = "<a t=\"é\">日本 é<b>x</b></a>"
-        let latin =
-            text("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a t=\"") + Data([0xE9]) + text("\">")
-            + Data([0xE9, 0x20, 0xFC]) + text("</a>")
-        let declared = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>" + wide
-        return [
+        let latin: Data = joined(
+            text("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a t=\""), bytes([0xE9]), text("\">"),
+            bytes([0xE9, 0x20, 0xFC]), text("</a>"))
+        let declared: String = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\(wide)"
+        let marked: Data = joined(bytes([0xEF, 0xBB, 0xBF]), text(wide))
+        let prefixes: String = """
+            <p:a xmlns:p="u:p" xmlns="u:d" p:t="1" t="2"><b p:t="3"/><q:c xmlns:q="u:q" q:t="4"/></p:a>
+            """
+        let all: [(name: String, data: Data)] = [
             (
                 "predefined entities",
                 text("<a t=\"&lt;&gt;&amp;&quot;&apos;\">&lt;b&gt; &amp;&quot;&apos;<c>&amp;amp;</c></a>")
@@ -110,7 +141,7 @@ import Testing
                 "an entity never used",
                 text("<!DOCTYPE a [<!ENTITY e \"x\">]><a>y<!-- &e; --><![CDATA[&e;]]></a>")
             ),
-            ("UTF-8 with a mark", Data([0xEF, 0xBB, 0xBF]) + text(wide)),
+            ("UTF-8 with a mark", marked),
             ("UTF-16 LE with a mark", utf16(wide, bigEndian: false, mark: true)),
             ("UTF-16 BE with a mark", utf16(declared, bigEndian: true, mark: true)),
             ("UTF-16 LE without", utf16(declared, bigEndian: false, mark: false)),
@@ -126,13 +157,9 @@ import Testing
                 "instructions",
                 text("<?p q?><a>x<?z w?>x<b><?z?></b></a><?d?>")
             ),
-            (
-                "prefixes",
-                text(
-                    "<p:a xmlns:p=\"u:p\" xmlns=\"u:d\" p:t=\"1\" t=\"2\"><b p:t=\"3\"/>"
-                        + "<q:c xmlns:q=\"u:q\" q:t=\"4\"/></p:a>")
-            ),
+            ("prefixes", text(prefixes)),
         ]
+        return all
     }()
 
     @Test(arguments: cases.map(\.name)) func readsAsFoundationDoes(_ name: String) throws {
@@ -147,22 +174,24 @@ import Testing
     /// out: a parser under this can leave it out of an element's text and say nothing.
     @Test func anEntityOfTheFilesOwnIsRefused() {
         let type = "<!DOCTYPE opml [<!ENTITY co \"Acme &#38; <b>Sons</b>\"><!-- ]> --><!ENTITY q ']>'>]>"
-        for (body, name) in [
+        let bodies: [(String, String)] = [
             ("<outline text=\"&co;\"/>", "co"), ("<outline text=\"a\">x &co; y</outline>", "co"), ("&nbsp;", "nbsp"),
-        ] {
-            let text = "<?xml version=\"1.0\"?>\(type)<opml><body>&amp;&#65;\(body)</body></opml>"
-            let wide = Data([0xFF, 0xFE] + text.utf16.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] })
-            for data in [Data(text.utf8), wide] {
+        ]
+        for (body, name) in bodies {
+            let text: String = "<?xml version=\"1.0\"?>\(type)<opml><body>&amp;&#65;\(body)</body></opml>"
+            let files: [Data] = [Self.text(text), Self.utf16(text)]
+            let refusal = ImportError.invalid("f", "it uses “&\(name);”, a text of its own, which isn’t read")
+            for data in files {
                 #expect(MiniXML.parse(data) == nil)
-                #expect(throws: ImportError.invalid("f", "it uses “&\(name);”, a text of its own, which isn’t read")) {
-                    try XML.parse(data, name: "f")
-                }
+                #expect(throws: refusal) { try XML.parse(data, name: "f") }
             }
         }
         // Each is ten of the one before, and none is written out.
-        let bomb = (1...12).map {
-            "<!ENTITY e\($0) \"" + String(repeating: "&e\($0 - 1);", count: 10) + "\">"
-        }.joined()
+        var bomb = ""
+        for i in 1...12 {
+            let ten = String(repeating: "&e\(i - 1);", count: 10)
+            bomb += "<!ENTITY e\(i) \"\(ten)\">"
+        }
         let text = "<!DOCTYPE a [<!ENTITY e0 \"ha\">\(bomb)]><a>&e12;</a>"
         #expect(throws: ImportError.invalid("f", "it uses “&e12;”, a text of its own, which isn’t read")) {
             try XML.parse(Data(text.utf8), name: "f")
@@ -226,22 +255,25 @@ import Testing
     @Test func nothingHidesAnEntityOfTheFilesOwn() {
         let long = String(repeating: "n", count: 200)
         let type = "<!DOCTYPE a [<!ENTITY co \"Acme\"><!ENTITY \(long) \"Acme\">]>"
-        for (before, inside, name) in [
+        let cases: [(String, String, String)] = [
             ("<!-- <!DOCTYPE \" -->", "", "co"), ("<?p <!DOCTYPE \" ?>", "", "co"),
             ("<!--> <!DOCTYPE \" -->", "", "co"),
             ("<?xml version=\"1.0\"?>\n<!--'-->\n", "", "co"), ("", "<!--><![CDATA[-->", "co"), ("", "", long),
-        ] {
-            let text = "\(before)\(type)<a>x \(inside)&\(name); y</a>"
-            let shown = name == long ? String(repeating: "n", count: 40) + "…" : name
-            for data in [Data(text.utf8), Data([0xEF, 0xBB, 0xBF]) + Data(text.utf8)] {
-                #expect(
-                    throws: ImportError.invalid("f", "it uses “&\(shown);”, a text of its own, which isn’t read"),
-                    "\(text.prefix(60))"
-                ) { try XML.parse(data, name: "f") }
+        ]
+        let shortened: String = String(repeating: "n", count: 40) + "…"
+        for (before, inside, name) in cases {
+            let text: String = "\(before)\(type)<a>x \(inside)&\(name); y</a>"
+            let shown: String = name == long ? shortened : name
+            let files: [Data] = [Self.text(text), Self.joined(Self.bytes([0xEF, 0xBB, 0xBF]), Self.text(text))]
+            let refusal = ImportError.invalid("f", "it uses “&\(shown);”, a text of its own, which isn’t read")
+            let start = String(text.prefix(60))
+            for data in files {
+                #expect(throws: refusal, "\(start)") { try XML.parse(data, name: "f") }
             }
         }
         // The same without one, read.
-        #expect(MiniXML.parse(Data("<!-- <!DOCTYPE \" -->\(type)<a>x <!--><![CDATA[&co;-->y</a>".utf8)) != nil)
+        let plain: String = "<!-- <!DOCTYPE \" -->\(type)<a>x <!--><![CDATA[&co;-->y</a>"
+        #expect(MiniXML.parse(Self.text(plain)) != nil)
     }
 
     /// In UTF-7, UTF-32 or EBCDIC an entity can't be seen in the bytes, and its text was left out: such a file is
@@ -249,19 +281,21 @@ import Testing
     @Test func anEncodingThatHidesAnEntityIsRefused() {
         let type = "<!DOCTYPE a [<!ENTITY co \"Acme\">]>"
         let seven = "<?xml version=\"1.0\" encoding=\"utf-7\"?>"
-        func wide(_ s: String, bigEndian: Bool) -> Data {
-            Data(s.utf8.flatMap { bigEndian ? [0, 0, 0, $0] : [$0, 0, 0, 0] })
-        }
         // `<a>` and so on in EBCDIC, which XML's readers know by its first bytes.
-        let ebcdic = Data([0x4C, 0x6F, 0xA7, 0x94, 0x93, 0x40]) + Data([0x6F, 0x6E, 0x4C, 0x81, 0x61, 0x6E])
-        for data in [
-            Data("\(seven)\(type)<a>x +ACY-co; y</a>".utf8), Data("\(seven)<a>+AOk-</a>".utf8),
-            wide("\(type)<a>x &co; y</a>", bigEndian: false), wide("\(type)<a>x &co; y</a>", bigEndian: true), ebcdic,
-        ] {
-            // Not every system's reader knows every one of these: then it isn't well-formed.
-            let refusals = ["its text is in an encoding that isn’t read", "not well-formed XML"].map {
-                ImportError.invalid("f", $0)
-            }
+        let ebcdic: Data = Self.bytes([0x4C, 0x6F, 0xA7, 0x94, 0x93, 0x40, 0x6F, 0x6E, 0x4C, 0x81, 0x61, 0x6E])
+        let wide: String = "\(type)<a>x &co; y</a>"
+        let files: [Data] = [
+            Self.text("\(seven)\(type)<a>x +ACY-co; y</a>"),
+            Self.text("\(seven)<a>+AOk-</a>"),
+            Self.utf32(wide, bigEndian: false),
+            Self.utf32(wide, bigEndian: true),
+            ebcdic,
+        ]
+        // Not every system's reader knows every one of these: then it isn't well-formed.
+        let refusals: [ImportError] = [
+            .invalid("f", "its text is in an encoding that isn’t read"), .invalid("f", "not well-formed XML"),
+        ]
+        for data in files {
             do {
                 let root = try XML.parse(data, name: "f")
                 Issue.record("read as \(root.xmlString)")
@@ -275,8 +309,12 @@ import Testing
 
     /// A file that says it is in `encoding`: `<a>`, then these bytes, then `</a>`.
     static func file(_ encoding: String, _ bytes: [UInt8], before: String = "") -> Data {
-        Data("<?xml version=\"1.0\" encoding=\"\(encoding)\"?>\(before)<a>".utf8) + Data(bytes) + Data("</a>".utf8)
+        let start: String = "<?xml version=\"1.0\" encoding=\"\(encoding)\"?>\(before)<a>"
+        return joined(text(start), Data(bytes), text("</a>"))
     }
+
+    /// How a file that uses its own `&co;` is refused.
+    static let usesCo = ImportError.invalid("f", "it uses “&co;”, a text of its own, which isn’t read")
 
     /// Names of encodings that write ASCII's characters as ASCII does, and a text in each.
     static let names: [(name: String, bytes: [UInt8], text: String)] = [
@@ -297,49 +335,45 @@ import Testing
             return
         }
         #expect(try XML.parse(data, name: "f").stringValue == text)
-        let own = Self.file(name, bytes + Array("&co;".utf8), before: "<!DOCTYPE a [<!ENTITY co \"Acme\">]>")
-        #expect(throws: ImportError.invalid("f", "it uses “&co;”, a text of its own, which isn’t read")) {
-            try XML.parse(own, name: "f")
-        }
+        let used: [UInt8] = bytes + [UInt8]("&co;".utf8)
+        let own: Data = Self.file(name, used, before: "<!DOCTYPE a [<!ENTITY co \"Acme\">]>")
+        #expect(throws: Self.usesCo) { try XML.parse(own, name: "f") }
     }
 
     /// UCS-2 is read as UTF-16, whichever way its bytes go and with or without a mark.
     @Test(arguments: ["UCS-2", "ISO-10646-UCS-2"]) func ucs2IsReadAsUTF16(_ name: String) throws {
-        func wide(_ s: String, bigEndian: Bool, mark: Bool) -> Data {
-            Data(
-                ((mark ? [0xFEFF] : []) + Array(s.utf16)).flatMap { u in
-                    let (high, low) = (UInt8(u >> 8), UInt8(u & 255))
-                    return bigEndian ? [high, low] : [low, high]
-                })
-        }
-        let start = "<?xml version=\"1.0\" encoding=\"\(name)\"?>"
+        let start: String = "<?xml version=\"1.0\" encoding=\"\(name)\"?>"
+        let plain: String = "\(start)<a t=\"é\">日本</a>"
+        let using: String = "\(start)<!DOCTYPE a [<!ENTITY co \"Acme\">]><a>&co;</a>"
         for bigEndian in [false, true] {
             for mark in [false, true] {
-                let data = wide("\(start)<a t=\"é\">日本</a>", bigEndian: bigEndian, mark: mark)
+                let data: Data = Self.utf16(plain, bigEndian: bigEndian, mark: mark)
                 let root = try XML.parse(data, name: "f")
-                #expect(root.stringValue == "日本" && root.attribute(forName: "t")?.stringValue == "é")
-                let own = wide(
-                    "\(start)<!DOCTYPE a [<!ENTITY co \"Acme\">]><a>&co;</a>", bigEndian: bigEndian, mark: mark)
-                #expect(throws: ImportError.invalid("f", "it uses “&co;”, a text of its own, which isn’t read")) {
-                    try XML.parse(own, name: "f")
-                }
+                let attribute: String? = root.attribute(forName: "t")?.stringValue
+                #expect(root.stringValue == "日本" && attribute == "é")
+                let own: Data = Self.utf16(using, bigEndian: bigEndian, mark: mark)
+                #expect(throws: Self.usesCo) { try XML.parse(own, name: "f") }
             }
         }
     }
 
     /// Some apps end a file with a zero. Nothing hides behind it; a zero anywhere else isn't XML.
     @Test func zerosAtTheEndAreAllowed() throws {
-        let wide = Data([0xFF, 0xFE] + "<a>é</a>".utf16.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] })
-        for data in [Data("<a>é</a>".utf8), Data("<a>é</a>\n".utf8), Self.file("ISO-8859-1", [0xE9]), wide] {
-            for zeros in [1, 2, 3] {
-                #expect(try XML.parse(data + Data(count: zeros), name: "f").stringValue == "é", "\(zeros)")
+        let files: [Data] = [
+            Self.text("<a>é</a>"), Self.text("<a>é</a>\n"), Self.file("ISO-8859-1", [0xE9]), Self.utf16("<a>é</a>"),
+        ]
+        for data in files {
+            for zeros in 1...3 {
+                let ended: Data = Self.joined(data, Data(count: zeros))
+                let read: String? = try XML.parse(ended, name: "f").stringValue
+                #expect(read == "é", "\(zeros)")
             }
         }
-        let own = Data("<!DOCTYPE a [<!ENTITY co \"Acme\">]><a>&co;</a>".utf8) + Data([0])
-        #expect(throws: ImportError.invalid("f", "it uses “&co;”, a text of its own, which isn’t read")) {
-            try XML.parse(own, name: "f")
-        }
-        #expect(MiniXML.parse(Data("<a>x".utf8) + Data([0]) + Data("</a>".utf8)) == nil)
+        let zero: Data = Self.bytes([0])
+        let own: Data = Self.joined(Self.text("<!DOCTYPE a [<!ENTITY co \"Acme\">]><a>&co;</a>"), zero)
+        #expect(throws: Self.usesCo) { try XML.parse(own, name: "f") }
+        let inside: Data = Self.joined(Self.text("<a>x"), zero, Self.text("</a>"))
+        #expect(MiniXML.parse(inside) == nil)
     }
 
     /// The four in which an entity's bytes needn't be its characters' are refused, under any name, in the words for it.
@@ -347,13 +381,19 @@ import Testing
         let japanese: [UInt8] = [0x1B, 0x24, 0x42, 0x24, 0x22, 0x1B, 0x28, 0x42]
         let korean: [UInt8] = [0x1B, 0x24, 0x29, 0x43, 0x0E, 0x30, 0x21, 0x0F]
         // In EBCDIC from its declaration's end on: `<a>x</a>`.
-        let ebcdic = Data([0x4C, 0x81, 0x6E, 0xA7, 0x4C, 0x61, 0x81, 0x6E])
-        let files = [
-            Self.file("UTF-7", Array("+AOk-".utf8)), Self.file("utf-7", Array("x".utf8)),
-            Self.file("ISO-2022-JP", japanese), Self.file("iso-2022-jp", Array("x".utf8)),
-            Self.file("csISO2022JP", japanese), Self.file("ISO-2022-KR", korean),
-            Data("<?xml version=\"1.0\" encoding=\"IBM037\"?>".utf8) + ebcdic,
-            Data("<a>x</a>".utf8.flatMap { [0, 0, 0, $0] }), Data("<a>x</a>".utf8.flatMap { [$0, 0, 0, 0] }),
+        let ebcdic: Data = Self.bytes([0x4C, 0x81, 0x6E, 0xA7, 0x4C, 0x61, 0x81, 0x6E])
+        let x: [UInt8] = [0x78]
+        let seven: [UInt8] = [UInt8]("+AOk-".utf8)
+        let files: [Data] = [
+            Self.file("UTF-7", seven),
+            Self.file("utf-7", x),
+            Self.file("ISO-2022-JP", japanese),
+            Self.file("iso-2022-jp", x),
+            Self.file("csISO2022JP", japanese),
+            Self.file("ISO-2022-KR", korean),
+            Self.joined(Self.text("<?xml version=\"1.0\" encoding=\"IBM037\"?>"), ebcdic),
+            Self.utf32("<a>x</a>", bigEndian: true),
+            Self.utf32("<a>x</a>", bigEndian: false),
         ]
         for (i, data) in files.enumerated() {
             // Where the system's parser doesn't read it at all, it isn't well-formed.
@@ -366,13 +406,13 @@ import Testing
     /// In Shift JIS and its like a bracket's byte can be the second half of a character (`ゾ` is 83 5D), which isn't
     /// the end of the document type's list, nor of a CDATA section, so it doesn't hide an entity behind it.
     @Test(arguments: ["Shift_JIS", "cp932"]) func halfACharacterDoesntHideAnEntity(_ name: String) throws {
-        let zo: [UInt8] = [0x83, 0x5D]
-        let start = Data("<?xml version=\"1.0\" encoding=\"\(name)\"?><!DOCTYPE a [".utf8)
+        let zo: Data = Self.bytes([0x83, 0x5D])
+        let start: Data = Self.text("<?xml version=\"1.0\" encoding=\"\(name)\"?><!DOCTYPE a [")
         let entity = "<!ENTITY co \"Acme\">]>"
-        let hidden = [
-            start + Data("<!ATTLIST ".utf8) + Data(zo)
-                + Data("><!ENTITY x \"<![CDATA[\">\(entity)<a>A &co; B</a>".utf8),
-            start + Data("\(entity)<a><![CDATA[".utf8) + Data(zo) + Data("]><!--]]>A &co; B</a>".utf8),
+        let hidden: [Data] = [
+            Self.joined(
+                start, Self.text("<!ATTLIST "), zo, Self.text("><!ENTITY x \"<![CDATA[\">\(entity)<a>A &co; B</a>")),
+            Self.joined(start, Self.text("\(entity)<a><![CDATA["), zo, Self.text("]><!--]]>A &co; B</a>")),
         ]
         for data in hidden {
             let isKnown = XMLParser(data: data).parse()
@@ -385,7 +425,7 @@ import Testing
             }
         }
         // The same characters where nothing is hidden.
-        let plain = start + Data("\(entity)<a>".utf8) + Data(zo) + Data("<![CDATA[]]>]</a>".utf8)
+        let plain: Data = Self.joined(start, Self.text("\(entity)<a>"), zo, Self.text("<![CDATA[]]>]</a>"))
         if XMLParser(data: plain).parse() { #expect(try XML.parse(plain, name: "f").stringValue == "ゾ]") }
     }
 

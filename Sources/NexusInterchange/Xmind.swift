@@ -457,11 +457,11 @@ public enum XmindFormat {
                     let own = Dictionary(
                         ((children["summary"] as? [[String: Any]]) ?? []).map { ($0["id"] as? String, $0) },
                         uniquingKeysWith: { first, _ in first })
-                    let next =
-                        ((t["summaries"] as? [[String: Any]]) ?? []).map {
-                            Step.summary($0, own: own[$0["topicId"] as? String], at: at, kids: kids)
-                        }
-                        + ((children["callout"] as? [[String: Any]]) ?? []).map { .callout($0, at: at) }
+                    var next: [Step] = []
+                    for s in (t["summaries"] as? [[String: Any]]) ?? [] {
+                        next.append(.summary(s, own: own[s["topicId"] as? String], at: at, kids: kids))
+                    }
+                    for c in (children["callout"] as? [[String: Any]]) ?? [] { next.append(.callout(c, at: at)) }
                     left += next.reversed()
                 case .summary(let s, let st, let at, let kids):
                     guard let r = XmindFormat.range(s["range"] as? String, count: kids.count),
@@ -799,7 +799,8 @@ public enum XmindFormat {
                         default: if !topics.isEmpty { next.append(.unknown(topics.count)) }
                         }
                     }
-                    left += [.elements(e, at: at, kids: kids)] + next.reversed()
+                    left.append(.elements(e, at: at, kids: kids))
+                    left += next.reversed()
                 case .elements(let e, let at, let kids):
                     boundaries(e, of: tree[at], kids: kids.map { tree[$0].ref ?? "" })
                     let all = e.kid("summaries")?.kids("summary") ?? []
@@ -1098,7 +1099,11 @@ enum XmindComments {
 
     /// One comment and its replies.
     static func comment(_ o: [String: Any]) -> [TopicComment] {
-        own(o) + ["replies", "children", "comments"].compactMap { o[$0] }.flatMap(list)
+        var out: [TopicComment] = own(o)
+        for key in ["replies", "children", "comments"] {
+            if let replies = o[key] { out += list(replies) }
+        }
+        return out
     }
 
     /// A comment without its replies; none when it has no text.
@@ -1252,7 +1257,11 @@ enum XmindTask {
             } else if let list = v as? [Any] {
                 left += list.reversed()
             } else if let o = v as? [String: Any] {
-                out += ["name", "title", "email", "id"].lazy.compactMap { o[$0] as? String }.prefix(1).map(\.trimmed)
+                for key in ["name", "title", "email", "id"] {
+                    guard let name = o[key] as? String else { continue }
+                    out.append(name.trimmed)
+                    break
+                }
             }
         }
         return out.filter { !$0.isEmpty }

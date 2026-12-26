@@ -672,7 +672,9 @@ public enum CanvasBuilder {
     public static func fragment(_ ic: ICanvas, id: CanvasID, levels: Int = Canvas.maxDepth) -> Canvas {
         var report = ImportReport(source: "Clipboard", format: "")
         let c = build(ic, id: id, levels: levels, report: &report)
-        var f = c.fragment((ic.synthesizedRoot ? c.nodes[c.root]?.children ?? [] : [c.root]) + c.floating)
+        var tops: [NodeID] = [c.root]
+        if ic.synthesizedRoot { tops = c.nodes[c.root]?.children ?? [] }
+        var f = c.fragment(tops + c.floating)
         let continued = c.relationships.filter(\.isContinuation).compactMap(\.to.topic)
         let floats = Set(continued)
         f.nodes[f.root]?.children.removeAll { floats.contains($0) }

@@ -313,7 +313,7 @@ import Testing
         #endif
     }
 
-    static let expectedOfDeep = [
+    static let expectedOfDeep: [[Int]] = [
         [0, 0, 0], [2, 0, 0], [0, 0, 0], [0, 0, 1], [0, 0, 0], [2, 0, 0], [0, 0, 0], [0, 0, 1],
     ]
 

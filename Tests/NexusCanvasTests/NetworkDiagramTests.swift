@@ -427,12 +427,14 @@ import Testing
         h.controller.pasteboard = MemoryPasteboard()
         // The topic the chain is pasted under is its first step.
         let n = LongestChain.limit - 1
-        let chain = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        var chain = "flowchart TD\n"
+        for i in 1..<n { chain += "a\(i) --> a\(i + 1)\n" }
         h.controller.pasteboard.setString(chain, forType: .string)
         h.controller.paste()
         #expect(h.canvas.nodes.count == LongestChain.limit)
         h.controller.pasteboard.setString("One more", forType: .string)
-        for (name, isRefused) in [("a\(n)", true), ("a7", false), ("Central Topic", false)] {
+        let parents: [(String, Bool)] = [("a\(n)", true), ("a7", false), ("Central Topic", false)]
+        for (name, isRefused) in parents {
             let parent = try #require(h.canvas.nodes.first { $0.value.text == name }?.key)
             h.controller.select(parent)
             let before = h.canvas
@@ -442,7 +444,8 @@ import Testing
                 #expect(h.controller.toast?.text == Self.tooLong)
             } else {
                 let last = try #require(h.canvas.nodes[parent]?.children.last)
-                #expect(h.canvas.nodes[last]?.text == "One more" && h.canvas.nodes.count == before.nodes.count + 1)
+                let count: Int = before.nodes.count + 1
+                #expect(h.canvas.nodes[last]?.text == "One more" && h.canvas.nodes.count == count)
             }
         }
     }
@@ -454,7 +457,11 @@ import Testing
             var c = Canvas(id: "c1", title: "", rootText: "Map")
             var undo = UndoStack()
             let zone = c.edit("Zone", undo: &undo) { e -> String in
-                let steps = (1...n).map { e.addFloating(at: CanvasPoint(x: 0, y: Double($0) * 80), text: "z\($0)") }
+                var steps: [NodeID] = []
+                for i in 1...n {
+                    let y: Double = Double(i) * 80
+                    steps.append(e.addFloating(at: CanvasPoint(x: 0, y: y), text: "z\(i)"))
+                }
                 for (a, b) in zip(steps, steps.dropFirst()) { e.connect(a, to: b) }
                 return e.addZone(
                     title: "Steps", origin: CanvasPoint(x: -40, y: 0), width: 400, height: 400, members: steps)
@@ -521,7 +528,8 @@ import Testing
             let h = CanvasHarness(width: 1200, height: 800)
             h.controller.openMerge()
             h.controller.mergeState?.intoThisCanvas = true
-            for (name, c) in [("Short.nexus", short), ("Steps.nexus", try Self.chain(n))] {
+            let files: [(String, Canvas)] = [("Short.nexus", short), ("Steps.nexus", try Self.chain(n))]
+            for (name, c) in files {
                 let report = ImportReport(source: name, format: "OpenNexus")
                 h.controller.addMergeSource(
                     name: name, Imported(canvases: [c], assets: ["\(name).png": Data([1])], report: report))
@@ -531,11 +539,14 @@ import Testing
             if n == LongestChain.limit {
                 #expect(h.store.model == before)
                 #expect(h.controller.mergeState?.sources.map(\.name) == ["Short.nexus", "Steps.nexus"])
-                let why = "it has a chain of more than \(LongestChain.limit) topics, each joined to the next"
-                #expect(h.controller.toast?.text == "Steps.nexus: \(why). Nothing was merged.")
+                let why: String = "it has a chain of more than \(LongestChain.limit) topics, each joined to the next"
+                let toast: String = "Steps.nexus: \(why). Nothing was merged."
+                #expect(h.controller.toast?.text == toast)
             } else {
                 #expect(h.controller.mergeState == nil)
-                #expect(h.canvas.nodes.count == before.canvases["c1"]!.nodes.count + 1 + n)
+                let had: Int = before.canvases["c1"]!.nodes.count
+                let count: Int = had + 1 + n
+                #expect(h.canvas.nodes.count == count)
                 #expect(h.store.model.assets.count == 2)
             }
         }

@@ -131,14 +131,18 @@ extension CanvasEditor {
             throw TreeOperationRefusal.missingNode
         }
         // One copy of a topic listed twice, or listed beside the topic it is under.
-        var listed = Set((tops + floating).flatMap { src.subtree($0).dropFirst() })
+        var listed = Set<NodeID>()
+        for top in tops + floating { listed.formUnion(src.subtree(top).dropFirst()) }
         let tops = tops.filter { listed.insert($0).inserted }
         let floating = floating.filter { listed.insert($0).inserted }
         var map: [NodeID: NodeID] = [:]
-        for id in src.travelling((tops + floating).flatMap { src.subtree($0) }) { map[id] = makeNodeID() }
+        var copied: [NodeID] = []
+        for top in tops + floating { copied += src.subtree(top) }
+        for id in src.travelling(copied) { map[id] = makeNodeID() }
         let topSet = Set(tops)
         let first = canvas.floating.count
-        let row = Dictionary(uniqueKeysWithValues: floating.enumerated().map { ($1, first + $0) })
+        var row: [NodeID: Int] = [:]
+        for (i, id) in floating.enumerated() { row[id] = first + i }
         insertCopies(of: src, map, sameCanvas: sameCanvas) { old, n in
             if let at = row[old] {
                 n.kind = .floating

@@ -98,7 +98,9 @@ extension JSONValue {
             case 0x09: out.append("\\t")
             case 0x08: out.append("\\b")
             case 0x0C: out.append("\\f")
-            default: out.append((b < 0x10 ? "\\u000" : "\\u00") + String(b, radix: 16))
+            default:
+                out.append(b < 0x10 ? "\\u000" : "\\u00")
+                out.append(String(b, radix: 16))
             }
             i = u.index(after: i)
             run = i

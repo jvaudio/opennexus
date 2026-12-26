@@ -141,8 +141,8 @@ func reviewDocument() -> DocumentModel {
     /// `CanonicalJSON.parse` reads without calling itself for each level (OPN-499), and gives and refuses exactly
     /// what `JSONDecoder` does.
     @Test func parsesAsTheDecoderDoes() throws {
-        let deep = { (n: Int) in String(repeating: "[", count: n) + String(repeating: "]", count: n) }
-        let texts = [
+        let deep: String = Self.levels(100)
+        let texts: [String] = [
             "null", "true", " false ", "0", "-0", "-0.0", "1.5e3", "1E+2", "1e-7", "123456789012345678901234567890",
             "9007199254740993", "0.1", "1e308", "1e309", "-1e999", "1e-400", "4.9e-324", "\"\"", "\"a\\n\\u00e9\\/\"",
             "\"\\ud83d\\ude00\"", "\"\\ud83d\"", "\"\\ude00x\"", "\"\\u0000\"", "\"日本\"", "[]", "{}",
@@ -153,27 +153,65 @@ func reviewDocument() -> DocumentModel {
             "nul",
             "\"a", "\"\t\"", "\"a\nb\"", "\"\\x\"", "\"\\u12\"", "[", "]", "{", "[1", "{\"a\":", "[]x", "[] []",
             "// c\n1", "NaN",
-            "'a'", deep(100), "[[1e999]]",
+            "'a'", deep, "[[1e999]]",
         ]
         for text in texts {
             let (decoder, parse) = Self.both(Data(text.utf8))
             #expect(decoder == parse, "\(text)")
         }
         let wide = "{\"é日\":[1,\"😀\"]}"
-        let units = Array(wide.utf16)
-        let little = units.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] }
-        let big = units.flatMap { [UInt8($0 >> 8), UInt8($0 & 255)] }
-        let long = wide.unicodeScalars.flatMap { u in (0..<4).map { UInt8(u.value >> ($0 * 8) & 255) } }
-        for data in [
-            Data([0xEF, 0xBB, 0xBF]) + Data(wide.utf8), Data([0xFF, 0xFE] + little), Data([0xFE, 0xFF] + big),
-            Data(little),
-            Data(big), Data(long), Data([0xFF, 0xFE, 0, 0] + long), Data([0x22, 0xFF, 0x22]), Data([0x22, 0xC3, 0x22]),
-            Data([0x5B, 0x22, 0xED, 0xA0, 0x80, 0x22, 0x5D]), Data([0x7B, 0x22, 0xFF, 0x22, 0x3A, 0x31, 0x7D]),
-            Data([0, 0]),
-        ] {
+        let little: [UInt8] = Self.utf16(wide, bigEndian: false)
+        let big: [UInt8] = Self.utf16(wide, bigEndian: true)
+        var long: [UInt8] = []
+        for scalar in wide.unicodeScalars {
+            var value: UInt32 = scalar.value
+            for _ in 0..<4 {
+                long.append(UInt8(truncatingIfNeeded: value))
+                value >>= 8
+            }
+        }
+        // Each a mark, or none, and what comes after it.
+        let none: [UInt8] = []
+        let parts: [(mark: [UInt8], rest: [UInt8])] = [
+            (mark: [0xEF, 0xBB, 0xBF], rest: [UInt8](wide.utf8)),
+            (mark: [0xFF, 0xFE], rest: little),
+            (mark: [0xFE, 0xFF], rest: big),
+            (mark: none, rest: little),
+            (mark: none, rest: big),
+            (mark: none, rest: long),
+            (mark: [0xFF, 0xFE, 0, 0], rest: long),
+            (mark: none, rest: [0x22, 0xFF, 0x22]),
+            (mark: none, rest: [0x22, 0xC3, 0x22]),
+            (mark: none, rest: [0x5B, 0x22, 0xED, 0xA0, 0x80, 0x22, 0x5D]),
+            (mark: none, rest: [0x7B, 0x22, 0xFF, 0x22, 0x3A, 0x31, 0x7D]),
+            (mark: none, rest: [0, 0]),
+        ]
+        for part in parts {
+            var data = Data(part.mark)
+            data.append(contentsOf: part.rest)
             let (decoder, parse) = Self.both(data)
             #expect(decoder == parse, "\(Array(data))")
         }
+    }
+
+    /// `open` `n` times, `middle`, and `close` as often.
+    static func levels(_ n: Int, _ open: String = "[", _ middle: String = "", _ close: String = "]") -> String {
+        var text = String(repeating: open, count: n)
+        text += middle
+        text += String(repeating: close, count: n)
+        return text
+    }
+
+    /// A text's bytes in UTF-16, without a mark.
+    static func utf16(_ text: String, bigEndian: Bool) -> [UInt8] {
+        var bytes: [UInt8] = []
+        for unit in text.utf16 {
+            let high = UInt8(truncatingIfNeeded: unit >> 8)
+            let low = UInt8(truncatingIfNeeded: unit)
+            bytes.append(bigEndian ? high : low)
+            bytes.append(bigEndian ? low : high)
+        }
+        return bytes
     }
 
     /// As deep as the decoder reads, on the stack a thread has that isn't the main one.
@@ -184,13 +222,17 @@ func reviewDocument() -> DocumentModel {
         let thread = Thread {
             for n in [100, 256, 500, 5_000] {
                 for (open, close) in [("[", "]"), ("{\"a\":", "}")] {
-                    let text = String(repeating: open, count: n) + "1" + String(repeating: close, count: n)
+                    let text = FormatTests.levels(n, open, "1", close)
                     var depth = 0
                     do {
                         var left = [try CanonicalJSON.parse(Data(text.utf8))]
                         while let v = left.popLast() {
                             depth += 1
-                            left += v.arrayValue ?? v.objectValue.map { Array($0.values) } ?? []
+                            if let list = v.arrayValue {
+                                left += list
+                            } else if let object = v.objectValue {
+                                left += Array(object.values)
+                            }
                         }
                     } catch { depth = "\(error)".contains("not valid JSON") ? -1 : -2 }
                     box.answers.append("\(n) \(depth)")
@@ -201,8 +243,10 @@ func reviewDocument() -> DocumentModel {
         thread.stackSize = 512 << 10
         thread.start()
         done.wait()
-        #expect(
-            box.answers == ["100 101", "100 101", "256 257", "256 257", "500 501", "500 501", "5000 -1", "5000 -1"])
+        let expected: [String] = [
+            "100 101", "100 101", "256 257", "256 257", "500 501", "500 501", "5000 -1", "5000 -1",
+        ]
+        #expect(box.answers == expected)
     }
 
     /// What `parse` answers on a stack of 512 KB: "read", or the words it refuses in.
@@ -235,19 +279,26 @@ func reviewDocument() -> DocumentModel {
         for open in ["[", "{\"a\":"] {
             for n in [512, 513, 514, 100_000] {
                 let text = String(repeating: open, count: n)
-                let wide = Data(text.utf16.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] })
-                let expected = n > 512 ? deep : broken
-                #expect(answers([Data(text.utf8), wide]) == [expected, expected], "\(n) of \(open)")
+                let wide = Data(utf16(text, bigEndian: false))
+                let expected: String = n > 512 ? deep : broken
+                let made: [String] = answers([Data(text.utf8), wide])
+                let wanted: [String] = [expected, expected]
+                #expect(made == wanted, "\(n) of \(open)")
             }
         }
         // The last bracket may come after lists that are closed, and brackets in a text are none.
-        let shut = "[[\"]]]]\",\"\\\"]]\"]," + String(repeating: "[", count: 512)
-        #expect(answers([Data(shut.utf8)]) == [deep])
+        var shut = "[[\"]]]]\",\"\\\"]]\"],"
+        shut += String(repeating: "[", count: 512)
+        let ofShut: [String] = answers([Data(shut.utf8)])
+        #expect(ofShut == [deep])
         let brackets = String(repeating: "[{", count: 2_000)
-        #expect(answers([Data("[\"\(brackets)\\\"\(brackets)\"]".utf8)]) == ["read"])
-        for (n, answer) in [(512, "read"), (513, deep)] {
-            let text = String(repeating: "[", count: n) + String(repeating: "]", count: n)
-            #expect(answers([Data(text.utf8)]) == [answer], "\(n), closed")
+        let inText: String = "[\"\(brackets)\\\"\(brackets)\"]"
+        let ofBrackets: [String] = answers([Data(inText.utf8)])
+        #expect(ofBrackets == ["read"])
+        let closed: [(Int, String)] = [(512, "read"), (513, deep)]
+        for (n, answer) in closed {
+            let made: [String] = answers([Data(levels(n).utf8)])
+            #expect(made == [answer], "\(n), closed")
         }
     }
 
@@ -262,9 +313,11 @@ func reviewDocument() -> DocumentModel {
     /// What the reader leaves to the decoder (here a number too large) goes there only when it isn't deep, and a text
     /// with closing brackets in it doesn't make it look less deep than it is.
     static func hiddenDepth() {
-        for (open, close) in [("[\"]\",", "]"), ("{\"}\":0,\"a\":", "}")] {
-            let text = String(repeating: open, count: 500) + "1e999" + String(repeating: close, count: 500)
-            #expect(answers([Data(text.utf8)]) == ["The given data was not valid JSON."], "\(open)")
+        let pairs: [(String, String)] = [("[\"]\",", "]"), ("{\"}\":0,\"a\":", "}")]
+        for (open, close) in pairs {
+            let text: String = levels(500, open, "1e999", close)
+            let made: [String] = answers([Data(text.utf8)])
+            #expect(made == ["The given data was not valid JSON."], "\(open)")
         }
     }
 

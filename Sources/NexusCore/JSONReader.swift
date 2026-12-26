@@ -244,16 +244,17 @@ struct JSONReader {
         /// The four digits after `\u`.
         func unit() -> UInt16? {
             guard i + 4 <= text.endIndex else { return nil }
+            let (zero, small, large) = (UInt8(ascii: "0"), UInt8(ascii: "a") - 10, UInt8(ascii: "A") - 10)
             var n: UInt16 = 0
             for byte in text[i..<(i + 4)] {
                 let digit: UInt8
                 switch byte {
-                case UInt8(ascii: "0")...UInt8(ascii: "9"): digit = byte - UInt8(ascii: "0")
-                case UInt8(ascii: "a")...UInt8(ascii: "f"): digit = byte - UInt8(ascii: "a") + 10
-                case UInt8(ascii: "A")...UInt8(ascii: "F"): digit = byte - UInt8(ascii: "A") + 10
+                case UInt8(ascii: "0")...UInt8(ascii: "9"): digit = byte - zero
+                case UInt8(ascii: "a")...UInt8(ascii: "f"): digit = byte - small
+                case UInt8(ascii: "A")...UInt8(ascii: "F"): digit = byte - large
                 default: return nil
                 }
-                n = n << 4 | UInt16(digit)
+                n = (n << 4) | UInt16(digit)
             }
             i += 4
             return n
@@ -284,7 +285,10 @@ struct JSONReader {
                     }
                     i += 2
                     guard let second = unit(), UTF16.isTrailSurrogate(second) else { return nil }
-                    scalar = Unicode.Scalar(0x10000 + (UInt32(first) & 0x3FF) << 10 + (UInt32(second) & 0x3FF))
+                    let high: UInt32 = (UInt32(first) & 0x3FF) << 10
+                    let low: UInt32 = UInt32(second) & 0x3FF
+                    let value: UInt32 = 0x10000 + high + low
+                    scalar = Unicode.Scalar(value)
                 }
                 guard let scalar else { return nil }
                 out.append(contentsOf: String(Character(scalar)).utf8)
@@ -316,7 +320,12 @@ struct JSONReader {
             if digits() == 0 { return nil }
         }
         if !isFraction, !isPower, !isNegative, whole <= 15 {
-            return Double(bytes[first..<at].reduce(0) { $0 * 10 + Int($1 - UInt8(ascii: "0")) })
+            var n = 0
+            for byte in bytes[first..<at] {
+                let digit = Int(byte - UInt8(ascii: "0"))
+                n = n * 10 + digit
+            }
+            return Double(n)
         }
         guard let n = Double(String(decoding: bytes[start..<at], as: UTF8.self)), n.isFinite else { return nil }
         if n == 0 {
