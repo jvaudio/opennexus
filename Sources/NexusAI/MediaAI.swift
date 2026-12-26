@@ -235,6 +235,8 @@ public final class MapRecorder: MapRecording {
 
     public var elapsed: TimeInterval { started.map { Date().timeIntervalSince($0) } ?? 0 }
     public var isListening: Bool { microphone.isListening }
+    /// The finished sentences and the one being said, without a space before or after them.
+    private var allHeard: String { (transcript + " " + volatile).trimmingCharacters(in: .whitespaces) }
 
     public func start() async throws {
         let format = try await speech.prepare()
@@ -255,7 +257,7 @@ public final class MapRecorder: MapRecording {
         } else {
             volatile = text
         }
-        onUpdate?(transcript + (volatile.isEmpty ? "" : " " + volatile))
+        onUpdate?(allHeard)
     }
 
     public func pause() { microphone.pause() }
@@ -266,7 +268,7 @@ public final class MapRecorder: MapRecording {
     public func stop() async -> String {
         release()
         await speech.finish()
-        let t = (transcript + (volatile.isEmpty ? "" : " " + volatile)).trimmingCharacters(in: .whitespaces)
+        let t = allHeard
         started = nil
         return t
     }
