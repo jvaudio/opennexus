@@ -133,7 +133,10 @@ import Testing
             guard copy != canvas, copy.root.children == canvas.root.children else { return -2 }
             // A paste under a topic three deep: every tree of it comes, and none is too deep there.
             let f = CanvasBuilder.fragment(canvas, id: "c1", levels: Canvas.maxDepth - 4)
-            let trees = f.nodes[f.root]?.children ?? []
+            // Only the first is under it; the others are joined to the step they go on from (OPN-490).
+            let under = f.nodes[f.root]?.children ?? []
+            let trees = under + f.floating
+            guard under.count == 1 else { return -5 }
             guard trees.count == Self.trees(n, Canvas.maxDepth - 4),
                 trees.allSatisfy({ f.height(of: $0) < Canvas.maxDepth - 4 })
             else { return -3 }

@@ -386,8 +386,11 @@ import Testing
             let steps = c.nodes.keys.filter { $0 != c.root }
             let parents = c.parentMap()
             #expect(steps.count == n)
-            let underAStep = steps.filter { id in parents[id] != nil && parents[id] != c.root }
-            #expect(underAStep.count + c.relationships.count == n - 1)
+            // Every connection there is: the chain's own and, pasted under a topic, the one to its first step.
+            let joined = steps.filter { parents[$0] != nil }.count + c.relationships.count
+            #expect(joined == (atPoint ? n - 1 : n))
+            #expect(c.nodes[c.root]?.children.count == (atPoint ? 0 : 1))
+            #expect(c.relationships.allSatisfy { $0.from != .topic(c.root) && $0.to != .topic(c.root) })
             let tallest = c.tops.map { c.height(of: $0) }.max() ?? 0
             #expect(tallest < Canvas.maxDepth)
             var opened = c

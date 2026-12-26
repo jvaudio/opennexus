@@ -4,7 +4,7 @@ import Testing
 @testable import NexusFormat
 @testable import NexusInterchange
 
-/// iOS reads XML with `MiniXML` (it has no `XMLDocument`); these check it reads every
+/// The importers read XML with `MiniXML`; these check it reads every
 /// XML the importers see exactly as Foundation's tree does (M47a).
 @Suite struct MiniXMLTests {
     /// Every XML document among the fixtures, loose or inside a package, the Xmind corpus's
@@ -62,7 +62,7 @@ import Testing
                     == f.attribute(forLocalName: local, uri: a.uri)?.stringValue,
                 "\(path) @{\(a.uri ?? "")}\(local)")
         }
-        let fk = f.kids()
+        let fk = (f.children ?? []).compactMap { $0 as? XMLElement }
         let mk = (m.children ?? []).compactMap { $0 as? MiniXMLElement }
         #expect(fk.count == mk.count, "\(path) children")
         for (i, (a, b)) in zip(fk, mk).enumerated() { same(a, b, "\(path)/\(i):\(a.name ?? "")") }

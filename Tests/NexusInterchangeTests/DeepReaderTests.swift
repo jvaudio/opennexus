@@ -1,0 +1,270 @@
+import Foundation
+import NexusFormat
+import Testing
+
+@testable import NexusCore
+@testable import NexusInterchange
+
+/// OPN-482: a file nested deep, in every format that nests, on a thread with a 512 KB stack, which is what the
+/// iPad's import has. Each depth is imported or refused in words. See `docs/plans/0.6-import-readers.md`.
+///
+/// As in `DeepImportTests`, a stack that runs out ends the process, so on the Mac each has one of its own.
+@Suite struct DeepReaderTests {
+    /// The formats, with what in each may nest: topics, and for some what a topic holds.
+    static let kinds = [
+        "opml", "freemind", "freemind note", "mindmanager", "mindmanager task", "mindmanager note", "mindnode", "xmind",
+        "xmind comments", "xmind kept", "xmind summaries", "xmind 8", "xmind 8 note", "xmind 8 callouts", "word",
+        "draw.io", "markdown", "markdown comment", "text",
+    ]
+
+    /// What crashed the first of them, what JSON's parser still reads, as deep as a chain may be long, past it, and
+    /// the ticket's 5,000.
+    static let depths = [25, 100, 160, 250, LongestChain.limit, LongestChain.limit + 1, LongestChain.limit * 10]
+
+    /// `open` for each level, `middle`, and `close` as often.
+    static func nested(_ n: Int, _ open: (Int) -> String, _ middle: String = "", _ close: String) -> String {
+        (1...n).map(open).joined() + middle + String(repeating: close, count: n)
+    }
+
+    static func zip(_ files: [(String, String)]) -> Data {
+        var z = ZipWriter()
+        for (name, text) in files { z.add(name, text) }
+        return z.finish()
+    }
+
+    /// A file of `kind`, `n` levels deep: its name and its bytes.
+    static func file(_ kind: String, _ n: Int) -> (name: String, data: Data) {
+        func xmind8(_ topic: String) -> Data {
+            zip([("content.xml", "<xmap-content><sheet id=\"s\">\(topic)</sheet></xmap-content>")])
+        }
+        func zen(_ topic: String) -> Data { zip([("content.json", "[{\"id\":\"s\",\"rootTopic\":\(topic)}]")]) }
+        func mindManager(_ topic: String) -> Data {
+            zip([("Document.xml", "<ap:Map xmlns:ap=\"x\"><ap:OneTopic>\(topic)</ap:OneTopic></ap:Map>")])
+        }
+        let spans = nested(n, { _ in "<div>" }, "deep", "</div>")
+        switch kind {
+        case "opml":
+            let topics = nested(n, { "<outline text=\"t\($0)\">" }, "", "</outline>")
+            return ("f.opml", Data("<opml version=\"2.0\"><head/><body>\(topics)</body></opml>".utf8))
+        case "freemind":
+            let topics = nested(n, { "<node TEXT=\"t\($0)\">" }, "", "</node>")
+            return ("f.mm", Data("<map version=\"1.0.1\">\(topics)</map>".utf8))
+        case "freemind note":
+            let note = "<richcontent TYPE=\"NOTE\">\(spans)</richcontent>"
+            return ("f.mm", Data("<map version=\"1.0.1\"><node TEXT=\"t1\">\(note)</node></map>".utf8))
+        case "mindmanager", "mindmanager task":
+            let topics = nested(
+                n, { "<ap:Topic OId=\"\($0)\"><ap:Text PlainText=\"t\($0)\"/><ap:SubTopics>" }, "",
+                "</ap:SubTopics></ap:Topic>")
+            // The last topic waits for the first, which is found and changed once all are read.
+            let link =
+                kind == "mindmanager"
+                ? ""
+                : "<ap:Relationship DependencyType=\"FS\"><ap:ObjectReference OIdRef=\"1\"/>"
+                    + "<ap:ObjectReference OIdRef=\"\(n)\"/></ap:Relationship>"
+            let map = "<ap:Map xmlns:ap=\"x\"><ap:OneTopic>\(topics)</ap:OneTopic>\(link)</ap:Map>"
+            return ("f.mmap", zip([("Document.xml", map)]))
+        case "mindmanager note":
+            let note = "<ap:NotesGroup><ap:NotesXhtmlData>\(spans)</ap:NotesXhtmlData></ap:NotesGroup>"
+            return ("f.mmap", mindManager("<ap:Topic><ap:Text PlainText=\"t1\"/>\(note)</ap:Topic>"))
+        case "mindnode":
+            let topics = nested(
+                n, { "<dict><key>title</key><string>t\($0)</string><key>subnodes</key><array>" }, "", "</array></dict>")
+            let plist = "<plist version=\"1.0\"><dict><key>mainNodes</key><array>\(topics)</array></dict></plist>"
+            return ("f.mindnode", zip([("contents.xml", plist)]))
+        case "xmind":
+            let topics = nested(
+                n, { "{\"id\":\"\($0)\",\"title\":\"t\($0)\",\"children\":{\"attached\":[" }, "", "]}}")
+            return ("f.xmind", zen(topics))
+        case "xmind comments":
+            let replies = nested(n, { "[{\"content\":\"c\($0)\",\"replies\":" }, "[]", "}]")
+            return ("f.xmind", zen("{\"id\":\"1\",\"title\":\"t1\",\"comments\":\(replies)}"))
+        case "xmind kept":
+            return ("f.xmind", zen("{\"id\":\"1\",\"title\":\"t1\",\"other\":\(nested(n, { _ in "[" }, "1", "]"))}"))
+        case "xmind summaries":
+            let topics = nested(
+                n,
+                {
+                    "{\"id\":\"\($0)\",\"title\":\"t\($0)\",\"summaries\":[{\"range\":\"(0,0)\",\"topicId\":\"\($0 + 1)\"}],"
+                        + "\"children\":{\"attached\":[{\"id\":\"a\($0)\",\"title\":\"a\"}],\"summary\":["
+                }, "", "]}}")
+            return ("f.xmind", zen(topics))
+        case "xmind 8":
+            let topics = nested(
+                n, { "<topic id=\"\($0)\"><title>t\($0)</title><children><topics type=\"attached\">" }, "",
+                "</topics></children></topic>")
+            return ("f.xmind", xmind8(topics))
+        case "xmind 8 note":
+            return ("f.xmind", xmind8("<topic id=\"1\"><title>t1</title><notes><html>\(spans)</html></notes></topic>"))
+        case "xmind 8 callouts":
+            let topics = nested(
+                n, { "<topic id=\"\($0)\"><title>t\($0)</title><children><topics type=\"callout\">" }, "",
+                "</topics></children></topic>")
+            return ("f.xmind", xmind8(topics))
+        case "word":
+            let text = nested(n, { _ in "<w:ins>" }, "<w:r><w:t>t1</w:t></w:r>", "</w:ins>")
+            return (
+                "f.docx",
+                zip([
+                    ("word/document.xml", "<w:document xmlns:w=\"w\"><w:body><w:p>\(text)</w:p></w:body></w:document>")
+                ])
+            )
+        case "draw.io":
+            let cells = nested(n, { "<g id=\"\($0)\">" }, "<mxCell id=\"a\" vertex=\"1\" value=\"t1\"/>", "</g>")
+            return ("f.drawio", Data("<mxGraphModel>\(cells)</mxGraphModel>".utf8))
+        case "text": return ("f.txt", Data(DeepImportTests.indented(n, "").utf8))
+        default:
+            let comment = kind == "markdown" ? "" : "\n## Comments\n\n- **t\(n)** · Ana · 2026-10-20T14:03:00Z: Why?\n"
+            return ("f.md", Data((DeepImportTests.indented(n, "- ") + comment).utf8))
+        }
+    }
+
+    /// What a file `n` levels deep is answered with: how many topics it makes, or why it is refused.
+    static func answer(_ kind: String, _ n: Int, bytes: Int = SmallStack.size) throws -> String {
+        let (name, data) = file(kind, n)
+        let result = SmallStack.run(bytes: bytes) { () -> String in
+            do {
+                let c = try Interchange.importFile(name: name, data: data).canvases[0]
+                let comments = c.nodes.values.reduce(0) { $0 + $1.comments.count }
+                let waits = c.nodes.values.reduce(0) { $0 + ($1.todo?.after.count ?? 0) }
+                return "\(c.nodes.count) topics" + (comments > 0 ? ", \(comments) comments" : "")
+                    + (waits > 0 ? ", \(waits) waits" : "")
+            } catch { return "\(error)" }
+        }
+        return try #require(result, "\(kind), \(n) deep, never ended").get()
+    }
+
+    /// Imported, with every topic there is, or refused in one of these ways.
+    static func check(_ kind: String) throws {
+        let imported: (Int) -> String =
+            switch kind {
+            case "freemind note", "mindmanager note", "xmind kept", "xmind 8 note", "word", "draw.io":
+                { _ in "1 topics" }
+            case "xmind comments": { "1 topics, \($0) comments" }
+            // Only a topic in the main tree can have a summary or a callout here, so the first level's is kept.
+            case "xmind summaries": { _ in "4 topics" }
+            case "xmind 8 callouts": { _ in "2 topics" }
+            case "mindmanager task": { "\($0) topics, 1 waits" }
+            case "markdown comment": { "\($0) topics, 1 comments" }
+            default: { "\($0) topics" }
+            }
+        for n in depths {
+            let made = try answer(kind, n)
+            let why = made.split(separator: ": ").last.map(String.init) ?? ""
+            let refusals = ["it is nested too deep to be read", LongestChain.reason]
+            #expect(made == imported(n) || refusals.contains(why), "\(kind), \(n) deep: \(made)")
+            // JSON's parser reads 512 levels, and an Xmind topic is three.
+            if n <= 160 { #expect(made == imported(n), "\(kind), \(n) deep: \(made)") }
+        }
+    }
+
+    @Test(arguments: kinds) func eachDepthIsAnswered(_ kind: String) async throws {
+        #if os(macOS) && compiler(>=6.3)
+        await #expect(processExitsWith: .success) { [kind] in try DeepReaderTests.check(kind) }
+        #else
+        try Self.check(kind)
+        #endif
+    }
+
+    /// A share link's outline, as deep as its parser can have read it: two levels of JSON for each topic. The parser
+    /// is `CanonicalJSON`'s, before this.
+    static func shareLink() throws {
+        let n = 250
+        var outline: JSONValue = ["id": .string("\(n)"), "children": []]
+        for i in (1..<n).reversed() { outline = ["id": .string("\(i)"), "children": [outline]] }
+        let topics = Dictionary(
+            uniqueKeysWithValues: (1...n).map { ("\($0)", JSONValue.object(["text": .string("t\($0)")])) })
+        let bundle: JSONValue = [
+            "format": "opennexus-viewer",
+            "canvases": [["id": "c", "title": "", "outline": [outline], "topics": .object(topics)]],
+        ]
+        let result = SmallStack.run { try ViewerBundleImport.parse(bundle, name: "f").canvases[0].nodes.count }
+        #expect(try #require(result, "never ended").get() == n)
+    }
+
+    @Test func aShareLinksOutline() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { try DeepReaderTests.shareLink() }
+        #else
+        try Self.shareLink()
+        #endif
+    }
+
+    // MARK: Pasted
+
+    /// A chain that goes on in more trees, pasted under a topic of a map that has a floating one: the connections it
+    /// had, one to where it is pasted, and no other (OPN-490).
+    @Test func aPastedChainAddsNoConnection() throws {
+        let n = 450
+        let text = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        let (ic, _) = try #require(Interchange.parsePasted(text))
+        var c = Canvas(id: "c1", title: "", rootText: "Map")
+        var undo = UndoStack()
+        try c.edit("Paste", undo: &undo) { e in
+            e.addFloating(at: CanvasPoint(x: 5, y: 5), text: "Aside")
+            let host = try e.addChild(of: e.canvas.root, text: "Host")
+            let f = CanvasBuilder.fragment(ic, id: "c1", levels: Canvas.maxDepth - e.canvas.depth(of: host) - 1)
+            let ids = try e.paste(f, under: host)
+            #expect(ids.map { e.canvas.nodes[$0]?.text } == ["a1", "a255"])
+        }
+        var made = DeepImportTests.Made()
+        made.read(c)
+        let expected = ["Map Host ", "Host a1 "] + (1..<n).map { "a\($0) a\($0 + 1) " }
+        #expect(made.connections.sorted() == expected.sorted())
+        #expect(c.floating.count == 2 && Set(c.floating.compactMap { c.nodes[$0]?.position }).count == 2)
+        #expect(c.validate().isEmpty && c.repair().isEmpty)
+    }
+
+    // MARK: Out and in again
+
+    /// A chain that goes on in a second tree, and a branch of another three deep: out as each kind of text and in
+    /// again, three times, it is the same topics and the same connections (OPN-491).
+    static func trips() throws {
+        let n = 300
+        let chain =
+            "flowchart TD\na1[\"A & B\"]\n" + (1..<n).map { "a\($0) -->|to \($0 + 1)| a\($0 + 1)\n" }.joined()
+            + "a254 --> b1 --> b2 --> b3\na3 -.->|see| a280\n"
+        let outline = indented(n)
+        let kinds: [(name: String, text: String, write: @Sendable (Canvas) -> String)] = [
+            ("f.mmd", chain, { MermaidFormat.export($0) }), ("f.drawio", chain, { DrawIOFormat.export($0) }),
+            ("m.mmd", outline, { MermaidFormat.mindmap($0) }), ("f.puml", outline, { PlantUMLFormat.export($0) }),
+            ("f.txt", outline, { IndentedText.export($0) }), ("f.md", outline, { MarkdownFormat.export($0) }),
+            ("f.opml", outline, { OPMLFormat.export($0) }),
+        ]
+        for (name, text, write) in kinds {
+            let result = SmallStack.run { () -> [DeepImportTests.Made] in
+                let first = text == chain ? "f.mmd" : "f.txt"
+                var c = try Interchange.importFile(name: first, data: Data(text.utf8)).canvases[0]
+                var out: [DeepImportTests.Made] = []
+                for trip in 0...3 {
+                    var made = DeepImportTests.Made()
+                    made.read(c)
+                    made.relationships = c.relationships.count
+                    made.repairs = c.validate()
+                    out.append(made)
+                    if trip < 3 { c = try Interchange.importFile(name: name, data: Data(write(c).utf8)).canvases[0] }
+                }
+                return out
+            }
+            let trips = try #require(result, "\(name) never ended").get()
+            let first = trips[0]
+            #expect(
+                first.topics.count == (text == chain ? n + 3 : n) && first.relationships > 0 && first.repairs.isEmpty)
+            for (i, trip) in trips.enumerated().dropFirst() {
+                #expect(trip.topics.count == first.topics.count, "\(name), trip \(i)")
+                #expect(trip.connections.sorted() == first.connections.sorted(), "\(name), trip \(i)")
+                #expect(trip.relationships == first.relationships && trip.repairs.isEmpty, "\(name), trip \(i)")
+            }
+        }
+    }
+
+    private static func indented(_ n: Int) -> String { DeepImportTests.indented(n, "") }
+
+    @Test func aContinuedBranchGoesOutAndComesBack() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { try DeepReaderTests.trips() }
+        #else
+        try Self.trips()
+        #endif
+    }
+}
