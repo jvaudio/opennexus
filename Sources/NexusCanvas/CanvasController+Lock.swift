@@ -35,6 +35,8 @@ extension CanvasController {
         tagHighlight = []
         focusedViolation = nil
         focusRoot = nil
+        // The sizes of the texts are kept by the texts.
+        builder.measurer.clearCache()
     }
 
     // MARK: Commands from outside (Shortcuts, Siri)

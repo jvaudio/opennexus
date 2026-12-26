@@ -77,6 +77,7 @@ public final class TouchDocument: UIDocument {
     public static func create(at url: URL, model: DocumentModel) async throws -> TouchDocument {
         let doc = TouchDocument(fileURL: url)
         doc.store.replace(with: model)
+        doc.wasOpen = true
         doc.isFresh = true
         let saved = await withCheckedContinuation { c in
             doc.save(to: url, for: .forCreating) { c.resume(returning: $0) }
@@ -126,45 +127,88 @@ public final class TouchDocument: UIDocument {
     /// A save has ended, written or failed: what its contents held counts as on disk only
     /// when it was written (a merged conflict copy is remembered then; review of #37).
     /// `UIDocument`'s autosave comes through here too.
+    /// `UIDocument` calls this on the main thread, as the app does: it makes the contents before it returns, on
+    /// the calling thread, and those are the main actor's. So what's read of the document here assumes that.
     public nonisolated override func save(
         to url: URL, for saveOperation: UIDocument.SaveOperation, completionHandler: ((Bool) -> Void)? = nil
     ) {
-        nonisolated(unsafe) let (me, done) = (self, completionHandler)
+        save(to: url, for: saveOperation, again: 2, Done(call: completionHandler))
+    }
+
+    /// Who asked for a save, told of its end where `UIDocument` tells it: on the main thread.
+    private struct Done: @unchecked Sendable {
+        var call: ((Bool) -> Void)?
+    }
+
+    /// What a save that's about to start may do.
+    private enum Start: Sendable {
+        case refused, unchanged
+        /// Once a change to the file is taken in, which waits for the save before this one.
+        case waits
+        case goes(DocumentSaves.Save, check: Int?)
+    }
+
+    private func start(_ url: URL, _ saveOperation: UIDocument.SaveOperation) -> Start {
         // A document of a type that didn't load writes nothing (OPN-297); it is never marked
         // edited either (`updateChangeCount`), so only a save asked for in code gets here.
-        if MainActor.assumeIsolated({ me.store.readOnlyMessage != nil }) {
-            done?(false)
-            return
-        }
+        if store.readOnlyMessage != nil { return .refused }
+        let isOwn = SessionFile.isOwnFile(fileURL, url)
+        if isOwn, mergeWaits { return .waits }
         // The file was given another password elsewhere: nothing goes over it until that opens it (OPN-514).
+        if isOwn, store.saveRefusal != nil { return .refused }
         // What a locked document holds was read from the file: there's nothing to write, and it may be older.
-        let (isHeld, isUnchanged) = MainActor.assumeIsolated {
-            let isOwn = SessionFile.isOwnFile(me.fileURL, url)
-            me.saveCheck.begin(isOwn ? SessionFile.fileCheck(me.store, at: me.fileURL, sealed: me.lockedFiles) : nil)
-            return (isOwn && me.store.saveRefusal != nil, isOwn && me.lockedFiles != nil)
+        if isOwn, lockedFiles != nil {
+            guard SessionFile.isGone(url) else { return .unchanged }
+            // With its file gone, it's nowhere else: nobody is told that it was saved.
+            onError?(SessionFile.NothingSaved().localizedDescription)
+            return .refused
         }
-        // With its file gone, what a locked document holds is nowhere else: nobody is told that it was saved.
-        if isUnchanged, !isHeld, SessionFile.isGone(url) {
-            MainActor.assumeIsolated { me.onError?(SessionFile.NothingSaved().localizedDescription) }
-            done?(false)
+        // A new document has no file that anyone could have changed.
+        let isNew = saveOperation == .forCreating
+        let check = isOwn && !isNew ? SessionFile.fileCheck(store, at: fileURL, sealed: lockedFiles) : nil
+        return .goes(saves.begin(), check: check.map(saveCheck.begin))
+    }
+
+    /// `again`: how often it's tried once more when the file was changed meanwhile. Whoever asked for the save
+    /// hears of the last one, so a document that closes has the change and its own edits in its file.
+    private nonisolated func save(
+        to url: URL, for saveOperation: UIDocument.SaveOperation, again: Int, _ done: Done
+    ) {
+        nonisolated(unsafe) let me = self
+        let (save, check): (DocumentSaves.Save, Int?)
+        switch MainActor.assumeIsolated({ me.start(url, saveOperation) }) {
+        case .refused:
+            done.call?(false)
             return
-        }
-        if isHeld || isUnchanged {
-            if !isHeld { updateChangeCount(.cleared) }
-            done?(!isHeld)
+        case .unchanged:
+            updateChangeCount(.cleared)
+            done.call?(true)
             return
+        case .waits:
+            MainActor.assumeIsolated {
+                me.afterMerge.append { me.save(to: url, for: saveOperation, again: again, done) }
+            }
+            return
+        case .goes(let begun, let number): (save, check) = (begun, number)
         }
         // UIDocument makes this save's contents during `super.save`, on this queue (the main one).
-        let save = MainActor.assumeIsolated { me.saves.begin() }
         super.save(to: url, for: saveOperation) { ok in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    if let check { me.saveCheck.ended(check) }
                     me.ended(save, ok: ok)
-                    // The file has another password now: the document is in doubt, and asks for it.
-                    if me.saveCheck.takeRefusal() { me.mergeFromDisk() }
+                    guard !ok else { return }
+                    // The file has another password now: the document is in doubt, and asks for it. Or it was
+                    // only changed: that's taken in, and the save tried again.
+                    let refusal = me.saveCheck.takeRefusal()
+                    if refusal != nil { me.mergeFromDisk() }
+                    if refusal == .changed, again > 0, me.lockedFiles == nil, me.store.ai.fileDoubt == nil {
+                        return me.save(to: url, for: saveOperation, again: again - 1, done)
+                    }
+                    done.call?(false)
                 }
             }
-            done?(ok)
+            if ok { done.call?(true) }
         }
         MainActor.assumeIsolated { me.saves.called(save) }
     }
@@ -172,6 +216,12 @@ public final class TouchDocument: UIDocument {
     /// Word of a save's end.
     func ended(_ save: DocumentSaves.Save, ok: Bool) {
         saves.ended(save, ok: ok, store: store, fileURL: fileURL)
+        guard mergeWaits else { return }
+        mergeFromDisk()
+        guard !mergeWaits else { return }
+        let next = afterMerge
+        afterMerge = []
+        for save in next { save() }
     }
 
     /// `UIDocument` has the contents written beside the file, away from the main thread, and then puts them in
@@ -180,14 +230,15 @@ public final class TouchDocument: UIDocument {
     public nonisolated override func writeContents(
         _ contents: Any, to url: URL, for saveOperation: UIDocument.SaveOperation, originalContentsURL: URL?
     ) throws {
-        try saveCheck.run()
+        try saveCheck.run(original: originalContentsURL)
         switch contents {
         case let data as Data: try data.write(to: url)
         case let wrapper as FileWrapper:
             try wrapper.write(to: url, options: [], originalContentsURL: originalContentsURL)
         default: throw CocoaError(.fileWriteUnknown)
         }
-        try saveCheck.run()
+        saveCheck.wrote(at: url)
+        try saveCheck.run(original: originalContentsURL)
     }
 
     /// A read-only document (OPN-297) is never marked edited, so autosave and closing write
@@ -414,7 +465,16 @@ public final class TouchDocument: UIDocument {
 
     /// While it's locked nothing is merged, but what the unlock and the next save do follows from it
     /// (OPN-514).
-    public func mergeFromDisk() { take(fileOnDisk()) }
+    /// While a save is under way it isn't known yet which contents the change was made to, and what was deleted
+    /// here since could come back: the merge waits for the save's end, and nothing is sent off this device.
+    public func mergeFromDisk() {
+        mergeWaits = lockedFiles == nil && store.fileBase.isSaving
+        guard !mergeWaits else { return SessionFile.willRead(store) }
+        take(fileOnDisk())
+    }
+    private var mergeWaits = false
+    /// The saves that were asked for meanwhile.
+    private var afterMerge: [@MainActor () -> Void] = []
 
     /// What the document's own file holds now.
     private func fileOnDisk() -> SessionFile.OnDisk {
@@ -507,8 +567,8 @@ public final class TouchDocument: UIDocument {
 
     public nonisolated override func handleError(_ error: any Error, userInteractionPermitted: Bool) {
         super.handleError(error, userInteractionPermitted: userInteractionPermitted)
-        // The password is asked for instead (`save`).
-        if error is SessionFile.AnotherPassword { return }
+        // The password is asked for instead, or the save is tried again (`save`).
+        if error is SessionFile.AnotherPassword || error is SessionFile.ChangedMeanwhile { return }
         let text = error.localizedDescription
         nonisolated(unsafe) let me = self
         DispatchQueue.main.async { MainActor.assumeIsolated { me.onError?(text) } }

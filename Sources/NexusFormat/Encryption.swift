@@ -147,6 +147,19 @@ public enum PackageCrypto {
         return try decrypt(files, with: derive(password: password, info: info))
     }
 
+    // MARK: A key kept for later
+
+    /// `inner` sealed with another key: a document's earlier key stays in memory only like this while it's locked.
+    public static func wrap(_ inner: Key, with key: Key) throws -> [String: Data] {
+        try encrypt(["key": inner.key.withUnsafeBytes { Data($0) }], with: key)
+    }
+
+    /// The key again, for the file that `info` describes.
+    public static func unwrap(_ files: [String: Data], _ info: Info, with key: Key) throws -> Key {
+        guard let raw = try decrypt(files, with: key)["key"], raw.count == 32 else { throw CryptoError.damaged }
+        return Key(info: info, key: SymmetricKey(data: raw))
+    }
+
     // MARK: Files beside the document
 
     /// What a sealed file is: the document it belongs to, what it's for, and which writing of it

@@ -437,11 +437,13 @@ extension DocumentWindowController {
         if let asking = filePasswordSheet, window.sheets.contains(asking) { return true }
         let alert = NSAlert()
         alert.messageText = FilePassword.title(document_.displayName ?? Loc.t("This document"))
-        alert.informativeText = FilePassword.message(hint: document_.filePasswordHint)
+        alert.informativeText = FilePassword.message(hint: document_.filePasswordHint, document_.store)
         let (field, remember) = Self.addPasswordField(to: alert)
         alert.addButton(withTitle: Loc.t("Open"))
         alert.addButton(withTitle: Loc.t("Later")).keyEquivalent = "\u{1B}"
         alert.addButton(withTitle: FilePassword.closeAnyway).hasDestructiveAction = true
+        // The File menu has none, and with the file gone nothing else keeps the whole document.
+        if document_.store.isFileAway { alert.addButton(withTitle: FilePassword.saveAs) }
         alert.window.initialFirstResponder = field
         filePasswordSheet = alert.window
         alert.beginSheetModal(for: window) { [weak self] r in
@@ -449,6 +451,10 @@ extension DocumentWindowController {
                 guard let self else { return }
                 self.filePasswordSheet = nil
                 if r == .alertThirdButtonReturn { return self.document_.close() }
+                if r.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1 {
+                    // Once this sheet has gone.
+                    return DispatchQueue.main.async { self.document_.saveAs(nil) }
+                }
                 // Also when a lock took the sheet down.
                 guard r == .alertFirstButtonReturn else { return }
                 do {

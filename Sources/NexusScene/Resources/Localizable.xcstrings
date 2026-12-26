@@ -1537,8 +1537,36 @@
       "comment" : "UI text (SessionLockMemory.swift)",
       "extractionState" : "migrated"
     },
-    "This document’s file can’t be found now. Enter its new password once it’s back." : {
+    "That’s the password from before. A new one was set here, and it’s the one that opens this window. It goes into the file with the next save." : {
       "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file can’t be found now. Enter its new password once it’s back, or save what’s here as another document." : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "Save As…" : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "The password you set here isn’t in use: it wasn’t saved before the file got another one. This document has the file’s password now. You can set yours again." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "AI requests for this document use only on-device models again. You had turned that off, but it wasn’t saved before the document locked. You can turn it off again." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file was given another password somewhere else, and now it can’t be found. It may come back, so nothing is saved in its place. To keep what’s here, use Save As to make another document of it." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file was given another password somewhere else, and now it can’t be found. It may come back, so nothing is saved in its place. To keep what’s here, export it, or use Save Canvas as Document for each canvas." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "The file was changed somewhere else while it was being saved. That change is added here first, and then it’s saved." : {
+      "comment" : "UI text (DocumentStore.swift)",
       "extractionState" : "migrated"
     },
     "This document’s file isn’t where it was, and nothing was saved. Enter the document’s password, then save it again." : {

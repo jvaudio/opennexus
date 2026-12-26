@@ -183,7 +183,7 @@ final class NexusDocument: FileBaseDocument {
 
     /// While it's locked nothing is merged, but what the unlock and the next save do follows from it
     /// (OPN-514).
-    func mergeFromDisk() {
+    override func mergeFromDisk() {
         guard fileURL != nil else { return }
         let before = store.ai.fileDoubt
         let change = takeFile(fileOnDisk(), focus: focus)

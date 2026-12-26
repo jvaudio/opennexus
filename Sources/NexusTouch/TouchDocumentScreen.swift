@@ -656,7 +656,7 @@ private struct FilePasswordAlert: ViewModifier {
             Text(
                 verbatim: failed
                     ? Loc.t("That password didn’t open it. Try again.")
-                    : FilePassword.message(hint: model.document.filePasswordHint))
+                    : FilePassword.message(hint: model.document.filePasswordHint, model.document.store))
         }
     }
 }

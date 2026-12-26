@@ -107,6 +107,18 @@ public final class DocumentStore {
     @ObservationIgnored public let fileBase = FileBase()
     /// How its file may be encrypted now, as last read or written; more than one while it isn't known which.
     @ObservationIgnored var fileInfos: [PackageCrypto.Info] = []
+    /// A password was set here, and the file still has what it had before; also sealed, while the document is
+    /// locked. Until the document locks for the first time after that, `fileSeal` says so itself.
+    @ObservationIgnored var fileBefore: FileBefore?
+    @ObservationIgnored var sealedBefore: FileBefore.Sealed?
+    /// The document's password isn't in its file yet.
+    var hasUnsavedPassword: Bool {
+        if case .changing = fileSeal { true } else { fileBefore != nil }
+    }
+    /// The file wasn't there when it was last looked at.
+    @ObservationIgnored public internal(set) var isFileAway = false
+    /// The AI lock was turned off here, and the document locked before that was in the file for certain.
+    @ObservationIgnored var lockWasTurnedOff = false
     /// The same for what the saves under way write, by their number.
     @ObservationIgnored var savingAs: [Int: PackageCrypto.Info?] = [:]
     /// How what's kept on disk about this document outside its own file is written, with the
@@ -131,6 +143,27 @@ public final class DocumentStore {
     public func say(_ text: String) {
         if let onNotice { onNotice(text) } else if !notices.contains(text) { notices.append(text) }
     }
+    /// Said once what's going on now is over, so that no other word takes its place.
+    private func sayNext(_ text: String) {
+        DispatchQueue.main.async { [weak self] in self?.say(text) }
+    }
+
+    /// The document has another password than the one the person set here.
+    func sayPasswordDropped() {
+        sayNext(
+            Loc.t(
+                "The password you set here isn’t in use: it wasn’t saved before the file got another one. This document has the file’s password now. You can set yours again."
+            ))
+    }
+
+    /// The AI lock is back after an unlock (D929).
+    func sayLockIsBack() {
+        sayNext(
+            Loc.t(
+                "AI requests for this document use only on-device models again. You had turned that off, but it wasn’t saved before the document locked. You can turn it off again."
+            ))
+    }
+
     /// The document's contents are being made for its own file (`SessionFile.willSave`), for
     /// the save with that ticket.
     @ObservationIgnored public var onWillSaveFile: ((SaveTicket) -> Void)?
@@ -613,8 +646,28 @@ public final class DocumentStore {
     public var saveRefusal: String? {
         switch ai.fileDoubt {
         case nil, .unread: return nil
-        case .sealed, .changed, .unlocking: return ai.sealed ? Self.lockedMessage : Self.anotherPassword
+        case _ where ai.sealed: return Self.lockedMessage
+        case .changed, .unlocking: return Self.changedMeanwhile
+        case .sealed where isFileAway: return Self.fileIsAway(on: .current)
+        case .sealed: return Self.anotherPassword
         }
+    }
+
+    /// That file is gone. Nothing is saved in its place (D929), so this says where what's here can go.
+    static func fileIsAway(on device: HostDevice) -> String {
+        device == .mac
+            ? Loc.t(
+                "This document’s file was given another password somewhere else, and now it can’t be found. It may come back, so nothing is saved in its place. To keep what’s here, use Save As to make another document of it."
+            )
+            : Loc.t(
+                "This document’s file was given another password somewhere else, and now it can’t be found. It may come back, so nothing is saved in its place. To keep what’s here, export it, or use Save Canvas as Document for each canvas."
+            )
+    }
+
+    nonisolated static var changedMeanwhile: String {
+        Loc.t(
+            "The file was changed somewhere else while it was being saved. That change is added here first, and then it’s saved."
+        )
     }
 
     nonisolated static var anotherPassword: String {
@@ -627,7 +680,9 @@ public final class DocumentStore {
     /// as another one, which is the document's from here on (`isAnother`). What was written has the lock, and
     /// so has the window.
     func savedInDoubt(asAnother isAnother: Bool = false) {
-        guard ai.fileDoubt != nil else { return }
+        guard let doubt = ai.fileDoubt else { return }
+        // It came while the save was under way, whose contents know nothing of it: the file is read next.
+        if !isAnother, doubt == .changed || doubt == .unlocking { return }
         lockCopy(.fileUnread)
         if isAnother || ai.fileDoubt == .unread { noFileDoubt() }
     }
@@ -700,6 +755,7 @@ public final class DocumentStore {
     public func setAILocalOnly(_ on: Bool) -> Bool {
         guard ai.flagGoverns || (on && ai.canChangeLock) else { return false }
         if !on { noFileDoubt() }
+        lockWasTurnedOff = false
         if !on, ai.doubt != nil {
             onDoubtLifted?()
             noDoubt()

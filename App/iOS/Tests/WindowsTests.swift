@@ -578,15 +578,17 @@ extension HostedTests {
             await made.close()
         }
 
-        /// A canvas is saved, and deleted before word of the save's end came; another device changed the file it
-        /// wrote. The merge waits for that word: the canvas doesn't come back, and what was changed is here.
+        /// A topic is saved, and deleted before word of the save's end came; another device changed the file it
+        /// wrote. The merge waits for that word: the topic doesn't come back, and what was changed is here.
         @Test func aMergeWaitsForTheSaveUnderWay() async throws {
             let url = try map("waits")
             let scene = TouchScene()
             await scene.open(url)?.value
             let m = try #require(scene.document)
             let (document, store) = (m.document, m.document.store)
-            m.controller.addCanvas(NexusCore.Canvas(id: "c9", title: "Added", rootText: "Added"))
+            let before = Set(m.controller.canvas.nodes.keys)
+            _ = m.controller.perform("Add") { e in _ = try? e.addChild(of: e.canvas.root, text: "Added") }
+            let topic = try #require(m.controller.canvas.nodes.keys.first { !before.contains($0) })
             let save = document.saves.begin()
             _ = try document.contentsOnMain()
             document.saves.called(save)
@@ -595,14 +597,11 @@ extension HostedTests {
             theirs.aiLocalOnly = true
             try FileManager.default.removeItem(at: url)
             try NexusPackage.write(theirs, to: url)
-            store.commitDocument("Delete", focus: "c1") {
-                $0.canvases["c9"] = nil
-                $0.canvasOrder.removeAll { $0 == "c9" }
-            }
+            _ = m.controller.perform("Delete") { e in _ = try? e.delete([topic]) }
             document.mergeFromDisk()
             #expect(store.model.canvases["c1"]?.title != "Changed elsewhere" && !store.ai.allowsCloud)
             document.ended(save, ok: true)
-            #expect(store.model.canvases["c9"] == nil && store.model.aiLocalOnly)
+            #expect(store.model.canvases["c1"]?.nodes[topic] == nil && store.model.aiLocalOnly)
             #expect(store.model.canvases["c1"]?.title == "Changed elsewhere" && store.saveRefusal == nil)
             await document.close()
         }
