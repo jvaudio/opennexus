@@ -105,11 +105,7 @@ extension SecondFileTests {
     func aQuestionThatWaitedGoesIntoItsOwnChat(_ wait: WaitsFor, _ leaves: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let mac = mac()
-        let reply = RecordedTransport.Response(text: DocumentAITests.reply)
-        let r =
-            wait == .listing
-            ? RoutedCanvas("ollama", model: "plain:latest", responses: [AIRoutingTests.tags, reply])
-            : RoutedCanvas(responses: [reply])
+        let r = RoutedCanvas(wait == .listing ? nil : "openai", responses: [.init(text: DocumentAITests.reply)])
         let (c, store) = (r.c, r.h.store)
         r.prefs.set("privacy.keepChats", "document")
         c.addCanvas(Canvas(id: "c2", title: "Two", rootText: "Two"))
@@ -117,8 +113,22 @@ extension SecondFileTests {
         c.aiPanelVisible = true
         let own = c.newChat()
         c.updateChat(own) { $0.messages = Self.asked("", "Mine?", "Mine.").messages }
+        // Choosing the server asks for its listing at once, and a recorded one may be read before the question
+        // is asked, which then has nothing to wait for. This one comes when it's told to, and the server is
+        // chosen last, as a listing isn't waited for long.
+        let server = HeldTransport()
+        if wait == .listing {
+            let settings = ProviderSettings(
+                prefs: r.prefs, keys: ProviderKeys(store: MemorySecrets()), device: .mac,
+                network: { ProviderNetwork(gating: server) { true } })
+            settings.setEnabled(true, for: "ollama")
+            settings.setModel("plain:latest", for: "ollama")
+            try #require(settings.choose("ollama"))
+            store.ai.follow(r.prefs) { settings }
+        }
 
         c.ask("Summarize", action: .summarize)
+        if wait == .listing { await server.pending() }
         #expect((c.aiConsent != nil) == (wait == .consent))
         #expect(said(store.model.chats) == [["Mine?", "Mine."]], "it waits")
         var disk = store.model
@@ -130,8 +140,15 @@ extension SecondFileTests {
         if leaves {
             c.switchCanvas(to: "c2")
             c.dropStaleConsent()
-        } else if wait == .consent {
-            r.send()
+        }
+        switch wait {
+        case .listing:
+            server.release(#"{"models":[{"name":"plain:latest"}]}"#)
+            if !leaves {
+                await server.pending()
+                server.release(DocumentAITests.reply)
+            }
+        case .consent: if !leaves { r.send() }
         }
         await r.finish()
 
@@ -140,7 +157,8 @@ extension SecondFileTests {
         let mine = try #require(store.model.chats.last)
         #expect(mine.id != own && mine.canvas == "c1")
         #expect(c.aiConsent == nil)
-        #expect(r.transport.requests.filter { $0.url.path() != "/api/tags" }.count == (leaves ? 0 : 1))
+        let sent = server.sent.filter { !$0.hasSuffix("/api/tags") }.count + r.transport.requests.count
+        #expect(sent == (leaves ? 0 : 1))
         if leaves {
             #expect(c.chats.isEmpty, "not with the canvas shown now")
             c.switchCanvas(to: "c1")
