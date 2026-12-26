@@ -5,6 +5,7 @@ import Testing
 
 @testable import NexusCanvas
 @testable import NexusCore
+@testable import NexusFormat
 @testable import NexusInterchange
 @testable import NexusKeys
 @testable import NexusScene
@@ -413,6 +414,67 @@ import Testing
             #expect(
                 h.controller.toast?.text
                     == "Clipboard: it has a chain of more than \(LongestChain.limit) topics, each joined to the next")
+        }
+    }
+
+    /// What a paste that would make a chain over the limit is answered with.
+    static let tooLong = "Clipboard: it has a chain of more than \(LongestChain.limit) topics, each joined to the next"
+
+    /// One line of text is measured as an outline is: refused at the end of a chain at the limit, and pasted where it
+    /// makes no chain longer.
+    @Test func aLinePastedOnAChainAtTheLimitIsRefused() throws {
+        let h = CanvasHarness(model: .blank(type: .flowchart, title: "Branch"), width: 1200, height: 800)
+        h.controller.pasteboard = MemoryPasteboard()
+        // The topic the chain is pasted under is its first step.
+        let n = LongestChain.limit - 1
+        let chain = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        h.controller.pasteboard.setString(chain, forType: .string)
+        h.controller.paste()
+        #expect(h.canvas.nodes.count == LongestChain.limit)
+        h.controller.pasteboard.setString("One more", forType: .string)
+        for (name, isRefused) in [("a\(n)", true), ("a7", false), ("Branch", false)] {
+            let parent = try #require(h.canvas.nodes.first { $0.value.text == name }?.key)
+            h.controller.select(parent)
+            let before = h.canvas
+            h.controller.paste()
+            if isRefused {
+                #expect(h.canvas == before, "\(name)")
+                #expect(h.controller.toast?.text == Self.tooLong)
+            } else {
+                let last = try #require(h.canvas.nodes[parent]?.children.last)
+                #expect(h.canvas.nodes[last]?.text == "One more" && h.canvas.nodes.count == before.nodes.count + 1)
+            }
+        }
+    }
+
+    /// A copied zone is measured too, by either way to paste one: a chain at the limit in it is pasted, and one
+    /// over it, which a document can bring, isn't.
+    @Test func aZoneWithAChainTooLongIsNotPasted() throws {
+        for n in [LongestChain.limit, LongestChain.limit + 1] {
+            var c = Canvas(id: "c1", title: "", rootText: "Map")
+            var undo = UndoStack()
+            let zone = c.edit("Zone", undo: &undo) { e -> String in
+                let steps = (1...n).map { e.addFloating(at: CanvasPoint(x: 0, y: Double($0) * 80), text: "z\($0)") }
+                for (a, b) in zip(steps, steps.dropFirst()) { e.connect(a, to: b) }
+                return e.addZone(
+                    title: "Steps", origin: CanvasPoint(x: -40, y: 0), width: 400, height: 400, members: steps)
+            }
+            let copied = CanonicalJSON.data(c.zoneFragment([zone]).json)
+            for atPoint in [false, true] {
+                let h = CanvasHarness(model: .blank(type: .flowchart, title: "Branch"), width: 1200, height: 800)
+                h.controller.pasteboard = MemoryPasteboard()
+                h.controller.pasteboard.setData(copied, forType: .nexusFragment)
+                let before = h.canvas
+                if atPoint { h.controller.paste(at: CGPoint(x: 400, y: 300)) } else { h.controller.paste() }
+                if n > LongestChain.limit {
+                    #expect(h.canvas == before && h.controller.selectedElement == nil)
+                    #expect(h.controller.toast?.text == Self.tooLong)
+                } else {
+                    let pasted = try #require(h.canvas.zones.first)
+                    #expect(pasted.members.count == n && h.canvas.relationships.count == n - 1)
+                    #expect(h.controller.selectedElement == .zone(pasted.id))
+                }
+            }
         }
     }
 
