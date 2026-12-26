@@ -693,7 +693,7 @@ struct MaskSheet: View {
             SheetHeader(title: Loc.t("Data masking"), hint: Loc.t("⌘K › Mask"), framework: Loc.t("Natural Language")) {
                 controller.closeAISheet()
             }
-            if let h = hits.first(where: { !draft.excluded.contains($0.id) }) { maskPreview(h) }
+            if let h = hits.first(where: draft.masks) { maskPreview(h) }
             HStack(spacing: 6) {
                 ForEach(Masker.counts(hits), id: \.0) { k, n in
                     Text("\(k.title) \(n)")
@@ -708,11 +708,7 @@ struct MaskSheet: View {
                     if hits.isEmpty { Text("Nothing to mask on this canvas.").foregroundStyle(.chromeSecondary) }
                     ForEach(hits) { h in
                         Toggle(
-                            isOn: Binding(
-                                get: { !draft.excluded.contains(h.id) },
-                                set: { on in
-                                    if on { draft.excluded.remove(h.id) } else { draft.excluded.insert(h.id) }
-                                })
+                            isOn: Binding(get: { draft.masks(h) }, set: { draft.setMasks($0, h) })
                         ) {
                             HStack {
                                 Text(h.text).font(.chrome(13, design: .monospaced))
@@ -730,7 +726,7 @@ struct MaskSheet: View {
             HStack {
                 Spacer()
                 Button("Make masked copy") {
-                    controller.makeMaskedCopy(hits.filter { !draft.excluded.contains($0.id) })
+                    controller.makeMaskedCopy(controller.hitsToMask)
                     controller.closeAISheet()
                 }
                 .buttonStyle(.borderedProminent)

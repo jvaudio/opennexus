@@ -446,13 +446,39 @@ final class StandInRecorder: MapRecording {
         #expect(r.c.aiSheetDraft === draft && draft.target == "fr" && draft.busy)
         r.c.openAISheet(.mask)
         #expect(r.c.aiSheetDraft !== draft && !r.c.aiSheetDraft.busy)
-        r.c.aiSheetDraft.excluded = ["hit"]
+        let hit = Masker.scan(Canvas(id: "c1", title: "", rootText: "dana@acme.io"))[0]
+        r.c.aiSheetDraft.setMasks(false, hit)
+        #expect(!r.c.aiSheetDraft.masks(hit))
         r.c.closeAISheet()
-        #expect(r.c.aiSheetDraft.excluded.isEmpty)
+        #expect(r.c.aiSheetDraft.masks(hit))
         r.c.aiSheet = .sticker(r.h.canvas.root)
         r.c.aiSheetDraft.images = [Data("sticker".utf8)]
         r.h.store.seal(showing: Self.placeholder(r.h.canvas.root))
         #expect(r.c.aiSheetDraft.images.isEmpty)
+    }
+
+    /// What the person said not to mask is that text. Another's text in its place, which can come while Present
+    /// hides the sheet, is masked until the person says otherwise.
+    @Test func anotherTextIsMaskedAgain() throws {
+        let h = CanvasHarness()
+        let c = h.controller
+        let root = h.canvas.root
+        func say(_ text: String) {
+            var after = h.store.model
+            after.canvases[c.canvasID]?.nodes[root]?.text = text
+            h.store.applyRemote(h.store.model.canvasSetPatch(to: after, focus: c.canvasID, actionName: ""))
+        }
+        say("Ask press@acme.io")
+        c.openAISheet(.mask)
+        let hit = try #require(c.maskHits.first { $0.kind == .emails })
+        c.aiSheetDraft.setMasks(false, hit)
+        #expect(!c.hitsToMask.contains { $0.kind == .emails })
+        c.startPresent()
+        say("Ask dana@acme.io")
+        c.endPresent()
+        #expect(c.hitsToMask.filter { $0.kind == .emails }.map(\.text) == ["dana@acme.io"])
+        say("Ask press@acme.io")
+        #expect(!c.hitsToMask.contains { $0.kind == .emails }, "the text that was left is left")
     }
 
     static func fields(in view: NSView) -> [NSTextField] {

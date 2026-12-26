@@ -26,13 +26,19 @@ final class AISheetDraft {
     var options = MapTranslator.Options()
     var preview: [String: String] = [:]
     var previewFailed = false
-    /// The hits that aren't to be masked.
-    var excluded: Set<String> = []
+    /// The hits that aren't to be masked, each with its text: another text in the same place is masked.
+    private var excluded: Set<Masker.Hit> = []
     // Sticker: `prompt` is nil until the sheet has filled it in from the topic.
     var prompt: String?
     var style = StickerMaker.Style.animation
     var images: [Data] = []
     var error: String?
+
+    func masks(_ hit: Masker.Hit) -> Bool { !excluded.contains(hit) }
+
+    func setMasks(_ on: Bool, _ hit: Masker.Hit) {
+        if on { excluded.remove(hit) } else { excluded.insert(hit) }
+    }
 }
 
 /// The system's own models behind the AI sheets and Image to Map, so that tests can stand in for each.
@@ -143,6 +149,9 @@ extension CanvasController {
     // MARK: Data masking
 
     public var maskHits: [Masker.Hit] { Masker.scan(canvas, options: maskOptions) }
+
+    /// Those that the person hasn't said to leave, in the canvas as it is now.
+    var hitsToMask: [Masker.Hit] { maskHits.filter(aiSheetDraft.masks) }
 
     /// Settings › Privacy & Data › Data masking (`MaskingSettings`, which a guarded
     /// provider reads at each request too).
