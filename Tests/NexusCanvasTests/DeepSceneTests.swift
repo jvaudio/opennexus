@@ -99,9 +99,10 @@ import Testing
         #expect(long < short + noise, "\(kb(long)), and \(kb(short)) for 8 steps")
     }
 
-    @Test(arguments: [5_000, 20_000]) func aLongChainsSceneIsBuilt(_ steps: Int) async {
-        let ended = await #expect(processExitsWith: .success, observing: [\.standardOutputContent]) { [steps] in
-            await DeepSceneTests.buildChain(steps)
+    @Test func aLongChainsSceneIsBuilt() async {
+        let ended = await #expect(processExitsWith: .success, observing: [\.standardOutputContent]) {
+            await DeepSceneTests.buildChain(5_000)
+            await DeepSceneTests.buildChain(20_000)
         }
         let said = String(decoding: ended?.standardOutputContent ?? [], as: UTF8.self)
         for line in said.split(separator: "\n") where line.hasPrefix("STACK") { print(line) }
