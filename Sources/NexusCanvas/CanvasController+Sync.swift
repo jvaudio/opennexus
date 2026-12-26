@@ -260,6 +260,9 @@ extension CanvasController {
                 unloaded.append(copy)
                 continue
             }
+            // The copy goes, so what it says beside its map is taken here.
+            if m.model.aiLocalOnly { store.lockCopy() }
+            SessionFile.takeChats(store, from: theirs)
             // From here on, whether this merge is still applied (undone, redone, or read over).
             book.steps[copy.url] = MergeStep(noStep: patch.isEmpty)
             merged.append(copy)

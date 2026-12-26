@@ -172,6 +172,8 @@ public enum ConflictCopies {
                 unloaded(v)
                 continue
             }
+            // The version goes, so its chats are taken here. Its lock is by now.
+            SessionFile.takeChats(store, from: m)
             merged.append(v)
         }
         if stopped {

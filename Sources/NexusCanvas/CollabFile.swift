@@ -343,6 +343,16 @@ public enum SessionFile {
             store, window: store.model.chats, held: store.heldChats, inUse: store.chatsInUse, file: file, keptChats)
     }
 
+    /// Another version of the document is being merged into this one, and goes then: its chats go beside the
+    /// window's, as those of a changed file do (OPN-559).
+    static func takeChats(_ store: DocumentStore, from version: DocumentModel) {
+        guard !version.chats.isEmpty else { return }
+        let before = store.model.chats
+        mergeChats(
+            store, window: before, held: store.heldChats, inUse: store.chatsInUse, file: version.chats, nil)
+        if store.model.chats != before { store.onNeedsSave?() }
+    }
+
     // MARK: Chats the person changes (OPN-434)
 
     /// The person's own change to the chats: a question, its answer, a title, one deleted. It isn't an edit of
