@@ -58,6 +58,17 @@ jobs:
         with:
           clean: false
 
+      - name: This run's build folder
+        # The checkout keeps `.build`, and next/0.5 and next/0.6 keep the starters in different
+        # modules' bundles. In one folder, Xcode sometimes left the other branch's bundle in the
+        # app, and the hosted tests ran with it (OPN-494). So runs based on next/0.5 have a
+        # folder of their own (D918).
+        env:
+          FOLDER: ${{ (github.base_ref == 'next/0.5' || github.ref_name == 'next/0.5') && '.build/ipad-dd-05' || '.build/ipad-dd' }}
+        run: |
+          echo "OPENNEXUS_IPAD_DD=$FOLDER" >> "$GITHUB_ENV"
+          echo "build folder: $FOLDER"
+
       - name: Shared modules for the iOS Simulator
         run: scripts/build-ios.sh
 
@@ -65,7 +76,10 @@ jobs:
         run: |
           xcodebuild -project App/OpenNexusiOS.xcodeproj -scheme "OpenNexus iOS" \
             -destination "platform=iOS Simulator,name=${OPENNEXUS_IPAD_DEVICE:-iPad Pro 13-inch (M5)}" \
-            -derivedDataPath .build/ipad-dd build-for-testing
+            -derivedDataPath "$OPENNEXUS_IPAD_DD" build-for-testing
+
+      - name: The build folder's size
+        run: du -sh "$OPENNEXUS_IPAD_DD"
 
       - name: Hosted tests in the simulator
         id: hosted
