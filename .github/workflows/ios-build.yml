@@ -84,7 +84,7 @@ jobs:
       - name: Resource bundles in the app
         # The iPad and iPhone app and its extensions carry every resource bundle they link,
         # where Bundle.module looks (OPN-134). Checked in place; the simulator build isn't run.
-        run: scripts/check-resource-bundles.sh .build/ipad-dd/Build/Products/Debug-iphonesimulator
+        run: scripts/check-resource-bundles.sh "$OPENNEXUS_IPAD_DD/Build/Products/Debug-iphonesimulator"
 
       - name: Hosted tests in the simulator
         id: hosted

@@ -10,7 +10,7 @@ extension HostedTests {
         @Test func theAppFindsItsBuiltInStarters() {
             let missing: Comment = """
                 the app has no built-in starters: look in this run's log for \
-                `Copy … OpenNexus_NexusCanvas.bundle` (OPN-494)
+                `Copy … OpenNexus_NexusCore.bundle` (OPN-494)
                 """
             #expect(!StarterLibrary.templates.isEmpty, missing)
             #expect(StarterLibrary.starter("apiFlow") != nil, missing)
