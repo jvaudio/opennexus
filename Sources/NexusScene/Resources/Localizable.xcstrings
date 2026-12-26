@@ -5393,6 +5393,10 @@
       "comment" : "UI text (CanvasController+Commands.swift)",
       "extractionState" : "migrated"
     },
+    "Chains continued in a new tree past %lld levels (every connection is kept)" : {
+      "comment" : "Text with values filled in (Model.swift): import report, a long chain of steps",
+      "extractionState" : "migrated"
+    },
     "Changes from %@" : {
       "comment" : "Text with values filled in (CanvasController+Sync.swift)",
       "extractionState" : "migrated"

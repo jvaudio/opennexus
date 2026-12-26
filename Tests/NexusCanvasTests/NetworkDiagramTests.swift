@@ -371,6 +371,26 @@ import Testing
         }
     }
 
+    /// A pasted chain longer than a document is opened with comes whole, in trees that are not too deep where
+    /// they land, joined as they were (OPN-459, D912).
+    @Test func aLongChainPastesWhole() throws {
+        let text = "flowchart TD\n" + (1..<600).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        for atPoint in [false, true] {
+            let h = CanvasHarness(model: .blank(type: .flowchart, title: "Branch"), width: 1200, height: 800)
+            h.controller.pasteboard = MemoryPasteboard()
+            h.controller.pasteboard.setString(text, forType: .string)
+            if atPoint { h.controller.paste(at: CGPoint(x: 400, y: 300)) } else { h.controller.paste() }
+            let c = h.canvas
+            let steps = c.nodes.keys.filter { $0 != c.root }
+            let parents = c.parentMap()
+            #expect(steps.count == 600)
+            #expect(steps.count { parents[$0].map { $0 != c.root } ?? false } + c.relationships.count == 599)
+            #expect(c.tops.allSatisfy { c.height(of: $0) < Canvas.maxDepth })
+            var opened = c
+            #expect(opened.repair().isEmpty)
+        }
+    }
+
     /// While a name is being edited the slash menu leaves out what wraps or sits beside a topic: it
     /// can't be made there (D883). In Select mode it is all there.
     @Test func boundariesAreNotOfferedWhileEditing() throws {

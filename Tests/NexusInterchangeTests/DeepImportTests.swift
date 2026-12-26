@@ -13,11 +13,33 @@ import Testing
 @Suite struct DeepImportTests {
     /// What an import made, without what is as deep as the text.
     struct Made: Sendable {
-        /// Each topic from the root down, a parent before its children: its depth, id and text.
+        /// Each topic from the root down and then each floating one's, a parent before its children: its
+        /// depth, id and text.
         var topics: [String] = []
+        /// Each connection, a tree's and then a relationship's: from, to and label.
+        var connections: [String] = []
         var relationships = 0
+        /// What opening the canvas from a file would put right.
+        var repairs: [String] = []
         var boundaries: [String] = []
         var report = ""
+
+        mutating func read(_ c: Canvas) {
+            func text(_ id: NodeID?) -> String { id.flatMap { c.nodes[$0]?.text } ?? "∅" }
+            for top in c.tops {
+                c.walk(from: top) { id, n, depth in
+                    topics.append("\(depth) \(id.rawValue) \(n.text)")
+                    for ch in n.children { connections.append("\(n.text) \(text(ch)) \(c.nodes[ch]?.edgeLabel ?? "")") }
+                }
+            }
+            for r in c.relationships { connections.append("\(text(r.from.topic)) \(text(r.to.topic)) \(r.label)") }
+        }
+    }
+
+    /// What the report says of `n` chains cut at the deepest a document is opened with.
+    static func continued(_ n: Int) -> String {
+        "\(n) approximated\n~ Chains continued in a new tree past 256 levels (every connection is kept)"
+            + (n > 1 ? " ×\(n)" : "") + "\n"
     }
 
     static func made(_ name: String, _ text: String) throws -> Made {
@@ -25,8 +47,9 @@ import Testing
         let result = SmallStack.run { () -> Made in
             let im = try Interchange.importFile(name: name, data: data)
             var out = Made()
-            let c = im.canvases[0]
-            c.walk { id, n, depth in out.topics.append("\(depth) \(id.rawValue) \(n.text)") }
+            var c = im.canvases[0]
+            out.read(c)
+            out.repairs = c.repair()
             out.relationships = c.relationships.count
             out.boundaries = c.boundaries.map { b in
                 "\(b.title): \(b.nodes.compactMap { c.nodes[$0]?.text }.joined(separator: " "))"
@@ -42,13 +65,16 @@ import Testing
     /// `a1 --> a2 --> …`, in one statement and in one for each line: each step under the last.
     static func chain() throws {
         let n = 5_000
-        let expected = (1...n).map { "\($0 - 1) n\($0) a\($0)" }
+        // 256 levels, and the next step starts again at the top (D912): 5,000 are 20 trees.
+        let expected = (1...n).map { "\(($0 - 1) % 256) n\($0) a\($0)" }
         let one = "flowchart TD\n" + (1...n).map { "a\($0)" }.joined(separator: " --> ") + "\n"
         let many = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
         for text in [one, many] {
             let made = try made("f.mmd", text)
-            #expect(made.topics == expected && made.relationships == 0)
-            #expect(made.report.hasSuffix("5000 topics, 0 markers, 0 notes\n0 not converted\n"))
+            #expect(made.topics == expected && made.relationships == 19 && made.repairs.isEmpty)
+            #expect(
+                Set(made.connections) == Set((1..<n).map { "a\($0) a\($0 + 1) " }) && made.connections.count == n - 1)
+            #expect(made.report.hasSuffix("5000 topics, 0 markers, 0 notes\n0 not converted\n" + continued(19)))
         }
     }
 
@@ -69,12 +95,18 @@ import Testing
             var copy = canvas
             copy.root.text = "b"
             guard copy != canvas, copy.root.children == canvas.root.children else { return -2 }
+            // A paste under a topic three deep: every tree of it comes, and none is too deep there.
+            let f = CanvasBuilder.fragment(canvas, id: "c1", levels: Canvas.maxDepth - 4)
+            let trees = f.nodes[f.root]?.children ?? []
+            guard trees.count == 20, trees.allSatisfy({ f.height(of: $0) < Canvas.maxDepth - 4 }) else { return -3 }
+            guard f.relationships.count == 19, f.nodes.count == 5_001 else { return -4 }
             return canvas.topicCount + CanvasBuilder.build(copy, id: "c1", report: &report).nodes.count
         }
         let count = try #require(result, "never ended").get()
         #expect(count == 10_000)
         let ring = try made("f.mmd", text + "a5000 -->|again| a1\n")
-        #expect(ring.topics.count == 5_000 && ring.topics.last == "4999 n5000 a5000" && ring.relationships == 1)
+        #expect(ring.topics.count == 5_000 && ring.topics.last == "135 n5000 a5000" && ring.relationships == 20)
+        #expect(ring.connections.contains("a5000 a1 again"))
     }
 
     @Test func aPastedChainAndARing() async throws {
@@ -119,15 +151,62 @@ import Testing
         #endif
     }
 
+    /// A chain imported, saved, closed and opened again is the chain it was (D912): 5,000 topics, 4,999
+    /// connections, the labels too, and no tree deeper than a document is opened with.
+    static func reopened() throws {
+        let n = 5_000
+        let text = "flowchart TD\n" + (1..<n).map { "a\($0) -->|to \($0 + 1)| a\($0 + 1)\n" }.joined()
+        let result = SmallStack.run { () -> (Made, Made, [String], Int) in
+            let im = try Interchange.importFile(name: "f.mmd", data: Data(text.utf8))
+            let doc = try NexusPackage.read(files: NexusPackage.files(for: im.document))
+            var (before, after) = (Made(), Made())
+            before.read(im.canvases[0])
+            let c = doc.orderedCanvases[0]
+            after.read(c)
+            return (before, after, c.validate(), c.tops.map { c.height(of: $0) }.max() ?? 0)
+        }
+        let (before, after, problems, height) = try #require(result, "never ended").get()
+        #expect(after.topics == before.topics && after.topics.count == n)
+        #expect(after.connections == before.connections)
+        #expect(Set(after.connections) == Set((1..<n).map { "a\($0) a\($0 + 1) to \($0 + 1)" }))
+        #expect(after.connections.count == n - 1 && problems.isEmpty && height == Canvas.maxDepth - 1)
+    }
+
+    @Test func aChainSurvivesSavingAndReopening() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { try DeepImportTests.reopened() }
+        #else
+        try Self.reopened()
+        #endif
+    }
+
+    /// Exactly as deep as a document may be, nothing changes. One more step, under a title too, starts the
+    /// second tree; so does each branch of a step that deep, and a stadium with steps after it is no end.
+    @Test func whereAChainIsContinued() throws {
+        func chain(_ n: Int) -> String { (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined() }
+        let whole = try Self.made("f.mmd", "flowchart TD\n" + chain(256))
+        #expect(whole.relationships == 0 && whole.report.hasSuffix("0 not converted\n"))
+        #expect(whole.topics.last == "255 n256 a256" && whole.repairs.isEmpty)
+        let branches = try Self.made("f.mmd", "flowchart TD\n" + chain(255) + "a255 --> x([X])\nx -->|l| y\nx --> z\n")
+        #expect(branches.topics.suffix(3) == ["255 n256 X", "0 n257 y", "0 n258 z"])
+        #expect(branches.connections.suffix(2) == ["X y l", "X z "] && branches.repairs.isEmpty)
+        #expect(branches.report.hasSuffix(Self.continued(2)))
+        // Two first steps are under the title, a level down.
+        let titled = try Self.made("f.mmd", "flowchart TD\nb\n" + chain(256))
+        #expect(titled.relationships == 1 && titled.topics.last == "0 n258 a256" && titled.repairs.isEmpty)
+    }
+
     // MARK: Deep
 
     /// Mind maps two thousand topics deep, in Mermaid's indents and PlantUML's stars.
     static func mindMaps() throws {
         let n = 2_000
-        let expected = (1...n).map { "\($0 - 1) n\($0) t\($0)" }
+        let expected = (1...n).map { "\(($0 - 1) % 256) n\($0) t\($0)" }
         let mermaid = "mindmap\n" + (1...n).map { String(repeating: " ", count: $0) + "t\($0)\n" }.joined()
         let stars = (1...n).map { String(repeating: "*", count: $0) + " t\($0)\n" }.joined()
-        #expect(try made("m.mmd", mermaid).topics == expected)
+        let deep = try made("m.mmd", mermaid)
+        #expect(deep.topics == expected && deep.connections.count == n - 1 && deep.repairs.isEmpty)
+        #expect(deep.report.hasSuffix(continued(7)))
         #expect(try made("m.puml", "@startmindmap\n\(stars)@endmindmap\n").topics == expected)
         #expect(try made("w.puml", "@startwbs\n\(stars)@endwbs\n").topics == expected)
     }

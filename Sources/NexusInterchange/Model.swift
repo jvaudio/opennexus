@@ -406,7 +406,13 @@ public enum CanvasBuilder {
     }
 
     /// Builds a canvas, resolving refs. Unresolved references are reported.
-    public static func build(_ ic: ICanvas, id: CanvasID, report: inout ImportReport) -> Canvas {
+    ///
+    /// No tree is deeper than `levels`. A canvas is opened with no more than `Canvas.maxDepth`, and what is
+    /// deeper is cut off then, its connection lost (`Canvas.repair`). So a topic further down starts a tree of
+    /// its own here, floating, with a relationship from the topic it was under (D912).
+    public static func build(
+        _ ic: ICanvas, id: CanvasID, levels: Int = Canvas.maxDepth, report: inout ImportReport
+    ) -> Canvas {
         var c = Canvas(id: id, title: ic.title, type: ic.type, rootText: ic.root.text)
         if let s = ic.structure { c.layout.structure = s }
         if let s = ic.style { c.style = s }
@@ -461,15 +467,25 @@ public enum CanvasBuilder {
             if let r = t.ref { refs[r] = id }
             report.topics += 1
         }
+        /// The connections of the topics that start a tree of their own.
+        var continued: [(from: NodeID, to: NodeID, label: String)] = []
         /// Each topic and then what is under it, before the next: that is the order of their ids.
         func add(_ topics: [ITopic], under parent: NodeID) {
-            var left = topics.reversed().map { (topic: $0, parent: parent) }
-            while let (t, parent) = left.popLast() {
+            var left = topics.reversed().map { (topic: $0, parent: parent, depth: 1) }
+            while let (t, parent, depth) = left.popLast() {
                 let id = c.makeNodeID()
-                c.nodes[id] = Node(text: t.text, kind: .topic)
-                c.nodes[parent]!.children.append(id)
+                let isTooDeep = depth >= max(levels, 1)
+                c.nodes[id] = Node(text: t.text, kind: isTooDeep ? .floating : .topic)
                 apply(t, to: id)
-                for ch in t.children.reversed() { left.append((ch, id)) }
+                if isTooDeep {
+                    c.nodes[id]!.position = CanvasPoint(x: 0, y: 260 + Double(c.floating.count) * 80)
+                    c.nodes[id]!.edgeLabel = nil
+                    c.floating.append(id)
+                    continued.append((parent, id, t.edgeLabel ?? ""))
+                } else {
+                    c.nodes[parent]!.children.append(id)
+                }
+                for ch in t.children.reversed() { left.append((ch, id, isTooDeep ? 1 : depth + 1)) }
             }
         }
         apply(ic.root, to: c.root)
@@ -555,6 +571,17 @@ public enum CanvasBuilder {
             c.relationships.append(r)
             if let ref = l.ref { linkRefs[ref] = r.id }
         }
+        for l in continued {
+            var r = Relationship(
+                id: "r\(c.relationships.count + 1)", from: .topic(l.from), to: .topic(l.to), label: l.label)
+            r.adopt(c.style.elements.relationship, on: c.type)
+            c.relationships.append(r)
+        }
+        if !continued.isEmpty {
+            report.approximate(
+                CoreText.f("Chains continued in a new tree past %lld levels (every connection is kept)", levels),
+                continued.count)
+        }
         // Task dependencies name their predecessors by ref.
         for (id, after) in waiting {
             for d in after {
@@ -613,6 +640,14 @@ public enum CanvasBuilder {
         report.callouts += c.callouts.count
         report.canvases += 1
         return c
+    }
+
+    /// `ic` as a fragment to paste where a topic may have `levels` under it, itself among them: every tree of
+    /// it, but not a root made up to hold them.
+    public static func fragment(_ ic: ICanvas, id: CanvasID, levels: Int = Canvas.maxDepth) -> Canvas {
+        var report = ImportReport(source: "Clipboard", format: "")
+        let c = build(ic, id: id, levels: levels, report: &report)
+        return c.fragment((ic.synthesizedRoot ? c.nodes[c.root]?.children ?? [] : [c.root]) + c.floating)
     }
 
     /// Builds several canvases with ids `c1…cN` and fills the report's counts.

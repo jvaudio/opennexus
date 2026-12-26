@@ -38,9 +38,7 @@ extension CanvasController {
         } else if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
             if let (ic, _) = Interchange.parsePasted(text) {
-                var report = ImportReport(source: "Clipboard", format: "")
-                let c = CanvasBuilder.build(ic, id: canvasID, report: &report)
-                fragment = ic.synthesizedRoot ? c.fragment(c.nodes[c.root]?.children ?? []) : c.fragment([c.root])
+                fragment = CanvasBuilder.fragment(ic, id: canvasID, levels: Canvas.maxDepth - 1)
                 name = Loc.t("Paste Outline")
             } else {
                 let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
