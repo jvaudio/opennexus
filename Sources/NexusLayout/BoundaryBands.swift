@@ -551,6 +551,35 @@ struct BoundaryBands {
         cross.update(from: best, count: count)
     }
 
+    /// The boundaries as the router takes them, once nodes are where they will be across the flow.
+    func forRouter(_ cross: Doubles, _ size: Doubles) -> RankRouter.Boundaries {
+        measure(cross, size)
+        let (low, high) = (scratch.take(bands), scratch.take(bands))
+        let (before, after) = (scratch.take(bands), scratch.take(bands))
+        var b = 0
+        while b < bands {
+            low[b] = Int(((self.low[b] - self.before[b]) * 2).rounded(.down))
+            high[b] = Int(((self.high[b] + self.after[b]) * 2).rounded(.up))
+            before[b] = Int((rankBefore[b] * 2).rounded(.up))
+            after[b] = Int((rankAfter[b] * 2).rounded(.up))
+            b += 1
+        }
+        let byLow = scratch.take(bands)
+        b = 0
+        while b < bands {
+            var i = b
+            while i > 0 && low[byLow[i - 1]] > low[b] {
+                byLow[i] = byLow[i - 1]
+                i -= 1
+            }
+            byLow[i] = b
+            b += 1
+        }
+        return RankRouter.Boundaries(
+            count: bands, owner: owner, parent: parent, first: first, last: last, low: low, high: high,
+            before: before, after: after, byLow: byLow, scratch: scratch)
+    }
+
     /// Where each rank has to start along the flow, given where the ones before it end: a boundary that
     /// ended in any of them keeps off this rank's nodes and the boundaries that start here, and
     /// those keep off the nodes before them. A box reaches further the more are inside it, so it can
