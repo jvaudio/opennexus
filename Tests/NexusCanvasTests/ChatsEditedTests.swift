@@ -342,6 +342,51 @@ extension SecondFileTests {
         #expect(said(try Self.read(url, nil).chats) == [["Q?", "The answer"]])
     }
 
+    /// The iPad may start a save while another is being written, and it's the first that reaches the file. An
+    /// answer made under "This Mac" since then stays here all the same. And what the file holds is what the
+    /// later one wrote, whichever is heard of last.
+    @Test(arguments: [false, true]) func eachSaveIsHeardOfByItself(_ secondLands: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try file([])
+        prefs.set("privacy.keepChats", "document")
+        let (w, _) = try window(mac, url)
+        let c = w.harness.controller
+        try await inFolders(mac) {
+            let engine = WaitingEngine()
+            c.ai = engine
+            @MainActor func begin() -> (SaveTicket?, DocumentModel) {
+                let ticket = SessionFile.willSave(w.store, inPlace: true)
+                return (ticket, SessionFile.modelForSaving(w.store, documentID: id, fileURL: url, prefs: prefs))
+            }
+            @MainActor func ended(_ ticket: SaveTicket?, _ ok: Bool) {
+                SessionFile.wrote(w.store, ok: ok, ticket: ticket, fileURL: url, center: mac.center)
+            }
+            let empty = begin()
+            c.ask("Q?")
+            let (first, second) = (begin(), begin())
+            try Self.write(first.1, to: url, nil)
+            if secondLands {
+                ended(second.0, true)
+                ended(first.0, true)
+                ended(empty.0, true)
+                #expect(said(w.store.chatsOnDisk ?? []) == [["Q?"]], "the last save's")
+            }
+            prefs.set("privacy.keepChats", "mac")
+            engine.arrive("The answer")
+            await c.aiTask?.value
+            if !secondLands {
+                ended(second.0, false)
+                ended(first.0, true)
+            }
+        }
+        prefs.set("privacy.keepChats", "document")
+        edit(w, "Edit")
+        try w.save()
+        #expect(said(try Self.read(url, nil).chats) == [["Q?"]])
+        #expect(try !holds(url, "The answer"))
+    }
+
     // MARK: The file's own stay in it (OPN-436)
 
     /// A second file, whose own chats are nowhere else, is saved while nothing can be kept here: they stay in
@@ -424,6 +469,75 @@ extension SecondFileTests {
         let all: Set<[String]> = [["Earlier?", "E."], ["Later?", "L."], ["Mine?", "Mine."]]
         #expect(Set(said(keptHere(mac, key))) == all && keptHere(mac, key).count == 3)
         #expect(Set(texts(w)) == all && w.said.isEmpty)
+    }
+
+    /// Chats are cleared while those kept on this Mac can't be read, nor removed: a later save, when they can
+    /// be, brings none back.
+    @Test func clearedChatsDontComeBackWithASave() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try file([], nil)
+        mac.use { _ = ChatStore.save([Self.asked("chat1", "Earlier?", "E.")], documentID: id, seal: .plain) }
+        let place = mac.use { ChatStore.url(id) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: place.path)
+        let w = try open(mac, url)
+        SessionFile.clearChats(w.store)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: place.path)
+        try w.save()
+        #expect(texts(w).isEmpty && keptHere(mac).isEmpty)
+        #expect(try Self.read(url, nil).chats.isEmpty)
+    }
+
+    /// Nor do those in the file stay there because nothing can be kept on this Mac just then.
+    @Test func clearedChatsLeaveTheFile() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try file([Self.asked("chat1", "B?", "B.")], nil)
+        try open(mac, url).save()
+        try rewrite(url) { $0 = [Self.asked("chat1", "B?", "B.")] }
+        let w = try open(mac, url)
+        #expect(!texts(w).isEmpty)
+        let chats = mac.kept.appending(path: "Chats")
+        try setWritable(chats, false)
+        SessionFile.clearChats(w.store)
+        try w.save()
+        try setWritable(chats, true)
+        #expect(try Self.read(url, nil).chats.isEmpty)
+    }
+
+    /// Once a save has taken the cleared ones out, the file's own stay in it again: those said since are left
+    /// there when nothing can be kept on this Mac. A save that was under way when they were cleared wrote them
+    /// once more, so the next one still takes them out.
+    @Test(arguments: [false, true]) func chatsSaidAfterAClearStayInTheFile(_ duringASave: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try file([Self.asked("chat1", "B?", "B.")], nil)
+        prefs.set("privacy.keepChats", "document")
+        let w = try open(mac, url)
+        let new = Self.asked("chat2", "New?", "N.")
+        if duringASave {
+            let (ticket, made) = mac.use {
+                let ticket = SessionFile.willSave(w.store, inPlace: true)
+                return (ticket, SessionFile.modelForSaving(w.store, documentID: id, fileURL: url, prefs: prefs))
+            }
+            SessionFile.clearChats(w.store)
+            try Self.write(made, to: url, nil)
+            mac.use { SessionFile.wrote(w.store, ok: true, ticket: ticket, fileURL: url, center: mac.center) }
+            #expect(said(try Self.read(url, nil).chats) == [["B?", "B."]])
+        } else {
+            SessionFile.clearChats(w.store)
+            w.store.updateDocument { $0.chats = [new] }
+            try w.save()
+            #expect(said(try Self.read(url, nil).chats) == [["New?", "N."]])
+        }
+        prefs.set("privacy.keepChats", "mac")
+        let chats = mac.kept.appending(path: "Chats")
+        try FileManager.default.createDirectory(at: chats, withIntermediateDirectories: true)
+        try setWritable(chats, false)
+        edit(w, "One")
+        try w.save()
+        try setWritable(chats, true)
+        #expect(said(try Self.read(url, nil).chats) == (duringASave ? [] : [["New?", "N."]]))
     }
 
     /// The same for a second file, which takes a copy of what's kept for the original with its first save. It

@@ -232,13 +232,17 @@ public final class DocumentStore {
     @ObservationIgnored var chatsMadeAfter: [String: Int] = [:]
     /// The id that its file has, once there is one: what's kept under it is found again.
     @ObservationIgnored var idOnDisk: String?
-    /// The save whose contents are being made, and the chats that the last one put into the file.
+    /// The save whose contents are being made, and the chats that each one on its way puts into the file: the
+    /// iPad may start one before the last has ended. `tookOut`: it was made after the person cleared the chats,
+    /// so the file no longer has those once it's written.
     @ObservationIgnored var savingChats: SaveTicket?
-    @ObservationIgnored var savedChats: (ticket: SaveTicket, chats: [AIChat])?
+    @ObservationIgnored var savedChats: [SaveTicket: (chats: [AIChat], tookOut: Bool)] = [:]
     /// The save, by its number, in which the chats couldn't be kept on this device; nil once they are (OPN-427).
     @ObservationIgnored var chatsNotKept: Int?
     /// Chats are kept for it that couldn't be read when the window asked for them, so it doesn't show them.
     @ObservationIgnored var keptChatsUnread = false
+    /// The person cleared the chats, and no save has taken them out of the file yet.
+    @ObservationIgnored var chatsCleared = false
     /// The chats the window shows that stay on this device, by id (D896).
     public internal(set) var heldChats: [String: HeldChat] = [:]
     /// The window's chats as they go into a file, or anywhere else but this device.
@@ -505,7 +509,7 @@ public final class DocumentStore {
     /// The document is locked: its chats go from what's kept to compare them with the file's and this device's.
     /// All of that is made anew when it's unlocked.
     func forgetChats() {
-        (chatsOnDisk, shownChats, savedChats, savingChats) = (nil, nil, nil, nil)
+        (chatsOnDisk, shownChats, savedChats, savingChats) = (nil, nil, [:], nil)
         (heldChats, chatsMadeHere, chatsMadeAfter) = ([:], [], [:])
     }
 
@@ -908,19 +912,29 @@ public final class DocumentStore {
     /// window stays in the chat it was in (`inUse`, from before the change).
     func setChats(_ chats: [AIChat], ids: [String: String], inUse: ChatsInUse) {
         if chats != model.chats { updateDocument { $0.chats = chats } }
+        chatsSetApart = Set(chatsSetApart.map { ids[$0] ?? $0 })
         for (window, inView) in inUse.windows { window.chatsRenamed(ids, inView: inView) }
     }
 
-    /// The answer has arrived in a chat that was set apart from the file's while it did. When the file's says
-    /// all of it, there's one (D891).
-    func answered(_ id: String) {
-        guard let mine = model.chats.first(where: { $0.id == id }), !mine.messages.isEmpty,
-            let other = model.chats.first(where: { $0.id != id && heldChats[$0.id] == nil && $0.continues(mine) })
-        else { return }
+    /// Chats set apart from the file's while an answer arrived in them, until the last answer there has.
+    @ObservationIgnored private var chatsSetApart: Set<String> = []
+
+    /// An answer has arrived in a chat. If the chat was set apart from the file's, while this one arrived
+    /// (`setApart`) or an earlier one, and the file's says all of it, there's one (D891), unless another answer is
+    /// still arriving in it: then the last to arrive does this.
+    func answered(_ id: String, setApart: Bool = true) {
+        if setApart { chatsSetApart.insert(id) }
         let inUse = chatsInUse
+        guard !inUse.answering.contains(id), chatsSetApart.remove(id) != nil,
+            let mine = model.chats.first(where: { $0.id == id }), !mine.messages.isEmpty,
+            let at = model.chats.firstIndex(where: { $0.id != id && heldChats[$0.id] == nil && $0.continues(mine) }),
+            let one = model.chats[at].taking(mine)
+        else { return }
         heldChats[id] = nil
         chatsMadeHere.remove(id)
-        setChats(model.chats.filter { $0.id != id }, ids: [id: other.id], inUse: inUse)
+        var chats = model.chats
+        chats[at] = one
+        setChats(chats.filter { $0.id != id }, ids: [id: one.id], inUse: inUse)
     }
 
     public func addObserver(_ owner: AnyObject, _ handler: @escaping (Patch) -> Void) {

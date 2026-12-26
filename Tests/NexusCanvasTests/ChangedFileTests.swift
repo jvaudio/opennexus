@@ -433,7 +433,7 @@ final class PlanDocument: FileBaseDocument {
                 SessionFile.openedLocked(doc.store, inWindow: .blank())
             }
             #expect(doc.store.isLocked && !held(doc).contains(Self.secret))
-            #expect(doc.fileBase.model == nil && doc.store.chatsOnDisk == nil && doc.store.savedChats == nil)
+            #expect(doc.fileBase.model == nil && doc.store.chatsOnDisk == nil && doc.store.savedChats.isEmpty)
             #expect(doc.store.shownChats == nil && doc.store.heldChats.isEmpty)
             let password = lock == .revertedToAnotherPassword ? "Battery staple" : "Correct horse"
             _ = try doc.openLocked(password: password, focus: "c1")

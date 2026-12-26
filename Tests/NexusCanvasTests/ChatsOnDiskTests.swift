@@ -279,6 +279,81 @@ extension SecondFileTests {
         #expect(apart.chats.map(\.messages) == [more.messages, q.messages] && apart.ids == ["chat1": "chat2"])
     }
 
+    /// A window's chat that the file doesn't have, or has another under its id, is about no canvas that the
+    /// document lost, as one that both have isn't: the panel would never show it.
+    @Test func aWindowsOwnChatAboutACanvasThatIsGoneHasNone() {
+        var (a, b) = (Self.asked("chat1", "A?", "A."), Self.asked("chat2", "B?", "B."))
+        (a.canvas, b.canvas) = ("gone", "gone")
+        let theirs = Self.asked("chat1", "C?", "C.")
+        let lost = AIChat.merging(window: [a, b], file: [theirs], canvases: ["c1"])
+        #expect(lost.chats.count == 3 && lost.chats.allSatisfy { $0.canvas == nil })
+        (a.canvas, b.canvas) = ("c1", "c1")
+        let kept = AIChat.merging(window: [a, b], file: [theirs], canvases: ["c1"])
+        #expect(kept.chats.map(\.canvas) == [nil, "c1", "c1"])
+    }
+
+    /// A window as the store knows it, with answers on their way.
+    final class Follower: ChatFollower {
+        var chatsAnswering: Set<String> = []
+        var chatInView: String?
+        func chatsRenamed(_ ids: [String: String], inView: String?) {
+            chatsAnswering = Set(chatsAnswering.map { ids[$0] ?? $0 })
+        }
+    }
+
+    /// Two windows wait for answers in a chat that was set apart from the file's. The first to arrive leaves it
+    /// apart, or the second would come after what the file's went on to say; the last makes them one.
+    @Test func aChatStaysApartUntilItsLastAnswerIsThere() {
+        var doc = DocumentModel(canvases: [Canvas(id: "c1", title: "Map", type: .mindmap, rootText: "Map")])
+        doc.chats = [Self.asked("chat1", "Q?", "A.", "More?", "More."), Self.asked("chat2", "Q?", "A.")]
+        let store = DocumentStore(model: doc)
+        let other = Follower()
+        store.follow(other)
+        other.chatsAnswering = ["chat2"]
+        store.answered("chat2")
+        #expect(store.model.chats == doc.chats && other.chatsAnswering == ["chat2"])
+        other.chatsAnswering = []
+        store.answered("chat2")
+        #expect(store.model.chats == [doc.chats[0]])
+    }
+
+    /// The last answer may be to a question asked since the chat was set apart, so its chat never had another id.
+    /// That one makes them one too. Two chats that only began alike, and were never one, stay two.
+    @Test(arguments: [true, false]) func aQuestionAskedWhileAChatIsApartIsTheLast(_ setApart: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        prefs.set("privacy.keepChats", "document")
+        let w = try open(mac, try file([]))
+        let c = w.harness.controller
+        let theirs = Self.asked("chat1", "Q?", "A.", "More?", "More.")
+        w.store.updateDocument { $0.chats = [theirs, Self.asked("chat2", "Q?", "A.")] }
+        let engine = WaitingEngine()
+        c.ai = engine
+        c.selectChat("chat2")
+        c.ask("More?")
+        // The answer that was arriving when the chat got its id, in another window.
+        if setApart { w.store.answered("chat2") }
+        #expect(w.store.model.chats.map(\.id) == ["chat1", "chat2"])
+        engine.arrive("More.")
+        await c.aiTask?.value
+        #expect(w.store.model.chats.map(\.id) == (setApart ? ["chat1"] : ["chat1", "chat2"]))
+        #expect(c.currentChat?.messages.map(\.text) == ["Q?", "A.", "More?", "More."])
+    }
+
+    /// When they become one, a plan applied in this window stays applied, and its depth and Discussion hold.
+    @Test func aPlanStaysAppliedWhenAChatIsNoLongerApart() {
+        var doc = DocumentModel(canvases: [Canvas(id: "c1", title: "Map", type: .mindmap, rootText: "Map")])
+        var mine = Self.asked("chat2", "Q?", "A.")
+        mine.messages[1].applied = true
+        (mine.depth, mine.discussion) = (.deep, true)
+        doc.chats = [Self.asked("chat1", "Q?", "A.", "More?", "More."), mine]
+        let store = DocumentStore(model: doc)
+        store.answered("chat2")
+        let one = store.model.chats
+        #expect(one.map(\.id) == ["chat1"] && one.first?.messages.map(\.applied) == [false, true, false, false])
+        #expect(one.first?.depth == .deep && one.first?.discussion == true)
+    }
+
     /// Two devices have the file open, and each starts a chat, both "chat1". However often each saves and
     /// hears of the other's save, there are two chats, with the same ids on both.
     @Test func twoDevicesSettleOnTheSameChats() throws {

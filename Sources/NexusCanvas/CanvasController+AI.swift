@@ -720,7 +720,7 @@ extension CanvasController {
         aiTask = Task { @MainActor [weak self] in
             defer {
                 self?.answers.removeAll { $0 === answering }
-                if answering.chat != chatID { self?.store.answered(answering.chat) }
+                self?.store.answered(answering.chat, setApart: answering.chat != chatID)
                 self?.aiBusy = nil
                 self?.aiGoing = nil
                 self?.aiStreaming = nil
