@@ -545,6 +545,36 @@ extension HostedTests {
             for w in [scene, other] { await w.document?.document.close() }
         }
 
+        /// Renamed while it waits for the answer, and asked for by its new name in another window, where it has yet
+        /// to arrive from iCloud: only once it's read is it known to be the one that waits. What was to be done with
+        /// it is done with that one, not with the document that's still on screen there.
+        @Test func aLateFileThatWaitsElsewhereGetsItsRequest() async throws {
+            let unkept = try UnkeptChats()
+            defer { unkept.restore() }
+            let (scene, m, _) = try await withUnkeptChat(unkept)
+            var model = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            model.manifestExtra["documentID"] = .string(UUID().uuidString)
+            let folder = FileManager.default.temporaryDirectory
+            let file = folder.appending(path: "waits-\(UUID().uuidString).nexus")
+            let renamed = folder.appending(path: "renamed-\(UUID().uuidString).nexus")
+            try NexusPackage.write(model, to: file)
+            defer { try? FileManager.default.removeItem(at: renamed) }
+            let request = scene.open(file)
+            try await untilAsked(m, or: request)
+            let (other, arrives) = window(waitingFor: renamed)
+            var reached: [TouchDocumentModel] = []
+            let late = try #require(other.open(renamed) { reached.append($0) })
+            try FileManager.default.moveItem(at: file, to: renamed)
+            arrives()
+            await late.value
+            #expect(other.document == nil && reached.isEmpty)
+            answer(m, goes: true)
+            await request?.value
+            let shown = try #require(scene.document)
+            #expect(shown !== m && reached.count == 1 && reached.first === shown)
+            for w in [scene, other] { await w.document?.document.close() }
+        }
+
         /// The person asks for another file while the window waits for their answer: that one comes up, and
         /// the one asked for before it isn't shown on the way.
         @Test func aRequestOvertakenDuringTheQuestionIsntShown() async throws {

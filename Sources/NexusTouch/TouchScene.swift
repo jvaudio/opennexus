@@ -233,8 +233,10 @@ public final class TouchScene: FileWindow {
             // Renamed while another window had it, and only now read (it was in iCloud): its own
             // id says so (D784).
             if let other = Self.windows.holder(of: url, marks: doc.marks, except: self) {
+                // As that window knows it: it may only wait to be shown there, and another be on screen.
+                let held = Self.windows.file(url, marks: doc.marks, heldBy: other) ?? url
                 await doc.closed()
-                for then in opening.then { other.open(other.document?.document.fileURL ?? url, then: then) }
+                for then in opening.then { other.open(held, then: then) }
                 self.bringForward(other, showing: url)
                 return
             }

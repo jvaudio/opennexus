@@ -51,7 +51,7 @@ public final class OpenFiles<Window: FileWindow> {
         // One the system has let go, though its word hasn't come yet: closed now, before anyone
         // else has its file.
         for w in entries.compactMap(\.window) where w !== window && !w.isConnected { windowGone(w) }
-        switch held(by: window, url) {
+        switch held(by: window, url).answer {
         case .same: return .here(sure: true)
         case .sameName: return .here(sure: false)
         case .different: break
@@ -63,8 +63,13 @@ public final class OpenFiles<Window: FileWindow> {
     /// read already.
     public func holder(of url: URL, marks: Set<String>? = nil, except window: Window) -> Window? {
         entries.compactMap(\.window).first {
-            $0 !== window && $0.isConnected && held(by: $0, url, marks: marks) != .different
+            $0 !== window && $0.isConnected && held(by: $0, url, marks: marks).answer != .different
         }
+    }
+
+    /// Which of the files `window` has is `url`: the one on its screen, or one that waits to be shown there.
+    public func file(_ url: URL, marks: Set<String>? = nil, heldBy window: Window) -> URL? {
+        held(by: window, url, marks: marks).file
     }
 
     /// The system has let `window` go (its scene disconnected). Its document is saved and closed
@@ -76,12 +81,14 @@ public final class OpenFiles<Window: FileWindow> {
         entries.removeAll { $0.window == nil || $0.window === window }
     }
 
-    private func held(by window: Window, _ url: URL, marks: Set<String>? = nil) -> FileIdentity.Answer {
-        var best = FileIdentity.Answer.different
+    private func held(by window: Window, _ url: URL, marks: Set<String>? = nil)
+        -> (answer: FileIdentity.Answer, file: URL?)
+    {
+        var best: (answer: FileIdentity.Answer, file: URL?) = (.different, nil)
         for file in window.heldFiles {
             switch FileIdentity.compare(file, url, marks: window.marks(of: file), found: marks) {
-            case .same: return .same
-            case .sameName: best = .sameName
+            case .same: return (.same, file)
+            case .sameName: best = (.sameName, file)
             case .different: break
             }
         }
