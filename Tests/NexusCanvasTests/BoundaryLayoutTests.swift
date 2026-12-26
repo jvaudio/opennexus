@@ -220,6 +220,30 @@ import Testing
         return out
     }
 
+    /// How many backed titles meet a label. One that does has nowhere else to go, and knows every label it
+    /// meets: what is otherwise is a fault.
+    static func backedTitlesOnLabels(_ s: Scene) -> (count: Int, faults: [String]) {
+        let chips = s.relationships.compactMap { RouteLabelSceneTests.chip(s, $0) }
+        let titles = s.boundaryTitles()
+        var (count, faults) = (0, [String]())
+        for b in s.boundaries {
+            guard let title = titles[b.boundary.id], title.isBacked else { continue }
+            let hidden = chips.filter { $0.intersects(title.backing.insetBy(dx: 0.01, dy: 0)) }
+            guard !hidden.isEmpty else { continue }
+            count += 1
+            let clear = stride(from: b.rect.minX + 12, through: b.rect.maxX - 12 - title.rect.width, by: 1)
+                .contains { x in
+                    let at = title.backing.offsetBy(dx: x - title.rect.minX, dy: 0).insetBy(dx: -1.5, dy: 0)
+                    return !chips.contains(where: at.intersects)
+                }
+            if clear { faults.append("“\(b.title.text)” could stay off a label") }
+            if title.labels.count != hidden.count {
+                faults.append("“\(b.title.text)” knows \(title.labels.count) of the \(hidden.count) labels it meets")
+            }
+        }
+        return (count, faults)
+    }
+
     /// Nothing is drawn over a title's letters (OPN-416, D913): 60 seeded diagrams of each type laid out
     /// in ranks. How many titles slid, and how many have a backing for the lines under them, is printed.
     /// A title's backing covers no label it could stay off. The few it can't are drawn over it: nearly all
@@ -230,24 +254,14 @@ import Testing
         for i in 0..<60 {
             let c = Self.random(type, &state)
             let s = Base.scene(c)
-            let chips = s.relationships.compactMap { RouteLabelSceneTests.chip(s, $0) }
             let over = Self.overTitles(s)
             #expect(over.isEmpty, "\(type.rawValue) \(i): \(over)")
+            let labels = Self.backedTitlesOnLabels(s)
+            #expect(labels.faults.isEmpty, "\(type.rawValue) \(i): \(labels.faults)")
+            onLabels += labels.count
             for (id, title) in s.boundaryTitles() {
                 all += 1
                 let b = s.boundaries.first { $0.boundary.id == id }!
-                let hidden = chips.filter { title.isBacked && $0.intersects(title.backing.insetBy(dx: 0.01, dy: 0)) }
-                if !hidden.isEmpty {
-                    onLabels += 1
-                    // It has nowhere else to go, and knows them all.
-                    let clear = stride(from: b.rect.minX + 12, through: b.rect.maxX - 12 - title.rect.width, by: 1)
-                        .contains { x in
-                            let at = title.backing.offsetBy(dx: x - title.rect.minX, dy: 0).insetBy(dx: -1.5, dy: 0)
-                            return !chips.contains(where: at.intersects)
-                        }
-                    #expect(!clear, "\(type.rawValue) \(i): “\(b.title.text)” could stay off a label")
-                    #expect(title.labels.count == hidden.count, "\(type.rawValue) \(i): “\(b.title.text)”")
-                }
                 if title.isBacked { backed += 1 } else if title.rect.minX != b.rect.minX + 12 { slid += 1 }
             }
         }

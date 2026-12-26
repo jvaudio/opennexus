@@ -196,7 +196,7 @@ import Testing
     @Test(arguments: ["c4Diagram", "stateDiagram", "classDiagram"])
     func titlesMakeWayForALabelBeingTyped(_ type: DiagramType) {
         var state: UInt64 = 416
-        var typed = 0
+        var (typed, met) = (0, 0)
         var over: [String] = []
         for i in 0..<25 {
             let s = RouteSceneTests.scene(BoundaryLayoutTests.random(type, &state))
@@ -205,10 +205,12 @@ import Testing
                 live.relationships[at].relationship.label = "sends the news to"
                 live.placeTitlesAgain()
                 typed += 1
-                over += BoundaryLayoutTests.overTitles(live).map { "\(i): \($0)" }
+                let labels = BoundaryLayoutTests.backedTitlesOnLabels(live)
+                met += labels.count
+                over += (BoundaryLayoutTests.overTitles(live) + labels.faults).map { "\(i): \($0)" }
             }
         }
-        print("titles: \(type.rawValue), \(typed) labels typed")
+        print("titles: \(type.rawValue), \(typed) labels typed, \(met) backed titles over a label")
         #expect(typed > 50 && over.isEmpty, "\(over.count): \(over.prefix(4))")
     }
 
