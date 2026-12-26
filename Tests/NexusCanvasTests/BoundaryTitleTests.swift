@@ -22,6 +22,13 @@ import Testing
         return r
     }
 
+    /// Whether two boxes have the same sides, to a thousandth of a point. A layer works its frame out from
+    /// its position and size, so it can be a rounding error from the one it was given.
+    static func isSame(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.001 && abs(a.minY - b.minY) < 0.001 && abs(a.maxX - b.maxX) < 0.001
+            && abs(a.maxY - b.maxY) < 0.001
+    }
+
     /// The top of `title`'s backing, above its letters, is all `color`, though a line runs under it.
     static func isBacked(_ image: CGImage, _ title: BoundaryTitle, in rect: CGRect, by color: RGBA) -> Bool {
         let bytes = [UInt8](RenderDump.pixels(image).dropFirst(8))
@@ -51,7 +58,9 @@ import Testing
         let drawn = try #require(back.path).boundingBoxOfPath
         #expect(abs(drawn.minX - place.backing.minX) < 0.01 && abs(drawn.width - place.backing.width) < 0.01)
         let text = try #require(group.sublayers?[1] as? TextLayer)
-        #expect(text.frame.origin == place.rect.origin)
+        var drawnAt = place.rect
+        drawnAt.size.width += 1
+        #expect(Self.isSame(text.frame, drawnAt))
         // Not drawn twice.
         let own = try #require(r.elements.boundariesLayer.sublayers?.first?.sublayers?[1] as? TextLayer)
         #expect(own.isHidden && own.attributed.isEqual(to: text.attributed))
@@ -82,7 +91,13 @@ import Testing
                 let title = try #require(group.sublayers?[1] as? TextLayer)
                 #expect(title.isHidden == place.isBacked, "\(name): \(b.title.text)")
                 if place.isBacked { backed += 1 } else if place.rect.minX != b.rect.minX + 12 { slid += 1 }
-                if !place.isBacked { #expect(title.frame.minX == place.rect.minX, "\(name): \(b.title.text)") }
+                if !place.isBacked {
+                    // Its layer reaches on to the end of the box's edge: from where the title is, as high.
+                    let edge = CGRect(
+                        x: place.rect.minX, y: place.rect.minY, width: b.rect.maxX - 12 - place.rect.minX,
+                        height: place.rect.height)
+                    #expect(Self.isSame(title.frame, edge), "\(name): \(b.title.text)")
+                }
                 #expect(b.rect.minX <= place.rect.minX && place.rect.maxX <= b.rect.maxX, "\(name): \(b.title.text)")
             }
             #expect((r.elements.titlesLayer.sublayers?.count ?? 0) == backed, "\(name)")
