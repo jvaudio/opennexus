@@ -1,4 +1,5 @@
 import Foundation
+import NexusLayout
 import Testing
 
 @testable import NexusCore
@@ -62,23 +63,27 @@ import Testing
 
     // MARK: Long
 
-    /// `a1 --> a2 --> …`, in one statement and in one for each line: each step under the last.
+    /// How many trees hold a chain of `n` when each has `levels`.
+    static func trees(_ n: Int, _ levels: Int = Canvas.maxDepth) -> Int { (n + levels - 1) / levels }
+
+    /// `a1 --> a2 --> …` up to the limit, in one statement and in one for each line: each step under the last.
     static func chain() throws {
-        let n = 5_000
-        // 256 levels, and the next step starts again at the top (D912): 5,000 are 20 trees.
+        let n = LongestChain.limit
+        // 256 levels, and the next step starts again at the top (D912).
         let expected = (1...n).map { "\(($0 - 1) % 256) n\($0) a\($0)" }
         let one = "flowchart TD\n" + (1...n).map { "a\($0)" }.joined(separator: " --> ") + "\n"
         let many = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
         for text in [one, many] {
             let made = try made("f.mmd", text)
-            #expect(made.topics == expected && made.relationships == 19 && made.repairs.isEmpty)
+            #expect(made.topics == expected && made.relationships == trees(n) - 1 && made.repairs.isEmpty)
             #expect(
                 Set(made.connections) == Set((1..<n).map { "a\($0) a\($0 + 1) " }) && made.connections.count == n - 1)
-            #expect(made.report.hasSuffix("5000 topics, 0 markers, 0 notes\n0 not converted\n" + continued(19)))
+            #expect(
+                made.report.hasSuffix("\(n) topics, 0 markers, 0 notes\n0 not converted\n" + continued(trees(n) - 1)))
         }
     }
 
-    @Test func aChainOf5000Steps() async throws {
+    @Test func aChainAtTheLimit() async throws {
         #if os(macOS) && compiler(>=6.2)
         await #expect(processExitsWith: .success) { try DeepImportTests.chain() }
         #else
@@ -86,9 +91,40 @@ import Testing
         #endif
     }
 
-    /// The same as a paste reads it, and a chain that ends where it began.
+    /// The layout of a chain at the limit, on the same small stack. The scene itself can't be built there:
+    /// `SceneBuilder` is bound to the main actor. `LongImportTests` shows one, hosted in the iPad's simulator.
+    /// An outline's layout isn't tried: `TreeLayout` runs out of 512 KB well before 256 levels (OPN-481).
+    static func laidOut() throws {
+        let n = LongestChain.limit
+        let text = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        let result = SmallStack.run { () -> [Double] in
+            let c = try Interchange.importFile(name: "f.mmd", data: Data(text.utf8)).canvases[0]
+            let order = c.tops.flatMap { c.subtree($0) }
+            let sizes = Dictionary(uniqueKeysWithValues: order.map { ($0, CGSize(width: 120, height: 40)) })
+            let edges =
+                order.flatMap { id in (c.nodes[id]?.children ?? []).map { (id, $0) } }
+                + c.relationships.compactMap(\.topics).map { ($0.from, $0.to) }
+            let links = edges.enumerated().map { RankRouter.Link(id: "l\($0)", from: $1.0, to: $1.1) }
+            let frames = GraphLayout.layout(nodes: sizes, order: order, edges: edges, links: links).frames
+            return order.compactMap { frames[$0].map { Double($0.center.y) } }
+        }
+        let down = try #require(result, "never ended").get()
+        #expect(down.count == n && zip(down, down.dropFirst()).allSatisfy { $0 < $1 }, "each step below the last")
+    }
+
+    @Test func aChainAtTheLimitIsLaidOut() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { try DeepImportTests.laidOut() }
+        #else
+        try Self.laidOut()
+        #endif
+    }
+
+    /// Ten times the limit as a paste reads it, before it is refused, and a chain at the limit that ends where
+    /// it began.
     static func pastedAndRing() throws {
-        let text = "flowchart TD\n" + (1..<5_000).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        let n = LongestChain.limit * 10
+        let text = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
         let result = SmallStack.run { () -> Int in
             guard let (canvas, _) = Interchange.parsePasted(text) else { return -1 }
             var report = ImportReport(source: "", format: "")
@@ -98,15 +134,19 @@ import Testing
             // A paste under a topic three deep: every tree of it comes, and none is too deep there.
             let f = CanvasBuilder.fragment(canvas, id: "c1", levels: Canvas.maxDepth - 4)
             let trees = f.nodes[f.root]?.children ?? []
-            guard trees.count == 20, trees.allSatisfy({ f.height(of: $0) < Canvas.maxDepth - 4 }) else { return -3 }
-            guard f.relationships.count == 19, f.nodes.count == 5_001 else { return -4 }
+            guard trees.count == Self.trees(n, Canvas.maxDepth - 4),
+                trees.allSatisfy({ f.height(of: $0) < Canvas.maxDepth - 4 })
+            else { return -3 }
+            guard f.relationships.count == trees.count - 1, f.nodes.count == n + 1 else { return -4 }
             return canvas.topicCount + CanvasBuilder.build(copy, id: "c1", report: &report).nodes.count
         }
         let count = try #require(result, "never ended").get()
-        #expect(count == 10_000)
-        let ring = try made("f.mmd", text + "a5000 -->|again| a1\n")
-        #expect(ring.topics.count == 5_000 && ring.topics.last == "135 n5000 a5000" && ring.relationships == 20)
-        #expect(ring.connections.contains("a5000 a1 again"))
+        #expect(count == 2 * n)
+        let m = LongestChain.limit
+        let round = "flowchart TD\n" + (1..<m).map { "a\($0) --> a\($0 + 1)\n" }.joined() + "a\(m) -->|again| a1\n"
+        let ring = try made("f.mmd", round)
+        #expect(ring.topics.count == m && ring.topics.last == "\((m - 1) % 256) n\(m) a\(m)")
+        #expect(ring.relationships == Self.trees(m) && ring.connections.contains("a\(m) a1 again"))
     }
 
     @Test func aPastedChainAndARing() async throws {
@@ -117,12 +157,12 @@ import Testing
         #endif
     }
 
-    /// Five thousand steps from one, and a thousand in the kinds of diagram whose topics are all on one
-    /// level.
+    /// Five thousand steps from one, and as many as a chain may have in the kinds of diagram whose topics are
+    /// all on one level.
     static func wide() throws {
         let star = try made("f.mmd", "flowchart TD\n" + (1...5_000).map { "c --> a\($0)\n" }.joined())
         #expect(star.topics == ["0 n1 c"] + (1...5_000).map { "1 n\($0 + 1) a\($0)" })
-        let n = 1_000
+        let n = LongestChain.limit
         let flat: [(name: String, text: String)] = [
             (
                 "network.mmd",
@@ -151,10 +191,10 @@ import Testing
         #endif
     }
 
-    /// A chain imported, saved, closed and opened again is the chain it was (D912): 5,000 topics, 4,999
-    /// connections, the labels too, and no tree deeper than a document is opened with.
+    /// A chain imported, saved, closed and opened again is the chain it was (D912): every topic and
+    /// connection, the labels too, and no tree deeper than a document is opened with.
     static func reopened() throws {
-        let n = 5_000
+        let n = LongestChain.limit
         let text = "flowchart TD\n" + (1..<n).map { "a\($0) -->|to \($0 + 1)| a\($0 + 1)\n" }.joined()
         let result = SmallStack.run { () -> (Made, Made, [String], Int) in
             let im = try Interchange.importFile(name: "f.mmd", data: Data(text.utf8))
@@ -182,25 +222,29 @@ import Testing
 
     // MARK: Too long
 
-    /// A chain over the limit (D914) is refused by the file's name, whatever draws it: a flowchart's steps, a
-    /// ring, an outline. The limit itself imports, as `chain`, `pastedAndRing` and `reopened` show.
+    /// A chain over the limit (D914, D916) is refused by the file's name, whatever draws it: a flowchart's steps,
+    /// a ring, an outline, and one far longer. The limit itself imports, as `chain`, `pastedAndRing`, `reopened`
+    /// and `mindMaps` show. Not OPML, whose XML parser may answer first: see `deepOPML`.
     static func tooLong() throws {
         let n = LongestChain.limit + 1
-        #expect(n == 5_001)
-        let refusal = ImportError.invalid("f", "it has a chain of more than 5000 topics, each joined to the next")
-        #expect("\(refusal)" == "f: it has a chain of more than 5000 topics, each joined to the next")
-        let steps = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        let words = "it has a chain of more than \(LongestChain.limit) topics, each joined to the next"
+        let refusal = ImportError.invalid("f", words)
+        #expect("\(refusal)" == "f: \(words)")
+        func steps(_ n: Int) -> String {
+            "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        }
         for (name, text) in [
-            ("f.mmd", steps), ("f.mmd", steps + "a\(n) --> a1\n"), ("f.mmd", steps + "b\n"), ("f.opml", opml(n)),
+            ("f.mmd", steps(n)), ("f.mmd", steps(n) + "a\(n) --> a1\n"), ("f.mmd", steps(n) + "b\n"),
+            ("f.txt", indented(n, "")), ("f.md", indented(n, "- ")),
+            ("f.mmd", steps(LongestChain.limit * 10)), ("f.txt", indented(LongestChain.limit * 4, "")),
         ] {
             #expect(throws: refusal, "\(name)") { try Self.made(name, text) }
         }
         // A title is no step: two first steps under one, the longer chain at the limit.
-        let titled = "flowchart TD\nb\n" + (1..<5_000).map { "a\($0) --> a\($0 + 1)\n" }.joined()
-        #expect(try made("f.mmd", titled).topics.count == 5_002)
+        #expect(try made("f.mmd", steps(LongestChain.limit) + "b\n").topics.count == LongestChain.limit + 2)
     }
 
-    @Test func aChainOf5001IsRefused() async throws {
+    @Test func aChainOverTheLimitIsRefused() async throws {
         #if os(macOS) && compiler(>=6.2)
         await #expect(processExitsWith: .success) { try DeepImportTests.tooLong() }
         #else
@@ -218,8 +262,8 @@ import Testing
         #expect(try length("flowchart TD\na --> b --> c\na --> c\nc --> c\n") == 3)
         #expect(try length("flowchart TD\na --> c\na --> b --> c --> d\n") == 4)
         #expect(try length("flowchart TD\na --> b --> c --> a\n") == 3)
-        let ring = try length("flowchart TD\n" + (1..<600).map { "a\($0) --> a\($0 + 1)\n" }.joined() + "a600 --> a1\n")
-        #expect(ring == 600)
+        let ring = try length("flowchart TD\n" + (1..<400).map { "a\($0) --> a\($0 + 1)\n" }.joined() + "a400 --> a1\n")
+        #expect(ring == 400)
     }
 
     /// Pasting is refused in the same words when the canvas gets a chain over the limit, not when it had one.
@@ -240,18 +284,25 @@ import Testing
             }
             return c
         }
-        let (short, whole, over) = (canvas(3), canvas(5_000), canvas(5_001))
-        #expect(LongestChain.length(over) == 5_001)
+        let (short, whole, over) = (
+            canvas(3), canvas(LongestChain.limit), canvas(LongestChain.limit + 1)
+        )
+        #expect(LongestChain.length(over) == LongestChain.limit + 1)
         try LongestChain.checkPaste(from: short, to: whole)
         try LongestChain.checkPaste(from: over, to: over)
         let refusal = ImportError.invalid(
-            "Clipboard", "it has a chain of more than 5000 topics, each joined to the next")
+            "Clipboard", "it has a chain of more than \(LongestChain.limit) topics, each joined to the next")
         #expect(throws: refusal) { try LongestChain.checkPaste(from: whole, to: over) }
     }
 
     // MARK: Outlines
 
-    /// An outline `n` levels deep, `t1` at the top.
+    /// An outline `n` levels deep, `t1` at the top, in indented text or Markdown.
+    static func indented(_ n: Int, _ mark: String) -> String {
+        (1...n).map { String(repeating: "  ", count: $0 - 1) + mark + "t\($0)\n" }.joined()
+    }
+
+    /// The same in OPML.
     static func opml(_ n: Int) -> String {
         "<opml version=\"2.0\"><head/><body>" + (1...n).map { "<outline text=\"t\($0)\">" }.joined()
             + String(repeating: "</outline>", count: n) + "</body></opml>"
@@ -262,10 +313,7 @@ import Testing
     static func outlines() throws {
         let n = 300
         let expected = (1...n).map { "\(($0 - 1) % 256) t\($0)" }
-        func indented(_ mark: String) -> String {
-            (1...n).map { String(repeating: "  ", count: $0 - 1) + mark + "t\($0)\n" }.joined()
-        }
-        for (name, text) in [("f.opml", opml(n)), ("f.txt", indented("")), ("f.md", indented("- "))] {
+        for (name, text) in [("f.txt", indented(n, "")), ("f.md", indented(n, "- "))] {
             let made = try made(name, text)
             #expect(made.topics.map { $0.replacing(#/ [^ ]+ /#, with: " ", maxReplacements: 1) } == expected, "\(name)")
             #expect(made.connections.count == n - 1 && made.connections.last == "t256 t257 ", "\(name)")
@@ -279,6 +327,31 @@ import Testing
         await #expect(processExitsWith: .success) { try DeepImportTests.outlines() }
         #else
         try Self.outlines()
+        #endif
+    }
+
+    /// What a deep OPML file is answered with: Foundation's XML parser reads it first, and may have a limit of its
+    /// own. Imported or refused in words, and never a crash.
+    static func deepOPML() throws {
+        let answers = try [200, 300, LongestChain.limit, LongestChain.limit + 1, LongestChain.limit * 10].map { n in
+            let data = Data(opml(n).utf8)
+            let result = SmallStack.run { () -> String in
+                do {
+                    return
+                        "\(n): \(try Interchange.importFile(name: "f.opml", data: data).canvases[0].nodes.count) topics"
+                } catch { return "\(n): \(error)" }
+            }
+            return try #require(result, "\(n) never ended").get()
+        }
+        let refused = [300, LongestChain.limit, LongestChain.limit + 1, LongestChain.limit * 10]
+        #expect(answers == ["200: 200 topics"] + refused.map { "\($0): f.opml: not well-formed XML" })
+    }
+
+    @Test func aDeepOPMLFileIsAnswered() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { try DeepImportTests.deepOPML() }
+        #else
+        try Self.deepOPML()
         #endif
     }
 
@@ -300,20 +373,20 @@ import Testing
 
     // MARK: Deep
 
-    /// Mind maps two thousand topics deep, in Mermaid's indents and PlantUML's stars.
+    /// Mind maps as deep as a chain may be long, in Mermaid's indents and PlantUML's stars.
     static func mindMaps() throws {
-        let n = 2_000
+        let n = LongestChain.limit
         let expected = (1...n).map { "\(($0 - 1) % 256) n\($0) t\($0)" }
         let mermaid = "mindmap\n" + (1...n).map { String(repeating: " ", count: $0) + "t\($0)\n" }.joined()
         let stars = (1...n).map { String(repeating: "*", count: $0) + " t\($0)\n" }.joined()
         let deep = try made("m.mmd", mermaid)
         #expect(deep.topics == expected && deep.connections.count == n - 1 && deep.repairs.isEmpty)
-        #expect(deep.report.hasSuffix(continued(7)))
+        #expect(deep.report.hasSuffix(continued(trees(n) - 1)))
         #expect(try made("m.puml", "@startmindmap\n\(stars)@endmindmap\n").topics == expected)
         #expect(try made("w.puml", "@startwbs\n\(stars)@endwbs\n").topics == expected)
     }
 
-    @Test func aMindMap2000Deep() async throws {
+    @Test func aMindMapAtTheLimit() async throws {
         #if os(macOS) && compiler(>=6.2)
         await #expect(processExitsWith: .success) { try DeepImportTests.mindMaps() }
         #else

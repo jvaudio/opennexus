@@ -202,7 +202,7 @@ public enum Interchange {
         let base = ((name as NSString).lastPathComponent as NSString).deletingPathExtension
         if let data, data.isEmpty, files == nil { throw ImportError.empty(name) }
         var report = ImportReport(source: (name as NSString).lastPathComponent, format: format.title)
-        /// The canvases `list` makes, unless one has a chain longer than can be drawn (D914).
+        /// The canvases `list` makes, unless one has a chain longer than can be drawn (D914, D916).
         func built(_ list: [ICanvas]) throws -> Imported {
             let canvases = CanvasBuilder.build(list, report: &report)
             for (ic, c) in zip(list, canvases) {

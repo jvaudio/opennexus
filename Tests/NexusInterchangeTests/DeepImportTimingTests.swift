@@ -6,39 +6,48 @@ import TimingBudget
 @testable import NexusInterchange
 
 /// OPN-459: how long the long imports take, on a 512 KB stack. In `TIMED`; the budgets are in
-/// `docs/plans/0.6-import-deep.md`.
+/// `docs/plans/0.6-import-deep.md`. The first and the third are refused for their length (D914, D916), once
+/// they are read and their canvas is made, which is what takes the time.
 @Suite(.serialized) struct DeepImportTimingTests {
     static func chain(_ n: Int) -> String {
         "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
     }
 
-    static let texts: [(name: String, limit: Double, text: @Sendable () -> String)] = [
-        ("a chain of 5,000", 1_500, { chain(5_000) }),
-        ("a star of 20,000", 6_000, { "flowchart TD\n" + (1...20_000).map { "c --> a\($0)\n" }.joined() }),
+    static let texts: [(name: String, limit: Double, isRefused: Bool, text: @Sendable () -> String)] = [
+        ("a chain ten times the limit", 1_500, true, { chain(LongestChain.limit * 10) }),
+        ("a star of 20,000", 6_000, false, { "flowchart TD\n" + (1...20_000).map { "c --> a\($0)\n" }.joined() }),
         (
-            "a mind map 2,000 deep", 1_500,
-            { "mindmap\n" + (1...2_000).map { String(repeating: " ", count: $0) + "t\($0)\n" }.joined() }
+            "a mind map four times the limit deep", 1_500, true,
+            {
+                "mindmap\n"
+                    + (1...LongestChain.limit * 4).map { String(repeating: " ", count: $0) + "t\($0)\n" }.joined()
+            }
         ),
         (
-            "500 C4 boundaries", 3_000,
+            "500 C4 boundaries", 3_000, false,
             {
                 "C4Context\n"
                     + (1...500).map { "Boundary(b\($0), \"b\") {\nPerson(p\($0), \"p\")\n}\n" }.joined()
             }
         ),
         (
-            "500 composite states", 3_000,
+            "500 composite states", 3_000, false,
             { "stateDiagram-v2\n" + (1...500).map { "state b\($0) {\np\($0)\n}\n" }.joined() }
         ),
     ]
 
     @Test(arguments: texts.map(\.name)) func importTakesNoLongerThanItsText(_ name: String) throws {
-        let (_, limit, text) = try #require(Self.texts.first { $0.name == name })
+        let (_, limit, isRefused, text) = try #require(Self.texts.first { $0.name == name })
         let data = Data(text().utf8)
-        let result = SmallStack.run {
-            try ContinuousClock().measure { _ = try Interchange.importFile(name: "f.mmd", data: data) }
+        let result = SmallStack.run { () -> (Duration, Bool) in
+            var refusal: (any Error)?
+            let took = ContinuousClock().measure {
+                do { _ = try Interchange.importFile(name: "f.mmd", data: data) } catch { refusal = error }
+            }
+            return (took, refusal != nil)
         }
-        let took = try #require(result, "\(name) never ended").get()
+        let (took, wasRefused) = try #require(result, "\(name) never ended").get()
+        #expect(wasRefused == isRefused, "\(name)")
         let ms = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
         let measured = timed(name, ms, under: limit)
         #expect(ms < limit, "\(measured)")

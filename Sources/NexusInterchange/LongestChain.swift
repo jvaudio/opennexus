@@ -1,11 +1,14 @@
 import NexusCore
 
-/// How long a chain of topics an import or a paste may make (D914).
+/// How long a chain of topics an import or a paste may make (D914, D916).
 public enum LongestChain {
-    /// The most topics in a row, each joined to the next. 5,000 import, come back when saved and opened again, and
-    /// were drawn; drawing 20,000 ran out of the main thread's stack, and what uses it isn't known. This is the
-    /// one place the limit is: raise it when the scene-building ticket, OPN-489, is done (D914).
-    public static let limit = 5_000
+    /// The most topics in a row, each joined to the next, on both apps: a map made on one is opened on the other.
+    ///
+    /// Building a scene uses stack in step with the chain, and it is built on the main thread, which has 8 MB on
+    /// the Mac and, as Apple documents it, 1 MB on the iPad. With 1 MB on Linux, in debug, a flowchart's chain was
+    /// drawn at 1,200 and crashed at 1,400 (3,500 and 4,000 in release). No iPad was measured, so this is well
+    /// below that. It is the one place the limit is: raise it when OPN-489 is done.
+    public static let limit = 500
 
     static var reason: String { "it has a chain of more than \(limit) topics, each joined to the next" }
 
