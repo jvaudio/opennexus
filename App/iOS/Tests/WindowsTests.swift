@@ -641,6 +641,46 @@ extension HostedTests {
             await m.document.close()
         }
 
+        /// Two saves overlap: the first is in the file, the second fails. The map then takes in another version of
+        /// its file, and the first save's is put back, with its dates: the next save takes that in too, and doesn't go
+        /// over it.
+        @Test func anEarlierSaveIsntKnownOnceALaterOneFailed() async throws {
+            let url = try map("overlap")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let (document, store) = (m.document, m.document.store)
+            store.commitDocument("Edit", focus: "c1") {
+                $0.canvases["c9"] = NexusCore.Canvas(id: "c9", title: "Risks", rootText: "Risks")
+                $0.canvasOrder.append("c9")
+            }
+            let number = document.saveCheck.begin(SessionFile.fileCheck(store, at: url, sealed: nil))
+            let second = document.saves.begin()
+            document.saves.called(second)
+            #expect(await save(m))
+            for _ in 0..<400 where store.fileBase.isSaving { try await Task.sleep(for: .milliseconds(25)) }
+            try #require(!store.fileBase.isSaving)
+            document.saveCheck.ended(number)
+            document.ended(second, ok: false)
+
+            var theirs = try NexusPackage.read(from: url)
+            theirs.canvases["c9"]?.title = "Risks, changed elsewhere"
+            let earlier = url.deletingLastPathComponent().appending(path: "earlier-\(UUID().uuidString).nexus")
+            try FileManager.default.moveItem(at: url, to: earlier)
+            try NexusPackage.write(theirs, to: url)
+            document.mergeFromDisk()
+            try #require(store.model.canvases["c9"]?.title == "Risks, changed elsewhere")
+
+            try FileManager.default.removeItem(at: url)
+            try FileManager.default.moveItem(at: earlier, to: url)
+            store.commitDocument("Edit", focus: "c1") { $0.canvases["c1"]?.title = "Edited here" }
+            document.updateChangeCount(.done)
+            #expect(await save(m))
+            let saved = try NexusPackage.read(from: url)
+            #expect(saved.canvases["c9"]?.title == "Risks" && saved.canvases["c1"]?.title == "Edited here")
+            await document.close()
+        }
+
         /// The held map's file is gone for good: a canvas can still be saved as a document of its own, with the AI
         /// lock, and what's said names that way out.
         @Test func aHeldMapWhoseFileIsGoneCanBeExported() async throws {

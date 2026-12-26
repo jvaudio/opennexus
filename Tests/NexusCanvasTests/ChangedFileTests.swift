@@ -1232,6 +1232,58 @@ final class PlanDocument: FileBaseDocument {
         }
     }
 
+    /// Two saves overlap: the first is in the file, the second fails. The document then takes in another version of
+    /// its file, and the first save's is put back, with its dates, while the next save is under way: it's a change
+    /// like any other, and isn't saved over.
+    @Test(arguments: [true, false]) func anEarlierSaveIsntKnownOnceALaterOneFailed(_ hasPassword: Bool) async throws {
+        struct Failed: Error {}
+        try await inFolder {
+            let key = hasPassword ? Self.key("Correct horse") : nil
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            doc.store.commitDocument("Edit", focus: "c1") {
+                $0.canvases["c2"] = Canvas(id: "c2", title: "Risks", rootText: "Risks")
+                $0.canvasOrder.append("c2")
+            }
+            // The first save's contents are made, then the second's, which can't be.
+            doc.duringSave = { doc.duringSave = { throw Failed() } }
+            var errors: [(any Error)?] = []
+            await withCheckedContinuation { done in
+                for _ in 1...2 {
+                    PlanDocument.watched {
+                        doc.save(to: url, ofType: PlanDocument.type, for: .autosaveInPlaceOperation) {
+                            errors.append($0)
+                            if errors.count == 2 { done.resume() }
+                        }
+                    }
+                }
+            }
+            try #require(errors.count == 2 && errors[0] == nil && errors[1] != nil)
+
+            var theirs = try inFile(key)
+            theirs.canvases["c2"]?.title = "Risks, changed elsewhere"
+            let earlier = root.appending(path: "Earlier.nexus")
+            try FileManager.default.moveItem(at: url, to: earlier)
+            try write(theirs, key)
+            doc.noteDate()
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            try #require(doc.store.model.canvases["c2"]?.title == "Risks, changed elsewhere")
+
+            doc.title("Edited here")
+            doc.duringSave = {
+                try FileManager.default.removeItem(at: self.url)
+                try FileManager.default.moveItem(at: earlier, to: self.url)
+            }
+            await #expect(throws: (any Error).self) { try await doc.saved() }
+            #expect(try title(inFile(key)) == "Plan" && inFile(key).canvases["c2"]?.title == "Risks")
+            await turn()
+            #expect(doc.store.model.canvases["c2"]?.title == "Risks" && title(doc.store.model) == "Edited here")
+            try await doc.saved()
+            #expect(try title(inFile(key)) == "Edited here" && inFile(key).canvases["c2"]?.title == "Risks")
+        }
+    }
+
     /// Between a save's putting the file in place and the word of its end, the file got another date: the system's
     /// doing, if it holds what was written. With anything else in it, as long as before or not, it was changed.
     @Test(arguments: [true, false]) func onlyWhatWasWrittenIsKnownAfterASave(_ isChanged: Bool) async throws {
