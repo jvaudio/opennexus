@@ -53,6 +53,9 @@ import Testing
             file: "NexusInterchange/MermaidState.swift", subject: "e", names: ["state"],
             why: "what a transition ends on: a state or a composite one"),
         Unrelated(
+            file: "NexusInterchange/Xmind.swift", subject: "step", names: ["brace"],
+            why: "a step of the reader's walk: a summary's or a callout's own topic"),
+        Unrelated(
             file: "NexusScene/Layers/DecorRenderer.swift", subject: "d", names: ["brace"], why: "a shape drawn"),
         Unrelated(
             file: "NexusScene/Math/MathSVGReader.swift", subject: "name", names: ["matrix"], why: "an SVG transform"),
