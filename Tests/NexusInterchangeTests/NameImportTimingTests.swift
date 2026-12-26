@@ -1,4 +1,5 @@
 import Foundation
+import NexusFormat
 import Testing
 import TimingBudget
 
@@ -35,5 +36,55 @@ import TimingBudget
         let many = try Self.time(kind, 20_000)
         let measured = timed("20,000 names against 5,000, \(name)", many, under: 6 * few)
         #expect(many < 6 * few, "\(measured)")
+    }
+
+    /// How long `body` takes, in milliseconds.
+    static func milliseconds(_ body: () throws -> Void) rethrows -> Double {
+        let took = try ContinuousClock().measure(body)
+        return Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
+    }
+
+    /// Five thousand summaries on one XMind 8 topic. Each looked through all the others' topics.
+    @Test func summariesOnOneTopic() throws {
+        let n = 5_000
+        func topics(_ prefix: String) -> String {
+            (0..<n).map { "<topic id=\"\(prefix)\($0)\"><title>t</title></topic>" }.joined()
+        }
+        let summaries = (0..<n).map { "<summary id=\"y\($0)\" range=\"(\($0),\($0))\" topic-id=\"s\($0)\"/>" }
+        var zip = ZipWriter()
+        zip.add(
+            "content.xml",
+            "<xmap-content><sheet id=\"s\"><topic id=\"r\"><title>r</title><children><topics type=\"attached\">"
+                + topics("a") + "</topics><topics type=\"summary\">" + topics("s") + "</topics></children><summaries>"
+                + summaries.joined() + "</summaries></topic></sheet></xmap-content>")
+        let data = zip.finish()
+        var made = 0
+        let ms = try Self.milliseconds {
+            made = try Interchange.importFile(name: "f.xmind", data: data).canvases[0].summaries.count
+        }
+        #expect(made == n)
+        let measured = timed("\(n) summaries on one topic", ms, under: 6_000)
+        #expect(ms < 6_000, "\(measured)")
+    }
+
+    /// A branch in eight thousand trees more, put together to be written.
+    @Test func aBranchInManyTrees() {
+        let n = 8_000
+        var c = Canvas(id: "c1", title: "", rootText: "0")
+        var last = c.root
+        for i in 1...n {
+            let id = NodeID("x\(i)")
+            c.nodes[id] = Node(text: "\(i)", kind: .floating)
+            c.floating.append(id)
+            var r = Relationship(id: "r\(i)", from: .topic(last), to: .topic(id))
+            r.extra["continues"] = true
+            c.relationships.append(r)
+            last = id
+        }
+        var whole = c
+        let ms = Self.milliseconds { whole = c.rejoined }
+        #expect(whole.relationships.isEmpty && whole.subtree(whole.root).count == n + 1)
+        let measured = timed("\(n) trees joined", ms, under: 1_000)
+        #expect(ms < 1_000, "\(measured)")
     }
 }

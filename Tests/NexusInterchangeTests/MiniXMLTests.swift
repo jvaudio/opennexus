@@ -83,6 +83,87 @@ import Testing
         }
     }
 
+    /// What the Mac's reader knew that no fixture shows (D920): each is read as Foundation reads it.
+    static let cases: [(name: String, data: Data)] = {
+        func text(_ s: String) -> Data { Data(s.utf8) }
+        func utf16(_ s: String, bigEndian: Bool, mark: Bool) -> Data {
+            let units = (mark ? [0xFEFF] : []) + Array(s.utf16)
+            return Data(
+                units.flatMap { u in
+                    let (high, low) = (UInt8(u >> 8), UInt8(u & 255))
+                    return bigEndian ? [high, low] : [low, high]
+                })
+        }
+        let wide = "<a t=\"é\">日本 é<b>x</b></a>"
+        let latin =
+            text("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a t=\"") + Data([0xE9]) + text("\">")
+            + Data([0xE9, 0x20, 0xFC]) + text("</a>")
+        let declared = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>" + wide
+        return [
+            (
+                "predefined entities",
+                text("<a t=\"&lt;&gt;&amp;&quot;&apos;\">&lt;b&gt; &amp;&quot;&apos;<c>&amp;amp;</c></a>")
+            ),
+            ("numeric entities", text("<a t=\"&#65;&#x1F600;&#10;x\">&#65;&#x42;&#x1F600; &#60;b&#62;</a>")),
+            ("a type without entities", text("<!DOCTYPE a [<!ELEMENT a ANY>]><a>x &amp; y</a>")),
+            (
+                "an entity never used",
+                text("<!DOCTYPE a [<!ENTITY e \"x\">]><a>y<!-- &e; --><![CDATA[&e;]]><?p &e;?></a>")
+            ),
+            ("UTF-8 with a mark", Data([0xEF, 0xBB, 0xBF]) + text(wide)),
+            ("UTF-16 LE with a mark", utf16(wide, bigEndian: false, mark: true)),
+            ("UTF-16 BE with a mark", utf16(declared, bigEndian: true, mark: true)),
+            ("UTF-16 LE without", utf16(declared, bigEndian: false, mark: false)),
+            ("UTF-16 BE without", utf16(declared, bigEndian: true, mark: false)),
+            ("Latin-1", latin),
+            ("CDATA", text("<a>x<![CDATA[<b>&amp;]]>y<![CDATA[]]><b><![CDATA[ ]]></b></a>")),
+            (
+                "comments and instructions",
+                text("<?p q?><!--c--><a>x<!--y--><?z w?>x<b><!--only--></b></a><!--d-->")
+            ),
+            (
+                "prefixes",
+                text(
+                    "<p:a xmlns:p=\"u:p\" xmlns=\"u:d\" p:t=\"1\" t=\"2\"><b p:t=\"3\"/>"
+                        + "<q:c xmlns:q=\"u:q\" q:t=\"4\"/></p:a>")
+            ),
+        ]
+    }()
+
+    @Test(arguments: cases.map(\.name)) func readsAsFoundationDoes(_ name: String) throws {
+        let data = try #require(Self.cases.first { $0.name == name }).data
+        let f = try? XMLDocument(data: data, options: [.nodePreserveWhitespace]).rootElement()
+        let m = MiniXML.parse(data)
+        #expect((f == nil) == (m == nil), "\(name): Foundation \(f != nil), MiniXML \(m != nil)")
+        if let f, let m { same(f, m, name) }
+    }
+
+    /// A text a file names itself, used in an element's text or an attribute, is refused by its name and never left
+    /// out: a parser under this can leave it out of an element's text and say nothing.
+    @Test func anEntityOfTheFilesOwnIsRefused() {
+        let type = "<!DOCTYPE opml [<!ENTITY co \"Acme &#38; <b>Sons</b>\"><!-- ]> --><!ENTITY q ']>'>]>"
+        for (body, name) in [
+            ("<outline text=\"&co;\"/>", "co"), ("<outline text=\"a\">x &co; y</outline>", "co"), ("&nbsp;", "nbsp"),
+        ] {
+            let text = "<?xml version=\"1.0\"?>\(type)<opml><body>&amp;&#65;\(body)</body></opml>"
+            let wide = Data([0xFF, 0xFE] + text.utf16.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] })
+            for data in [Data(text.utf8), wide] {
+                #expect(MiniXML.parse(data) == nil)
+                #expect(throws: ImportError.invalid("f", "it uses “&\(name);”, a text of its own, which isn’t read")) {
+                    try XML.parse(data, name: "f")
+                }
+            }
+        }
+        // Each is ten of the one before, and none is written out.
+        let bomb = (1...12).map {
+            "<!ENTITY e\($0) \"" + String(repeating: "&e\($0 - 1);", count: 10) + "\">"
+        }.joined()
+        let text = "<!DOCTYPE a [<!ENTITY e0 \"ha\">\(bomb)]><a>&e12;</a>"
+        #expect(throws: ImportError.invalid("f", "it uses “&e12;”, a text of its own, which isn’t read")) {
+            try XML.parse(Data(text.utf8), name: "f")
+        }
+    }
+
     @Test func rejectsWhatFoundationRejects() {
         for bad in ["<a><b></a>", "", "not xml", "<a x=\"1\" x=\"2\"/>"] {
             let data = Data(bad.utf8)

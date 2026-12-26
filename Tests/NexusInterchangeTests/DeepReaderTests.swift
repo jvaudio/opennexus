@@ -14,12 +14,14 @@ import Testing
     static let kinds = [
         "opml", "freemind", "freemind note", "mindmanager", "mindmanager task", "mindmanager note", "mindnode", "xmind",
         "xmind comments", "xmind kept", "xmind summaries", "xmind 8", "xmind 8 note", "xmind 8 callouts", "word",
-        "draw.io", "markdown", "markdown comment", "text",
+        "draw.io", "markdown", "markdown comment", "text", "xmind dependencies", "xmind assignees",
+        "xmind comments file",
+        "opml comments", "share link", "json", "nexus", "paste",
     ]
 
     /// What crashed the first of them, what JSON's parser still reads, as deep as a chain may be long, past it, and
     /// the ticket's 5,000.
-    static let depths = [25, 100, 160, 250, LongestChain.limit, LongestChain.limit + 1, LongestChain.limit * 10]
+    static let depths = [25, 100, 160, 250, 256, LongestChain.limit, LongestChain.limit + 1, LongestChain.limit * 10]
 
     /// `open` for each level, `middle`, and `close` as often.
     static func nested(_ n: Int, _ open: (Int) -> String, _ middle: String = "", _ close: String) -> String {
@@ -112,6 +114,48 @@ import Testing
         case "draw.io":
             let cells = nested(n, { "<g id=\"\($0)\">" }, "<mxCell id=\"a\" vertex=\"1\" value=\"t1\"/>", "</g>")
             return ("f.drawio", Data("<mxGraphModel>\(cells)</mxGraphModel>".utf8))
+        case "xmind dependencies", "xmind assignees":
+            let key = kind == "xmind assignees" ? "assignees" : "dependencies"
+            let task = "{\"\(key)\":\(nested(n, { _ in "[" }, "\"1\"", "]"))}"
+            return (
+                "f.xmind",
+                zen(
+                    "{\"id\":\"1\",\"title\":\"t1\",\"children\":{\"attached\":[{\"id\":\"2\",\"title\":\"t2\","
+                        + "\"extensions\":[{\"provider\":\"org.xmind.ui.task\",\"content\":\(task)}]}]}}")
+            )
+        case "xmind comments file":
+            let comments = nested(n, { _ in "{\"comments\":" }, "{\"1\":[{\"content\":\"c\"}]}", "}")
+            return (
+                "f.xmind",
+                zip([
+                    ("content.json", "[{\"id\":\"s\",\"rootTopic\":{\"id\":\"1\",\"title\":\"t1\"}}]"),
+                    ("comments.json", comments),
+                ])
+            )
+        case "opml comments":
+            let comments = nested(n, { _ in "[" }, "", "]")
+            let topic = "<outline text=\"t1\" nexus:comments=\"\(comments)\"/>"
+            let space = "xmlns:nexus=\"https://opennexus.app/ns/opml\""
+            return ("f.opml", Data("<opml version=\"2.0\" \(space)><body>\(topic)</body></opml>".utf8))
+        case "share link":
+            let outline = nested(n, { "{\"id\":\"\($0)\",\"children\":[" }, "", "]}")
+            let topics = (1...n).map { "\"\($0)\":{\"text\":\"t\($0)\"}" }.joined(separator: ",")
+            let canvas = "{\"id\":\"c\",\"title\":\"\",\"outline\":[\(outline)],\"topics\":{\(topics)}}"
+            return ("f", Data("{\"format\":\"opennexus-viewer\",\"canvases\":[\(canvas)]}".utf8))
+        case "json", "nexus", "paste":
+            // A key this version doesn't know, on a topic, is kept however deep it is.
+            var c = Canvas(id: "c1", title: "", rootText: "t1")
+            c.nodes[c.root]?.extra["future"] = "here"
+            let doc = DocumentModel(canvases: [c])
+            let future = nested(n, { _ in "[" }, "1", "]")
+            func text(_ d: Data) -> String {
+                String(decoding: d, as: UTF8.self).replacingOccurrences(of: "\"here\"", with: future)
+            }
+            switch kind {
+            case "json": return ("f.json", Data(text(Data(DocumentJSON.export(doc).utf8)).utf8))
+            case "paste": return ("f", Data(text(CanonicalJSON.data(c.json)).utf8))
+            default: return ("f.nexus", zip(NexusPackage.files(for: doc).map { ($0, text($1)) }))
+            }
         case "text": return ("f.txt", Data(DeepImportTests.indented(n, "").utf8))
         default:
             let comment = kind == "markdown" ? "" : "\n## Comments\n\n- **t\(n)** · Ana · 2026-10-20T14:03:00Z: Why?\n"
@@ -124,7 +168,12 @@ import Testing
         let (name, data) = file(kind, n)
         let result = SmallStack.run(bytes: bytes) { () -> String in
             do {
-                let c = try Interchange.importFile(name: name, data: data).canvases[0]
+                let c =
+                    switch kind {
+                    case "share link": try ViewerBundleImport.parse(CanonicalJSON.parse(data), name: name).canvases[0]
+                    case "paste": try Canvas(json: CanonicalJSON.parse(data), path: "clipboard")
+                    default: try Interchange.importFile(name: name, data: data).canvases[0]
+                    }
                 let comments = c.nodes.values.reduce(0) { $0 + $1.comments.count }
                 let waits = c.nodes.values.reduce(0) { $0 + ($1.todo?.after.count ?? 0) }
                 return "\(c.nodes.count) topics" + (comments > 0 ? ", \(comments) comments" : "")
@@ -138,8 +187,12 @@ import Testing
     static func check(_ kind: String) throws {
         let imported: (Int) -> String =
             switch kind {
-            case "freemind note", "mindmanager note", "xmind kept", "xmind 8 note", "word", "draw.io":
+            case "freemind note", "mindmanager note", "xmind kept", "xmind 8 note", "word", "draw.io", "opml comments",
+                "json", "nexus", "paste":
                 { _ in "1 topics" }
+            case "xmind comments file": { _ in "1 topics, 1 comments" }
+            case "xmind dependencies": { _ in "2 topics, 1 waits" }
+            case "xmind assignees": { _ in "2 topics" }
             case "xmind comments": { "1 topics, \($0) comments" }
             // Only a topic in the main tree can have a summary or a callout here, so the first level's is kept.
             case "xmind summaries": { _ in "4 topics" }
@@ -151,8 +204,10 @@ import Testing
         for n in depths {
             let made = try answer(kind, n)
             let why = made.split(separator: ": ").last.map(String.init) ?? ""
-            let refusals = ["it is nested too deep to be read", LongestChain.reason]
-            #expect(made == imported(n) || refusals.contains(why), "\(kind), \(n) deep: \(made)")
+            // JSON's own parser says it in its words, some of which the importers pass on.
+            let refusals = ["it is nested too deep to be read", LongestChain.reason, "not an OpenNexus JSON document"]
+            let isJSON = ["share link", "nexus", "paste"].contains(kind) && made.contains("not valid JSON")
+            #expect(made == imported(n) || refusals.contains(why) || isJSON, "\(kind), \(n) deep: \(made)")
             // JSON's parser reads 512 levels, and an Xmind topic is three.
             if n <= 160 { #expect(made == imported(n), "\(kind), \(n) deep: \(made)") }
         }
@@ -187,6 +242,43 @@ import Testing
         await #expect(processExitsWith: .success) { try DeepReaderTests.shareLink() }
         #else
         try Self.shareLink()
+        #endif
+    }
+
+    // MARK: MindNode's property lists
+
+    /// A binary list is known by its header: a `<` early in one, here in a title, doesn't make it XML.
+    @Test func aBinaryListWithAnAngleBracket() throws {
+        for (format, title) in [(PropertyListSerialization.PropertyListFormat.binary, "<"), (.xml, "a")] {
+            let data = try PropertyListSerialization.data(
+                fromPropertyList: ["mainNodes": [["title": title]]], format: format, options: 0)
+            try #require(data.prefix(64).contains(UInt8(ascii: "<")))
+            var report = ImportReport(source: "", format: "")
+            let ic = try MindNodeFormat.parse(files: ["contents.xml": data], name: "f", report: &report)[0]
+            #expect(ic.root.text == title)
+        }
+    }
+
+    /// A task's state is a number, or true and false; folded either.
+    @Test func aTasksStateMayBeTrueOrFalse() throws {
+        let states = ["<true/>", "<false/>", "<integer>1</integer>", "<integer>0</integer>", "<integer>2</integer>"]
+        let topics = states.map {
+            "<dict><key>title</key><string>t</string><key>task</key><dict><key>state</key>\($0)</dict>"
+                + "<key>folded</key>\($0)</dict>"
+        }
+        let xml = "<plist version=\"1.0\"><dict><key>mainNodes</key><array>\(topics.joined())</array></dict></plist>"
+        var report = ImportReport(source: "", format: "")
+        let ic = try MindNodeFormat.parse(files: ["contents.xml": Data(xml.utf8)], name: "f", report: &report)[0]
+        let read = [ic.root] + ic.floating
+        #expect(read.map(\.todo) == [true, false, true, false, false])
+        #expect(read.map(\.folded) == [true, false, true, false, false])
+        // What was read before, through Foundation. On Linux its true isn't a 1.
+        #if os(macOS)
+        let list = try PropertyListSerialization.propertyList(from: Data(xml.utf8), format: nil) as? [String: Any]
+        let nodes = try #require(list?["mainNodes"] as? [[String: Any]])
+        #expect(
+            nodes.map { (($0["task"] as? [String: Any])?["state"] as? Int ?? 0) == 1 } == read.map { $0.todo == true })
+        #expect(nodes.map { $0["folded"] as? Bool ?? false } == read.map(\.folded))
         #endif
     }
 

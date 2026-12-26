@@ -126,6 +126,85 @@ func reviewDocument() -> DocumentModel {
 }
 
 @Suite struct FormatTests {
+    /// What `JSONDecoder` makes of a text, or the words it refuses it in, and what `CanonicalJSON.parse` does.
+    static func both(_ data: Data) -> (decoder: String, parse: String) {
+        func say(_ body: () throws -> JSONValue) -> String {
+            do { return "\(try body())" } catch { return "\(error)" }
+        }
+        // Compared as values, not as text: a dictionary is written in any order.
+        let a = Result { try JSONDecoder().decode(JSONValue.self, from: data) }
+        let b = Result { try CanonicalJSON.parse(data) }
+        if case .success(let x) = a, case .success(let y) = b { return x == y ? ("same", "same") : ("\(x)", "\(y)") }
+        return (say { try a.get() }, say { try b.get() })
+    }
+
+    /// `CanonicalJSON.parse` reads without calling itself for each level (OPN-499), and gives and refuses exactly
+    /// what `JSONDecoder` does.
+    @Test func parsesAsTheDecoderDoes() throws {
+        let deep = { (n: Int) in String(repeating: "[", count: n) + String(repeating: "]", count: n) }
+        let texts = [
+            "null", "true", " false ", "0", "-0", "-0.0", "1.5e3", "1E+2", "1e-7", "123456789012345678901234567890",
+            "9007199254740993", "0.1", "1e308", "1e309", "-1e999", "1e-400", "4.9e-324", "\"\"", "\"a\\n\\u00e9\\/\"",
+            "\"\\ud83d\\ude00\"", "\"\\ud83d\"", "\"\\ude00x\"", "\"\\u0000\"", "\"日本\"", "[]", "{}",
+            "[1,[2,[]],{\"a\":[null]}]",
+            "{\"a\":1,\"a\":2}", "{\"a\":{\"b\":1e999}}", "[1,\"\\ud800\"]", "{\"\\ud800\":1}",
+            "{\"é\":1,\"e\\u0301\":2}", "",
+            " ", "[1,]", "[,1]", "{\"a\":1,}", "{a:1}", "{\"a\" 1}", "[1 2]", "01", "1.", ".5", "+1", "1e", "-", "tru",
+            "nul",
+            "\"a", "\"\t\"", "\"a\nb\"", "\"\\x\"", "\"\\u12\"", "[", "]", "{", "[1", "{\"a\":", "[]x", "[] []",
+            "// c\n1", "NaN",
+            "'a'", deep(100), "[[1e999]]",
+        ]
+        for text in texts {
+            let (decoder, parse) = Self.both(Data(text.utf8))
+            #expect(decoder == parse, "\(text)")
+        }
+        let wide = "{\"é日\":[1,\"😀\"]}"
+        let units = Array(wide.utf16)
+        let little = units.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] }
+        let big = units.flatMap { [UInt8($0 >> 8), UInt8($0 & 255)] }
+        let long = wide.unicodeScalars.flatMap { u in (0..<4).map { UInt8(u.value >> ($0 * 8) & 255) } }
+        for data in [
+            Data([0xEF, 0xBB, 0xBF]) + Data(wide.utf8), Data([0xFF, 0xFE] + little), Data([0xFE, 0xFF] + big),
+            Data(little),
+            Data(big), Data(long), Data([0xFF, 0xFE, 0, 0] + long), Data([0x22, 0xFF, 0x22]), Data([0x22, 0xC3, 0x22]),
+            Data([0x5B, 0x22, 0xED, 0xA0, 0x80, 0x22, 0x5D]), Data([0x7B, 0x22, 0xFF, 0x22, 0x3A, 0x31, 0x7D]),
+            Data([0, 0]),
+        ] {
+            let (decoder, parse) = Self.both(data)
+            #expect(decoder == parse, "\(Array(data))")
+        }
+    }
+
+    /// As deep as the decoder reads, on the stack a thread has that isn't the main one.
+    @Test func parsesDeepOnASmallStack() throws {
+        final class Box: @unchecked Sendable { var answers: [String] = [] }
+        let box = Box()
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            for n in [100, 256, 500, 5_000] {
+                for (open, close) in [("[", "]"), ("{\"a\":", "}")] {
+                    let text = String(repeating: open, count: n) + "1" + String(repeating: close, count: n)
+                    var depth = 0
+                    do {
+                        var left = [try CanonicalJSON.parse(Data(text.utf8))]
+                        while let v = left.popLast() {
+                            depth += 1
+                            left += v.arrayValue ?? v.objectValue.map { Array($0.values) } ?? []
+                        }
+                    } catch { depth = "\(error)".contains("not valid JSON") ? -1 : -2 }
+                    box.answers.append("\(n) \(depth)")
+                }
+            }
+            done.signal()
+        }
+        thread.stackSize = 512 << 10
+        thread.start()
+        done.wait()
+        #expect(
+            box.answers == ["100 101", "100 101", "256 257", "256 257", "500 501", "500 501", "5000 -1", "5000 -1"])
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["REGENERATE_FIXTURES"] == "1"))
     func regenerateReviewFixture() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
