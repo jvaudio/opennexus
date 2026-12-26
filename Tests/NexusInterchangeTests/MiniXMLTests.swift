@@ -340,8 +340,8 @@ import Testing
         #expect(throws: Self.usesCo) { try XML.parse(own, name: "f") }
     }
 
-    /// UCS-2 is read as UTF-16, whichever way its bytes go and with or without a mark.
-    @Test(arguments: ["UCS-2", "ISO-10646-UCS-2"]) func ucs2IsReadAsUTF16(_ name: String) throws {
+    /// UCS-2, and what calls itself Unicode, is read as UTF-16, whichever way its bytes go and with or without a mark.
+    @Test(arguments: ["UCS-2", "ISO-10646-UCS-2", "UNICODE"]) func ucs2IsReadAsUTF16(_ name: String) throws {
         let start: String = "<?xml version=\"1.0\" encoding=\"\(name)\"?>"
         let plain: String = "\(start)<a t=\"é\">日本</a>"
         let using: String = "\(start)<!DOCTYPE a [<!ENTITY co \"Acme\">]><a>&co;</a>"
@@ -427,6 +427,50 @@ import Testing
         // The same characters where nothing is hidden.
         let plain: Data = Self.joined(start, Self.text("\(entity)<a>"), zo, Self.text("<![CDATA[]]>]</a>"))
         if XMLParser(data: plain).parse() { #expect(try XML.parse(plain, name: "f").stringValue == "ゾ]") }
+    }
+
+    /// In Johab `<`, `>` and `?` can be the second half of a character too (D9 with 3C, 3E or 3F after it), so what looks
+    /// like a comment's start, or an instruction's end, may be neither.
+    @Test(arguments: ["JOHAB", "CP1361", "MSCP1361"]) func aMarkCanBeHalfACharacter(_ name: String) throws {
+        let half: Data = Self.bytes([0xD9])
+        let start: Data = Self.text("<?xml version=\"1.0\" encoding=\"\(name)\"?>")
+        let type: Data = Self.text("<!DOCTYPE a [<!ENTITY co \"Acme\">]>")
+        let hidden: [Data] = [
+            Self.joined(start, type, Self.text("<a>"), half, Self.text("<!-- &co; --></a>")),
+            Self.joined(start, type, Self.text("<a>"), half, Self.text("<![CDATA[ &co; ]]></a>")),
+            Self.joined(start, type, Self.text("<a>"), half, Self.text("<?p &co; ?></a>")),
+            Self.joined(start, Self.text("<?p "), half, Self.text("?>x ?>"), type, Self.text("<a>&co;</a>")),
+            Self.joined(start, Self.text("<?p "), half, Self.text("?><!-- ?>"), type, Self.text("<a>&co;<!-- --></a>")),
+        ]
+        for (i, data) in hidden.enumerated() {
+            // Where the system doesn't know the name, or doesn't have the character, it isn't well-formed.
+            let isKnown: Bool = XMLParser(data: data).parse()
+            let refusal: ImportError = isKnown ? Self.usesCo : .invalid("f", "not well-formed XML")
+            #expect(throws: refusal, "\(i)") { try XML.parse(data, name: "f") }
+        }
+        // The same characters in a file that has no entity of its own to hide are read.
+        let plain: Data = Self.joined(start, type, Self.text("<a>x"), half, Self.text("<y</a>"))
+        if XMLParser(data: plain).parse() {
+            let read: String? = try XML.parse(plain, name: "f").stringValue
+            #expect(read?.hasPrefix("x") == true && read?.hasSuffix("y") == true && read?.count == 3)
+        }
+    }
+
+    /// Where a name stands for Java's or C's way to write any character, `\u0026` is an `&` that isn't in the bytes: such
+    /// a file isn't read. A system that doesn't know the name says it isn't well-formed.
+    @Test(arguments: ["JAVA", "C99"]) func anEscapeDoesntHideAnEntity(_ name: String) {
+        let type: String = "<!DOCTYPE a [<!ENTITY co \"Acme\">]>"
+        let data: Data = Self.file(name, [UInt8]("x \\u0026co; y".utf8), before: type)
+        do {
+            // Read, the escape is only what it looks like.
+            let read: String? = try XML.parse(data, name: "f").stringValue
+            #expect(read == "x \\u0026co; y")
+        } catch {
+            let refusals: [ImportError] = [
+                .invalid("f", "its text is in an encoding that isn’t read"), .invalid("f", "not well-formed XML"),
+            ]
+            #expect(refusals.contains { $0 == error as? ImportError }, "\(error)")
+        }
     }
 
     @Test func rejectsWhatFoundationRejects() {
