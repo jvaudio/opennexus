@@ -1,6 +1,7 @@
 import AppKit
 import NexusAI
 import NexusKeys
+import SwiftUI
 import Testing
 
 @testable import NexusCanvas
@@ -28,6 +29,8 @@ final class RoutedCanvas {
     let outline: OutlineView
     /// Where the window shows the consent sheet.
     let sheet: AIConsentHost
+    /// Where it shows what AI says when the canvas isn't there to.
+    let messages: AIMessagesHost
     var c: CanvasController { h.controller }
 
     /// The network and its AI switch on, and `chosen`, if any, set up, on and chosen: no consent.
@@ -50,6 +53,7 @@ final class RoutedCanvas {
         outline.frame = content.bounds
         outline.isHidden = true
         content.addSubview(outline)
+        messages = AIMessagesHost.install(for: h.controller, over: content)
         sheet = AIConsentHost.install(for: h.controller, over: content)
         h.window.makeFirstResponder(h.host.canvasView)
         let t = RecordedTransport(responses ?? Array(repeating: .init(text: DocumentAITests.reply), count: 8))
@@ -102,9 +106,15 @@ final class RoutedCanvas {
         c.ask("Summarize", action: .summarize)
         await finish()
         if agree, c.aiConsent != nil {
-            c.agreeToSend()
+            send()
             await finish()
         }
+    }
+
+    /// The sheet's ⌘↩, pressed once the sheet has had the focus for long enough.
+    func send() {
+        guard let e = h.event("cmd+return", after: 1, isRepeat: false) else { return }
+        sheet.keyDown(with: e)
     }
 
     var answers: [AIMessage] { c.chats.flatMap(\.messages).filter { $0.role == "assistant" } }
@@ -115,6 +125,7 @@ final class RoutedCanvas {
 @MainActor
 @Suite(.serialized) struct AIRoutingTests {
     static let apple = AIVia(name: "Apple on-device", place: .device)
+    static let unsent = ["Summarize", "Couldn’t answer: The canvas changed, so nothing was sent."]
     static let refusal = "Couldn’t answer: You haven’t agreed to send AI requests to this provider yet."
 
     // MARK: Who answers (D736)
@@ -189,7 +200,7 @@ final class RoutedCanvas {
         #expect(r.c.aiConsent == AIConsentAsk(provider: "openai", name: "OpenAI", host: "api.openai.com"))
         #expect(r.transport.requests.isEmpty && r.c.chats.isEmpty)
         #expect(r.settings.consent(for: "openai") == nil)
-        r.c.agreeToSend()
+        r.send()
         await r.finish()
         let given = ProviderConsent(version: ProviderConsent.textVersion, host: "api.openai.com")
         #expect(r.settings.consent(for: "openai") == given && r.c.aiConsent == nil)
@@ -243,9 +254,10 @@ final class RoutedCanvas {
         r.setUp("deepseek")
         await r.ask()
         #expect(r.settings.choose("deepseek"))
-        r.c.agreeToSend()
+        r.send()
         await r.finish()
-        #expect(r.settings.consent(for: "openai") != nil && r.settings.consent(for: "deepseek") == nil)
+        // Nothing goes to OpenAI, so nothing is agreed to for it either.
+        #expect(r.settings.consent(for: "openai") == nil && r.settings.consent(for: "deepseek") == nil)
         #expect(r.c.aiConsent?.name == "DeepSeek" && r.transport.requests.isEmpty)
     }
 
@@ -255,9 +267,53 @@ final class RoutedCanvas {
         await r.ask()
         #expect(r.c.aiConsent != nil)
         r.h.store.setAILocalOnly(true)
-        r.c.agreeToSend()
+        r.send()
         await r.finish()
         #expect(r.transport.requests.isEmpty && r.answers.last?.via == Self.apple)
+        #expect(r.settings.consent(for: "openai") == nil, "nor agreed to")
+    }
+
+    /// The Send button's action, called as soon as the sheet is there: it agrees at once, with no wait.
+    @Test func theButtonAgreesAtOnce() async throws {
+        let r = RoutedCanvas()
+        await r.ask()
+        let card = try #require(r.sheet.subviews.compactMap { $0 as? NSHostingView<AIConsentCard> }.first)
+        card.rootView.send()
+        #expect(r.settings.consent(for: "openai") != nil && r.c.aiConsent == nil)
+        await r.finish()
+        #expect(r.transport.requests.count == 1)
+    }
+
+    /// No ⌘-chord that edits the map gets past the sheet to the menu bar or the canvas; the app's and
+    /// the window's own do.
+    @Test func noChordReachesTheMapUnderTheSheet() async {
+        let r = RoutedCanvas()
+        await r.ask()
+        for chord in ["cmd+z", "shift+cmd+z", "cmd+d", "cmd+v", "cmd+x"] {
+            #expect(r.h.pressEquivalent(chord), "\(chord)")
+        }
+        #expect(r.c.handleKey(KeyChord([.command], .character("z")), characters: "z") == .handled)
+        for chord in ["cmd+q", "cmd+w", "cmd+h", "cmd+m"] { #expect(!r.h.pressEquivalent(chord), "\(chord)") }
+        #expect(r.c.aiConsent != nil && r.settings.consent(for: "openai") == nil)
+    }
+
+    /// The topic is deleted under the sheet (a menu's Undo, someone in a live session): the request
+    /// can't be made, so nothing is agreed to, and that's said.
+    @Test(arguments: [false, true]) func aTopicDeletedUnderTheSheetSendsNothing(_ ideas: Bool) async throws {
+        let r = RoutedCanvas()
+        let topic = r.c.selection.primary
+        if ideas { r.c.requestGhosts() } else { await r.ask() }
+        #expect(r.c.aiConsent != nil)
+        var e = CanvasEditor(r.h.canvas)
+        try e.delete([topic])
+        r.h.store.applyRemote(e.patch(actionName: ""))
+        #expect(r.h.canvas.nodes[topic] == nil && r.c.aiConsent != nil)
+        r.send()
+        await r.finish()
+        #expect(r.settings.consent(for: "openai") == nil && r.transport.requests.isEmpty && r.c.aiConsent == nil)
+        #expect(r.c.toast?.text == "The topic is gone, so nothing was sent." && r.c.ghosts == nil)
+        let kept = ideas ? [] : ["Summarize", "Couldn’t answer: The topic is gone, so nothing was sent."]
+        #expect(r.c.chats.flatMap(\.messages).map(\.text) == kept)
     }
 
     /// With the sheet up: ↩ (which may be the one that asked) and typing do nothing, to the map
@@ -275,7 +331,7 @@ final class RoutedCanvas {
         r.h.press("esc")
         #expect(r.c.aiConsent == nil && r.settings.consent(for: "openai") == nil)
         r.h.press("opt+space")
-        r.h.press("cmd+return")
+        r.h.press("cmd+return", after: 1)
         await r.finish()
         #expect(r.settings.consent(for: "openai") != nil && r.transport.requests.count == 1)
     }
@@ -303,10 +359,283 @@ final class RoutedCanvas {
         r.h.window.makeFirstResponder(place.mode == .outline ? r.outline.document : r.h.host.canvasView)
         #expect(r.c.handleKey(KeyChord([.command], .return), characters: "\r") == .handled)
         #expect(r.settings.consent(for: "openai") == nil && r.c.aiConsent != nil && r.sheet.holdsFocus)
-        r.h.press("cmd+return")
+        r.h.press("cmd+return", after: 1)
         await r.finish()
         #expect(r.settings.consent(for: "openai") != nil && r.transport.requests.count == 1)
         #expect(!r.sheet.holdsFocus && r.sheet.shown == nil)
+    }
+
+    /// The two ways a key reaches the sheet: the window offers a ⌘-chord to its views first
+    /// (`performKeyEquivalent`), and the view with the focus gets `keyDown`.
+    enum Route: CaseIterable, Sendable {
+        case equivalent, keyDown
+
+        @MainActor func press(_ h: CanvasHarness, after: TimeInterval, isRepeat: Bool = false) {
+            switch self {
+            case .equivalent: #expect(h.pressEquivalent("cmd+return", after: after, isRepeat: isRepeat))
+            case .keyDown: h.press("cmd+return", after: after, isRepeat: isRepeat)
+            }
+        }
+    }
+
+    /// A ⌘↩ pressed before the sheet had the focus, or as it got it, was meant for the map (Add Parent
+    /// Topic): it agrees to nothing, however late it's handled, and doesn't reach the map either. One
+    /// pressed once the sheet has had the focus for a while agrees.
+    @Test(arguments: Route.allCases) func aKeystrokeFromBeforeTheSheetDoesntAgree(_ route: Route) async throws {
+        let r = RoutedCanvas()
+        await r.ask()
+        let map = r.h.canvas
+        let since = try #require(r.sheet.focusedAt)
+        func press(at time: TimeInterval) { route.press(r.h, after: time - ProcessInfo.processInfo.systemUptime) }
+        for time in [since - 1, since, since + AIConsentHost.settle - 0.1] {
+            press(at: time)
+            #expect(r.settings.consent(for: "openai") == nil && r.c.aiConsent != nil, "\(time - since)")
+        }
+        #expect(r.transport.requests.isEmpty && r.h.canvas == map && r.sheet.holdsFocus)
+        press(at: since + AIConsentHost.settle + 0.1)
+        await r.finish()
+        #expect(r.settings.consent(for: "openai") != nil && r.transport.requests.count == 1)
+    }
+
+    /// A held ⌘↩ never agrees, however long the sheet has been there, and never takes the focus to
+    /// it from what's under it. A press of its own takes the focus, and counts from then.
+    @Test(arguments: Route.allCases) func aHeldKeyNeverAgrees(_ route: Route) async throws {
+        let r = RoutedCanvas()
+        await r.ask()
+        for i in 1...5 { route.press(r.h, after: Double(i), isRepeat: true) }
+        #expect(r.settings.consent(for: "openai") == nil && r.c.aiConsent != nil)
+        r.h.window.makeFirstResponder(r.h.host.canvasView)
+        #expect(r.sheet.focusedAt == nil)
+        let map = r.h.canvas
+        for i in 1...5 { route.press(r.h, after: Double(i), isRepeat: true) }
+        #expect(!r.sheet.holdsFocus && r.c.aiConsent != nil && r.h.canvas == map)
+        route.press(r.h, after: 0)
+        #expect(r.sheet.holdsFocus && r.sheet.focusedAt != nil && r.c.aiConsent != nil)
+        route.press(r.h, after: 0)
+        #expect(r.settings.consent(for: "openai") == nil && r.transport.requests.isEmpty)
+        route.press(r.h, after: 1)
+        await r.finish()
+        #expect(r.settings.consent(for: "openai") != nil && r.transport.requests.count == 1)
+    }
+
+    /// Another view chosen under the sheet takes the focus; the sheet takes it back, and counts from
+    /// then.
+    @Test func theSheetKeepsTheFocusWhenTheViewChanges() async {
+        let r = RoutedCanvas()
+        await r.ask()
+        for mode in [CanvasViewMode.outline, .gantt, .split, .canvas] {
+            r.c.viewMode = mode
+            #expect(r.sheet.holdsFocus && r.sheet.focusedAt != nil && r.c.aiConsent != nil, "\(mode)")
+        }
+        r.h.press("cmd+return")
+        #expect(r.settings.consent(for: "openai") == nil && r.c.aiConsent != nil)
+    }
+
+    /// Another canvas shown under the sheet: the request was for the one before, so the sheet goes, and
+    /// that is said. Nothing is recorded or sent, also when Send comes before the sheet is gone.
+    @Test(arguments: [false, true]) func aCanvasChangedUnderTheSheetSendsNothing(_ sendsAtOnce: Bool) async {
+        let r = RoutedCanvas()
+        r.c.addCanvas(NexusCore.Canvas(id: "c2", title: "Two", rootText: "Two"))
+        r.c.switchCanvas(to: "c1")
+        await r.ask()
+        #expect(r.c.aiConsent != nil)
+        r.c.switchCanvas(to: "c2")
+        if sendsAtOnce { r.send() } else { r.c.dropStaleConsent() }
+        await r.finish()
+        #expect(r.c.aiConsent == nil && r.sheet.shown == nil && r.c.canvasID == "c2")
+        #expect(r.c.toast?.text == "The canvas changed, so nothing was sent.")
+        #expect(r.settings.consent(for: "openai") == nil && r.transport.requests.isEmpty)
+        #expect(r.c.chats.isEmpty, "not with the canvas shown now")
+        r.c.switchCanvas(to: "c1")
+        #expect(r.c.chats.map(\.canvas) == ["c1"] && r.c.chats.flatMap(\.messages).map(\.text) == Self.unsent)
+        r.send()
+        #expect(r.settings.consent(for: "openai") == nil)
+    }
+
+    /// The same while a local server's listing is being read, before there's a sheet.
+    @Test func aCanvasChangedDuringTheListingSendsNothing() async {
+        let r = RoutedCanvas("ollama", model: "plain:latest", responses: Array(repeating: Self.tags, count: 4))
+        r.c.addCanvas(NexusCore.Canvas(id: "c2", title: "Two", rootText: "Two"))
+        r.c.switchCanvas(to: "c1")
+        r.prefs.cloudListings["ollama"].forget()
+        r.c.ask("Summarize", action: .summarize)
+        r.c.switchCanvas(to: "c2")
+        await r.finish()
+        #expect(r.c.toast?.text == "The canvas changed, so nothing was sent." && r.c.aiConsent == nil)
+        #expect(r.transport.requests.allSatisfy { $0.url.path() == "/api/tags" })
+        #expect(r.c.chats.isEmpty, "not with the canvas shown now")
+        r.c.switchCanvas(to: "c1")
+        #expect(r.c.chats.map(\.canvas) == ["c1"] && r.c.chats.flatMap(\.messages).map(\.text) == Self.unsent)
+    }
+
+    /// Ideas belong to a topic of one canvas, and every canvas has a topic with the first id: another
+    /// canvas shown, they and a request for more are gone, so none can land there.
+    @Test(arguments: [false, true]) func ideasDontFollowToAnotherCanvas(_ loading: Bool) async {
+        let r = RoutedCanvas()
+        r.settings.recordConsent(for: "openai")
+        r.c.addCanvas(NexusCore.Canvas(id: "c2", title: "Two", rootText: "Two"))
+        r.c.switchCanvas(to: "c1")
+        r.c.select(r.h.canvas.root)
+        r.c.viewMode = .outline
+        r.c.requestGhosts()
+        if !loading { await r.finish() }
+        #expect(r.c.ghosts != nil)
+        r.c.switchCanvas(to: "c2")
+        #expect(r.c.ghosts == nil && r.c.previewPlan == nil && r.c.promptBar == nil)
+        await r.finish()
+        r.c.acceptGhost(0)
+        r.c.acceptAllGhosts()
+        #expect(r.c.ghosts == nil && r.c.canvas.nodes.count == 1, "nothing came late, or landed")
+    }
+
+    /// The document is sealed by its password: nothing AI made from it, or said, stays on the screen,
+    /// in any view, and nothing still comes.
+    @Test(arguments: [CanvasViewMode.canvas, .outline, .split, .gantt])
+    func nothingAISaidStaysOnceSealed(_ mode: CanvasViewMode) async {
+        let r = RoutedCanvas()
+        r.settings.recordConsent(for: "openai")
+        r.c.viewMode = mode
+        func height() -> CGFloat { NSHostingView(rootView: AIMessagesView(controller: r.c)).fittingSize.height }
+        let empty = height()
+        r.c.requestGhosts()
+        await r.finish()
+        r.c.showToast("Couldn’t answer: Plan")
+        r.c.aiNotice = "A notice"
+        r.c.aiAnswerWaits = AIAnswerWaiting(canvas: "c1", chat: "chat1")
+        #expect(r.c.ghosts?.ideas.isEmpty == false && height() > empty)
+        r.h.store.seal(showing: .blank())
+        #expect(r.c.ghosts == nil && r.c.toast == nil && r.c.aiNotice == nil && r.c.aiAnswerWaits == nil)
+        #expect(height() == empty)
+    }
+
+    /// The same for what is still being asked: neither ideas nor an answer nor an error comes after.
+    @Test(arguments: [false, true], [false, true]) func nothingComesOnceSealed(_ ideas: Bool, _ fails: Bool) async {
+        let r = RoutedCanvas(responses: fails ? [.init(chunks: [], failure: .unreachable("Plan"))] : nil)
+        r.settings.recordConsent(for: "openai")
+        if ideas { r.c.requestGhosts() } else { r.c.ask("Summarize", action: .summarize) }
+        let task = r.c.aiTask
+        #expect(task != nil)
+        r.h.store.seal(showing: .blank())
+        await task?.value
+        #expect(r.c.ghosts == nil && r.c.toast == nil && r.c.aiStreaming == nil && r.c.aiBusy == nil)
+        #expect(r.c.chats.isEmpty && r.c.aiAnswerWaits == nil)
+    }
+
+    /// An answer that came while its chat was out of sight is said to have come, and leads there; one
+    /// in sight isn't announced. The words say nothing of what it is.
+    @Test(arguments: places) func anAnswerOutOfSightIsAnnounced(_ place: Place) async {
+        let r = RoutedCanvas()
+        r.settings.recordConsent(for: "openai")
+        r.c.viewMode = place.mode
+        r.c.aiPanelVisible = place.panel
+        await r.ask()
+        #expect(r.answers.map(\.text) == ["Hello"])
+        let seen = place.panel && place.mode != .outline
+        #expect((r.c.aiAnswerWaits == nil) == seen)
+        func height() -> CGFloat { NSHostingView(rootView: AIMessagesView(controller: r.c)).fittingSize.height }
+        let said = height()
+        r.c.showAIAnswer()
+        #expect(r.c.aiAnswerWaits == nil && (seen || (r.c.seesAIPanel && height() < said)))
+    }
+
+    /// An answer to a question asked on one canvas while another is shown by then.
+    @Test func anAnswerForAnotherCanvasLeadsBackToIt() async {
+        let r = RoutedCanvas()
+        r.settings.recordConsent(for: "openai")
+        r.c.addCanvas(NexusCore.Canvas(id: "c2", title: "Two", rootText: "Two"))
+        r.c.switchCanvas(to: "c1")
+        r.c.aiPanelVisible = true
+        r.c.ask("Summarize", action: .summarize)
+        r.c.switchCanvas(to: "c2")
+        await r.finish()
+        #expect(r.c.aiAnswerWaits?.canvas == "c1" && r.c.chats.isEmpty)
+        r.c.showAIAnswer()
+        #expect(r.c.canvasID == "c1" && r.answers.map(\.text) == ["Hello"] && r.c.aiAnswerWaits == nil)
+    }
+
+    /// The guide takes the panel's place, so an answer that comes then isn't seen.
+    @Test func theGuideHidesThePanel() {
+        let r = RoutedCanvas()
+        r.c.aiPanelVisible = true
+        #expect(r.c.seesAIPanel)
+        r.c.guideVisible = true
+        #expect(!r.c.seesAIPanel)
+    }
+
+    // MARK: What AI says is seen in every view (R5)
+
+    /// What the Mac's canvas can't show in a view is shown over it, and nothing twice: the toast is
+    /// the canvas view's, there while that is, and the notice and the ideas are the canvas's.
+    @Test(arguments: [CanvasViewMode.canvas, .outline, .split, .gantt])
+    func whatAISaysIsSeenInEveryView(_ mode: CanvasViewMode) async {
+        let r = RoutedCanvas(apple: .off)
+        r.c.viewMode = mode
+        var missing: Set<AIMessagesView.Part> = []
+        if r.h.host.isHiddenOrHasHiddenAncestor { missing.insert(.toast) }
+        if r.h.host.canvasView.isHiddenOrHasHiddenAncestor { missing.formUnion([.notice, .ideas]) }
+        #expect(AIMessagesView.missing(in: mode, on: .mac) == missing)
+        #expect(!r.messages.isHiddenOrHasHiddenAncestor)
+
+        func height() -> CGFloat { NSHostingView(rootView: AIMessagesView(controller: r.c)).fittingSize.height }
+        let empty = height()
+        r.c.ghosts = GhostState(anchor: r.c.selection.primary, ideas: [GhostIdea(text: "An idea")], action: .ideas)
+        #expect((height() > empty) == missing.contains(.ideas), "ideas")
+        r.c.ghosts = nil
+        r.settings.choose(.apple)
+        r.c.requestGhosts()
+        #expect(r.c.aiNotice != nil && (height() > empty) == missing.contains(.notice), "the notice")
+        r.c.dismissAINotice()
+        r.settings.choose("openai")
+        r.c.requestGhosts()
+        r.c.declineToSend()
+        #expect(r.c.toast != nil && (height() > empty) == missing.contains(.toast), "a refusal")
+    }
+
+    /// A question that got no answer says so in its chat; with the panel out of sight, as it always is
+    /// in the Mac's Outline, a toast says it too.
+    @Test(arguments: places) func anUnansweredQuestionIsSaidWhereItIsSeen(_ place: Place) async {
+        let r = RoutedCanvas(responses: [.init(chunks: [], failure: .unreachable("offline"))])
+        r.settings.recordConsent(for: "openai")
+        r.c.viewMode = place.mode
+        r.c.aiPanelVisible = place.panel
+        await r.ask()
+        let line = "Couldn’t answer: Couldn’t reach the provider: offline"
+        #expect(r.answers.last?.text == line)
+        let seen = place.panel && place.mode != .outline
+        #expect(r.c.seesAIPanel == seen && r.c.toast?.text == (seen ? nil : line))
+    }
+
+    /// The iPad's and the iPhone's canvas has nowhere for the notice, and no other view has any of it.
+    @Test func theTouchViewsShowWhatTheirCanvasDoesnt() throws {
+        for device in [HostDevice.iPad, .iPhone] {
+            for mode in [CanvasViewMode.canvas, .split] {
+                #expect(AIMessagesView.missing(in: mode, on: device) == [.notice])
+            }
+            for mode in [CanvasViewMode.outline, .gantt] {
+                #expect(AIMessagesView.missing(in: mode, on: device) == [.toast, .notice, .ideas])
+            }
+        }
+        func text(_ path: String) throws -> String {
+            try String(contentsOf: NetworkPrivacyTests.repo.appending(path: path), encoding: .utf8)
+        }
+        let touch = try text("Sources/NexusTouch/TouchDocumentScreen.swift")
+        #expect(touch.contains("AIMessagesView(controller: controller)"))
+        #expect(touch.contains("AIMessagesView(controller: controller, place: .panelSheet)"))
+        #expect(
+            try text("App/OpenNexus/DocumentWindowController.swift")
+                .contains("AIMessagesHost.install(for: controller, over: content)"))
+    }
+
+    /// A local server's error that repeats the prompt is kept in the chat, which a cloud provider may
+    /// be sent later: it isn't cut through an address, of which a piece wouldn't be masked.
+    @Test func anEchoedPromptIsntKeptWithHalfAnAddress() async {
+        let echo = String(repeating: "no ", count: 50) + "lena.ortiz@example.com is not a model"
+        let r = RoutedCanvas(
+            "ollama", model: "plain:latest",
+            responses: [Self.tags, .init(status: 400, text: "{\"error\":{\"message\":\"\(echo)\"}}")])
+        await r.ask()
+        let kept = r.answers.last?.text ?? ""
+        #expect(kept.contains("no no") && kept.hasSuffix("…") && !kept.contains("lena"), "\(kept)")
     }
 
     /// Where the sheet can't be seen, nothing is asked, recorded or sent, and the person is told:
@@ -319,7 +648,7 @@ final class RoutedCanvas {
         #expect(r.c.toast?.text == "You haven’t agreed to send AI requests to this provider yet.")
         await r.ask()
         #expect(r.c.aiConsent == nil && r.answers.map(\.text) == [Self.refusal])
-        r.c.agreeToSend()
+        r.send()
         _ = r.c.handleKey(KeyChord([.command], .return), characters: "\r")
         await r.finish()
         #expect(r.settings.consent(for: "openai") == nil && r.transport.requests.isEmpty)
@@ -332,7 +661,7 @@ final class RoutedCanvas {
         await r.ask()
         #expect(r.c.aiConsent != nil)
         r.sheet.superview?.isHidden = true
-        r.c.agreeToSend()
+        r.send()
         #expect(r.settings.consent(for: "openai") == nil && r.transport.requests.isEmpty)
         _ = r.c.handleKey(KeyChord([.command], .return), characters: "\r")
         await r.finish()
@@ -422,7 +751,7 @@ final class RoutedCanvas {
         r.prefs.set("privacy.maskEmails", false)
         #expect(!line().contains("email addresses"))
         r.prefs.set("privacy.maskEmails", true)
-        r.c.agreeToSend()
+        r.send()
         await r.finish()
         #expect(r.transport.requests.count == 1)
         guard r.transport.requests.count == 1 else { return }
@@ -448,7 +777,7 @@ final class RoutedCanvas {
         r.c.ask("And now?")
         await r.finish()
         #expect(r.c.aiConsent != nil && r.transport.requests.isEmpty)
-        r.c.agreeToSend()
+        r.send()
         await r.finish()
         #expect(r.transport.requests.count == 1)
         guard r.transport.requests.count == 1 else { return }
@@ -540,7 +869,7 @@ final class RoutedCanvas {
         r.h.store.seal(showing: .blank())
         #expect(r.c.aiConsent == nil && r.c.aiHeld == nil)
         r.c.declineToSend()
-        r.c.agreeToSend()
+        r.send()
         await r.finish()
         #expect(r.c.chats.isEmpty && r.transport.requests.isEmpty)
         #expect(r.settings.consent(for: "openai") == nil)
@@ -768,7 +1097,7 @@ final class RoutedCanvas {
         await r.ask()
         #expect(r.c.aiConsent?.host == "localhost" && r.transport.requests.count == 1)
         #expect(r.c.aiRoute?.name(on: .mac) == "Ollama · runs in the cloud")
-        r.c.agreeToSend()
+        r.send()
         await r.finish()
         #expect(r.transport.requests.count == 2)
         #expect(r.answers.last?.via == AIVia(name: "Ollama", place: .cloud, masked: 1))

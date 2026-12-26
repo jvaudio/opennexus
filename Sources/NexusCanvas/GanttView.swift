@@ -215,7 +215,9 @@ final class GanttSurface: NSView, ContextMenuTarget, NSMenuItemValidation {
             return
         }
         controller.ganttFocused = true
-        if controller.handleKey(chord, characters: event.characters) != .handled { super.keyDown(with: event) }
+        if controller.handleKey(chord, characters: event.characters, isRepeat: event.isARepeat) != .handled {
+            super.keyDown(with: event)
+        }
     }
 
     /// The Gantt's own chords (⌘D, ⌘L, ⇧⌘L, ⌥⌘←/→…) win over menu items that share them.
