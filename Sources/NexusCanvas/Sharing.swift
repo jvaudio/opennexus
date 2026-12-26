@@ -492,8 +492,10 @@ public final class ShareCenter {
     public func revoke(_ record: ShareRecord) async throws {
         guard networkOn else { throw Failure.networkOff }
         if let d = store.destination(record.destination) {
-            // It has the secret a server asks for.
-            guard secrets.lookUp(record.keyAccount) != .failed else { throw Failure.keychainUnreadable }
+            // It has the secret a server asks for; the others don't.
+            guard d.kind != .server || secrets.lookUp(record.keyAccount) != .failed else {
+                throw Failure.keychainUnreadable
+            }
             var j = job(.delete, d, purpose: Loc.t("Revoke share link"))
             j.object = record.object
             j.writeSecret = linkSecrets(record)?.writeSecret
