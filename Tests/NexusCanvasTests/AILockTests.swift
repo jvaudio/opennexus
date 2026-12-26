@@ -239,6 +239,20 @@ final class StandInRecorder: MapRecording {
         #expect(Self.height(r.c) == none)
     }
 
+    /// The same for a recording without Apple's model, which has a transcript and no key points.
+    @Test func aLockStopsARecordingWithoutAModel() async {
+        let microphone = StandInRecorder()
+        let r = RoutedCanvas(nil, apple: .off)
+        r.c.mediaAI.recorder = { microphone }
+        r.c.openAISheet(.record)
+        await r.c.startRecording()?.value
+        #expect(microphone.microphone && r.c.isRecording && !r.c.keyPointsCanRun)
+        let locked = Self.placeholder(r.h.canvas.root)
+        r.h.store.seal(showing: locked)
+        #expect(!microphone.microphone && r.c.recording == nil && r.c.aiSheet == nil && r.c.recordingStopped)
+        #expect(r.h.store.model == locked && r.c.ghosts == nil && r.c.aiNotice == nil)
+    }
+
     /// A lock with no recording says nothing of one.
     @Test func aLockWithoutARecordingSaysNothing() {
         let r = RoutedCanvas()
