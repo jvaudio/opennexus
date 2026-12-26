@@ -34,8 +34,19 @@ public final class TouchDocument: UIDocument {
         return s
     }()
     private lazy var undoBridge = UndoManagerRegistrar { [weak self] in self?.undoManager }
-    /// What's on disk as far as this document knows: the base for merging (M9).
-    public private(set) var diskBase: DocumentModel?
+    /// What's on disk as far as this document knows: the base for merging (M9). Nil while it's locked.
+    public private(set) var diskBase: DocumentModel? {
+        get { store.fileBase.model }
+        set {
+            guard let newValue else { return }
+            store.fileBase.read(newValue)
+            wasOpen = true
+        }
+    }
+    /// Its content has been here: read again and found locked, it locks in its window.
+    private var wasOpen = false
+    /// Looks at the file once more just before a save is put in its place (OPN-527).
+    private nonisolated let saveCheck = SaveCheck()
     /// Each save and the ticket of the contents it made (round 3 of the review of #37, i1).
     let saves = DocumentSaves()
     /// An encrypted package waiting for its password.
@@ -96,9 +107,10 @@ public final class TouchDocument: UIDocument {
         // UIDocument writes only the document's own file (OPN-63). Its ticket goes to the
         // save's end (`save(to:for:)`); a save that made no contents (locked) has none.
         // Before the contents, as on the Mac: the chats in them are this save's (OPN-410).
-        saves.made(SessionFile.willSave(store, inPlace: true))
+        let save = store.fileBase.begin(inPlace: true)
+        store.fileBase.writing(save, store: store)
+        saves.made(save)
         let doc = modelForSaving()
-        diskBase = store.model
         if isJSON {
             return Data(ViewerCopy.json(doc, pretty: prefs.string("files.jsonLayout") != "compact", prefs: prefs).utf8)
         }
@@ -128,7 +140,14 @@ public final class TouchDocument: UIDocument {
         // What a locked document holds was read from the file: there's nothing to write, and it may be older.
         let (isHeld, isUnchanged) = MainActor.assumeIsolated {
             let isOwn = SessionFile.isOwnFile(me.fileURL, url)
+            me.saveCheck.begin(isOwn ? SessionFile.fileCheck(me.store, at: me.fileURL, sealed: me.lockedFiles) : nil)
             return (isOwn && me.store.saveRefusal != nil, isOwn && me.lockedFiles != nil)
+        }
+        // With its file gone, what a locked document holds is nowhere else: nobody is told that it was saved.
+        if isUnchanged, !isHeld, SessionFile.isGone(url) {
+            MainActor.assumeIsolated { me.onError?(SessionFile.NothingSaved().localizedDescription) }
+            done?(false)
+            return
         }
         if isHeld || isUnchanged {
             if !isHeld { updateChangeCount(.cleared) }
@@ -140,12 +159,30 @@ public final class TouchDocument: UIDocument {
         super.save(to: url, for: saveOperation) { ok in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    SessionFile.wrote(me.store, ok: ok, ticket: me.saves.ended(save), fileURL: me.fileURL)
+                    me.saves.ended(save, ok: ok, store: me.store, fileURL: me.fileURL)
+                    // The file has another password now: the document is in doubt, and asks for it.
+                    if me.saveCheck.takeRefusal() { me.mergeFromDisk() }
                 }
             }
             done?(ok)
         }
         MainActor.assumeIsolated { me.saves.called(save) }
+    }
+
+    /// `UIDocument` has the contents written beside the file, away from the main thread, and then puts them in
+    /// its place. A file that was given another password meanwhile stays. The contents are written as `UIDocument`
+    /// does it, whose own method isn't to be called from here.
+    public nonisolated override func writeContents(
+        _ contents: Any, to url: URL, for saveOperation: UIDocument.SaveOperation, originalContentsURL: URL?
+    ) throws {
+        try saveCheck.run()
+        switch contents {
+        case let data as Data: try data.write(to: url)
+        case let wrapper as FileWrapper:
+            try wrapper.write(to: url, options: [], originalContentsURL: originalContentsURL)
+        default: throw CocoaError(.fileWriteUnknown)
+        }
+        try saveCheck.run()
     }
 
     /// A read-only document (OPN-297) is never marked edited, so autosave and closing write
@@ -187,7 +224,7 @@ public final class TouchDocument: UIDocument {
             // On screen already (read again): it locks, and the password is asked for. As it
             // opens, the document's model asks. Its AI lock is sealed too: it counts as locked
             // until the password opens it.
-            guard diskBase != nil else {
+            guard wasOpen else {
                 store.ai.contentSealed()
                 return SessionFile.openedLocked(store)
             }
@@ -385,8 +422,10 @@ public final class TouchDocument: UIDocument {
     }
 
     private func take(_ file: SessionFile.OnDisk) {
-        if lockedFiles != nil {
-            if let files = SessionFile.changedWhileLocked(store, file, held: .asRead) { lockedFiles = files }
+        if let sealed = lockedFiles {
+            if let files = SessionFile.changedWhileLocked(store, file, held: .asRead, sealed: sealed) {
+                lockedFiles = files
+            }
             return
         }
         guard let base = diskBase else { return }
@@ -463,6 +502,8 @@ public final class TouchDocument: UIDocument {
 
     public nonisolated override func handleError(_ error: any Error, userInteractionPermitted: Bool) {
         super.handleError(error, userInteractionPermitted: userInteractionPermitted)
+        // The password is asked for instead (`save`).
+        if error is SessionFile.AnotherPassword { return }
         let text = error.localizedDescription
         nonisolated(unsafe) let me = self
         DispatchQueue.main.async { MainActor.assumeIsolated { me.onError?(text) } }

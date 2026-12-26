@@ -204,6 +204,8 @@ final class NexusDocument: FileBaseDocument {
     /// Asks for the password the file has now, unless it's being asked for.
     override func askForFilePassword() -> Bool {
         guard lockedFiles == nil, let wc = windowControllers.first as? DocumentWindowController else { return false }
+        // What's in the window can't be saved meanwhile.
+        writeSnapshot()
         return wc.promptFilePassword()
     }
 

@@ -1,6 +1,7 @@
 import Foundation
 import NexusAI
 import NexusCore
+import NexusFormat
 import NexusScene
 import Observation
 
@@ -101,6 +102,13 @@ public final class DocumentStore {
     /// Writes the document's own file now, and says whether that worked. The app sets it; the
     /// session's files go once it's done (D878).
     @ObservationIgnored public var onSaveNow: (@MainActor (@escaping @MainActor (Bool) -> Void) -> Void)?
+    /// What the document's own file holds as far as this window knows, sealed while the document is locked. The
+    /// iPad's document and the Mac's go by it.
+    @ObservationIgnored public let fileBase = FileBase()
+    /// How its file may be encrypted now, as last read or written; more than one while it isn't known which.
+    @ObservationIgnored var fileInfos: [PackageCrypto.Info] = []
+    /// The same for what the saves under way write, by their number.
+    @ObservationIgnored var savingAs: [Int: PackageCrypto.Info?] = [:]
     /// How what's kept on disk about this document outside its own file is written, with the
     /// document's key while it has a password (D730). `SessionFile` sets it; the live session
     /// follows it.
@@ -431,6 +439,13 @@ public final class DocumentStore {
         step(nil)
     }
 
+    /// The document is locked: its chats go from what's kept to compare them with the file's and this device's.
+    /// All of that is made anew when it's unlocked.
+    func forgetChats() {
+        (chatsOnDisk, shownChats, savedChats, savingChats) = (nil, nil, nil, nil)
+        (heldChats, chatsMadeHere, chatsMadeAfter) = ([:], [], [:])
+    }
+
     /// No step taken so far can be undone or redone, here or in the live session.
     private func forgetHistory() {
         undoRegistrar?.forgetEverything(of: self)
@@ -596,9 +611,14 @@ public final class DocumentStore {
     /// Why nothing is saved over the document's own file now, or nil: it holds something sealed with
     /// another password, and what that is, a lock among it, would be lost.
     public var saveRefusal: String? {
-        guard ai.fileDoubt == .sealed || ai.fileDoubt == .unlocking else { return nil }
-        guard !ai.sealed else { return Self.lockedMessage }
-        return Loc.t(
+        switch ai.fileDoubt {
+        case nil, .unread: return nil
+        case .sealed, .changed, .unlocking: return ai.sealed ? Self.lockedMessage : Self.anotherPassword
+        }
+    }
+
+    nonisolated static var anotherPassword: String {
+        Loc.t(
             "This document’s file was given another password somewhere else. Enter it first, so nothing is saved over what’s in the file."
         )
     }

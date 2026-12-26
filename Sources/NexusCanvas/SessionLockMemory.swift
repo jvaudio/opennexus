@@ -142,7 +142,7 @@ extension DocumentAI {
             return Loc.t(
                 "This document’s file has another password now. Until you enter it, AI requests use only on-device models."
             )
-        case .unread, .unlocking:
+        case .unread, .changed, .unlocking:
             return Loc.t(
                 "This document’s file couldn’t be read after it changed, so its AI requests use only on-device models, in case someone turned this on"
             )

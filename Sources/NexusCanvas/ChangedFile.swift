@@ -10,8 +10,11 @@ public enum FileDoubt: Equatable, Sendable {
     /// It's sealed with a password this window doesn't have. Nothing is saved over it until that password
     /// opens it.
     case sealed
-    /// It's there, and can't be read.
+    /// It's there, and can't be read; or it changed and has gone since.
     case unread
+    /// It changed while the document was locked, with the password it had or without any: the unlock reads it.
+    /// Nothing is saved until then.
+    case changed
     /// The document is just being unlocked, and the file hasn't been looked at yet. Nothing is saved.
     case unlocking
 }
@@ -57,7 +60,7 @@ extension SessionFile {
 
     /// Whether there's certainly nothing: a folder that can't be looked into, or a file that iCloud hasn't
     /// brought here, isn't that.
-    private static func isMissing(_ url: URL) -> Bool {
+    static func isMissing(_ url: URL) -> Bool {
         let placeholder = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).icloud")
         return [url, placeholder].allSatisfy { place in
             do {
@@ -118,8 +121,11 @@ extension SessionFile {
         case .unreadable: if store.ai.fileDoubt != .sealed { store.doubtFile(.unread) }
         case .missing:
             switch store.ai.fileDoubt {
+            // It may be back any moment, as when a sync service puts it in place again, and a save that didn't
+            // hear of that would go over it. The document can be saved somewhere else meanwhile.
+            case .sealed: break
             // Nothing is there to save over, but what was there may have had the lock.
-            case .sealed: store.doubtFile(.unread)
+            case .changed: store.doubtFile(.unread)
             case .unlocking: store.noFileDoubt()
             case .unread, nil: break
             }
@@ -127,20 +133,80 @@ extension SessionFile {
         return nil
     }
 
-    /// The file changed while the document is locked. Returns what the window holds from here on in place of
-    /// `held`, when that was all in the file before; nil when it goes on holding what it does.
+    /// The file at `url` was looked at because something was read into the document: its own file, or an older
+    /// version of it. Only the file itself ends the doubt, once a key in memory opens it, and its lock is taken
+    /// then whichever was read.
+    static func settleFileDoubt(_ store: DocumentStore, at url: URL?) {
+        guard store.ai.fileDoubt != nil, let url, let disk = changed(store, onDisk(at: url)) else { return }
+        if disk.aiLocalOnly { store.lockCopy() }
+        store.noFileDoubt()
+    }
+
+    /// The file changed while the document is locked. `sealed`: what the window holds. Returns what it holds
+    /// from here on in place of that, when that was all in the file before (`held`); nil when it goes on
+    /// holding what it does.
     /// What was edited here is merged after the unlock, and nothing is saved over the file until then.
-    public static func changedWhileLocked(_ store: DocumentStore, _ file: OnDisk, held: HeldContent)
-        -> [String: Data]?
-    {
+    public static func changedWhileLocked(
+        _ store: DocumentStore, _ file: OnDisk, held: HeldContent, sealed: [String: Data]
+    ) -> [String: Data]? {
         switch file {
         case .missing, .unreadable: return nil
-        case .sealed(let files) where held == .asRead && PackageCrypto.info(files) != nil: return files
-        case .sealed, .document:
-            store.doubtFile(.sealed)
+        case .document:
+            store.doubtFile(.changed)
+            return nil
+        case .sealed(let files):
+            let info = PackageCrypto.info(files)
+            if held == .asRead, info != nil { return files }
+            let isSame = info.map { info in PackageCrypto.info(sealed)?.isSameKey(as: info) == true } ?? false
+            store.doubtFile(isSame ? .changed : .sealed)
             return nil
         }
     }
+
+    // MARK: Just before a save is in place
+
+    /// The file has a password that this window doesn't know. Saving stopped short of it.
+    public struct AnotherPassword: LocalizedError {
+        public var errorDescription: String? { DocumentStore.anotherPassword }
+    }
+
+    /// Checks the document's own file once a save has made its contents, just before they take its place
+    /// (OPN-527): a password that it was given since the save began isn't lost, nor is what's in it. Only its
+    /// readable header is looked at, so a change made with a password that's known here isn't noticed.
+    public struct FileCheck: Sendable {
+        let url: URL
+        /// Those the file may have as far as this window knows.
+        let known: [PackageCrypto.Info]
+
+        public func callAsFunction() throws {
+            guard PackageCrypto.isEncrypted(at: url) else { return }
+            // Encrypted, and it doesn't say how: that's no password known here either.
+            let manifest = try? Data(contentsOf: url.appending(path: "manifest.json"))
+            let info = manifest.flatMap { PackageCrypto.info(["manifest.json": $0]) }
+            guard let info, known.contains(where: { $0.isSameKey(as: info) }) else { throw AnotherPassword() }
+        }
+    }
+
+    /// The check for a save that's starting. `sealed`: what a locked window holds, which it writes.
+    public static func fileCheck(_ store: DocumentStore, at url: URL, sealed: [String: Data]?) -> FileCheck {
+        let keys = [store.fileSeal.key, store.fileSeal.sealingKey].compactMap { $0?.info }
+        let underWay = store.savingAs.values.compactMap { $0 }
+        let held = sealed.flatMap { PackageCrypto.info($0) }
+        return FileCheck(url: url, known: keys + store.fileInfos + underWay + (held.map { [$0] } ?? []))
+    }
+
+    /// Saving a locked window whose file isn't there: nothing was written.
+    public struct NothingSaved: LocalizedError {
+        public init() {}
+        public var errorDescription: String? {
+            Loc.t(
+                "This document’s file isn’t where it was, and nothing was saved. Enter the document’s password, then save it again."
+            )
+        }
+    }
+
+    /// Whether there's certainly no file for what a locked window holds.
+    public static func isGone(_ url: URL) -> Bool { isMissing(url) }
 
     // MARK: Passwords
 
@@ -193,7 +259,20 @@ extension SessionFile {
     /// Before `unlocked`: whatever that starts, no request is sent off this device and nothing is saved until
     /// `changed` and `diskChanged` have said what the file holds.
     public static func willUnlock(_ store: DocumentStore) {
-        if store.ai.fileDoubt != .sealed { store.doubtFile(.unlocking) }
+        switch store.ai.fileDoubt {
+        case .sealed, .changed: break
+        // Should it have gone meanwhile, it may still have had the lock.
+        case .unread: store.doubtFile(.changed)
+        case .unlocking, nil: store.doubtFile(.unlocking)
+        }
+    }
+
+    /// The file has another password and isn't there now, so nothing can be told of the one entered.
+    public struct FileAway: LocalizedError, CustomStringConvertible {
+        public var description: String {
+            Loc.t("This document’s file can’t be found now. Enter its new password once it’s back.")
+        }
+        public var errorDescription: String? { description }
     }
 
     /// The person entered the password that the open document's file has now. It's the document's from here
@@ -203,6 +282,7 @@ extension SessionFile {
     public static func takePassword(
         _ store: DocumentStore, _ password: String, of file: OnDisk, fileURL: URL?
     ) throws -> Unsealed? {
+        if case .missing = file, store.ai.fileDoubt == .sealed { throw FileAway() }
         guard !store.fileSeal.isWithheld, case .sealed(let files) = opened(store, file) else { return nil }
         guard let info = PackageCrypto.info(files) else { throw PackageCrypto.CryptoError.damaged }
         let key = PackageCrypto.derive(password: password, info: info)
@@ -210,10 +290,49 @@ extension SessionFile {
         let old = store.fileSeal.sealingKey
         store.passwordGone = nil
         store.fileSeal = .key(key)
+        store.fileInfos = [info]
         if let s = session(store) { s.center?.reseal(s, from: old) }
         settle(store, fileURL: fileURL, change: .init(old: old))
         store.onSealChange?()
         return Unsealed(doc: doc, key: key, isNewer: true)
+    }
+}
+
+extension PackageCrypto.Info {
+    /// Whether a password gives the same key with both.
+    func isSameKey(as other: Self) -> Bool { salt == other.salt && iterations == other.iterations }
+}
+
+/// The check of the save that's starting or under way, for `UIDocument`, which writes away from the main thread.
+public final class SaveCheck: @unchecked Sendable {
+    private let lock = NSLock()
+    private var check: SessionFile.FileCheck?
+    private var wasRefused = false
+
+    public init() {}
+
+    /// A save is starting; nil when it isn't one of the document's own file.
+    public func begin(_ check: SessionFile.FileCheck?) {
+        lock.withLock { self.check = check }
+    }
+
+    /// The contents are about to take the file's place.
+    public func run() throws {
+        let check = lock.withLock { self.check }
+        do {
+            try check?()
+        } catch {
+            lock.withLock { wasRefused = true }
+            throw error
+        }
+    }
+
+    /// Whether a save was stopped since this was last asked.
+    public func takeRefusal() -> Bool {
+        lock.withLock {
+            defer { wasRefused = false }
+            return wasRefused
+        }
     }
 }
 

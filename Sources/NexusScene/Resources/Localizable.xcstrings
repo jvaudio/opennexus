@@ -1537,6 +1537,14 @@
       "comment" : "UI text (SessionLockMemory.swift)",
       "extractionState" : "migrated"
     },
+    "This document’s file can’t be found now. Enter its new password once it’s back." : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file isn’t where it was, and nothing was saved. Enter the document’s password, then save it again." : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
     "This document’s file couldn’t be read after it changed, so this copy couldn’t tell whether someone had turned this on. You can turn it off." : {
       "comment" : "UI text (CanvasController+AI.swift)",
       "extractionState" : "migrated"

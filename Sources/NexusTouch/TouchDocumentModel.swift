@@ -766,11 +766,16 @@ public final class TouchDocumentModel {
         }
     }
 
-    /// Open, where the password that the file has now is asked for.
+    /// Open, where the password that the file has now is asked for. False when it's to be asked for again.
     public func unlockFile(_ password: String, remember: Bool) -> Bool {
         do {
             try document.unlockFile(password: password, remember: remember)
             needsFilePassword = false
+            return true
+        } catch let error as SessionFile.FileAway {
+            // Nothing's wrong with the password: it's asked for once more at the next save or at closing.
+            needsFilePassword = false
+            controller.showToast(error.description)
             return true
         } catch {
             return false
