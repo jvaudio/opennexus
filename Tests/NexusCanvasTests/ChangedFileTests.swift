@@ -22,6 +22,20 @@ final class PlanDocument: FileBaseDocument {
         return false
     }
 
+    /// AppKit saves by itself, or shows an alert of its own, only when a person is there: a test left with an
+    /// edited document would have it wait for a click.
+    override func scheduleAutosaving() {}
+    override func presentError(_ error: any Error) -> Bool { false }
+
+    /// Runs `body`, which may ask AppKit or the system for the file, on the main thread. If that comes to wait for
+    /// itself, no time limit of a test's ends it, and the machine that runs the tests is held: the process ends.
+    static func watched<T>(_ body: () throws -> T) rethrows -> T {
+        let watch = DispatchWorkItem { fatalError("the main thread waits for the main thread") }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: watch)
+        defer { watch.cancel() }
+        return try body()
+    }
+
     /// The tests say when the file is looked at again, as `NexusDocument` does in place of AppKit's revert.
     nonisolated override func presentedItemDidChange() {}
 
@@ -90,7 +104,7 @@ final class PlanDocument: FileBaseDocument {
     {
         let place = try #require(url ?? fileURL)
         let error: (any Error)? = await withCheckedContinuation { done in
-            save(to: place, ofType: Self.type, for: operation) { done.resume(returning: $0) }
+            Self.watched { save(to: place, ofType: Self.type, for: operation) { done.resume(returning: $0) } }
         }
         if let error { throw error }
     }
@@ -100,7 +114,7 @@ final class PlanDocument: FileBaseDocument {
 /// another password. The AI lock in it isn't missed, no request may leave the device before it's known, and no
 /// save goes over it.
 @MainActor
-@Suite(.serialized) struct ChangedFileTests {
+@Suite(.serialized, .timeLimit(.minutes(10))) struct ChangedFileTests {
     let root = FileManager.default.temporaryDirectory.appending(path: "changed-\(UUID().uuidString)")
     var url: URL { root.appending(path: "Plan.nexus") }
 
@@ -900,6 +914,68 @@ final class PlanDocument: FileBaseDocument {
             #expect(error == nil && !doc.store.ai.allowsCloud && doc.store.ai.fileDoubt == nil)
             let saved = try inFile(key)
             #expect(saved.aiLocalOnly && title(saved) == "Edited here" && saved.canvases["c2"] != nil)
+        }
+    }
+
+    /// A save is under way, and has yet to come back to the main thread to write, when the file is looked at there:
+    /// a change is reported, or the document is unlocked. Looking doesn't wait for the save, which could never go on.
+    @Test(arguments: [true, false]) func lookingAtTheFileDoesntWaitForASave(_ byItself: Bool) async throws {
+        try await inFolder {
+            let key = Self.key("Correct horse")
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            doc.title("Edited here")
+            let error: (any Error)? = await withCheckedContinuation { done in
+                PlanDocument.watched {
+                    if byItself {
+                        doc.autosave(withImplicitCancellability: false) { done.resume(returning: $0) }
+                    } else {
+                        doc.save(to: url, ofType: PlanDocument.type, for: .saveOperation) {
+                            done.resume(returning: $0)
+                        }
+                    }
+                    _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+                }
+            }
+            #expect(error == nil && doc.store.ai.fileDoubt == nil)
+            #expect(try title(inFile(key)) == "Edited here" && title(doc.store.model) == "Edited here")
+        }
+    }
+
+    /// The document was renamed or moved, and the file changed at its new place, with no word of it: that's still
+    /// told from the file that was known. Not so when nothing changed, or when it's not certain which file it is,
+    /// and then the file is read.
+    @Test(arguments: [true, false], [true, false]) func aMovedFileIsStillKnown(_ changes: Bool, _ copied: Bool)
+        async throws
+    {
+        try await inFolder {
+            try write(Self.plan(), nil)
+            let doc = PlanDocument()
+            try doc.open(url)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            doc.title("Edited here")
+            let place = root.appending(path: "Renamed.nexus")
+            var theirs = Self.plan()
+            theirs.aiLocalOnly = changes
+            if changes || copied {
+                try NexusPackage.write(theirs, to: place)
+                if !copied { try FileManager.default.removeItem(at: url) }
+            } else {
+                try FileManager.default.moveItem(at: url, to: place)
+            }
+            doc.fileURL = place
+            // As File › Save does, before AppKit asks whether to save anyway.
+            PlanDocument.watched { doc.takeUnreported() }
+            #expect(doc.store.model.aiLocalOnly == changes && doc.store.ai.allowsCloud == !changes)
+            let error: (any Error)? = await withCheckedContinuation { done in
+                PlanDocument.watched {
+                    doc.save(to: place, ofType: PlanDocument.type, for: .saveOperation) { done.resume(returning: $0) }
+                }
+            }
+            let saved = try NexusPackage.read(from: place)
+            #expect(error == nil && saved.aiLocalOnly == changes && title(saved) == "Edited here")
         }
     }
 
