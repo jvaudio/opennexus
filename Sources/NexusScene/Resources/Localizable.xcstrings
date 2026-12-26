@@ -14657,6 +14657,10 @@
       "comment" : "Text with values filled in (WaitingCaptures.swift)",
       "extractionState" : "migrated"
     },
+    "This couldn’t be added to “%@”. It’s in a new map of its own, which has no password." : {
+      "comment" : "Text with values filled in (WaitingCaptures.swift)",
+      "extractionState" : "migrated"
+    },
     "This document" : {
       "comment" : "UI text (DocumentFiles.swift)",
       "extractionState" : "migrated"

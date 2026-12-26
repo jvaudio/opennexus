@@ -5,7 +5,7 @@ import SwiftUI
 extension CanvasController {
     /// The question about a waiting capture is up: not over a locked map, nor over Present, whose end it
     /// waits for.
-    public var asksAboutCapture: Bool { !store.askedCaptures.isEmpty && !store.isLocked }
+    public var asksAboutCapture: Bool { !store.askedCaptures.isEmpty && !store.isLocked && present == nil }
 
     /// It waits on: Return and Escape on the canvas behind the question.
     public func keepCaptureWaiting() { answerCapture(.keepWaiting) }

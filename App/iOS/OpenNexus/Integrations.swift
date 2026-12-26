@@ -63,6 +63,7 @@ final class Integrations {
     /// opens with it, and says why. One that is open meanwhile gets it above what is typed there.
     func giveBack(_ text: String, for name: String, in scene: TouchScene?) {
         guard let scene = scene ?? frontScene else { return givenBack.append((text, name)) }
+        if scene.capture == nil { scene.startCapture() }
         scene.capture?.landed(.refused, text, in: name)
     }
 

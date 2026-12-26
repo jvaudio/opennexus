@@ -876,6 +876,8 @@ open class FileBaseDocument: NSDocument {
     nonisolated open override func read(from url: URL, ofType typeName: String) throws {
         try MainActor.assumeIsolated {
             if Self.duplicating { store.isNewCopy = true }
+            store.readingFrom = Self.duplicating ? nil : url
+            defer { store.readingFrom = nil }
             // What a locked window held isn't the document any more, unless what's read is locked too,
             // which says so itself. Kept, every save would write it over what's edited next (D880).
             let locked = lockedFiles

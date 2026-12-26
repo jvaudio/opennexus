@@ -188,7 +188,10 @@ public struct WaitingCaptures: Sendable {
     /// Where a capture for the map called `name` goes that was refused.
     @MainActor
     public static func home(of items: [CaptureComposer.Item], image: Data?, for name: String) -> CaptureHome {
-        .map(newMap(items, image: image), Loc.f("This couldn’t be added to “%@”.", name))
+        guard let image else { return .field(text(items)) }
+        return .map(
+            newMap(items, image: image),
+            Loc.f("This couldn’t be added to “%@”. It’s in a new map of its own, which has no password.", name))
     }
 
     /// A map of its own for a capture that went nowhere else.

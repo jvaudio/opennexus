@@ -23,7 +23,7 @@ public struct PrivateFiles: Sendable {
     #endif
 
     /// The app's own name, as the temporary folder is shared with others where the app isn't sandboxed.
-    static let name = "Private"
+    static let name = "com.opennexus.OpenNexus.private"
     /// The locked file's. It's empty.
     static let lockName = ".running"
     /// How long something with no lock to tell by must have lain untouched to be taken for left.
@@ -46,6 +46,7 @@ public struct PrivateFiles: Sendable {
         #if os(macOS)
         // Held before there's anything in the folder to lose.
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: attributes)
+        running.hold(folder.appending(path: Self.lockName))
         #endif
         try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true, attributes: attributes)
         let last = (name as NSString).lastPathComponent
@@ -114,7 +115,7 @@ public struct PrivateFiles: Sendable {
 
     private static func isUntouched(_ url: URL) -> Bool {
         let modified = (try? FileManager.default.attributesOfItem(atPath: path(url)))?[.modificationDate] as? Date
-        return modified != nil
+        return modified.map { Date().timeIntervalSince($0) > untouched } ?? false
     }
 
     /// Whether it's called as the folders made here are.
@@ -159,7 +160,13 @@ private final class Running: Sendable {
     /// Runs `body` if nothing that runs has `folder`, holding its lock meanwhile. With no lock file in it
     /// (its maker was only about to make it, or couldn't), `wasLeft` decides.
     static func withLeft(_ folder: URL, lock url: URL, wasLeft: Bool, _ body: () -> Void) {
-        body()
+        let fd = open(url, creating: false)
+        if fd >= 0 {
+            body()
+            close(fd)
+        } else if fd == -ENOENT, wasLeft {
+            body()
+        }
     }
 
     /// Opens and locks at once, without waiting, and without following a link. If it can't, the error's

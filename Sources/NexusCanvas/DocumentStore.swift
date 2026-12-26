@@ -165,7 +165,7 @@ public final class DocumentStore {
     /// It changed so before it had a window to hear of it.
     @ObservationIgnored private var needsSaveWaits = false
     func needsSave() {
-        onNeedsSave?()
+        if let onNeedsSave { onNeedsSave() } else { needsSaveWaits = true }
     }
     /// Conflict copies merged into this document, until a save has written their merge
     /// (OPN-325). One per document, whichever window merges (OPN-338), and it lives as long as
