@@ -135,37 +135,31 @@ struct GhostBadgeView: View {
 
 struct PromptBarView: View {
     var controller: CanvasController
-    @State private var text = ""
     @FocusState private var focused: Bool
 
     var body: some View {
         if let bar = controller.promptBar, controller.present == nil {
+            let text = Binding(get: { controller.promptBar?.text ?? "" }, set: { controller.promptBar?.text = $0 })
             let anchor = controller.canvas.nodes[bar.anchor]?.text ?? ""
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Text("✦").foregroundStyle(controller.aiColor).font(.chrome(17))
-                    TextField("Ask AI to change this branch…", text: $text)
+                    TextField("Ask AI to change this branch…", text: text)
                         .textFieldStyle(.plain)
                         .font(.chrome(17))
                         .focused($focused)
-                        .onSubmit {
-                            controller.submitPrompt(text)
-                            text = ""
-                        }
+                        .onSubmit { controller.submitPrompt(text.wrappedValue) }
                         .onEscape { controller.closePromptBar() }
                     Keycap(text: "↩")
                 }
                 HStack(spacing: 8) {
                     ForEach(CanvasController.promptChips, id: \.0) { title, action in
-                        Button(title) {
-                            controller.submitPrompt(text, action: action)
-                            text = ""
-                        }
-                        .buttonStyle(.plain)
-                        .font(.chrome(13))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule().stroke(.separator))
+                        Button(title) { controller.submitPrompt(text.wrappedValue, action: action) }
+                            .buttonStyle(.plain)
+                            .font(.chrome(13))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().stroke(.separator))
                     }
                 }
                 HStack {
@@ -181,10 +175,7 @@ struct PromptBarView: View {
             .background(.background, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(controller.aiColor.opacity(0.35), lineWidth: 1.5))
             .shadow(color: controller.aiColor.opacity(0.18), radius: 18, y: 6)
-            .onAppear {
-                text = bar.text
-                focused = true
-            }
+            .onAppear { focused = true }
         }
     }
 }
@@ -549,13 +540,14 @@ struct AISheetView: View {
 
     var body: some View {
         if let sheet = controller.aiSheet, controller.present == nil {
+            let draft = controller.aiSheetDraft
             Group {
                 switch sheet {
-                case .translate: TranslateSheet(controller: controller)
-                case .mask: MaskSheet(controller: controller)
-                case .sticker(let id): StickerSheet(controller: controller, node: id)
+                case .translate: TranslateSheet(controller: controller, draft: draft)
+                case .mask: MaskSheet(controller: controller, draft: draft)
+                case .sticker(let id): StickerSheet(controller: controller, draft: draft, node: id)
                 case .record: RecordSheet(controller: controller)
-                case .removeBackground(let id): RemoveBackgroundSheet(controller: controller, node: id)
+                case .removeBackground(let id): RemoveBackgroundSheet(controller: controller, draft: draft, node: id)
                 }
             }
             .padding(22)
@@ -594,11 +586,7 @@ private struct SheetHeader: View {
 
 struct TranslateSheet: View {
     var controller: CanvasController
-    @State private var target = "es"
-    @State private var options = MapTranslator.Options()
-    @State private var busy = false
-    @State private var preview: [String: String] = [:]
-    @State private var previewFailed = false
+    @Bindable var draft: AISheetDraft
 
     static let languages: [(String, String)] = [
         ("es", "Español"), ("fr", "Français"), ("de", "Deutsch"), ("it", "Italiano"), ("pt", "Português"),
@@ -619,41 +607,42 @@ struct TranslateSheet: View {
                 )
                 .padding(8).background(RoundedRectangle(cornerRadius: 7).stroke(.separator))
                 Image(systemName: "arrow.right")
-                Picker("", selection: $target) {
+                Picker("", selection: $draft.target) {
                     ForEach(Self.languages, id: \.0) { Text($0.1).tag($0.0) }
                 }
                 .labelsHidden()
                 .frame(width: 160)
             }
             previewColumns
-            Toggle("Topics & labels", isOn: $options.topicsAndLabels)
-            Toggle("Notes", isOn: $options.notes)
-            Toggle("Keep code blocks as is", isOn: $options.keepCode)
+            Toggle("Topics & labels", isOn: $draft.options.topicsAndLabels)
+            Toggle("Notes", isOn: $draft.options.notes)
+            Toggle("Keep code blocks as is", isOn: $draft.options.keepCode)
             Text("Writes a new canvas, structure and styles untouched; the original stays.")
                 .font(.chrome(12)).foregroundStyle(.chromeSecondary)
             HStack {
                 Spacer()
-                if busy { ProgressView().controlSize(.small) }
+                if draft.busy { ProgressView().controlSize(.small) }
                 Button("Translate") {
-                    busy = true
+                    draft.busy = true
                     Task {
-                        await controller.translateMap(to: Locale.Language(identifier: target), options: options)
-                        busy = false
+                        await controller.translateMap(
+                            to: Locale.Language(identifier: draft.target), options: draft.options)
+                        draft.busy = false
                         controller.closeAISheet(.translate)
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(busy)
+                .disabled(draft.busy)
             }
         }
-        .task(id: target) {
-            previewFailed = false
+        .task(id: draft.target) {
+            draft.previewFailed = false
             do {
-                preview = try await controller.mediaAI.translate(
-                    sample, controller.mapLanguage, Locale.Language(identifier: target))
+                draft.preview = try await controller.mediaAI.translate(
+                    sample, controller.mapLanguage, Locale.Language(identifier: draft.target))
             } catch {
-                preview = [:]
-                previewFailed = true
+                draft.preview = [:]
+                draft.previewFailed = true
             }
         }
     }
@@ -667,7 +656,7 @@ struct TranslateSheet: View {
     var previewColumns: some View {
         HStack(alignment: .top, spacing: 10) {
             column(sample)
-            if previewFailed {
+            if draft.previewFailed {
                 Text(
                     "Install this language pair in System Settings › General › Language & Region › Translation Languages to preview."
                 )
@@ -676,7 +665,7 @@ struct TranslateSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
             } else {
-                column(sample.map { preview[$0] ?? "…" }).background(
+                column(sample.map { draft.preview[$0] ?? "…" }).background(
                     RoundedRectangle(cornerRadius: 8).fill(controller.aiColor.opacity(0.07)))
             }
         }
@@ -696,7 +685,7 @@ struct TranslateSheet: View {
 
 struct MaskSheet: View {
     var controller: CanvasController
-    @State private var excluded: Set<String> = []
+    var draft: AISheetDraft
 
     var body: some View {
         let hits = controller.maskHits
@@ -704,7 +693,7 @@ struct MaskSheet: View {
             SheetHeader(title: Loc.t("Data masking"), hint: Loc.t("⌘K › Mask"), framework: Loc.t("Natural Language")) {
                 controller.closeAISheet()
             }
-            if let h = hits.first(where: { !excluded.contains($0.id) }) { maskPreview(h) }
+            if let h = hits.first(where: { !draft.excluded.contains($0.id) }) { maskPreview(h) }
             HStack(spacing: 6) {
                 ForEach(Masker.counts(hits), id: \.0) { k, n in
                     Text("\(k.title) \(n)")
@@ -720,9 +709,9 @@ struct MaskSheet: View {
                     ForEach(hits) { h in
                         Toggle(
                             isOn: Binding(
-                                get: { !excluded.contains(h.id) },
+                                get: { !draft.excluded.contains(h.id) },
                                 set: { on in
-                                    if on { excluded.remove(h.id) } else { excluded.insert(h.id) }
+                                    if on { draft.excluded.remove(h.id) } else { draft.excluded.insert(h.id) }
                                 })
                         ) {
                             HStack {
@@ -741,7 +730,7 @@ struct MaskSheet: View {
             HStack {
                 Spacer()
                 Button("Make masked copy") {
-                    controller.makeMaskedCopy(hits.filter { !excluded.contains($0.id) })
+                    controller.makeMaskedCopy(hits.filter { !draft.excluded.contains($0.id) })
                     controller.closeAISheet()
                 }
                 .buttonStyle(.borderedProminent)
@@ -771,8 +760,8 @@ struct MaskSheet: View {
 
 struct RemoveBackgroundSheet: View {
     var controller: CanvasController
+    var draft: AISheetDraft
     let node: NodeID
-    @State private var busy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -789,20 +778,20 @@ struct RemoveBackgroundSheet: View {
             }
             Text("Subject lift in under a second.").font(.chrome(12)).foregroundStyle(.chromeSecondary)
             HStack {
-                if busy { ProgressView().controlSize(.small) }
+                if draft.busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Keep both") { run(replace: false) }
                 Button("Replace original") { run(replace: true) }.buttonStyle(.borderedProminent)
             }
-            .disabled(busy || controller.canvas.nodes[node]?.image == nil)
+            .disabled(draft.busy || controller.canvas.nodes[node]?.image == nil)
         }
     }
 
     func run(replace: Bool) {
-        busy = true
+        draft.busy = true
         Task {
             await controller.removeBackground(node, replace: replace)
-            busy = false
+            draft.busy = false
             controller.closeAISheet(.removeBackground(node))
         }
     }
@@ -810,12 +799,8 @@ struct RemoveBackgroundSheet: View {
 
 struct StickerSheet: View {
     var controller: CanvasController
+    @Bindable var draft: AISheetDraft
     let node: NodeID
-    @State private var prompt = ""
-    @State private var style = StickerMaker.Style.animation
-    @State private var images: [Data] = []
-    @State private var busy = false
-    @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -825,16 +810,16 @@ struct StickerSheet: View {
             ) {
                 controller.closeAISheet()
             }
-            TextField("Describe the sticker", text: $prompt)
+            TextField("Describe the sticker", text: Binding(get: { draft.prompt ?? "" }, set: { draft.prompt = $0 }))
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(make)
-            Picker("", selection: $style) {
+            Picker("", selection: $draft.style) {
                 ForEach(StickerMaker.Style.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             HStack(spacing: 10) {
-                ForEach(Array(images.enumerated()), id: \.offset) { _, d in
+                ForEach(Array(draft.images.enumerated()), id: \.offset) { _, d in
                     if let img = PlatformImage(data: d) {
                         Button {
                             Task {
@@ -848,34 +833,36 @@ struct StickerSheet: View {
                         .buttonStyle(.plain)
                     }
                 }
-                if busy { ProgressView() }
+                if draft.busy { ProgressView() }
             }
-            if let error { Text(error).font(.chrome(12)).foregroundStyle(.red) }
+            if let error = draft.error { Text(error).font(.chrome(12)).foregroundStyle(.red) }
             Text(
                 "Prompt is pre-filled from the topic and its branch. The pick lands on the topic with its background removed."
             )
             .font(.chrome(12)).foregroundStyle(.chromeSecondary)
             HStack {
                 Spacer()
-                Button(images.isEmpty ? Loc.t("Make") : Loc.t("Make more"), action: make).buttonStyle(
+                Button(draft.images.isEmpty ? Loc.t("Make") : Loc.t("Make more"), action: make).buttonStyle(
                     .borderedProminent
                 ).disabled(
-                    busy)
+                    draft.busy)
             }
         }
-        .onAppear { prompt = StickerMaker.prompt(for: node, in: controller.canvas) }
+        .onAppear {
+            if draft.prompt == nil { draft.prompt = StickerMaker.prompt(for: node, in: controller.canvas) }
+        }
     }
 
     func make() {
-        busy = true
-        error = nil
+        draft.busy = true
+        draft.error = nil
         Task {
             do {
-                images = try await StickerMaker.make(prompt, style: style)
+                draft.images = try await StickerMaker.make(draft.prompt ?? "", style: draft.style)
             } catch {
-                self.error = Loc.f("Image Playground isn’t available: %@", error.localizedDescription)
+                draft.error = Loc.f("Image Playground isn’t available: %@", error.localizedDescription)
             }
-            busy = false
+            draft.busy = false
         }
     }
 }
