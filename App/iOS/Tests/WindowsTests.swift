@@ -645,6 +645,46 @@ extension HostedTests {
             for w in [scene, other] { await w.document?.document.close() }
         }
 
+        /// Asked for from another window, and the person has gone on to other maps in both by the time it arrives from
+        /// iCloud by its new name: each window keeps what was asked for last (D784).
+        @Test func overtakenElsewhereItStaysAway() async throws {
+            let unkept = try UnkeptChats()
+            defer { unkept.restore() }
+            let (scene, m, _) = try await withUnkeptChat(unkept)
+            var model = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            model.manifestExtra["documentID"] = JSONValue.string(UUID().uuidString)
+            let folder = FileManager.default.temporaryDirectory
+            let early = folder.appending(path: "early-\(UUID().uuidString).nexus")
+            let renamed = folder.appending(path: "renamed-\(UUID().uuidString).nexus")
+            try NexusPackage.write(model, to: early)
+            defer { for u in [early, renamed] { try? FileManager.default.removeItem(at: u) } }
+            let first = scene.open(early)
+            try await untilAsked(m, or: first)
+            let (other, arrives) = window(waitingFor: renamed)
+            var ran = 0
+            let request = try #require(other.open(renamed) { _ in ran += 1 })
+            try FileManager.default.moveItem(at: early, to: renamed)
+            let (last, there) = (try sample(), try sample())
+            await other.open(there)?.value
+            let second = scene.open(last)
+            arrives()
+            await request.value
+            let name = renamed.deletingPathExtension().lastPathComponent
+            #expect(other.document?.controller.toast?.text == "“\(name)” is already open in another window")
+            let answering = Task {
+                while !Task.isCancelled {
+                    if m.losingChats { answer(m, goes: true) }
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+            defer { answering.cancel() }
+            await first?.value
+            await second?.value
+            #expect(scene.document?.document.fileURL == last, "the overtaken one came up")
+            #expect(other.document?.document.fileURL == there && ran == 0)
+            for w in [scene, other] { await w.document?.document.close() }
+        }
+
         /// Quick Capture, from the widgets' link, makes a map of several lines in the window of a document whose
         /// chat can't be kept. Whatever the person answers, the text is in a map: on screen, or in Home.
         @Test(arguments: [false, true]) func aCapturedMapIsKeptWhateverIsAnswered(_ goes: Bool) async throws {

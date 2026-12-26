@@ -235,6 +235,8 @@ public final class TouchScene: FileWindow {
             // id says so (D784).
             if let other = Self.windows.holder(of: url, marks: doc.marks, except: self) {
                 await doc.closed()
+                // Gone on from here meanwhile, it's no longer what the person wants there either (D784).
+                if self.movedOn(since: opening) { return self.sayElsewhere(url) }
                 // As that window knows it by now: it may only wait to be shown there, and another be on screen.
                 let held = Self.windows.file(url, marks: doc.marks, heldBy: other) ?? url
                 other.open(held)
@@ -294,7 +296,7 @@ public final class TouchScene: FileWindow {
     /// Activates the window that has the file; this one stays as it is and says why.
     private func bringForward(_ other: TouchScene, showing url: URL) {
         let name = Self.name(url)
-        say(Loc.f("“%@” is already open in another window", name))
+        sayElsewhere(url)
         if let session = other.windowScene?.session {
             let options = UIScene.ActivationRequestOptions()
             options.requestingScene = windowScene
@@ -306,6 +308,10 @@ public final class TouchScene: FileWindow {
                     }
                 })
         }
+    }
+
+    private func sayElsewhere(_ url: URL) {
+        say(Loc.f("“%@” is already open in another window", Self.name(url)))
     }
 
     private static func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
