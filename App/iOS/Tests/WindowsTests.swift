@@ -510,6 +510,181 @@ extension HostedTests {
             await scene.document?.document.close()
         }
 
+        /// A file, or a new map, that waits for the person's answer about the document it replaces is this
+        /// window's already: renamed meanwhile and opened in another window, it comes up here, and only here.
+        @Test(arguments: [false, true]) func aDocumentWaitingForTheAnswerIsHeld(_ new: Bool) async throws {
+            let unkept = try UnkeptChats()
+            defer { unkept.restore() }
+            let (scene, m, first) = try await withUnkeptChat(unkept)
+            let request: Task<Void, Never>?
+            if new {
+                scene.newDocument(nodeStyleSampleDocument(theme: "classic", style: "soft"), named: "Held")
+                request = scene.landing
+            } else {
+                // With an id, as every file the app has saved: that tells it once it's renamed.
+                var model = nodeStyleSampleDocument(theme: "classic", style: "soft")
+                model.manifestExtra["documentID"] = .string(UUID().uuidString)
+                let url = FileManager.default.temporaryDirectory.appending(path: "held-\(UUID().uuidString).nexus")
+                try NexusPackage.write(model, to: url)
+                request = scene.open(url)
+            }
+            try await untilAsked(m, or: request)
+            let file = try #require(scene.heldFiles.last { $0 != first })
+            let renamed = file.deletingLastPathComponent().appending(path: "renamed-\(UUID().uuidString).nexus")
+            try FileManager.default.moveItem(at: file, to: renamed)
+            defer { try? FileManager.default.removeItem(at: renamed) }
+            let other = TouchScene()
+            var reached: TouchDocumentModel?
+            let elsewhere = other.open(renamed) { reached = $0 }
+            await elsewhere?.value
+            #expect(elsewhere == nil && other.document == nil)
+            answer(m, goes: true)
+            await request?.value
+            let shown = try #require(scene.document)
+            #expect(shown !== m && reached === shown, "what the other was asked to show, this one shows")
+            for w in [scene, other] { await w.document?.document.close() }
+        }
+
+        /// Renamed while it waits for the answer, and asked for by its new name in another window, where it has yet
+        /// to arrive from iCloud: only once it's read is it known to be the one that waits. What was to be done with
+        /// it is done with that one, not with the document that's still on screen there.
+        @Test func aLateFileThatWaitsElsewhereGetsItsRequest() async throws {
+            let unkept = try UnkeptChats()
+            defer { unkept.restore() }
+            let (scene, m, _) = try await withUnkeptChat(unkept)
+            var model = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            model.manifestExtra["documentID"] = .string(UUID().uuidString)
+            let folder = FileManager.default.temporaryDirectory
+            let file = folder.appending(path: "waits-\(UUID().uuidString).nexus")
+            let renamed = folder.appending(path: "renamed-\(UUID().uuidString).nexus")
+            try NexusPackage.write(model, to: file)
+            defer { try? FileManager.default.removeItem(at: renamed) }
+            let request = scene.open(file)
+            try await untilAsked(m, or: request)
+            let (other, arrives) = window(waitingFor: renamed)
+            var reached: [TouchDocumentModel] = []
+            let late = try #require(other.open(renamed) { reached.append($0) })
+            try FileManager.default.moveItem(at: file, to: renamed)
+            arrives()
+            await late.value
+            #expect(other.document == nil && reached.isEmpty)
+            answer(m, goes: true)
+            await request?.value
+            let shown = try #require(scene.document)
+            #expect(shown !== m && reached.count == 1 && reached.first === shown)
+            for w in [scene, other] { await w.document?.document.close() }
+        }
+
+        /// The person asks for another file while the window waits for their answer: that one comes up, and
+        /// the one asked for before it isn't shown on the way.
+        @Test func aRequestOvertakenDuringTheQuestionIsntShown() async throws {
+            let unkept = try UnkeptChats()
+            defer { unkept.restore() }
+            let (scene, m, _) = try await withUnkeptChat(unkept)
+            var shown: [String] = []
+            scene.onDocumentOpened = { shown.append($0.document.fileURL.lastPathComponent) }
+            let (before, after) = (try sample(), try sample())
+            let first = scene.open(before)
+            try await untilAsked(m, or: first)
+            let second = scene.open(after)
+            // Asked again if the second file is read only after the first answer.
+            let answering = Task {
+                while !Task.isCancelled {
+                    if m.losingChats { answer(m, goes: true) }
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+            defer { answering.cancel() }
+            await first?.value
+            await second?.value
+            #expect(shown == [after.lastPathComponent])
+            #expect(scene.document?.document.fileURL.lastPathComponent == after.lastPathComponent)
+            await scene.document?.document.close()
+        }
+
+        /// Overtaken like that, and asked for again from another window, with nothing more to do there: it's what the
+        /// person wants now, so it comes up. `late`: by a new name, and only once it has arrived from iCloud.
+        @Test(arguments: [false, true]) func askedForAgainElsewhereItComesUp(_ late: Bool) async throws {
+            let unkept = try UnkeptChats()
+            defer { unkept.restore() }
+            let (scene, m, _) = try await withUnkeptChat(unkept)
+            var shown: [TouchDocumentModel] = []
+            scene.onDocumentOpened = { shown.append($0) }
+            var model = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            let id = JSONValue.string(UUID().uuidString)
+            model.manifestExtra["documentID"] = id
+            let folder = FileManager.default.temporaryDirectory
+            let wanted = folder.appending(path: "wanted-\(UUID().uuidString).nexus")
+            let renamed = folder.appending(path: "renamed-\(UUID().uuidString).nexus")
+            try NexusPackage.write(model, to: wanted)
+            defer { for u in [wanted, renamed] { try? FileManager.default.removeItem(at: u) } }
+            let first = scene.open(wanted)
+            try await untilAsked(m, or: first)
+            let second = scene.open(try sample())
+            let (other, arrives) = window(waitingFor: renamed)
+            if late {
+                let request = try #require(other.open(renamed))
+                try FileManager.default.moveItem(at: wanted, to: renamed)
+                arrives()
+                await request.value
+            } else {
+                #expect(other.open(wanted) == nil)
+            }
+            #expect(other.document == nil)
+            let answering = Task {
+                while !Task.isCancelled {
+                    if m.losingChats { answer(m, goes: true) }
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+            defer { answering.cancel() }
+            await first?.value
+            await second?.value
+            #expect(shown.count == 1 && shown.first === scene.document)
+            #expect(scene.document?.controller.store.model.manifestExtra["documentID"] == id, "the other one came up")
+            for w in [scene, other] { await w.document?.document.close() }
+        }
+
+        /// Asked for from another window, and the person has gone on to other maps in both by the time it arrives from
+        /// iCloud by its new name: each window keeps what was asked for last (D784).
+        @Test func overtakenElsewhereItStaysAway() async throws {
+            let unkept = try UnkeptChats()
+            defer { unkept.restore() }
+            let (scene, m, _) = try await withUnkeptChat(unkept)
+            var model = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            model.manifestExtra["documentID"] = JSONValue.string(UUID().uuidString)
+            let folder = FileManager.default.temporaryDirectory
+            let early = folder.appending(path: "early-\(UUID().uuidString).nexus")
+            let renamed = folder.appending(path: "renamed-\(UUID().uuidString).nexus")
+            try NexusPackage.write(model, to: early)
+            defer { for u in [early, renamed] { try? FileManager.default.removeItem(at: u) } }
+            let first = scene.open(early)
+            try await untilAsked(m, or: first)
+            let (other, arrives) = window(waitingFor: renamed)
+            var ran = 0
+            let request = try #require(other.open(renamed) { _ in ran += 1 })
+            try FileManager.default.moveItem(at: early, to: renamed)
+            let (last, there) = (try sample(), try sample())
+            await other.open(there)?.value
+            let second = scene.open(last)
+            arrives()
+            await request.value
+            let name = renamed.deletingPathExtension().lastPathComponent
+            #expect(other.document?.controller.toast?.text == "“\(name)” is already open in another window")
+            let answering = Task {
+                while !Task.isCancelled {
+                    if m.losingChats { answer(m, goes: true) }
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+            defer { answering.cancel() }
+            await first?.value
+            await second?.value
+            #expect(scene.document?.document.fileURL == last, "the overtaken one came up")
+            #expect(other.document?.document.fileURL == there && ran == 0)
+            for w in [scene, other] { await w.document?.document.close() }
+        }
+
         /// Quick Capture, from the widgets' link, makes a map of several lines in the window of a document whose
         /// chat can't be kept. Whatever the person answers, the text is in a map: on screen, or in Home.
         @Test(arguments: [false, true]) func aCapturedMapIsKeptWhateverIsAnswered(_ goes: Bool) async throws {

@@ -113,13 +113,16 @@ public final class DocumentStore {
     @ObservationIgnored var chatsMadeAfter: [String: Int] = [:]
     /// The id that its file has, once there is one: what's kept under it is found again.
     @ObservationIgnored var idOnDisk: String?
-    /// The save whose contents are being made, and the chats that the last one put into the file.
+    /// The save whose contents are being made, and the chats that the last one put into the file. `tookOut`: it
+    /// was made after the person cleared the chats, so the file no longer has those once it's written.
     @ObservationIgnored var savingChats: SaveTicket?
-    @ObservationIgnored var savedChats: (ticket: SaveTicket, chats: [AIChat])?
+    @ObservationIgnored var savedChats: (ticket: SaveTicket, chats: [AIChat], tookOut: Bool)?
     /// The save, by its number, in which the chats couldn't be kept on this device; nil once they are (OPN-427).
     @ObservationIgnored var chatsNotKept: Int?
     /// Chats are kept for it that couldn't be read when the window asked for them, so it doesn't show them.
     @ObservationIgnored var keptChatsUnread = false
+    /// The person cleared the chats, and no save has taken them out of the file yet.
+    @ObservationIgnored var chatsCleared = false
     /// The chats the window shows that stay on this device, by id (D896).
     public internal(set) var heldChats: [String: HeldChat] = [:]
     /// The window's chats as they go into a file, or anywhere else but this device.

@@ -56,7 +56,7 @@ public final class TouchScene: FileWindow {
     @ObservationIgnored private var sceneObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var openings: [Opening] = []
 
-    public var heldFiles: [URL] { (document.map { [$0.document.fileURL] } ?? []) + openings.map(\.url) }
+    public var heldFiles: [URL] { (document.map { [$0.document.fileURL] } ?? []) + openings.map(\.file) }
 
     /// A closed window can't be brought forward. One not on screen yet is on its way there.
     public var isConnected: Bool {
@@ -66,8 +66,8 @@ public final class TouchScene: FileWindow {
     }
 
     public func marks(of held: URL) -> Set<String> {
-        guard let document, document.document.fileURL == held else { return [] }
-        return document.document.marks
+        if let document, document.document.fileURL == held { return document.document.marks }
+        return openings.first { $0.file == held }?.marks ?? []
     }
 
     /// On screen, in one of the system's scenes. The observer keeps this window until that scene
@@ -180,10 +180,11 @@ public final class TouchScene: FileWindow {
         let startInEdit = fresh ?? Preferences.shared.bool("editing.startInEdit")
         landing = run {
             let doc = try await self.library.create(model, named: name ?? root ?? Loc.t("Untitled"), fresh: startInEdit)
-            guard await self.givesWay(to: doc) else { return }
+            let opening = Opening(doc, asked: self.shown.now, then: then.map { [$0] } ?? [])
+            guard await self.givesWay(to: opening, doc) else { return }
             let m = self.show(doc)
             if guide { m.controller.guideVisible = true }
-            then?(m)
+            for then in opening.then { then(m) }
         }
     }
 
@@ -197,7 +198,8 @@ public final class TouchScene: FileWindow {
             say(Loc.f("“%@” looks like the file already open here, so it wasn’t opened again", Self.name(url)))
             return nil
         case .here:
-            if let i = openings.firstIndex(where: { FileIdentity.isSame($0.url, url) }) {
+            // One that only has its name is another file.
+            if let i = openings.firstIndex(where: { FileIdentity.compare($0.file, url, marks: $0.marks) == .same }) {
                 // Asked for again: it's what the person wants here now, whatever came between.
                 let o = openings.remove(at: i)
                 shown.changed()
@@ -209,7 +211,8 @@ public final class TouchScene: FileWindow {
             }
             return nil
         case .elsewhere(let other):
-            if let then { other.open(url, then: then) }
+            // Even with nothing to do there: if it only waits to be shown, it's what the person wants now.
+            other.open(url, then: then)
             bringForward(other, showing: url)
             return nil
         case .open: break
@@ -232,7 +235,12 @@ public final class TouchScene: FileWindow {
             // id says so (D784).
             if let other = Self.windows.holder(of: url, marks: doc.marks, except: self) {
                 await doc.closed()
-                for then in opening.then { other.open(other.document?.document.fileURL ?? url, then: then) }
+                // Gone on from here meanwhile, it's no longer what the person wants there either (D784).
+                if self.movedOn(since: opening) { return self.sayElsewhere(url) }
+                // As that window knows it by now: it may only wait to be shown there, and another be on screen.
+                let held = Self.windows.file(url, marks: doc.marks, heldBy: other) ?? url
+                other.open(held)
+                for then in opening.then { other.open(held, then: then) }
                 self.bringForward(other, showing: url)
                 return
             }
@@ -242,7 +250,7 @@ public final class TouchScene: FileWindow {
                 self.say(Loc.f("“%@” is ready · open it from Home", Self.name(url)))
                 return
             }
-            guard await self.givesWay(to: doc) else { return }
+            guard await self.givesWay(to: opening, doc) else { return }
             let m = self.show(doc)
             m.resumeSession()
             m.findConflictCopies(offer: true)
@@ -257,7 +265,9 @@ public final class TouchScene: FileWindow {
 
     /// A file on its way to this window's screen, and what to do once it's there.
     private final class Opening {
-        let url: URL
+        private let url: URL
+        /// Its document, once it has been read and only waits to be shown.
+        var doc: TouchDocument?
         /// When it was last asked for.
         var asked: ShownDocument.Moment
         var then: [(TouchDocumentModel) -> Void]
@@ -266,6 +276,14 @@ public final class TouchScene: FileWindow {
             self.asked = asked
             self.then = then
         }
+        /// A document that has just been made, or joined.
+        @MainActor
+        convenience init(_ doc: TouchDocument, asked: ShownDocument.Moment, then: [(TouchDocumentModel) -> Void] = []) {
+            self.init(url: doc.fileURL, asked: asked, then: then)
+        }
+        /// The file, wherever it is by now, and what tells its document from others.
+        @MainActor var file: URL { doc?.fileURL ?? url }
+        @MainActor var marks: Set<String> { doc?.marks ?? [] }
     }
 
     /// Whether the person has gone on to another map while this file was on its way, from iCloud
@@ -278,7 +296,7 @@ public final class TouchScene: FileWindow {
     /// Activates the window that has the file; this one stays as it is and says why.
     private func bringForward(_ other: TouchScene, showing url: URL) {
         let name = Self.name(url)
-        say(Loc.f("“%@” is already open in another window", name))
+        sayElsewhere(url)
         if let session = other.windowScene?.session {
             let options = UIScene.ActivationRequestOptions()
             options.requestingScene = windowScene
@@ -290,6 +308,10 @@ public final class TouchScene: FileWindow {
                     }
                 })
         }
+    }
+
+    private func sayElsewhere(_ url: URL) {
+        say(Loc.f("“%@” is already open in another window", Self.name(url)))
     }
 
     private static func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
@@ -371,8 +393,11 @@ public final class TouchScene: FileWindow {
     private func land(_ imported: Imported, since started: ShownDocument.Moment) -> Task<Void, Never> {
         run {
             let doc = try await self.library.create(imported.document, named: imported.report.source, fresh: false)
-            if !self.gone, self.shown.isStill(started), await self.documentMayGo(), !self.gone {
-                self.show(doc).controller.presentImport(imported)
+            let opening = Opening(doc, asked: started)
+            if !self.gone, self.shown.isStill(started), await self.mayShow(opening, doc) {
+                let m = self.show(doc)
+                m.controller.presentImport(imported)
+                for then in opening.then { then(m) }
                 return
             }
             let name = Self.name(doc.fileURL)
@@ -387,8 +412,11 @@ public final class TouchScene: FileWindow {
         library.join(link) { [weak self] doc in
             guard let self else { return }
             self.run {
-                guard await self.givesWay(to: doc) else { return }
-                self.show(doc).resumeSession()
+                let opening = Opening(doc, asked: self.shown.now)
+                guard await self.givesWay(to: opening, doc) else { return }
+                let m = self.show(doc)
+                m.resumeSession()
+                for then in opening.then { then(m) }
             }
         } failed: { [weak self] why in
             self?.error = Loc.t("Couldn’t join the live session") + "\n" + why
@@ -406,10 +434,22 @@ public final class TouchScene: FileWindow {
         return true
     }
 
-    /// Whether `doc` is to be shown now. Otherwise it's closed, and in Home, and the window says so.
-    private func givesWay(to doc: TouchDocument) async -> Bool {
+    /// Whether `o`'s document, `doc`, is to be shown now, in place of the one that's here. While the person is
+    /// asked about that one, its file is this window's, also if it's renamed: another window would save it
+    /// too. And they may go on to something else meanwhile, which it doesn't replace.
+    private func mayShow(_ o: Opening, _ doc: TouchDocument) async -> Bool {
+        o.doc = doc
+        if !openings.contains(where: { $0 === o }) { openings.append(o) }
         let goes = await documentMayGo()
-        if goes, !gone { return true }
+        // `show` ends it.
+        if goes, !gone, !movedOn(since: o) { return true }
+        openings.removeAll { $0 === o }
+        return false
+    }
+
+    /// The same. If it isn't, it's closed, and in Home, and the window says so.
+    private func givesWay(to o: Opening, _ doc: TouchDocument) async -> Bool {
+        if await mayShow(o, doc) { return true }
         await doc.closed()
         reloadHome()
         if !gone { say(Loc.f("“%@” is ready · open it from Home", Self.name(doc.fileURL))) }
@@ -431,6 +471,7 @@ public final class TouchScene: FileWindow {
         m.onOpenXmind = { [weak self] in self?.openingXmind = true }
         m.onJoin = { [weak self] link in self?.join(link) }
         document = m
+        openings.removeAll { $0.doc === doc }
         onDocumentOpened(m)
         return m
     }
