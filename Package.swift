@@ -160,7 +160,8 @@ let package = Package(
         .testTarget(
             name: "NexusInterchangeTests",
             dependencies: [
-                "NexusInterchange", "NexusFormat", "NexusCore", "NexusTheme", "TimingBudget", "VisionProbe",
+                "NexusInterchange", "NexusFormat", "NexusCore", "NexusLayout", "NexusTheme", "TimingBudget",
+                "VisionProbe",
             ],
             exclude: ["Fixtures", "Goldens"]
         ),

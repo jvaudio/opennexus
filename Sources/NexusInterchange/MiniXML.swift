@@ -49,6 +49,18 @@ public final class MiniXMLElement: MiniXMLNode {
         super.init(name: name, localName: name.split(separator: ":").last.map(String.init) ?? name)
     }
 
+    /// Lets go of what is inside one element at a time: the compiler's own way calls itself once a level, and
+    /// a deep file ran out of a 512 KB stack (OPN-459).
+    deinit {
+        var left = kids
+        kids = []
+        while var node = left.popLast() {
+            guard isKnownUniquelyReferenced(&node), let e = node as? MiniXMLElement else { continue }
+            left += e.kids
+            e.kids = []
+        }
+    }
+
     public var children: [MiniXMLNode]? {
         let shown = kids.filter { $0.kind != .blank }
         return shown.isEmpty ? nil : shown

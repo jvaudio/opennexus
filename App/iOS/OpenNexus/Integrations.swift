@@ -42,12 +42,15 @@ final class Integrations {
         scene.onDocumentOpened = { [weak self] m in self?.documentOpened(m) }
         scene.onCapture = { [weak self, weak scene] text, target in
             let asked = scene?.capture
+            // The Inbox's own name when the text goes there instead (D914).
+            let meant = (target.url ?? TouchLibrary.inboxURL).deletingPathExtension().lastPathComponent
             self?.capture(text, to: target.url) { [weak self, weak asked] landing, name in
+                let title = name == meant ? target.title : name
                 // The sheet may have been closed by then, or be another one.
                 if let asked, scene?.capture === asked {
-                    asked.landed(landing, text, in: target.title)
+                    asked.landed(landing, text, in: title)
                 } else if landing == .refused {
-                    self?.giveBack(text, for: target.title, in: scene)
+                    self?.giveBack(text, for: title, in: scene)
                 } else {
                     self?.tell(landing, name, [], nil)
                 }
@@ -287,9 +290,11 @@ final class Integrations {
             landed?(.added, "")
             return
         }
-        let url = target ?? TouchLibrary.inboxURL
+        // A text with a chain too long to draw goes to the Inbox, wherever captures are sent (D914).
+        let url = result.destination(target ?? TouchLibrary.inboxURL, inbox: TouchLibrary.inboxURL)
         let name = url.deletingPathExtension().lastPathComponent
-        guard case .items(let items) = result, !items.isEmpty else {
+        let items = result.items
+        guard !items.isEmpty else {
             landed?(.refused, name)
             return
         }

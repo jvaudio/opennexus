@@ -70,17 +70,21 @@ final class QuickCapture: NSObject, NSMenuDelegate {
                 let r = CaptureComposer.compose(
                     text, multiline: Preferences.shared.string("integrations.captureMultiline"))
             else { return }
-            Integrations.shared.add(r, to: target.url ?? Inbox.url) { [weak m] landing, name in
+            let url = target.url ?? Inbox.url
+            // The Inbox's own name when the text goes there instead (D914).
+            let moved = r.destination(url, inbox: Inbox.url) != url
+            Integrations.shared.add(r, to: url) { [weak m] landing, name in
+                let title = moved ? name : target.title
                 // The panel may have been closed by then, or be another one.
                 let panel = m.flatMap { QuickCapture.shared.model === $0 ? $0 : nil }
                 guard landing == .added else {
                     if let panel {
                         // It stays, and says why.
-                        panel.landed(landing, text, in: target.title)
+                        panel.landed(landing, text, in: title)
                     } else if landing == .refused {
-                        QuickCapture.shared.giveBack(text, for: target.title)
+                        QuickCapture.shared.giveBack(text, for: title)
                     } else {
-                        Integrations.tell(landing, name, r, nil)
+                        Integrations.tell(landing, name, r.items, nil)
                     }
                     return
                 }

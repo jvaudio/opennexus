@@ -5249,6 +5249,10 @@
       "comment" : "UI text (FormatPanel.swift)",
       "extractionState" : "migrated"
     },
+    "Branches over %lld levels deep, continued in new trees (every connection is kept)" : {
+      "comment" : "Text with values filled in (Model.swift): import report, a long chain of steps or a deep outline",
+      "extractionState" : "migrated"
+    },
     "Branch, review, merge, deploy" : {
       "comment" : "Starter summary (Home's template shelf, starter picker)",
       "extractionState" : "migrated"

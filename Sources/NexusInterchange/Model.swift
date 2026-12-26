@@ -34,7 +34,67 @@ public struct ITopic: Sendable, Equatable {
     public var position: CanvasPoint?
     /// Source data OpenNexus doesn't use, kept on the node to be written back (D242).
     public var extra: [String: JSONValue] = [:]
-    public var children: [ITopic] = []
+    public var children: [ITopic] {
+        get { branch?.topics ?? [] }
+        _modify {
+            if branch == nil {
+                branch = Branch([])
+            } else if !isKnownUniquelyReferenced(&branch) {
+                branch = Branch(branch?.topics ?? [])
+            }
+            // One with nothing in it is none, so that two topics without children are the same.
+            defer { if branch?.topics.isEmpty == true { branch = nil } }
+            // Made just above when there was none.
+            yield &branch!.topics
+        }
+    }
+    /// Nil for a topic with no children.
+    private var branch: Branch?
+
+    /// A topic's children, held where letting go of them can be done one topic at a time. A tree of plain
+    /// values is let go of by a function that calls itself for each level, and a chain of a few
+    /// thousand steps ran out of a small stack there (OPN-459). Only `children` changes one, and only one
+    /// nothing else holds, so it is as safe to share as a value.
+    private final class Branch: @unchecked Sendable, Equatable {
+        var topics: [ITopic]
+        init(_ topics: [ITopic]) { self.topics = topics }
+
+        deinit {
+            guard topics.contains(where: { $0.branch != nil }) else { return }
+            var left: [ITopic] = []
+            swap(&left, &topics)
+            while var t = left.popLast() {
+                var inner = t.branch
+                t.branch = nil
+                if isKnownUniquelyReferenced(&inner), let inner {
+                    left += inner.topics
+                    inner.topics = []
+                }
+            }
+        }
+
+        /// Level by level, for the same reason.
+        static func == (a: Branch, b: Branch) -> Bool {
+            var left = [(a, b)]
+            while let (a, b) = left.popLast() {
+                if a === b { continue }
+                guard a.topics.count == b.topics.count else { return false }
+                for (x, y) in zip(a.topics, b.topics) {
+                    guard x.isAlike(y), (x.branch == nil) == (y.branch == nil) else { return false }
+                    if let p = x.branch, let q = y.branch { left.append((p, q)) }
+                }
+            }
+            return true
+        }
+    }
+
+    /// Whether two topics are the same but for their children.
+    private func isAlike(_ other: ITopic) -> Bool {
+        var (a, b) = (self, other)
+        a.branch = nil
+        b.branch = nil
+        return a == b
+    }
 
     public init(_ text: String, ref: String? = nil, children: [ITopic] = []) {
         self.text = text
@@ -42,7 +102,16 @@ public struct ITopic: Sendable, Equatable {
         self.children = children
     }
 
-    public var count: Int { 1 + children.reduce(0) { $0 + $1.count } }
+    /// It and every topic under it.
+    public var count: Int {
+        var n = 0
+        var left = [self]
+        while let t = left.popLast() {
+            n += 1
+            left += t.children
+        }
+        return n
+    }
 }
 
 /// A task as an importer sees it: dependencies name other topics by `ref`.
@@ -337,7 +406,13 @@ public enum CanvasBuilder {
     }
 
     /// Builds a canvas, resolving refs. Unresolved references are reported.
-    public static func build(_ ic: ICanvas, id: CanvasID, report: inout ImportReport) -> Canvas {
+    ///
+    /// No tree is deeper than `levels`. A canvas is opened with no more than `Canvas.maxDepth`, and what is
+    /// deeper is cut off then, its connection lost (`Canvas.repair`). So a topic further down starts a tree of
+    /// its own here, floating, with a relationship from the topic it was under (D912).
+    public static func build(
+        _ ic: ICanvas, id: CanvasID, levels: Int = Canvas.maxDepth, report: inout ImportReport
+    ) -> Canvas {
         var c = Canvas(id: id, title: ic.title, type: ic.type, rootText: ic.root.text)
         if let s = ic.structure { c.layout.structure = s }
         if let s = ic.style { c.style = s }
@@ -392,17 +467,33 @@ public enum CanvasBuilder {
             if let r = t.ref { refs[r] = id }
             report.topics += 1
         }
-        func add(_ t: ITopic, under parent: NodeID) -> NodeID {
-            let id = c.makeNodeID()
-            c.nodes[id] = Node(text: t.text, kind: .topic)
-            c.nodes[parent]!.children.append(id)
-            apply(t, to: id)
-            for ch in t.children { _ = add(ch, under: id) }
-            return id
+        let ranges = rangeLevels(ic)
+        /// The connections of the topics that start a tree of their own.
+        var continued: [(from: NodeID, to: NodeID, label: String)] = []
+        /// Each topic and then what is under it, before the next: that is the order of their ids.
+        func add(_ topics: [ITopic], under parent: NodeID) {
+            var left = topics.reversed().map { (topic: $0, parent: parent, depth: 1) }
+            while let (t, parent, depth) = left.popLast() {
+                let id = c.makeNodeID()
+                // A summary's range stays under its parent, or it isn't drawn: the parent starts the tree then.
+                let range = t.ref.flatMap { ranges[$0] } ?? 0
+                let isTooDeep = depth >= max(levels, 1) || (range > 0 && range < levels && depth + range >= levels)
+                c.nodes[id] = Node(text: t.text, kind: isTooDeep ? .floating : .topic)
+                apply(t, to: id)
+                if isTooDeep {
+                    c.nodes[id]!.position = CanvasPoint(x: 0, y: 260 + Double(c.floating.count) * 80)
+                    c.nodes[id]!.edgeLabel = nil
+                    c.floating.append(id)
+                    continued.append((parent, id, t.edgeLabel ?? ""))
+                } else {
+                    c.nodes[parent]!.children.append(id)
+                }
+                for ch in t.children.reversed() { left.append((ch, id, isTooDeep ? 1 : depth + 1)) }
+            }
         }
         apply(ic.root, to: c.root)
         c.nodes[c.root]!.kind = .root
-        for ch in ic.root.children { _ = add(ch, under: c.root) }
+        add(ic.root.children, under: c.root)
         for f in ic.floating {
             let id = c.makeNodeID()
             var n = Node(text: f.text, kind: .floating)
@@ -412,7 +503,7 @@ public enum CanvasBuilder {
             apply(f, to: id)
             c.nodes[id]!.kind = .floating
             c.nodes[id]!.position = n.position
-            for ch in f.children { _ = add(ch, under: id) }
+            add(f.children, under: id)
         }
         for s in ic.summaries {
             guard let parent = refs[s.parent], let from = refs[s.from], let to = refs[s.to] else {
@@ -423,7 +514,7 @@ public enum CanvasBuilder {
             c.nodes[tid] = Node(text: s.topic.text, kind: .summary)
             apply(s.topic, to: tid)
             c.nodes[tid]!.kind = .summary
-            for ch in s.topic.children { _ = add(ch, under: tid) }
+            add(s.topic.children, under: tid)
             let sid = "s\(c.summaries.count + 1)"
             var sm = Summary(id: sid, parent: parent, from: from, to: to, topic: tid)
             // The canvas's defaults under the summary's own (D245).
@@ -483,6 +574,17 @@ public enum CanvasBuilder {
             c.relationships.append(r)
             if let ref = l.ref { linkRefs[ref] = r.id }
         }
+        for l in continued {
+            var r = Relationship(
+                id: "r\(c.relationships.count + 1)", from: .topic(l.from), to: .topic(l.to), label: l.label)
+            r.adopt(c.style.elements.relationship, on: c.type)
+            c.relationships.append(r)
+        }
+        if !continued.isEmpty {
+            report.approximate(
+                CoreText.f("Branches over %lld levels deep, continued in new trees (every connection is kept)", levels),
+                continued.count)
+        }
         // Task dependencies name their predecessors by ref.
         for (id, after) in waiting {
             for d in after {
@@ -541,6 +643,34 @@ public enum CanvasBuilder {
         report.callouts += c.callouts.count
         report.canvases += 1
         return c
+    }
+
+    /// For each topic with a summary over children of its, by ref: how many levels under it are to stay in its
+    /// tree. That is one, and more when a child of its has a summary over its own.
+    private static func rangeLevels(_ ic: ICanvas) -> [String: Int] {
+        let parents = Set(ic.summaries.map(\.parent))
+        guard !parents.isEmpty else { return [:] }
+        var topics = [ic.root] + ic.floating + ic.summaries.map(\.topic)
+        var i = 0
+        while i < topics.count {
+            topics += topics[i].children
+            i += 1
+        }
+        var out: [String: Int] = [:]
+        // Children come after their parents in the list, so backwards each finds its own done.
+        for t in topics.reversed() {
+            guard let ref = t.ref, parents.contains(ref) else { continue }
+            out[ref] = 1 + (t.children.compactMap { $0.ref.flatMap { out[$0] } }.max() ?? 0)
+        }
+        return out
+    }
+
+    /// `ic` as a fragment to paste where a topic may have `levels` under it, itself among them: every tree of
+    /// it, but not a root made up to hold them.
+    public static func fragment(_ ic: ICanvas, id: CanvasID, levels: Int = Canvas.maxDepth) -> Canvas {
+        var report = ImportReport(source: "Clipboard", format: "")
+        let c = build(ic, id: id, levels: levels, report: &report)
+        return c.fragment((ic.synthesizedRoot ? c.nodes[c.root]?.children ?? [] : [c.root]) + c.floating)
     }
 
     /// Builds several canvases with ids `c1…cN` and fills the report's counts.

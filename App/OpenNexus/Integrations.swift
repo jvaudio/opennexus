@@ -363,13 +363,15 @@ final class Integrations: NSObject {
             landed?(.added, title)
             return
         }
-        let url = target ?? defaultCaptureTarget()
+        // A text with a chain too long to draw goes to the Inbox, wherever captures are sent (D914).
+        let url = result.destination(target ?? defaultCaptureTarget(), inbox: Inbox.url)
         let name = url.deletingPathExtension().lastPathComponent
-        guard case .items(let items) = result, !items.isEmpty else {
+        let items = result.items
+        guard !items.isEmpty else {
             landed?(.refused, name)
             return
         }
-        let done = landed ?? { landing, name in Self.tell(landing, name, result, image) }
+        let done = landed ?? { landing, name in Self.tell(landing, name, items, image) }
         if url == Inbox.url { Inbox.ensure() }
         let wasOpen = NSDocumentController.shared.document(for: url)
         NSDocumentController.shared.openDocument(withContentsOf: url, display: false) { doc, _, _ in
@@ -397,10 +399,10 @@ final class Integrations: NSObject {
     /// closed meanwhile). One that isn't kept either goes back to the person in Quick Capture, or, with a
     /// picture, into a map of its own, which is said to have no password.
     static func tell(
-        _ landing: CaptureLanding, _ name: String, _ capture: CaptureComposer.Result, _ image: Data?
+        _ landing: CaptureLanding, _ name: String, _ items: [CaptureComposer.Item], _ image: Data?
     ) {
         guard let line = landing.line(name) else { return }
-        guard landing == .refused, case .items(let items) = capture else {
+        guard landing == .refused else {
             return CollabJoin.alert(Loc.t("Capture"), line)
         }
         switch WaitingCaptures.home(of: items, image: image, for: name) {
@@ -442,7 +444,14 @@ extension Integrations {
         guard let text = pb.string(forType: .string), !text.isEmpty else { return }
         if let (ic, _) = Interchange.parsePasted(text, title: "Selection") {
             var report = ImportReport(source: "Selection", format: "Text")
-            NewDocument.make(model: DocumentModel(canvases: CanvasBuilder.build([ic], report: &report)))
+            let canvas = CanvasBuilder.build(ic, id: "c1", report: &report)
+            do {
+                try LongestChain.check(canvas, rootIsStep: !ic.synthesizedRoot, name: "Selection")
+            } catch let failure {
+                error.pointee = "\(failure)" as NSString
+                return
+            }
+            NewDocument.make(model: DocumentModel(canvases: [canvas]))
         } else {
             var c = Canvas(id: "c1", title: "", rootText: text.trimmingCharacters(in: .whitespacesAndNewlines))
             CanvasController.applyDefaults(&c, prefs: prefs)

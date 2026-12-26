@@ -86,6 +86,22 @@ public enum CaptureComposer {
         case items([Item])
         /// A new map (Settings › Multi-line text becomes: A new map).
         case map(DocumentModel)
+        /// Topics for the Inbox, wherever captures are sent: a text that was to be a new map, but has a chain too
+        /// long to draw (D914).
+        case inbox([Item])
+
+        /// The topics to add; none for a new map.
+        public var items: [Item] {
+            switch self {
+            case .items(let items), .inbox(let items): items
+            case .map: []
+            }
+        }
+
+        /// The map the topics go to, when a capture's own is `target`.
+        public func destination(_ target: URL, inbox: URL) -> URL {
+            if case .inbox = self { inbox } else { target }
+        }
     }
 
     public struct Item: Equatable, Sendable {
@@ -115,18 +131,27 @@ public enum CaptureComposer {
         guard !lines.isEmpty else { return nil }
         if lines.count == 1 { return .items([Item(text: Self.clean(lines[0]))]) }
         let tree = IndentedText.parse(lines.joined(separator: "\n"), title: title)
-        if multiline == "map" {
-            var report = ImportReport(source: title, format: "Text")
-            let canvases = CanvasBuilder.build([tree], report: &report)
-            return .map(DocumentModel(canvases: canvases))
-        }
         // Indented text parses under a made-up root when there are several top lines.
         let tops = tree.synthesizedRoot ? tree.root.children : [tree.root]
-        return .items(tops.map { t in Item(text: Self.clean(t.text), children: Self.flatten(t)) })
+        let items = tops.map { t in Item(text: Self.clean(t.text), children: Self.flatten(t)) }
+        guard multiline == "map" else { return .items(items) }
+        var report = ImportReport(source: title, format: "Text")
+        let canvas = CanvasBuilder.build(tree, id: "c1", report: &report)
+        // One with a chain too long to draw becomes topics instead, which are one level deep (D914).
+        guard (try? LongestChain.check(canvas, rootIsStep: !tree.synthesizedRoot, name: title)) != nil else {
+            return .inbox(items)
+        }
+        return .map(DocumentModel(canvases: [canvas]))
     }
 
     static func flatten(_ t: ITopic) -> [String] {
-        t.children.flatMap { [$0.text] + flatten($0) }
+        var out: [String] = []
+        var left = Array(t.children.reversed())
+        while let next = left.popLast() {
+            out.append(next.text)
+            left += next.children.reversed()
+        }
+        return out
     }
 
     /// Bullets and checkboxes typed out of habit are dropped.

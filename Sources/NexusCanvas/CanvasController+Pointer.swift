@@ -38,9 +38,7 @@ extension CanvasController {
         } else if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
             if let (ic, _) = Interchange.parsePasted(text) {
-                var report = ImportReport(source: "Clipboard", format: "")
-                let c = CanvasBuilder.build(ic, id: canvasID, report: &report)
-                fragment = ic.synthesizedRoot ? c.fragment(c.nodes[c.root]?.children ?? []) : c.fragment([c.root])
+                fragment = CanvasBuilder.fragment(ic, id: canvasID, levels: Canvas.maxDepth - 1)
                 name = Loc.t("Paste Outline")
             } else {
                 let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -51,8 +49,10 @@ extension CanvasController {
         guard let f = fragment else { return pasteImage(at: at) }
         let root = canvas.root
         perform(name, selectionAfter: { (ids: [NodeID]) in Selection(primary: ids.first ?? root, nodes: ids) }) { e in
+            let before = e.canvas
             let tops = try e.paste(f, under: root, sameCanvas: same)
             for t in tops { try e.detach(t, at: at) }
+            try LongestChain.checkPaste(from: before, to: e.canvas)
             guard tops.count > 1 else { return tops }
             // Every branch starts at the pointer; lay them out once to stack them.
             let laid = builder.build(e.canvas, env: styleEnvironment)
