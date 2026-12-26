@@ -38,8 +38,16 @@ public struct EditSession: Equatable, Sendable {
 }
 
 public struct Toast: Equatable, Sendable {
+    /// Who says it: AI's wait while Present is on (`sayAI`).
+    enum Source: Sendable {
+        case app, ai
+        /// How far an AI request is: nothing to say later.
+        case aiProgress
+    }
+
     public var text: String
     public var serial: Int
+    var source = Source.app
 }
 
 let signposter = OSSignposter(subsystem: "com.opennexus.canvas", category: .pointsOfInterest)
@@ -171,7 +179,28 @@ public final class CanvasController {
     /// Zone-scoped exports: this zone is drawn with what `isolate` keeps.
     @ObservationIgnored public var isolateZone: String?
     /// An AI+ sheet (translate, mask, sticker, record, remove background).
-    public internal(set) var aiSheet: AISheet?
+    public internal(set) var aiSheet: AISheet? {
+        // Nothing listens without its sheet, however that went.
+        didSet { if oldValue == .record, aiSheet != .record { cancelRecording() } }
+    }
+    /// Record to Map, while it listens. Here and not in its sheet, so that the document's lock can stop it.
+    public internal(set) var recording: RecordingSession?
+    /// Why the last recording couldn't start.
+    public internal(set) var recordingError: String?
+    /// The document was locked during a recording, until the person has read so.
+    public internal(set) var recordingStopped = false
+    /// The microphone stopped by itself during a recording, until the person has read so.
+    public internal(set) var recordingCutOff = false
+    /// Ends a recording whose microphone stopped by itself.
+    @ObservationIgnored var recordingEnding: Task<Void, Never>?
+    /// The system's models behind the AI sheets and Image to Map.
+    @ObservationIgnored var mediaAI = MediaAI()
+    /// How often the document was sealed: what was asked for before doesn't arrive after.
+    @ObservationIgnored private(set) var aiSeals = 0
+    /// What AI had to say while Present was on: the last of it.
+    @ObservationIgnored private var aiToastWaits: String?
+    /// What AI made while Present was on, to put into the document at the end.
+    @ObservationIgnored private var aiLandings: [@MainActor (CanvasController) -> Void] = []
     // Files, import and export (M7).
     public internal(set) var exportState: ExportState?
     public internal(set) var mapShot: MapShotState? {
@@ -348,7 +377,9 @@ public final class CanvasController {
     /// Markers and labels highlighted from the Tags tab (`marker:…`, `label:…`).
     public internal(set) var tagHighlight: Set<String> = []
     public internal(set) var zen = false
-    public internal(set) var present: PresentState?
+    public internal(set) var present: PresentState? {
+        didSet { if (present == nil) != (oldValue == nil) { presentBeganOrEnded() } }
+    }
     public var countsVisible = false
     /// The camera zoom, for the zoom control.
     public package(set) var zoom: Double = 1
@@ -592,8 +623,17 @@ public final class CanvasController {
 
     /// The document was sealed by its password: nothing AI made from what it held stays on the screen
     /// or still comes, nor a question that waits (D730). Toasts and the notice go too, whatever they
-    /// say: an error can repeat what was asked.
+    /// say: an error can repeat what was asked. A recording is stopped and dropped, and that is said.
     private func dropAIContent() {
+        aiSeals += 1
+        if recording != nil {
+            cancelRecording()
+            recordingStopped = true
+        }
+        recordingCutOff = false
+        recordingError = nil
+        aiToastWaits = nil
+        aiLandings = []
         dropHeldAI()
         aiTask?.cancel()
         aiTask = nil
@@ -891,7 +931,7 @@ public final class CanvasController {
     public func handleKey(_ chord: KeyChord, characters: String?, isRepeat: Bool = false) -> KeyResult {
         if !hasPressedKey { hasPressedKey = true }
         if tip != nil { tip = nil }
-        if aiConsent != nil { return handleConsentKey(chord, isRepeat: isRepeat) ? .handled : .ignored }
+        if aiConsent != nil, present == nil { return handleConsentKey(chord, isRepeat: isRepeat) ? .handled : .ignored }
         if palette != nil { return handlePaletteKey(chord, characters: characters) ? .handled : .ignored }
         if jump != nil { return handleJumpKey(chord, characters: characters) ? .handled : .ignored }
         if present != nil, mode == .select {
@@ -947,5 +987,51 @@ public final class CanvasController {
             try? await Task.sleep(for: .seconds(2.4))
             if self?.toast?.serial == serial { self?.toast = nil }
         }
+    }
+
+    /// What AI says in a toast: not over Present, whose end it waits for, the last of it only; how far
+    /// a request is (`progress`) isn't said then. Nothing that was asked for before the document was
+    /// sealed, `seals` being `aiSeals` at that time.
+    func sayAI(_ text: String, progress: Bool = false, since seals: Int? = nil) {
+        guard seals == nil || seals == aiSeals else { return }
+        guard present == nil else {
+            if !progress { aiToastWaits = text }
+            return
+        }
+        showToast(text)
+        toast?.source = progress ? .aiProgress : .ai
+    }
+
+    /// Puts what AI made into the document with `land`: now, or once Present ends, as it would change the
+    /// slides, the canvas they're of, or open a report over them. Not if the document is sealed first.
+    func landAI(_ land: @escaping @MainActor (CanvasController) -> Void) {
+        if present == nil { land(self) } else { aiLandings.append(land) }
+    }
+
+    /// Present is over, and the canvas is back as it was.
+    func landWaitingAI() {
+        let waiting = aiLandings
+        aiLandings = []
+        for land in waiting { landAI(land) }
+    }
+
+    /// Nothing of AI's shows over Present, which other people may be watching: its views look at
+    /// `present`, and its toast and the consent sheet are put away here and brought back.
+    private func presentBeganOrEnded() {
+        if present != nil {
+            if let t = toast, t.source != .app {
+                if t.source == .ai { aiToastWaits = t.text }
+                toast = nil
+            }
+            keepConsentInSight()
+            return
+        }
+        aiAnswerSeen()
+        if let text = aiToastWaits {
+            aiToastWaits = nil
+            sayAI(text)
+        }
+        // Once the views are back.
+        if aiConsent != nil { Task { @MainActor [weak self] in self?.keepConsentInSight() } }
     }
 }

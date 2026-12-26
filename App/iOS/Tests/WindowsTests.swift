@@ -411,6 +411,79 @@ extension HostedTests {
             await m.document.close()
         }
 
+        /// Locked during Record to Map: the microphone is released, nothing of it is in the map, and that's
+        /// said over every view and over the iPhone's panel, but not over Present.
+        @Test func aLockStopsARecording() async throws {
+            let scene = TouchScene()
+            await scene.open(try map("recorded"))?.value
+            let m = try #require(scene.document)
+            let c = m.controller
+            func height(_ place: AIMessagesView.Place) -> CGFloat {
+                UIHostingController(rootView: AIMessagesView(controller: c, place: place))
+                    .sizeThatFits(in: CGSize(width: 390, height: 800)).height
+            }
+            let (none, noneInPanel) = (height(.window), height(.panelSheet))
+            let microphone = Microphone()
+            c.mediaAI.recorder = { microphone }
+            c.aiSheet = .record
+            await c.startRecording()?.value
+            #expect(microphone.open && c.isRecording)
+            let locked = DocumentModel.blank()
+            m.document.store.seal(showing: locked)
+            #expect(!microphone.open && !c.isRecording && c.aiSheet == nil)
+            #expect(m.document.store.model == locked)
+            #expect(height(.window) > none && height(.panelSheet) > noneInPanel)
+            c.present = PresentState(index: 0)
+            #expect(height(.window) == none && height(.panelSheet) == noneInPanel)
+            c.present = nil
+            #expect(height(.window) > none)
+            await m.document.close()
+        }
+
+        /// Undo and Redo (⌘Z, ⇧⌘Z) find nothing in a locked map, nor after its password opened it again
+        /// (D921): it locks when the file it reads again was encrypted elsewhere.
+        @Test(arguments: [false, true]) func aLockForgetsUndoAndRedo(_ undone: Bool) async throws {
+            let scene = TouchScene()
+            await scene.open(try map("steps"))?.value
+            let m = try #require(scene.document)
+            let (store, manager) = (m.document.store, try #require(m.document.undoManager))
+            let count = store.model.canvases.count
+            m.controller.addCanvas(NexusCore.Canvas(id: "c9", title: "Translated", rootText: "Translated"))
+            // As the end of the turn does.
+            while manager.groupingLevel > 0 { manager.endUndoGrouping() }
+            #expect(store.model.canvases.count == count + 1 && manager.canUndo)
+            if undone {
+                #expect(m.undoOrRedo(.undo) && store.model.canvases.count == count && manager.canRedo)
+            }
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            let files = try PackageCrypto.encrypt(NexusPackage.files(for: store.model), with: key)
+            try m.document.loadOnMain(NexusPackage.directoryWrapper(from: files))
+            let locked = store.model
+            #expect(m.document.lockedFiles != nil && locked.canvasOrder == ["c1"])
+            #expect(!m.undoOrRedo(.undo) && !m.undoOrRedo(.redo) && !manager.canUndo && !manager.canRedo)
+            #expect(store.model == locked)
+            try m.document.unlock(password: "elsewhere")
+            #expect(store.model.canvases.count == (undone ? count : count + 1))
+            #expect(!m.undoOrRedo(.undo) && !m.undoOrRedo(.redo))
+            await m.document.close()
+        }
+
+        final class Microphone: MapRecording {
+            var onUpdate: ((String) -> Void)?
+            var onStopped: (() -> Void)?
+            var elapsed: TimeInterval { 0 }
+            var isListening: Bool { open }
+            private(set) var open = false
+            func start() async throws { open = true }
+            func pause() {}
+            func resume() throws {}
+            func stop() async -> String {
+                open = false
+                return "Words"
+            }
+            func cancel() { open = false }
+        }
+
         /// Ideas for a topic of one canvas aren't there on another, where a tap would add one.
         @Test func ideasDontFollowToAnotherCanvas() async throws {
             let scene = TouchScene()

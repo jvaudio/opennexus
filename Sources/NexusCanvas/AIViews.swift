@@ -21,7 +21,7 @@ struct GhostHintsView: View {
     var controller: CanvasController
 
     var body: some View {
-        if let g = controller.ghosts {
+        if let g = controller.ghosts, controller.present == nil {
             HStack(spacing: 8) {
                 if g.loading {
                     HStack(spacing: 6) {
@@ -62,7 +62,7 @@ struct AINoticeView: View {
     var controller: CanvasController
 
     var body: some View {
-        if let notice = controller.aiNotice {
+        if let notice = controller.aiNotice, controller.present == nil {
             VStack(alignment: .leading, spacing: 10) {
                 (Text(notice.components(separatedBy: ",").first ?? notice).bold()
                     + Text(
@@ -139,7 +139,7 @@ struct PromptBarView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        if let bar = controller.promptBar {
+        if let bar = controller.promptBar, controller.present == nil {
             let anchor = controller.canvas.nodes[bar.anchor]?.text ?? ""
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
@@ -548,7 +548,7 @@ struct AISheetView: View {
     var controller: CanvasController
 
     var body: some View {
-        if let sheet = controller.aiSheet {
+        if let sheet = controller.aiSheet, controller.present == nil {
             Group {
                 switch sheet {
                 case .translate: TranslateSheet(controller: controller)
@@ -639,7 +639,7 @@ struct TranslateSheet: View {
                     Task {
                         await controller.translateMap(to: Locale.Language(identifier: target), options: options)
                         busy = false
-                        controller.closeAISheet()
+                        controller.closeAISheet(.translate)
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -649,8 +649,8 @@ struct TranslateSheet: View {
         .task(id: target) {
             previewFailed = false
             do {
-                preview = try await MapTranslator.translate(
-                    sample, from: controller.mapLanguage, to: Locale.Language(identifier: target))
+                preview = try await controller.mediaAI.translate(
+                    sample, controller.mapLanguage, Locale.Language(identifier: target))
             } catch {
                 preview = [:]
                 previewFailed = true
@@ -803,7 +803,7 @@ struct RemoveBackgroundSheet: View {
         Task {
             await controller.removeBackground(node, replace: replace)
             busy = false
-            controller.closeAISheet()
+            controller.closeAISheet(.removeBackground(node))
         }
     }
 }
@@ -839,7 +839,7 @@ struct StickerSheet: View {
                         Button {
                             Task {
                                 await controller.applySticker(d, to: node)
-                                controller.closeAISheet()
+                                controller.closeAISheet(.sticker(node))
                             }
                         } label: {
                             Image(platform: img).resizable().scaledToFit().frame(width: 120, height: 120)
@@ -882,41 +882,36 @@ struct StickerSheet: View {
 
 struct RecordSheet: View {
     var controller: CanvasController
-    @State private var recorder = MapRecorder()
-    @State private var text = ""
-    @State private var running = false
-    @State private var paused = false
-    @State private var error: String?
 
     var body: some View {
+        let recording = controller.recording
+        let paused = recording?.paused == true
+        let text = recording?.text ?? ""
         VStack(alignment: .leading, spacing: 14) {
             SheetHeader(title: Loc.t("Record to map"), hint: Loc.t("⌘K › Record"), framework: "SpeechAnalyzer") {
-                Task {
-                    _ = await recorder.stop()
-                    controller.closeAISheet()
-                }
+                controller.closeAISheet()
             }
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Circle().fill(running && !paused ? Color.red : Color.gray).frame(width: 12, height: 12)
-                        let s = Int(recorder.elapsed)
+                        Circle().fill(controller.isRecording ? Color.red : Color.gray).frame(width: 12, height: 12)
+                        let s = Int(recording?.recorder.elapsed ?? 0)
                         Text(String(format: "%02d:%02d", s / 60, s % 60))
                             .font(.chrome(17, weight: .semibold, design: .monospaced))
                         Spacer()
-                        if running {
+                        if let recording {
                             Button(paused ? Loc.t("Resume") : Loc.t("Pause")) {
-                                if paused { try? recorder.resume() } else { recorder.pause() }
-                                paused.toggle()
+                                recording.togglePause()
                             }
                             .buttonStyle(.plain)
                             Text("·").foregroundStyle(.chromeSecondary)
-                            Button("Stop") { stop() }.buttonStyle(.plain)
+                            Button("Stop") { Task { await controller.stopRecording() } }.buttonStyle(.plain)
+                                .disabled(recording.stopping)
                         }
                     }
                     Text(
                         text.isEmpty
-                            ? (running ? Loc.t("Listening…") : Loc.t("Press Record to start."))
+                            ? (recording != nil ? Loc.t("Listening…") : Loc.t("Press Record to start."))
                             : "“…\(text.suffix(180))”"
                     )
                     .font(.chrome(14))
@@ -926,7 +921,7 @@ struct RecordSheet: View {
                 .padding(16)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.88)))
             }
-            if let error { Text(error).font(.chrome(12)).foregroundStyle(.red) }
+            if let error = controller.recordingError { Text(error).font(.chrome(12)).foregroundStyle(.red) }
             Text(
                 controller.keyPointsCanRun
                     ? Loc.t(
@@ -936,33 +931,10 @@ struct RecordSheet: View {
             .font(.chrome(12)).foregroundStyle(.chromeSecondary)
             HStack {
                 Spacer()
-                if !running {
-                    Button("Record") { start() }.buttonStyle(.borderedProminent).tint(.red)
+                if recording == nil {
+                    Button("Record") { controller.startRecording() }.buttonStyle(.borderedProminent).tint(.red)
                 }
             }
-        }
-    }
-
-    func start() {
-        error = nil
-        recorder.onUpdate = { text = $0 }
-        running = true
-        Task {
-            do {
-                try await recorder.start()
-            } catch {
-                self.error = Loc.f("Couldn’t start recording: %@", error.localizedDescription)
-                running = false
-            }
-        }
-    }
-
-    func stop() {
-        Task {
-            let t = await recorder.stop()
-            running = false
-            controller.closeAISheet()
-            controller.finishRecording(t)
         }
     }
 }

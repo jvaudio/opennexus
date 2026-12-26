@@ -244,23 +244,31 @@ public final class ImageImportProgress: Identifiable {
 
 extension CanvasController {
     /// Image to mind map into this document, as one undo: this canvas while it is still an
-    /// untouched mind map, otherwise a new canvas after it. The import report follows.
-    public func importImage(_ data: Data, name: String) {
+    /// untouched mind map, otherwise a new canvas after it. The import report follows. Nothing comes
+    /// into a document sealed meanwhile. The task ends when it's done.
+    @discardableResult
+    public func importImage(_ data: Data, name: String) -> Task<Void, Never> {
         if mode == .edit { commitEdit() }
-        showToast(Loc.t("Reading the text in the image…"))
+        sayAI(Loc.t("Reading the text in the image…"), progress: true)
         let refine = prefs.bool(ImageToMap.refineKey)
-        Task { @MainActor [weak self] in
+        let (seals, read) = (aiSeals, mediaAI.readImage)
+        return Task { @MainActor [weak self] in
             do {
-                let im = try await ImageToMap.importImage(
-                    data, name: name, refine: refine,
-                    progress: { done, total in
+                let im = try await read(
+                    data, name, refine,
+                    { done, total in
                         guard total > 1, done < total else { return }
-                        Task { @MainActor in self?.showToast(Loc.f("Reading page %lld of %lld…", done + 1, total)) }
+                        Task { @MainActor in
+                            self?.sayAI(
+                                Loc.f("Reading page %lld of %lld…", done + 1, total), progress: true, since: seals)
+                        }
                     },
-                    grouping: { Task { @MainActor in self?.showToast(Loc.t("Grouping…")) } })
-                self?.addImageCanvas(im)
+                    { Task { @MainActor in self?.sayAI(Loc.t("Grouping…"), progress: true, since: seals) } })
+                guard self?.aiSeals == seals else { return }
+                self?.landAI { $0.addImageCanvas(im) }
             } catch {
-                self?.showToast(Loc.f("Couldn’t import “%@”: %@", name, String(describing: error)))
+                self?.sayAI(
+                    Loc.f("Couldn’t import “%@”: %@", name, String(describing: error)), since: seals)
             }
         }
     }

@@ -441,7 +441,10 @@ final class NexusDocument: FileBaseDocument {
     private var prefsObserver: (any NSObjectProtocol)?
 
     func tick(every: Double) {
-        if use.look(revision: store.revision, typed: controllers.reduce(0) { $0 + $1.typedCount }) {
+        let edited = use.look(
+            revision: store.revision, typed: controllers.reduce(0) { $0 + $1.typedCount },
+            recording: controllers.contains { $0.isRecording })
+        if edited {
             userActivity?.needsSave = true
         }
         if Date().timeIntervalSince(lastSnapshotAt) >= every - 1 {

@@ -36,6 +36,8 @@ public final class AIConsentHost: AIConsentBaseView {
     private(set) var focusedAt: TimeInterval?
     #if os(macOS)
     private var card: NSHostingView<AIConsentCard>?
+    /// A key is on its way to what has the focus in the sheet (`takesBeforeOthers`).
+    private var delivering = false
     /// What had the focus when the sheet took it.
     private weak var before: NSResponder?
     #else
@@ -271,11 +273,11 @@ public final class AIConsentHost: AIConsentBaseView {
         return true
     }
 
-    /// Quit, close, hide, minimise, Settings and the next window: ⌘-chords that don't touch the map.
-    private static func passes(_ chord: KeyChord) -> Bool {
-        guard chord.modifiers.contains(.command), case .character(let c) = chord.key else { return false }
-        return "qwhm,`".contains(c)
-    }
+    /// Quit, close, hide, minimise, Settings and the next window: they don't touch the map.
+    private static let passing = Set("qwhm,`".map { KeyChord([.command], .character($0)) })
+
+    /// Whether `chord` is one of those, its modifiers too: ⇧⌘M is another command.
+    private static func passes(_ chord: KeyChord) -> Bool { passing.contains(chord) }
 
     #if DEBUG && os(iOS)
     /// For the iPad's tests, which can't make a `UIPress`: what `pressesBegan` does with one.
@@ -290,6 +292,9 @@ public final class AIConsentHost: AIConsentBaseView {
     public static func install(for controller: CanvasController, over content: NSView) -> AIConsentHost {
         let host = AIConsentHost(controller: controller)
         host.translatesAutoresizingMaskIntoConstraints = false
+        // A window offers a chord to its views from the lowest up, so the panels under the sheet would
+        // have it first: this one, under them all, has it before them.
+        content.addSubview(AIConsentKeys(host: host), positioned: .below, relativeTo: nil)
         content.addSubview(host, positioned: .above, relativeTo: nil)
         NSLayoutConstraint.activate([
             host.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -319,12 +324,39 @@ public final class AIConsentHost: AIConsentBaseView {
         if !take(chord, at: event.timestamp, isRepeat: event.isARepeat) { super.keyDown(with: event) }
     }
 
-    /// ⌘-chords before the menu bar's own (Add Parent Topic, Undo), which would edit the map under the
-    /// sheet. Others get here too, before `keyDown`, and go on to it.
+    /// Chords before the menu bar's own (Add Parent Topic, Undo, Priority), which would edit the map
+    /// under the sheet, whatever has the focus.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard shown != nil, canShow, let chord = KeyChord(event: event), chord.modifiers.contains(.command)
-        else { return super.performKeyEquivalent(with: event) }
-        return take(chord, at: event.timestamp, isRepeat: event.isARepeat) || super.performKeyEquivalent(with: event)
+        takesBeforeOthers(event) || super.performKeyEquivalent(with: event)
+    }
+
+    /// A key while the sheet is up, before a panel under it (Find's Replace All, another sheet's ↩ and
+    /// Esc) or a menu can have it. True if it goes no further. What passes the sheet, and plain typing
+    /// with the focus elsewhere, does.
+    fileprivate func takesBeforeOthers(_ event: NSEvent) -> Bool {
+        guard shown != nil, canShow else { return false }
+        guard let chord = KeyChord(event: event) else {
+            // No key the app knows (⌘é): typed plainly it's text, otherwise it may be a shortcut.
+            return !event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+        }
+        if takesFirst(chord) { return take(chord, at: event.timestamp, isRepeat: event.isARepeat) }
+        guard holdsFocus else { return false }
+        // The sheet's own, for the button that has the focus: sent there now, as a panel's button would
+        // have it before `keyDown`.
+        guard !delivering else { return true }
+        delivering = true
+        defer { delivering = false }
+        window?.firstResponder?.keyDown(with: event)
+        return true
+    }
+
+    /// Whether `chord` is the sheet's whatever has the focus. With the focus in the sheet, a key without
+    /// ⌘ or ⌃ is for the button that has it; with the focus elsewhere, plain typing is for what has it.
+    private func takesFirst(_ chord: KeyChord) -> Bool {
+        if !chord.modifiers.isDisjoint(with: [.command, .control]) { return true }
+        if holdsFocus { return false }
+        if case .character = chord.key { return chord.modifiers.contains(.option) }
+        return true
     }
 
     public override func cancelOperation(_ sender: Any?) { controller?.declineToSend() }
@@ -357,6 +389,23 @@ public final class AIConsentHost: AIConsentBaseView {
     #endif
 }
 
+#if os(macOS)
+/// The consent sheet's place among those a window asks about a chord: before every other view.
+private final class AIConsentKeys: NSView {
+    private weak var host: AIConsentHost?
+
+    init(host: AIConsentHost) {
+        self.host = host
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { host?.takesBeforeOthers(event) ?? false }
+}
+#endif
+
 #if os(iOS)
 /// The consent sheet's place in a SwiftUI screen: an overlay on all of it.
 public struct AIConsentLayer: View {
@@ -367,8 +416,8 @@ public struct AIConsentLayer: View {
     public var body: some View {
         Host(controller: controller)
             .ignoresSafeArea()
-            .allowsHitTesting(controller.aiConsent != nil)
-            .accessibilityHidden(controller.aiConsent == nil)
+            .allowsHitTesting(controller.aiConsent != nil && controller.present == nil)
+            .accessibilityHidden(controller.aiConsent == nil || controller.present != nil)
     }
 
     struct Host: UIViewRepresentable {
@@ -433,9 +482,14 @@ extension CanvasController {
     }
 
     /// Puts the sheet where it can be seen, if it isn't already: the place it was in may have
-    /// been covered, or closed. False when there's no such place.
+    /// been covered, or closed. False when there's no such place. During Present it's nowhere, and
+    /// waits for the end.
     private func placeConsent() -> Bool {
         guard let ask = aiConsent else { return false }
+        if present != nil {
+            consentHosts.compactMap(\.host).forEach { $0.hide() }
+            return true
+        }
         if consentShowing != nil { return true }
         let hosts = consentHosts.compactMap(\.host)
         hosts.forEach { $0.hide() }

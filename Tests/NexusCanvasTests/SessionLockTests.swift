@@ -38,6 +38,26 @@ extension CollabFileTests {
         #expect(try b.fileText(pricing) == "Pricing (Ana)")
         #expect(try b.fileText(risks) == "Risks (Ben)" && b.fileText(pro) == "Pro (Ben)")
     }
+
+    /// The session's own undo steps, which hold what was there before each edit, go at the lock too, and
+    /// aren't back after it (D921). An edit made after it can be undone.
+    @Test func aLockForgetsTheSessionsSteps() async throws {
+        let (a, b) = try await session()
+        let risks = try topic(a, "Risks")
+        let bens = try #require(b.session)
+        b.rename(risks, "Risks (Ben)")
+        b.rename(risks, "Risks (Ben, again)")
+        #expect(bens.undo() && bens.client.canUndo && bens.client.canRedo)
+        let sealed = try NexusPackage.read(files: NexusPackage.files(for: b.store.model))
+        SessionFile.locked(b.store, placeholder: Self.lockedPlaceholder)
+        let locked = b.store.model
+        #expect(!bens.client.canUndo && !bens.client.canRedo && !bens.redo() && !bens.undo())
+        #expect(b.store.model == locked)
+        SessionFile.unlocked(b.store, sealed)
+        #expect(!bens.client.canUndo && !bens.client.canRedo && b.text(risks) == "Risks (Ben)")
+        b.rename(risks, "Risks (after)")
+        #expect(bens.undo() && b.text(risks) == "Risks (Ben)")
+    }
 }
 
 /// Waits, without polling, until `check` holds, looking again whenever `session`'s connection
