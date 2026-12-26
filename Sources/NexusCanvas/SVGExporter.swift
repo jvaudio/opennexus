@@ -102,6 +102,7 @@ public enum SVGExporter {
                 font: Fonts.system(12, .semibold), color: z.color)
             w.line("</g>")
         }
+        let titles = scene.boundaryTitles()
         for bd in scene.boundaries {
             // As the canvas draws it: the boundary's line, width, tint, corner and title.
             let r = bd.rect
@@ -117,9 +118,9 @@ public enum SVGExporter {
                 "<g class=\"boundary\"><rect x=\"\(n(r.minX))\" y=\"\(n(r.minY))\" width=\"\(n(r.width))\" height=\"\(n(r.height))\" rx=\"\(n(b.drawnCornerRadius))\" fill=\"\(hex(bd.color))\" fill-opacity=\"\(n(b.drawnFillOpacity))\" stroke=\"\(hex(bd.color))\" stroke-width=\"\(n(b.drawnWidth))\"\(dash)/>"
             )
             let (title, technical) = bd.title
-            if !title.isEmpty {
+            if let place = titles[b.id], !place.isBacked {
                 w.text(
-                    title, at: CGPoint(x: r.minX + 12, y: r.minY + 18),
+                    title, at: CGPoint(x: place.rect.minX, y: r.minY + 18),
                     font: SceneBoundary.titleFont(technical: technical).ctFont, color: bd.color,
                     kern: technical ? 1.2 : 0)
             }
@@ -207,6 +208,20 @@ public enum SVGExporter {
             )
         }
         relationships(scene, io, o, &w)
+        // Boundary titles that lines run under: over them, with the canvas's colour behind.
+        for bd in scene.boundaries {
+            guard let place = titles[bd.boundary.id], place.isBacked else { continue }
+            let (title, technical) = bd.title
+            let r = place.backing
+            w.line(
+                "<g class=\"boundary-title\"><rect x=\"\(n(r.minX))\" y=\"\(n(r.minY))\" width=\"\(n(r.width))\" height=\"\(n(r.height))\" rx=\"\(n(BoundaryTitle.cornerRadius))\" fill=\"\(hex(scene.canvasColor))\"/>"
+            )
+            w.text(
+                title, at: CGPoint(x: place.rect.minX, y: bd.rect.minY + 18),
+                font: SceneBoundary.titleFont(technical: technical).ctFont, color: bd.color,
+                kern: technical ? 1.2 : 0)
+            w.line("</g>")
+        }
         // Callout tails, from the bubble's edge to its host (under the topics).
         for k in scene.callouts {
             guard let host = frame(k.callout.host), let bubble = frame(k.callout.topic),

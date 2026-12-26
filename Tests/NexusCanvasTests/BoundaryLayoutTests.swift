@@ -187,6 +187,60 @@ import Testing
         #expect(wrong.count == 0, "\(type.rawValue): \(wrong.prefix(3))")
     }
 
+    /// What is drawn over a boundary's title without a backing between them, by a measure of its own:
+    /// lines, their caps and labels, and boundaries inside. And titles that aren't in their box.
+    static func overTitles(_ s: Scene) -> [String] {
+        var out: [String] = []
+        let titles = s.boundaryTitles()
+        for b in s.boundaries where !b.title.text.isEmpty {
+            guard let title = titles[b.boundary.id] else {
+                out.append("“\(b.title.text)” isn't drawn")
+                continue
+            }
+            if title.rect.minX < b.rect.minX + 11.99 || title.rect.maxX > b.rect.maxX - 11.99
+                || title.rect.minY != b.rect.minY + 6 || title.rect.maxY > b.rect.maxY
+            {
+                out.append("“\(b.title.text)” is out of its box")
+            }
+            if title.isBacked { continue }
+            for r in s.relationships {
+                guard s.rect(of: r.relationship.from) != nil, s.rect(of: r.relationship.to) != nil else { continue }
+                if passes(Base.drawn(s, r).path, title.rect) {
+                    out.append("\(r.relationship.id) over “\(b.title.text)”")
+                }
+                let over = RouteLabelSceneTests.caps(s, r) + [RouteLabelSceneTests.chip(s, r)].compactMap { $0 }
+                if over.contains(where: title.rect.intersects) {
+                    out.append("an end or label of \(r.relationship.id) over “\(b.title.text)”")
+                }
+            }
+            for o in s.boundaries where o.level < b.level && o.rect.intersects(title.rect) {
+                out.append("\(o.boundary.id) over “\(b.title.text)”")
+            }
+        }
+        return out
+    }
+
+    /// Nothing is drawn over a title's letters (OPN-416, D913): 60 seeded diagrams of each type laid out
+    /// in ranks. How many titles slid, and how many have a backing for the lines under them, is printed.
+    @Test(arguments: types + ["erDiagram"]) func nothingIsDrawnOverATitle(_ type: DiagramType) {
+        var state: UInt64 = 416
+        var (all, slid, backed, onLabels) = (0, 0, 0, 0)
+        for i in 0..<60 {
+            let c = Self.random(type, &state)
+            let s = Base.scene(c)
+            let chips = s.relationships.compactMap { RouteLabelSceneTests.chip(s, $0) }
+            let over = Self.overTitles(s)
+            #expect(over.isEmpty, "\(type.rawValue) \(i): \(over)")
+            for (id, title) in s.boundaryTitles() {
+                all += 1
+                let b = s.boundaries.first { $0.boundary.id == id }!
+                if title.isBacked && chips.contains(where: title.backing.intersects) { onLabels += 1 }
+                if title.isBacked { backed += 1 } else if title.rect.minX != b.rect.minX + 12 { slid += 1 }
+            }
+        }
+        print("titles: \(type.rawValue), \(all); \(slid) slid, \(backed) backed, \(onLabels) of those over a label")
+    }
+
     /// A canvas of `type` with random topics, a few of them under others, and links between any of
     /// them; boundaries round some, some with more inside them, and topics in none.
     /// `topics`: how many, or 6 to 20. `parts`: how many boundaries side by side in each, four deep;
