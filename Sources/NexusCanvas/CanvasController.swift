@@ -181,8 +181,13 @@ public final class CanvasController {
     /// An AI+ sheet (translate, mask, sticker, record, remove background).
     public internal(set) var aiSheet: AISheet? {
         // Nothing listens without its sheet, however that went.
-        didSet { if oldValue == .record, aiSheet != .record { cancelRecording() } }
+        didSet {
+            if oldValue == .record, aiSheet != .record { cancelRecording() }
+            if aiSheet != oldValue { aiSheetDraft = AISheetDraft() }
+        }
     }
+    /// What the person has done in it. Here and not in its view, which goes while Present is on.
+    private(set) var aiSheetDraft = AISheetDraft()
     /// Record to Map, while it listens. Here and not in its sheet, so that the document's lock can stop it.
     public internal(set) var recording: RecordingSession?
     /// Why the last recording couldn't start.

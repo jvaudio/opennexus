@@ -292,6 +292,22 @@ final class StandInRecorder: MapRecording {
         #expect(Self.height(r.c) == none)
     }
 
+    /// One that stopped by itself and was closed before its end came doesn't end the next one.
+    @Test func aMicrophoneThatStoppedDoesntEndTheNextRecording() async {
+        let (first, second) = (StandInRecorder(), StandInRecorder())
+        let r = recording(first)
+        await r.c.startRecording()?.value
+        first.breakOff()
+        r.c.closeAISheet()
+        r.c.mediaAI.recorder = { second }
+        r.c.openAISheet(.record)
+        let start = r.c.startRecording()
+        await r.c.recordingEnding?.value
+        await start?.value
+        #expect(r.c.isRecording && second.microphone && r.c.aiSheet == .record)
+        #expect(!r.c.recordingCutOff && r.h.canvas.nodes[r.h.canvas.root]?.note == nil)
+    }
+
     /// Locked while its last words are written down: what was said is dropped, and the lock is why.
     @Test func aLockAfterTheMicrophoneStoppedDropsTheRecording() async throws {
         let microphone = StandInRecorder()
@@ -383,6 +399,90 @@ final class StandInRecorder: MapRecording {
         #expect(c.toast?.text == "Couldn’t answer" && Self.height(c) > none)
         #expect(zip(views(), empty).allSatisfy { $0 > $1 })
         #expect(c.scene.nodes.keys.contains(CanvasController.ghostID(0)))
+    }
+
+    /// What the person has typed is still there when Present ends.
+    @Test(arguments: [false, true]) func whatIsTypedSurvivesPresent(_ inSheet: Bool) async throws {
+        let h = CanvasHarness()
+        let c = h.controller
+        if inSheet { c.aiSheet = .sticker(h.canvas.root) } else { c.promptBar = PromptBarState(anchor: h.canvas.root) }
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 700, height: 500), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host: NSView =
+            inSheet
+            ? NSHostingView(rootView: AISheetView(controller: c))
+            : NSHostingView(rootView: PromptBarView(controller: c))
+        window.contentView = host
+        func field() async -> NSTextField? {
+            for _ in 0..<20 {
+                host.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return Self.fields(in: host).first
+        }
+        let typing = try #require(await field())
+        window.makeFirstResponder(typing)
+        let editor = try #require(typing.currentEditor() as? NSTextView)
+        editor.selectAll(nil)
+        editor.insertText("A lighthouse", replacementRange: editor.selectedRange())
+        c.startPresent()
+        #expect(await field() == nil)
+        c.endPresent()
+        #expect(await field()?.stringValue == "A lighthouse")
+    }
+
+    /// What's chosen and made in a sheet, and that it's at work, is kept while it's hidden, and goes when it
+    /// closes, another opens or the document is locked.
+    @Test func aSheetsDraftIsKeptUntilItCloses() {
+        let r = RoutedCanvas()
+        r.c.openAISheet(.translate)
+        let draft = r.c.aiSheetDraft
+        (draft.target, draft.busy) = ("fr", true)
+        r.c.startPresent()
+        r.c.endPresent()
+        #expect(r.c.aiSheetDraft === draft && draft.target == "fr" && draft.busy)
+        r.c.openAISheet(.mask)
+        #expect(r.c.aiSheetDraft !== draft && !r.c.aiSheetDraft.busy)
+        let hit = Masker.scan(Canvas(id: "c1", title: "", rootText: "dana@acme.io"))[0]
+        r.c.aiSheetDraft.setMasks(false, hit)
+        #expect(!r.c.aiSheetDraft.masks(hit))
+        r.c.closeAISheet()
+        #expect(r.c.aiSheetDraft.masks(hit))
+        r.c.aiSheet = .sticker(r.h.canvas.root)
+        r.c.aiSheetDraft.images = [Data("sticker".utf8)]
+        r.h.store.seal(showing: Self.placeholder(r.h.canvas.root))
+        #expect(r.c.aiSheetDraft.images.isEmpty)
+    }
+
+    /// What the person said not to mask is that text. Another's text in its place, which can come while Present
+    /// hides the sheet, is masked until the person says otherwise.
+    @Test func anotherTextIsMaskedAgain() throws {
+        let h = CanvasHarness()
+        let c = h.controller
+        let root = h.canvas.root
+        func say(_ text: String) {
+            var after = h.store.model
+            after.canvases[c.canvasID]?.nodes[root]?.text = text
+            h.store.applyRemote(h.store.model.canvasSetPatch(to: after, focus: c.canvasID, actionName: ""))
+        }
+        say("Ask press@acme.io")
+        c.openAISheet(.mask)
+        let hit = try #require(c.maskHits.first { $0.kind == .emails })
+        c.aiSheetDraft.setMasks(false, hit)
+        #expect(!c.hitsToMask.contains { $0.kind == .emails })
+        c.startPresent()
+        say("Ask dana@acme.io")
+        c.endPresent()
+        #expect(c.hitsToMask.filter { $0.kind == .emails }.map(\.text) == ["dana@acme.io"])
+        say("Ask press@acme.io")
+        #expect(!c.hitsToMask.contains { $0.kind == .emails }, "the text that was left is left")
+    }
+
+    static func fields(in view: NSView) -> [NSTextField] {
+        view.subviews.flatMap { v in ((v as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? []) + fields(in: v) }
     }
 
     /// How far a reading is isn't news once Present ends.
