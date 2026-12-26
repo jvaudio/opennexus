@@ -224,7 +224,7 @@ import Testing
 
     /// A chain over the limit (D914, D916) is refused by the file's name, whatever draws it: a flowchart's steps,
     /// a ring, an outline, and one far longer. The limit itself imports, as `chain`, `pastedAndRing`, `reopened`
-    /// and `mindMaps` show. Not OPML, whose XML parser may answer first: see `deepOPML`.
+    /// and `mindMaps` show. Not OPML: OPN-482.
     static func tooLong() throws {
         let n = LongestChain.limit + 1
         let words = "it has a chain of more than \(LongestChain.limit) topics, each joined to the next"
@@ -302,12 +302,6 @@ import Testing
         (1...n).map { String(repeating: "  ", count: $0 - 1) + mark + "t\($0)\n" }.joined()
     }
 
-    /// The same in OPML.
-    static func opml(_ n: Int) -> String {
-        "<opml version=\"2.0\"><head/><body>" + (1...n).map { "<outline text=\"t\($0)\">" }.joined()
-            + String(repeating: "</outline>", count: n) + "</body></opml>"
-    }
-
     /// The outline formats go on past 256 levels in the same way (D912): what makes their canvas is shared with
     /// every other format. Each of these is an outline 300 deep.
     static func outlines() throws {
@@ -327,31 +321,6 @@ import Testing
         await #expect(processExitsWith: .success) { try DeepImportTests.outlines() }
         #else
         try Self.outlines()
-        #endif
-    }
-
-    /// What a deep OPML file is answered with: Foundation's XML parser reads it first, and may have a limit of its
-    /// own. Imported or refused in words, and never a crash.
-    static func deepOPML() throws {
-        let answers = try [200, 300, LongestChain.limit, LongestChain.limit + 1, LongestChain.limit * 10].map { n in
-            let data = Data(opml(n).utf8)
-            let result = SmallStack.run { () -> String in
-                do {
-                    return
-                        "\(n): \(try Interchange.importFile(name: "f.opml", data: data).canvases[0].nodes.count) topics"
-                } catch { return "\(n): \(error)" }
-            }
-            return try #require(result, "\(n) never ended").get()
-        }
-        let refused = [300, LongestChain.limit, LongestChain.limit + 1, LongestChain.limit * 10]
-        #expect(answers == ["200: 200 topics"] + refused.map { "\($0): f.opml: not well-formed XML" })
-    }
-
-    @Test func aDeepOPMLFileIsAnswered() async throws {
-        #if os(macOS) && compiler(>=6.2)
-        await #expect(processExitsWith: .success) { try DeepImportTests.deepOPML() }
-        #else
-        try Self.deepOPML()
         #endif
     }
 

@@ -1,6 +1,8 @@
+import Darwin
 import Foundation
 import NexusCanvas
 import NexusInterchange
+import NexusScene
 import SwiftUI
 import Testing
 import UIKit
@@ -12,12 +14,20 @@ extension HostedTests {
     /// smaller on an iPad than on the Mac.
     @MainActor
     @Suite(.serialized) struct LongImportTests {
+        /// The main thread's stack as the system and as Foundation give it, which can differ. Not `async`: what
+        /// thread code is on can't be asked there.
+        func printStackSize() throws {
+            try #require(Thread.isMainThread)
+            let system = pthread_get_stacksize_np(pthread_self())
+            let foundation = Thread.main.stackSize
+            print("MAIN THREAD STACK pthread \(system >> 10) KB, Thread.main \(foundation >> 10) KB")
+        }
+
         /// A file with a chain at the limit is imported as Home's Import… does it (`TouchScene.land`), and the
         /// window draws it. The stack's size is printed because a simulator is not a device: it runs as a process
         /// of the Mac's, and what it gives the main thread says nothing sure of an iPad's 1 MB.
         @Test func aChainAtTheLimitIsShown() async throws {
-            let stack = pthread_get_stacksize_np(pthread_main_thread_np())
-            print("MAIN THREAD STACK \(stack) bytes (\(stack >> 10) KB)")
+            try printStackSize()
             let n = LongestChain.limit
             let url = FileManager.default.temporaryDirectory.appending(path: "chain-\(UUID().uuidString).mmd")
             let text = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
