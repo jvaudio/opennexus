@@ -71,7 +71,8 @@ extension CanvasController {
 
     public func showResolve(for p: PendingConflict, url: URL) {
         let clashes = p.clashes
-        guard !clashes.isEmpty else { return }
+        // Looked up before the document locked: the sheet shows its content.
+        guard !clashes.isEmpty, !store.isLocked else { return }
         resolveState = ResolveState(
             title: Loc.f("Changes from %@", p.theirsDevice), base: p.base, mine: p.mine, theirs: p.theirs,
             merged: p.merged, clashes: clashes, copySuffix: Loc.f("from %@", p.theirsDevice), origin: .sync(url))
@@ -91,6 +92,8 @@ extension CanvasController {
     /// since the merge.
     public func applyResolution() {
         guard let s = resolveState else { return }
+        // Nothing can be merged into a placeholder, so nothing is resolved away either.
+        if store.isLocked { return showToast(DocumentStore.lockedMessage) }
         if let session = collabSession, !session.canEdit {
             // Nothing can be merged here, so nothing is resolved away either (OPN-63).
             return showToast(Loc.t("This session is view only: the conflicting copies stay as they are"))
@@ -124,6 +127,7 @@ extension CanvasController {
     /// an extra canvas titled with its label, as one undo step (OPN-324, D724). A copy whose merge
     /// was undone meanwhile is left as it was, to be offered again (D783). When nothing can be
     /// kept (view only, read-only, a type that didn't load), no copy is finished.
+    /// At a lock nothing is committed or finished (`putOffResolve`).
     public func closeResolve() {
         guard let s = resolveState else { return }
         let open = [s] + resolveQueue
@@ -165,6 +169,17 @@ extension CanvasController {
         copiesDone(done)
     }
 
+    /// The document locked under the sheet, which shows both sides' content: it goes, and nothing is
+    /// merged, kept or finished. Clashes from sync stay listed, and copies are offered again once the
+    /// document is unlocked; merging one that is in the document already adds nothing twice.
+    func putOffResolve() {
+        guard let s = resolveState else { return }
+        resolveState = nil
+        resolveQueue = []
+        guard case .copies(let copies) = s.origin else { return }
+        conflictCopies += copies.filter { c in !conflictCopies.contains { $0.url == c.url } }
+    }
+
     func finishResolve(_ s: ResolveState) {
         resolveState = nil
         switch s.origin {
@@ -203,6 +218,7 @@ extension CanvasController {
     public func mergeConflictCopies() {
         let copies = conflictCopies
         guard !copies.isEmpty else { return }
+        if store.isLocked { return showToast(DocumentStore.lockedMessage) }
         // A view-only session copy can't take them (D377): nothing is merged, so nothing may
         // be resolved or moved to the Trash either (OPN-63).
         if let s = collabSession, !s.canEdit {
@@ -330,12 +346,17 @@ extension CanvasController {
     public func restoreRevision(_ head: HeadRecord) {
         guard let url = documentURL else { return }
         syncHistory?.restoring = head.revision
-        Task {
+        restoring?.cancel()
+        let seals = aiSeals
+        restoring = Task {
             do {
                 let m = try await syncCenter.model(for: url, revision: head)
+                // Not over a document locked meanwhile, also if it's open again by now.
+                guard !Task.isCancelled, aiSeals == seals else { return }
                 applyRevision(m, from: head)
                 syncHistory = nil
             } catch {
+                guard !Task.isCancelled else { return }
                 syncHistory?.restoring = nil
                 syncHistory?.error = String(describing: error)
             }

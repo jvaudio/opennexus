@@ -294,6 +294,9 @@ public final class TouchScene: FileWindow {
 
     private static func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
 
+    /// Says something the app has to tell the person, in this window.
+    public func tell(_ text: String) { say(text) }
+
     /// A toast: the document's when one is open, Home's otherwise.
     private func say(_ text: String) {
         if let document { return document.controller.showToast(text) }

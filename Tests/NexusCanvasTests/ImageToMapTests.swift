@@ -76,6 +76,27 @@ import VisionProbe
         #expect(h.store.model.canvasOrder == [first])
     }
 
+    /// The map was still empty when the picture was asked for, and its topic was edited while the picture was
+    /// read: it isn't untouched any more, whichever canvas is shown by then. The picture's map comes after it.
+    @Test(arguments: [true, false]) func anEditMadeWhileThePictureIsReadStays(_ leaves: Bool) async {
+        let h = harness(.blank())
+        let c = h.controller
+        let asked = c.canvasID
+        c.mediaAI.readImage = { _, _, _, _, _ in
+            await MainActor.run {
+                c.perform("Edit") { e in e.update(e.canvas.root) { $0.text = "Typed meanwhile" } }
+                if leaves { c.addCanvas(NexusCore.Canvas(id: "c2", title: "Two", rootText: "Two")) }
+            }
+            return Self.imported()
+        }
+        await c.importImage(Data(), name: "Plan.png").value
+        let kept = h.store.model.canvases[asked]
+        #expect(kept?.nodes.count == 1 && kept.flatMap { $0.nodes[$0.root]?.text } == "Typed meanwhile")
+        #expect(h.store.model.canvasOrder.count == (leaves ? 3 : 2))
+        #expect(h.store.model.canvasOrder.firstIndex(of: c.canvasID) == 1)
+        #expect(h.canvas.nodes[h.canvas.root]?.text == "Project Plan")
+    }
+
     /// M19: the merge sheet reads a picture off the main thread. Its row shows progress at
     /// once, Merge waits for it, and removing the row stops the reading. Real Vision, so in
     /// ci.yml's "Vision tests" step (D752): CI run 51468934530 failed here in the parallel one, its

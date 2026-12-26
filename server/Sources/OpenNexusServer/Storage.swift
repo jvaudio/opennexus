@@ -54,7 +54,7 @@ public struct DiskStorage: ShareStorage {
 
     public func meta(_ id: String) async throws -> ShareMeta? {
         guard let d = try? Data(contentsOf: file(id, "json")) else { return nil }
-        return try MetaCoding.decoder.decode(ShareMeta.self, from: d)
+        return try ShallowJSON.decode(ShareMeta.self, from: d, with: MetaCoding.decoder)
     }
 
     public func delete(_ id: String) async throws {

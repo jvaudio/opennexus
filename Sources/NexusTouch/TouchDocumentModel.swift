@@ -44,6 +44,9 @@ public final class TouchDocumentModel {
     public var renameText = ""
     public var confirmingDelete: CanvasID?
     public var needsPassword = false
+    /// The document's file was given another password elsewhere while it's open here (OPN-514): it's asked
+    /// for, and again when the person closes the document with edits that couldn't be saved.
+    public var needsFilePassword = false
     /// Closing it loses chats that couldn't be kept on this device, so the person is asked.
     public var losingChats = false
     @ObservationIgnored private var closeWaits = false
@@ -57,7 +60,9 @@ public final class TouchDocumentModel {
     /// The document camera is open (Scan Document…).
     public var scanning = false
     /// A file to preview (attachments) or hand to the share sheet.
-    public var quickLook: URL?
+    public var quickLook: URL? {
+        didSet { if let oldValue, oldValue != quickLook { controller.privateFiles.remove(oldValue) } }
+    }
     public var printing: PrintJob?
     public var error: String?
     /// The title it's shown under.
@@ -198,9 +203,16 @@ public final class TouchDocumentModel {
             guard let self else { return }
             self.document.restore(s, controller: self.controller)
         }
-        controller.onLocked = { [weak self] in if self?.request != nil { self?.closeRequest() } }
+        controller.onLocked = { [weak self] in self?.locked() }
         document.canvasInView = { [weak self] in self?.controller.canvasID }
-        document.onLocked = { [weak self] in self?.needsPassword = true }
+        document.onLocked = { [weak self] in
+            self?.needsFilePassword = false
+            self?.needsPassword = true
+        }
+        // Once the prompt that opened a locked document has gone.
+        document.onHeld = { [weak self] in
+            DispatchQueue.main.async { self?.needsFilePassword = self?.document.store.wantsFilePassword == true }
+        }
         document.store.onNotice = { [weak self] text in self?.controller.showToast(text) }
         document.store.onNeedsSave = { [weak self] in self?.document.updateChangeCount(.done) }
         document.onNotice = { [weak self] text in self?.controller.showToast(text) }
@@ -253,19 +265,29 @@ public final class TouchDocumentModel {
     /// doesn't keep them either it stays open and asks (`losingChats`).
     public func askToClose() {
         keepTyping()
+        if editsAreHeld { return needsFilePassword = true }
         guard chatsMayBeLost else { return close() }
         guard !closeWaits else { return }
         closeWaits = true
         document.autosave { _ in
             Task { @MainActor in
                 self.closeWaits = false
-                if SessionFile.losesChats(self.document.store, prefs: self.controller.prefs) {
+                if self.editsAreHeld {
+                    // The save found that out: the document stays, for whoever waits for the answer too.
+                    self.needsFilePassword = true
+                    if self.leaving != nil { self.answerLosing(goes: false) }
+                } else if SessionFile.losesChats(self.document.store, prefs: self.controller.prefs) {
                     self.losingChats = true
                 } else {
                     self.close()
                 }
             }
         }
+    }
+
+    /// It has edits that nothing can save until its file's new password is entered, or its file is downloaded.
+    private var editsAreHeld: Bool {
+        document.lockedFiles == nil && document.hasUnsavedChanges && document.store.isHeld
     }
 
     private var chatsMayBeLost: Bool {
@@ -282,6 +304,10 @@ public final class TouchDocumentModel {
         let isClosing = closeWaits || losingChats
         if !isClosing {
             keepTyping()
+            if editsAreHeld {
+                needsFilePassword = true
+                return false
+            }
             guard chatsMayBeLost else { return true }
         }
         let task = Task { await isClosing ? self.answer(asks: false) : self.saveAndAsk() }
@@ -296,6 +322,10 @@ public final class TouchDocumentModel {
             document.autosave { _ in saved.resume() }
         }
         closeWaits = false
+        if editsAreHeld {
+            needsFilePassword = true
+            return false
+        }
         guard SessionFile.losesChats(document.store, prefs: controller.prefs) else { return true }
         return await answer(asks: true)
     }
@@ -608,7 +638,7 @@ public final class TouchDocumentModel {
                 let data = controller.store.model.assets[n.attachments[index].asset]
             else { return }
             let name = n.attachments[index].name ?? n.attachments[index].asset
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            guard let url = try? controller.privateFiles.url(named: name) else { return }
             try? data.write(to: url)
             quickLook = url
             return
@@ -633,6 +663,18 @@ public final class TouchDocumentModel {
             return outlineView.convert(a, to: canvasView)
         }
         return canvasView.viewRect(of: id) ?? fallback
+    }
+
+    /// The document locked: what shows its content leaves the screen, and the file made for Quick Look
+    /// goes.
+    func locked() {
+        if request != nil { closeRequest() }
+        player?.stop()
+        player = nil
+        quickLook = nil
+        printing = nil
+        renaming = nil
+        confirmingDelete = nil
     }
 
     public func closeRequest() {
@@ -729,6 +771,22 @@ public final class TouchDocumentModel {
             save(
                 SlideExporter.pptx(images, titles: slides.map(\.title), notes: slides.map(\.note)),
                 suggested: "\(base).pptx")
+        }
+    }
+
+    /// Open, where the password that the file has now is asked for. False when it's to be asked for again.
+    public func unlockFile(_ password: String, remember: Bool) -> Bool {
+        do {
+            try document.unlockFile(password: password, remember: remember)
+            needsFilePassword = false
+            return true
+        } catch let error as SessionFile.FileAway {
+            // Nothing's wrong with the password: it's asked for once more at the next save or at closing.
+            needsFilePassword = false
+            controller.showToast(error.description)
+            return true
+        } catch {
+            return false
         }
     }
 
