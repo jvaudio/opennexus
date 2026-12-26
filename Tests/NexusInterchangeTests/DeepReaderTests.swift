@@ -323,6 +323,38 @@ import Testing
 
     // MARK: Xmind's JSON, without Foundation's reader
 
+    /// `content.json` is read with a list of what is open. Its values are what `JSONSerialization` makes of it: numbers
+    /// that are whole or not, true and false that a number can stand for, and nothing.
+    @Test func xmindsValuesAreFoundations() throws {
+        let text = """
+            {"a":[1,-2,0.5,1700000000000,1e3,true,false,null,"é\\n\\u00e9","",[],{}],"b":{"c":{"d":[[2.25]]}},"":0}
+            """
+        let data = Data(text.utf8)
+        let made: Any = try XmindFormat.read(data)
+        let theirs: Any = try JSONSerialization.jsonObject(with: data)
+        let written: Data = try JSONSerialization.data(withJSONObject: made, options: [.sortedKeys])
+        let expected: Data = try JSONSerialization.data(withJSONObject: theirs, options: [.sortedKeys])
+        #expect(written == expected)
+        for any in [made, theirs] {
+            let list = try #require((any as? [String: Any])?["a"] as? [Any])
+            #expect(list.count == 12)
+            let whole: [Int?] = list.prefix(5).map { $0 as? Int }
+            let numbers: [Double?] = list.prefix(5).map { $0 as? Double }
+            let truths: [Bool?] = list[5...6].map { $0 as? Bool }
+            let texts: [String?] = list[8...9].map { $0 as? String }
+            let empty = list[10] as? [Any]
+            let none = list[11] as? [String: Any]
+            #expect(whole == [1, -2, nil, 1_700_000_000_000, 1_000])
+            #expect(numbers == [1, -2, 0.5, 1_700_000_000_000, 1_000])
+            #expect(truths == [true, false])
+            #expect(texts == ["é\né", ""])
+            #expect(list[7] is NSNull)
+            #expect(empty?.isEmpty == true)
+            #expect(none?.isEmpty == true)
+        }
+        #expect(throws: (any Error).self) { try XmindFormat.read(Data("[1 2]".utf8)) }
+    }
+
     /// What a document keeps for Xmind may nest as deep as a document is read, which Foundation can't be given on a
     /// small stack. Over the 64 levels an import keeps it is left out of the export, and the report says so.
     static func keptDeep() throws {

@@ -8,9 +8,10 @@ import Foundation
 /// Nothing here calls itself for each level of a file.
 ///
 /// Like Foundation's, it hides text that is only whitespace from `children` and
-/// `stringValue` (but writes it in `xmlString`), and counts comments in `stringValue`.
-/// Unlike it, attributes come in name order (the parser reports them unordered) and
-/// processing instructions are dropped.
+/// `stringValue` (but writes it in `xmlString`), and counts comments and instructions in
+/// `stringValue`: what the Mac's importers were given before they read with this. Unlike
+/// it, attributes come in name order (the parser reports them unordered) and what stands
+/// outside the root element is dropped.
 public class MiniXMLNode {
     /// The qualified name (`prefix:local`); nil for text.
     public var name: String?
@@ -18,11 +19,11 @@ public class MiniXMLNode {
     /// For attributes: the namespace their prefix maps to.
     var uri: String?
     var text: String
-    /// Text from a CDATA section or a comment isn't joined to the text beside it; text
+    /// Text from a CDATA section, a comment or an instruction isn't joined to the text beside it; text
     /// that is only whitespace is `blank`.
     var kind: Kind = .text
 
-    enum Kind { case text, cdata, comment, blank }
+    enum Kind { case text, cdata, comment, instruction, blank }
 
     init(name: String?, localName: String?, uri: String? = nil, text: String = "", kind: Kind = .text) {
         self.name = name
@@ -40,6 +41,7 @@ public class MiniXMLNode {
         switch kind {
         case .text, .cdata, .blank: MiniXML.escape(text, attribute: false)
         case .comment: "<!--\(text)-->"
+        case .instruction: text.isEmpty ? "<?\(name ?? "")?>" : "<?\(name ?? "") \(text)?>"
         }
     }
 }
@@ -374,7 +376,8 @@ public enum MiniXML {
             _ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName: String?
         ) {
             // Whitespace-only text is hidden, as in Foundation's tree.
-            for n in stack.popLast()?.kids ?? [] where !(n is MiniXMLElement) && n.kind != .comment {
+            for n in stack.popLast()?.kids ?? [] where !(n is MiniXMLElement) {
+                if n.kind == .comment || n.kind == .instruction { continue }
                 if n.text.allSatisfy({ " \t\n\r".contains($0) }) { n.kind = .blank }
             }
         }
@@ -386,6 +389,11 @@ public enum MiniXML {
         }
 
         func parser(_ parser: XMLParser, foundComment comment: String) { append(comment, .comment) }
+
+        func parser(_ parser: XMLParser, foundProcessingInstructionWithTarget target: String, data: String?) {
+            let node = MiniXMLNode(name: target, localName: nil, text: data ?? "", kind: .instruction)
+            stack.last?.kids.append(node)
+        }
 
         /// Text reported in pieces (around entities) joins one node.
         func append(_ s: String, _ kind: MiniXMLNode.Kind) {

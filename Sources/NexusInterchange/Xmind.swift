@@ -26,13 +26,13 @@ public enum XmindFormat {
         var assets: [String: Data] = [:]
         var sheets: [ICanvas]
         if let json = files["content.json"] {
-            guard let any = try? JSONSerialization.jsonObject(with: JSONValue.checked(json)) else {
+            guard let any = try? read(json) else {
                 throw ImportError.invalid(
                     name, isTooDeep(json) ? "it is nested too deep to be read" : "content.json is not valid JSON")
             }
             var z = Zen(files: files, report: report, zone: timeZone)
             if let cj = files["comments.json"] {
-                if let any = try? JSONSerialization.jsonObject(with: JSONValue.checked(cj)) {
+                if let any = try? read(cj) {
                     z.pending = XmindComments.byTopic(json: any)
                 } else {
                     z.report.skip("Comments in a file that can’t be read")
@@ -60,7 +60,55 @@ public enum XmindFormat {
         return Imported(canvases: canvases, assets: assets, report: report)
     }
 
-    /// Whether JSON nests more than the 512 levels Foundation reads, three of them for each topic.
+    /// The lists, dictionaries, texts and numbers of a JSON file. `JSONSerialization` calls itself twice for each
+    /// level, and on the Mac 505 of them, which it reads, were more than a 512 KB stack holds. So `JSONValue` reads it,
+    /// with a list of what is open, once `checked` has counted the levels: no more than 512.
+    static func read(_ json: Data) throws -> Any {
+        foundation(try JSONValue.parse(JSONValue.checked(json)))
+    }
+
+    /// A value as `JSONSerialization` gives it, made without a function that calls itself. Numbers are `NSNumber`s, so
+    /// one can be asked for as a whole number, or true and false as one.
+    static func foundation(_ value: JSONValue) -> Any {
+        // Each value after the one it is in, and where that is.
+        var parts: [(value: JSONValue, parent: Int, key: String?)] = [(value, -1, nil)]
+        var at = 0
+        while at < parts.count {
+            switch parts[at].value {
+            case .array(let list): for v in list { parts.append((v, at, nil)) }
+            case .object(let object): for (k, v) in object { parts.append((v, at, k)) }
+            default: break
+            }
+            at += 1
+        }
+        // From the last back, so what is in a list or a dictionary is made before it.
+        var lists: [Int: [Any]] = [:]
+        var dictionaries: [Int: [String: Any]] = [:]
+        for i in parts.indices.reversed() {
+            let made: Any
+            switch parts[i].value {
+            case .null: made = NSNull()
+            case .bool(let b): made = NSNumber(value: b)
+            case .number(let n):
+                if let whole = Int64(exactly: n) { made = NSNumber(value: whole) } else { made = NSNumber(value: n) }
+            case .string(let s): made = s
+            case .array:
+                let list: [Any] = lists.removeValue(forKey: i) ?? []
+                made = Array(list.reversed())
+            case .object: made = dictionaries.removeValue(forKey: i) ?? [:]
+            }
+            if i == 0 { return made }
+            let parent = parts[i].parent
+            if let key = parts[i].key {
+                dictionaries[parent, default: [:]][key] = made
+            } else {
+                lists[parent, default: []].append(made)
+            }
+        }
+        return NSNull()
+    }
+
+    /// Whether JSON nests more than the 512 levels that are read, three of them for each topic.
     static func isTooDeep(_ json: Data) -> Bool {
         var depth = 0
         var inString = false
@@ -701,7 +749,7 @@ public enum XmindFormat {
                 }),
                 let text = x.kid("content")?.stringValue
             else { return nil }
-            return (try? JSONSerialization.jsonObject(with: JSONValue.checked(Data(text.utf8)))) as? [String: Any]
+            return (try? XmindFormat.read(Data(text.utf8))) as? [String: Any]
         }
 
         mutating func sheets(_ xml: Data, name: String) throws -> [ICanvas] {

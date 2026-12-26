@@ -25,10 +25,11 @@ extension JSONValue {
         throw refusal("The given data was not valid JSON.")
     }
 
-    /// A stranger's JSON text as `JSONDecoder` and `JSONSerialization` may be given it: in UTF-8, and nested no deeper
-    /// than the 512 levels they read. Any other is refused here.
+    /// A stranger's JSON text as `JSONDecoder` may be given it: in UTF-8, and nested no deeper than the 512 levels it
+    /// reads. Any other is refused here. `JSONSerialization` isn't safe with it on a small stack: on the Mac 505 levels
+    /// were more than 512 KB holds.
     ///
-    /// They refuse a deeper one themselves, but `JSONDecoder` crashes where the text ends as its 513th level opens,
+    /// The decoder refuses a deeper one itself, but it crashes where the text ends as its 513th level opens,
     /// looking for the place to tell of. Whatever a file, a link or the clipboard brings goes through this, or
     /// through `parse`, first.
     public static func checked(_ data: Data) throws -> Data {

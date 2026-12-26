@@ -494,8 +494,11 @@ enum XmindStyle {
         return out
     }
 
+    /// A document's value for an Xmind file, or nil when it nests deeper than is kept: a document may hold one that
+    /// `JSONSerialization` would run out of stack writing.
     static func any(_ v: JSONValue) -> Any? {
-        try? JSONSerialization.jsonObject(with: CanonicalJSON.data(v), options: .fragmentsAllowed)
+        let any = XmindFormat.foundation(v)
+        return isShallow(any) ? any : nil
     }
 
     /// The most levels of lists and objects that are kept: what turns them into the document's own calls itself.
