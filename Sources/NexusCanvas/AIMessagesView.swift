@@ -8,7 +8,8 @@ import AppKit
 
 /// What an AI request says while the canvas, which has its own place for it, isn't what the person
 /// is looking at (the Outline, the Gantt): a refusal's toast, the notice that AI can't run, and ghost
-/// ideas, in words; and, wherever its chat is out of sight, that an answer has come. The toast and the notice are the canvas's own views; only what the
+/// ideas, in words; and, wherever its chat is out of sight, that an answer has come. None of it over
+/// Present: it waits for the end. The toast and the notice are the canvas's own views; only what the
 /// canvas doesn't show now is shown here, so nothing is there twice.
 public struct AIMessagesView: View {
     /// What there is to show.
@@ -66,7 +67,7 @@ struct AIIdeasCard: View {
     var controller: CanvasController
 
     var body: some View {
-        if let g = controller.ghosts {
+        if let g = controller.ghosts, controller.present == nil {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(g.ideas.enumerated()), id: \.offset) { i, idea in
                     Button {
@@ -94,7 +95,7 @@ struct AIAnswerCard: View {
     var controller: CanvasController
 
     var body: some View {
-        if controller.aiAnswerWaits != nil {
+        if controller.aiAnswerWaits != nil, controller.present == nil {
             HStack(spacing: 12) {
                 Text(Loc.t("The answer is in the AI panel.")).font(.chrome(14))
                 Button(Loc.t("Show Answer")) { controller.showAIAnswer() }
@@ -115,7 +116,7 @@ struct RecordingStoppedCard: View {
     var controller: CanvasController
 
     var body: some View {
-        if controller.recordingStopped {
+        if controller.recordingStopped, controller.present == nil {
             HStack(spacing: 12) {
                 Text(Loc.t("The recording was stopped because the document was locked.")).font(.chrome(14))
                 Button(Loc.t("OK")) { controller.recordingStopped = false }.buttonStyle(AIButtonStyle(fill: .black))

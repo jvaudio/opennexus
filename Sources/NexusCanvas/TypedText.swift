@@ -31,7 +31,7 @@ public struct IdleClock {
     @discardableResult
     public mutating func look(revision: Int, typed: Int, recording: Bool = false, now: Date = Date()) -> Bool {
         let edited = revision != self.revision
-        if edited || typed != self.typed { lastUse = now }
+        if edited || recording || typed != self.typed { lastUse = now }
         self.revision = revision
         self.typed = typed
         return edited

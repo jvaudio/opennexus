@@ -111,7 +111,10 @@ extension CanvasController {
         v.isolate = isolate
         v.isolateZone = isolateZone
         applyPreferenceView(&v)
-        if let g = ghosts {
+        // Ideas and a plan's preview aren't on a slide: they're back when Present ends.
+        if present != nil {
+            v.ghosts = []
+        } else if let g = ghosts {
             v.ghosts = g.ideas.map { SceneViewState.Ghost(parent: g.anchor, parentGhost: $0.parentGhost, idea: $0) }
             v.ghostHighlight = g.ideas.isEmpty ? nil : g.highlighted
         } else if let plan = previewPlan {

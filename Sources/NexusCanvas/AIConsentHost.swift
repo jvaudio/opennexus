@@ -271,11 +271,11 @@ public final class AIConsentHost: AIConsentBaseView {
         return true
     }
 
-    /// Quit, close, hide, minimise, Settings and the next window: ⌘-chords that don't touch the map.
-    private static func passes(_ chord: KeyChord) -> Bool {
-        guard chord.modifiers.contains(.command), case .character(let c) = chord.key else { return false }
-        return "qwhm,`".contains(c)
-    }
+    /// Quit, close, hide, minimise, Settings and the next window: they don't touch the map.
+    private static let passing = Set("qwhm,`".map { KeyChord([.command], .character($0)) })
+
+    /// Whether `chord` is one of those, its modifiers too: ⇧⌘M is another command.
+    private static func passes(_ chord: KeyChord) -> Bool { passing.contains(chord) }
 
     #if DEBUG && os(iOS)
     /// For the iPad's tests, which can't make a `UIPress`: what `pressesBegan` does with one.
@@ -319,12 +319,22 @@ public final class AIConsentHost: AIConsentBaseView {
         if !take(chord, at: event.timestamp, isRepeat: event.isARepeat) { super.keyDown(with: event) }
     }
 
-    /// ⌘-chords before the menu bar's own (Add Parent Topic, Undo), which would edit the map under the
-    /// sheet. Others get here too, before `keyDown`, and go on to it.
+    /// Chords before the menu bar's own (Add Parent Topic, Undo, Priority), which would edit the map
+    /// under the sheet, whatever has the focus.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard shown != nil, canShow, let chord = KeyChord(event: event), chord.modifiers.contains(.command)
+        guard shown != nil, canShow, let chord = KeyChord(event: event), takesFirst(chord)
         else { return super.performKeyEquivalent(with: event) }
         return take(chord, at: event.timestamp, isRepeat: event.isARepeat) || super.performKeyEquivalent(with: event)
+    }
+
+    /// Whether `chord` is the sheet's before a menu can have it. With the focus in the sheet, a key
+    /// without ⌘ or ⌃ goes on to `keyDown`, to the button that has the focus; with the focus elsewhere
+    /// only plain typing does.
+    private func takesFirst(_ chord: KeyChord) -> Bool {
+        if !chord.modifiers.isDisjoint(with: [.command, .control]) { return true }
+        if holdsFocus { return false }
+        if case .character = chord.key { return chord.modifiers.contains(.option) }
+        return true
     }
 
     public override func cancelOperation(_ sender: Any?) { controller?.declineToSend() }
@@ -367,8 +377,8 @@ public struct AIConsentLayer: View {
     public var body: some View {
         Host(controller: controller)
             .ignoresSafeArea()
-            .allowsHitTesting(controller.aiConsent != nil)
-            .accessibilityHidden(controller.aiConsent == nil)
+            .allowsHitTesting(controller.aiConsent != nil && controller.present == nil)
+            .accessibilityHidden(controller.aiConsent == nil || controller.present != nil)
     }
 
     struct Host: UIViewRepresentable {
@@ -433,9 +443,14 @@ extension CanvasController {
     }
 
     /// Puts the sheet where it can be seen, if it isn't already: the place it was in may have
-    /// been covered, or closed. False when there's no such place.
+    /// been covered, or closed. False when there's no such place. During Present it's nowhere, and
+    /// waits for the end.
     private func placeConsent() -> Bool {
         guard let ask = aiConsent else { return false }
+        if present != nil {
+            consentHosts.compactMap(\.host).forEach { $0.hide() }
+            return true
+        }
         if consentShowing != nil { return true }
         let hosts = consentHosts.compactMap(\.host)
         hosts.forEach { $0.hide() }

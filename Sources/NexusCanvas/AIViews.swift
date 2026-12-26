@@ -21,7 +21,7 @@ struct GhostHintsView: View {
     var controller: CanvasController
 
     var body: some View {
-        if let g = controller.ghosts {
+        if let g = controller.ghosts, controller.present == nil {
             HStack(spacing: 8) {
                 if g.loading {
                     HStack(spacing: 6) {
@@ -62,7 +62,7 @@ struct AINoticeView: View {
     var controller: CanvasController
 
     var body: some View {
-        if let notice = controller.aiNotice {
+        if let notice = controller.aiNotice, controller.present == nil {
             VStack(alignment: .leading, spacing: 10) {
                 (Text(notice.components(separatedBy: ",").first ?? notice).bold()
                     + Text(
@@ -139,7 +139,7 @@ struct PromptBarView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        if let bar = controller.promptBar {
+        if let bar = controller.promptBar, controller.present == nil {
             let anchor = controller.canvas.nodes[bar.anchor]?.text ?? ""
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
@@ -544,7 +544,7 @@ struct AISheetView: View {
     var controller: CanvasController
 
     var body: some View {
-        if let sheet = controller.aiSheet {
+        if let sheet = controller.aiSheet, controller.present == nil {
             Group {
                 switch sheet {
                 case .translate: TranslateSheet(controller: controller)
