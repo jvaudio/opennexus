@@ -322,11 +322,7 @@ extension Builder {
             parent[s] = under
             subs[under, default: []].append(s)
         }
-        func topic(_ i: Int) -> T {
-            var t = Self.topic(lines[i])
-            t.children = (subs[i] ?? []).map(topic)
-            return t
-        }
+        func topic(_ i: Int) -> T { Self.tree(i, topic: { Self.topic(lines[$0]) }, under: { subs[$0] ?? [] }) }
         var root = Self.topic(H)
         root.children = categories.map { k in
             var t = Self.topic(lines[k])

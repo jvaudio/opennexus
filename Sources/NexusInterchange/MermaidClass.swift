@@ -147,7 +147,8 @@ public enum MermaidClass {
         var links: [ICanvas.Link] = []
         // Open braces: a class's body (its name) or a namespace (nil).
         var open: [String?] = []
-        func declare(_ id: String) { if !order.contains(id) { order.append(id) } }
+        var declared = Set<String>()
+        func declare(_ id: String) { if declared.insert(id).inserted { order.append(id) } }
         let edgeKinds = DiagramDescriptor[type].kit?.edgeKinds ?? []
         let name = /[A-Za-z_][\w]*/
         // An arrow has a line in it (`-` or `.`), so `Dog : +bark()` isn't `D o g`.

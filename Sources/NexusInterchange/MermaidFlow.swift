@@ -27,7 +27,8 @@ enum MermaidFlow {
 
     /// The canvas's topics, joined as they are drawn. Where the central topic is the diagram's title
     /// it isn't one of them, and every boundary is a subgraph (OPN-388).
-    static func export(_ c: Canvas) -> String {
+    static func export(_ canvas: Canvas) -> String {
+        let c = canvas.rejoined
         let title = DiagramCatalog.hasTitle(c.type) ? c.root : nil
         let parents = c.parentMap()
         let ids = c.tops.flatMap { c.subtree($0) }.filter { $0 != title }

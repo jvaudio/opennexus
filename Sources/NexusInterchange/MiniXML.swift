@@ -1,8 +1,11 @@
 import Foundation
 
 /// The part of Foundation's XML tree (`XMLDocument`, `XMLElement`) the importers use,
-/// built with `XMLParser`, for platforms without the tree (iOS). The Mac keeps
-/// Foundation's; `MiniXMLTests` checks the two read every fixture the same way.
+/// built with `XMLParser`. iOS has no such tree, and on the Mac letting go of one calls itself
+/// for each level, which crashed a deep file (OPN-482), so both use this one. `MiniXMLTests`
+/// checks it reads every fixture the way Foundation's does.
+///
+/// Nothing here calls itself for each level of a file.
 ///
 /// Like Foundation's, it hides text that is only whitespace from `children` and
 /// `stringValue` (but writes it in `xmlString`), and counts comments in `stringValue`.
@@ -74,31 +77,63 @@ public final class MiniXMLElement: MiniXMLNode {
     }
 
     public override var stringValue: String? {
-        kids.map { ($0 as? MiniXMLElement)?.stringValue ?? ($0.kind == .blank ? "" : $0.text) }.joined()
+        var out = ""
+        var left = Array(kids.reversed())
+        while let node = left.popLast() {
+            if let e = node as? MiniXMLElement {
+                left += e.kids.reversed()
+            } else if node.kind != .blank {
+                out += node.text
+            }
+        }
+        return out
     }
 
     public override var xmlString: String {
-        let n = name ?? ""
-        var s = "<" + n
-        for a in attrs { s += " \(a.name ?? "")=\"\(MiniXML.escape(a.text, attribute: true))\"" }
-        s += ">"
-        for k in kids { s += k.xmlString }
-        return s + "</\(n)>"
+        // What is left to write: a node, or an element's end.
+        enum Part {
+            case node(MiniXMLNode)
+            case end(String)
+        }
+        var out = ""
+        var left = [Part.node(self)]
+        while let part = left.popLast() {
+            switch part {
+            case .end(let name): out += "</\(name)>"
+            case .node(let node):
+                guard let e = node as? MiniXMLElement else {
+                    out += node.xmlString
+                    continue
+                }
+                let name = e.name ?? ""
+                out += "<" + name
+                for a in e.attrs { out += " \(a.name ?? "")=\"\(MiniXML.escape(a.text, attribute: true))\"" }
+                out += ">"
+                left.append(.end(name))
+                left += e.kids.reversed().map(Part.node)
+            }
+        }
+        return out
     }
 }
 
 public enum MiniXML {
     /// The root element, or nil if the data isn't well-formed XML. External entities are
     /// never fetched.
-    public static func parse(_ data: Data) -> MiniXMLElement? {
+    public static func parse(_ data: Data) -> MiniXMLElement? { read(data).root }
+
+    /// The root element; and without one, whether it is because the parser itself reads nothing so deep.
+    static func read(_ data: Data) -> (root: MiniXMLElement?, isTooDeep: Bool) {
         let parser = XMLParser(data: data)
         let builder = Builder()
         parser.delegate = builder
         parser.shouldProcessNamespaces = true
         parser.shouldReportNamespacePrefixes = true
         parser.shouldResolveExternalEntities = false
-        guard parser.parse() else { return nil }
-        return builder.root
+        if parser.parse() { return (builder.root, false) }
+        // libxml2 stops at a depth of its own, as an internal error or as a limit reached.
+        let code = (parser.parserError as NSError?)?.code
+        return (nil, builder.stack.count >= 200 && (code == 1 || code == 118))
     }
 
     static func escape(_ s: String, attribute: Bool) -> String {

@@ -121,25 +121,36 @@ extension CanvasEditor {
     }
 
     /// Copies several of `src`'s branches as one, so what joins two of them comes along too: a
-    /// relationship from one to another and a boundary around both (OPN-393). Returns the new tops.
+    /// relationship from one to another and a boundary around both (OPN-393). Those `floating` in `src` float
+    /// here too, under the topics that already do, and not under `parent`. Returns the new tops, they the last.
     private mutating func graft(
-        _ src: Canvas, tops: [NodeID], under parent: NodeID, at index: Int? = nil, sameCanvas: Bool
+        _ src: Canvas, tops: [NodeID], floating: [NodeID] = [], under parent: NodeID, at index: Int? = nil,
+        sameCanvas: Bool
     ) throws -> [NodeID] {
-        guard self[parent] != nil, tops.allSatisfy({ src.nodes[$0] != nil }) else {
+        guard self[parent] != nil, (tops + floating).allSatisfy({ src.nodes[$0] != nil }) else {
             throw TreeOperationRefusal.missingNode
         }
         // One copy of a topic listed twice, or listed beside the topic it is under.
-        var listed = Set(tops.flatMap { src.subtree($0).dropFirst() })
+        var listed = Set((tops + floating).flatMap { src.subtree($0).dropFirst() })
         let tops = tops.filter { listed.insert($0).inserted }
+        let floating = floating.filter { listed.insert($0).inserted }
         var map: [NodeID: NodeID] = [:]
-        for id in src.travelling(tops.flatMap { src.subtree($0) }) { map[id] = makeNodeID() }
+        for id in src.travelling((tops + floating).flatMap { src.subtree($0) }) { map[id] = makeNodeID() }
         let topSet = Set(tops)
+        let first = canvas.floating.count
+        let row = Dictionary(uniqueKeysWithValues: floating.enumerated().map { ($1, first + $0) })
         insertCopies(of: src, map, sameCanvas: sameCanvas) { old, n in
+            if let at = row[old] {
+                n.kind = .floating
+                n.position = CanvasPoint(x: 0, y: 260 + Double(at) * 80)
+            }
             guard topSet.contains(old) else { return }
             n.kind = .topic
             n.position = nil
         }
         let copies = tops.compactMap { map[$0] }
+        let floats = floating.compactMap { map[$0] }
+        if !floats.isEmpty { updateMeta { $0.floating += floats } }
         update(parent) {
             $0.folded = false
             if let index, index <= $0.children.count {
@@ -151,7 +162,7 @@ extension CanvasEditor {
         // A relationship comes along when every end does: a topic, boundary or summary of the
         // branches (D181). Zones stay behind, and so do relationships to them.
         copyElements(of: src, nodes: map, relationships: src.relationships, sameCanvas: false)
-        return copies
+        return copies + floats
     }
 
     /// Pastes a zone fragment (`Canvas.zoneFragment`) moved by `dx`, `dy`: each zone gets a
@@ -302,12 +313,15 @@ extension CanvasEditor {
     }
 
     /// Pastes a fragment: each of its top-level topics becomes a child of `parent`, with the
-    /// relationships and boundaries among them.
+    /// relationships and boundaries among them. What floats in the fragment floats here.
     /// `sameCanvas`: it was copied from this canvas in this document (D230).
     @discardableResult
     public mutating func paste(_ fragment: Canvas, under parent: NodeID, sameCanvas: Bool = false) throws -> [NodeID] {
         let tops = fragment.nodes[fragment.root]?.children ?? []
-        return tops.isEmpty ? [] : try graft(fragment, tops: tops, under: parent, sameCanvas: sameCanvas)
+        guard !tops.isEmpty else { return [] }
+        // What the clipboard holds may name a topic that isn't there.
+        let floating = fragment.floating.filter { fragment.nodes[$0] != nil }
+        return try graft(fragment, tops: tops, floating: floating, under: parent, sameCanvas: sameCanvas)
     }
 }
 

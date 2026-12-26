@@ -71,7 +71,8 @@ public enum MarkdownFormat {
     }
 
     /// One canvas as Markdown. Branch scope starts at `from`.
-    public static func export(_ c: Canvas, from top: NodeID? = nil, options o: Options = Options()) -> String {
+    public static func export(_ canvas: Canvas, from top: NodeID? = nil, options o: Options = Options()) -> String {
+        let c = canvas.rejoined
         var out = ""
         let start = top ?? c.root
         // The whole canvas takes in its floating topics, so a task can name one (D239).
@@ -326,12 +327,7 @@ public enum MarkdownFormat {
 
     /// Adds `c` to the first topic, in outline order, that `match` accepts.
     static func attach(_ c: TopicComment, to t: inout ITopic, where match: (ITopic) -> Bool) -> Bool {
-        if match(t) {
-            t.comments.append(c)
-            return true
-        }
-        for i in t.children.indices where attach(c, to: &t.children[i], where: match) { return true }
-        return false
+        t.change(where: match) { $0.comments.append(c) }
     }
 
     /// Takes out each "## Comments" section the exporter writes (D207), returning its
@@ -517,7 +513,8 @@ public enum IndentedText {
         return lines.count > 1
     }
 
-    public static func export(_ c: Canvas, from top: NodeID? = nil) -> String {
+    public static func export(_ canvas: Canvas, from top: NodeID? = nil) -> String {
+        let c = canvas.rejoined
         var out = ""
         c.walk(from: top ?? c.root) { _, n, d in
             out += String(repeating: "\t", count: d) + n.text.replacingOccurrences(of: "\n", with: " ") + "\n"
@@ -551,7 +548,8 @@ public enum OPMLFormat {
         return out
     }
 
-    public static func export(_ c: Canvas, from top: NodeID? = nil) -> String {
+    public static func export(_ canvas: Canvas, from top: NodeID? = nil) -> String {
+        let c = canvas.rejoined
         let scope = c.subtree(top ?? c.root)
         let inScope = Set(scope)
         let ids = Set(scope.flatMap { c.nodes[$0]?.todo?.after.map(\.task) ?? [] }).filter {
@@ -567,9 +565,15 @@ public enum OPMLFormat {
               <body>
 
             """
-        func emit(_ id: NodeID, _ d: Int) {
-            guard let n = c.nodes[id] else { return }
+        // Each topic, and then its end once those under it are written.
+        var left = [(id: top ?? c.root, depth: 0, isEnd: false)]
+        while let (id, d, isEnd) = left.popLast() {
+            guard let n = c.nodes[id] else { continue }
             let pad = String(repeating: "  ", count: d + 2)
+            if isEnd {
+                out += "\(pad)</outline>\n"
+                continue
+            }
             var attrs = "text=\"\(XML.escape(n.text))\""
             if let note = n.note?.text, !note.isEmpty { attrs += " _note=\"\(XML.escape(note))\"" }
             if let link = n.link, !link.hasPrefix("#") { attrs += " url=\"\(XML.escape(link))\"" }
@@ -579,11 +583,10 @@ public enum OPMLFormat {
                 out += "\(pad)<outline \(attrs)/>\n"
             } else {
                 out += "\(pad)<outline \(attrs)>\n"
-                for ch in n.children { emit(ch, d + 1) }
-                out += "\(pad)</outline>\n"
+                left.append((id, d, true))
+                left += n.children.reversed().map { ($0, d + 1, false) }
             }
         }
-        emit(top ?? c.root, 0)
         out += "  </body>\n</opml>\n"
         return out
     }
@@ -594,7 +597,7 @@ public enum OPMLFormat {
             throw ImportError.invalid(name, "no OPML body")
         }
         /// A topic without those under it.
-        func topic(_ e: XMLElement) -> ITopic {
+        func topic(_ e: MiniXMLElement) -> ITopic {
             var t = ITopic(e.attr("text") ?? e.attr("title") ?? "")
             t.note = e.attr("_note")
             t.link = e.attr("url") ?? e.attr("htmlUrl") ?? e.attr("xmlUrl")
@@ -602,23 +605,7 @@ public enum OPMLFormat {
             readExtensions(e, into: &t, report: &report)
             return t
         }
-        // A list and not a function that calls itself: 100 levels of it ran out of a 512 KB stack in debug, which is
-        // what the iPad's import has (OPN-459).
-        var read: [(topic: ITopic, parent: Int)] = []
-        var left = body.kids("outline").reversed().map { ($0, -1) }
-        while let (e, parent) = left.popLast() {
-            let at = read.count
-            read.append((topic(e), parent))
-            left += e.kids("outline").reversed().map { ($0, at) }
-        }
-        // From the last back, so that a topic's own are whole before it goes under its parent.
-        var under: [Int: [ITopic]] = [:]
-        for (i, one) in read.enumerated().reversed() {
-            var t = one.topic
-            t.children = (under.removeValue(forKey: i) ?? []).reversed()
-            under[one.parent, default: []].append(t)
-        }
-        let tops = Array((under[-1] ?? []).reversed())
+        let tops = TopicTree.read(body.kids("outline"), under: { $0.kids("outline") }, topic: topic)
         let title = root.kid("head")?.kid("title")?.stringValue?.trimmed ?? ""
         var r: ITopic
         if tops.count == 1 {
@@ -632,12 +619,12 @@ public enum OPMLFormat {
     }
 
     /// An attribute in OpenNexus's namespace, whatever its prefix.
-    static func ext(_ e: XMLElement, _ name: String) -> String? {
+    static func ext(_ e: MiniXMLElement, _ name: String) -> String? {
         e.attribute(forLocalName: name, uri: namespace)?.stringValue ?? e.attr("nexus:\(name)")
     }
 
     /// Reads the `nexus:` attributes (D206); other OPML readers ignore them.
-    static func readExtensions(_ e: XMLElement, into t: inout ITopic, report: inout ImportReport) {
+    static func readExtensions(_ e: MiniXMLElement, into t: inout ITopic, report: inout ImportReport) {
         t.ref = ext(e, "id")
         var task = ITask()
         task.done = t.todo ?? false

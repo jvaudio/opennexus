@@ -26,7 +26,8 @@ public enum DrawIOFormat {
         }
     }
 
-    public static func export(_ c: Canvas, frames: [NodeID: Frame] = [:]) -> String {
+    public static func export(_ canvas: Canvas, frames: [NodeID: Frame] = [:]) -> String {
+        let c = canvas.rejoined
         var cells = ["    <mxCell id=\"0\"/>", "    <mxCell id=\"1\" parent=\"0\"/>"]
         var row = 0
         var fallback: [NodeID: Frame] = [:]
@@ -216,7 +217,7 @@ public enum DrawIOFormat {
     /// Plain or compressed (`deflate` + base64 + URL-encoded) diagrams; one canvas per page.
     public static func parse(_ data: Data, name: String, report: inout ImportReport) throws -> [ICanvas] {
         let root = try XML.parse(data, name: name)
-        var models: [(String, XMLElement)] = []
+        var models: [(String, MiniXMLElement)] = []
         if root.localName == "mxGraphModel" {
             models = [(name, root)]
         } else {
@@ -249,12 +250,12 @@ public enum DrawIOFormat {
             .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">").trimmed
     }
 
-    static func canvas(_ title: String, _ m: XMLElement, report: inout ImportReport) -> ICanvas {
+    static func canvas(_ title: String, _ m: MiniXMLElement, report: inout ImportReport) -> ICanvas {
         var g = MermaidFormat.Graph()
         let cells = m.kid("root")?.kids("mxCell") ?? m.descendants("mxCell")
         // Cells wrapped in <object>/<UserObject> carry the label on the wrapper.
         let wrapped = (m.kid("root")?.kids() ?? []).filter { $0.localName == "object" || $0.localName == "UserObject" }
-        var all: [(id: String, value: String, cell: XMLElement)] = cells.compactMap { c in
+        var all: [(id: String, value: String, cell: MiniXMLElement)] = cells.compactMap { c in
             c.attr("id").map { ($0, c.attr("value") ?? "", c) }
         }
         for w in wrapped {
@@ -320,7 +321,7 @@ public enum FreeMindFormat {
         }
         var links: [ICanvas.Link] = []
         var groups: [ICanvas.Group] = []
-        func topic(_ e: XMLElement) -> ITopic {
+        func topic(_ e: MiniXMLElement) -> ITopic {
             var text = e.attr("TEXT") ?? ""
             var t = ITopic("", ref: e.attr("ID"))
             for rc in e.kids("richcontent") {
@@ -348,11 +349,13 @@ public enum FreeMindFormat {
                 if let n = a.attr("NAME"), let v = a.attr("VALUE") { t.labels.append("\(n): \(v)") }
             }
             if e.kid("hook") != nil { report.skip("FreeMind plug-in data") }
-            t.children = e.kids("node").map(topic)
-            if e.kid("cloud") != nil, let r = t.ref { groups.append(ICanvas.Group(refs: [r])) }
             return t
         }
-        let r = topic(top)
+        /// A topic's cloud, after those of the topics under it.
+        func cloud(_ e: MiniXMLElement) {
+            if e.kid("cloud") != nil, let r = e.attr("ID") { groups.append(ICanvas.Group(refs: [r])) }
+        }
+        let r = TopicTree.read([top], under: { $0.kids("node") }, topic: topic, leave: cloud)[0]
         report.sheets = 1
         var ic = ICanvas(title: r.text, root: r)
         ic.links = links
@@ -372,7 +375,7 @@ public enum MindManagerFormat {
         guard let doc = files["Document.xml"] else { throw ImportError.invalid(name, "no Document.xml inside") }
         let root = try XML.parse(doc, name: name)
         guard let top = root.kid("OneTopic")?.kid("Topic") else { throw ImportError.invalid(name, "no central topic") }
-        func topic(_ e: XMLElement) -> ITopic {
+        func topic(_ e: MiniXMLElement) -> ITopic {
             var t = ITopic(e.kid("Text")?.attr("PlainText") ?? "", ref: e.attr("OId"))
             if let n = e.kid("NotesGroup")?.kid("NotesXhtmlData") {
                 t.note = n.attr("PreviewPlainText") ?? DrawIOFormat.plain(n.xmlString)
@@ -389,12 +392,14 @@ public enum MindManagerFormat {
             }
             t.labels = e.kid("TextLabels")?.descendants("TextLabel").compactMap { $0.attr("TextLabelName") } ?? []
             if e.kid("Image") != nil { report.skip("Topic image") }
-            t.children = e.kid("SubTopics")?.kids("Topic").map(topic) ?? []
             return t
         }
-        let r = topic(top)
+        func topics(_ tops: [MiniXMLElement]) -> [ITopic] {
+            TopicTree.read(tops, under: { $0.kid("SubTopics")?.kids("Topic") ?? [] }, topic: topic)
+        }
+        let r = topics([top])[0]
         var ic = ICanvas(title: r.text, root: r)
-        ic.floating = root.kid("FloatingTopics")?.kids("Topic").map(topic) ?? []
+        ic.floating = topics(root.kid("FloatingTopics")?.kids("Topic") ?? [])
         for rel in root.descendants("Relationship") {
             let refs = rel.descendants("ObjectReference").compactMap { $0.attr("OIdRef") }
             guard refs.count == 2 else { continue }
@@ -422,7 +427,7 @@ public enum MindManagerFormat {
 enum MindManagerTask {
     /// Start, due, duration, progress, resources, priority and dependencies. A topic with
     /// only a percentage of 0 or 100 stays a plain to-do.
-    static func read(_ e: XMLElement, into t: inout ITopic, zone: TimeZone, report: inout ImportReport) {
+    static func read(_ e: MiniXMLElement, into t: inout ITopic, zone: TimeZone, report: inout ImportReport) {
         var task = ITask()
         var isTask = false
         var duration: (Double, String)?
@@ -495,7 +500,7 @@ enum MindManagerTask {
 
     /// FS, SS, FF or SF from `Type`/`DependencyType` in any spelling MindManager uses
     /// ("FS", "FinishToStart", "urn:mindjet:FinishToStart", "finish-to-start").
-    static func type(_ e: XMLElement) -> DependencyType {
+    static func type(_ e: MiniXMLElement) -> DependencyType {
         let raw =
             (e.attr("Type") ?? e.attr("DependencyType") ?? e.attr("LinkType") ?? "FS").lowercased()
             .split(separator: ":").last.map(String.init)?.replacingOccurrences(of: "-", with: "") ?? "fs"
@@ -507,7 +512,7 @@ enum MindManagerTask {
         }
     }
 
-    static func lag(_ e: XMLElement) -> Int {
+    static func lag(_ e: MiniXMLElement) -> Int {
         guard let raw = e.attr("Lag") ?? e.attr("LagDays"),
             let v = Double(raw.filter { $0.isNumber || $0 == "-" || $0 == "." })
         else { return 0 }
@@ -516,7 +521,7 @@ enum MindManagerTask {
 
     /// A relationship that MindManager marks as a task dependency: a `Dependency` element
     /// inside it, or a `DependencyType` / `Dependency="true"` attribute.
-    static func dependency(_ rel: XMLElement, predecessor: String) -> ITask.Dependency? {
+    static func dependency(_ rel: MiniXMLElement, predecessor: String) -> ITask.Dependency? {
         if let d = rel.descendants("Dependency").first ?? rel.descendants("TaskDependency").first {
             return ITask.Dependency(ref: predecessor, type: type(d), lag: lag(d))
         }
@@ -530,35 +535,73 @@ enum MindManagerTask {
 // MARK: MindNode
 
 public enum MindNodeFormat {
+    /// A value of a property list's XML, read where it is. `PropertyListSerialization` calls itself for each level,
+    /// and so does letting go of what it makes (OPN-482).
+    private struct Value {
+        let element: MiniXMLElement
+
+        /// The value of a dictionary's key.
+        subscript(key: String) -> Value? {
+            guard element.localName == "dict" else { return nil }
+            var isNext = false
+            for e in element.kids() {
+                if e.localName == "key" { isNext = e.stringValue == key } else if isNext { return Value(element: e) }
+            }
+            return nil
+        }
+
+        var string: String? { element.localName == "string" ? element.stringValue ?? "" : nil }
+        var dictionaries: [Value] {
+            element.localName == "array" ? element.kids("dict").map(Value.init) : []
+        }
+        /// A number, or 1 and 0 for true and false.
+        var number: Int? {
+            switch element.localName {
+            case "true": 1
+            case "false": 0
+            case "integer": element.stringValue.flatMap { Int($0.trimmed) }
+            case "real": element.stringValue.flatMap { Double($0.trimmed) }.flatMap(Int.init(exactly:))
+            default: nil
+            }
+        }
+    }
+
+    /// The property list's top value. One that isn't XML is read by Foundation and written as XML first.
+    private static func contents(_ data: Data) -> Value? {
+        var xml = data
+        if !data.prefix(64).contains(UInt8(ascii: "<")) {
+            guard let any = try? PropertyListSerialization.propertyList(from: data, format: nil),
+                let written = try? PropertyListSerialization.data(fromPropertyList: any, format: .xml, options: 0)
+            else { return nil }
+            xml = written
+        }
+        return MiniXML.parse(xml)?.kids().first.map(Value.init)
+    }
+
     /// A `.mindnode` package (`contents.xml` property list) or its zipped single-file form.
     public static func parse(files: [String: Data], name: String, report: inout ImportReport) throws -> [ICanvas] {
         guard let plist = files["contents.xml"] ?? files.first(where: { $0.key.hasSuffix("/contents.xml") })?.value,
-            let any = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any]
+            let top = contents(plist), top.element.localName == "dict"
         else { throw ImportError.invalid(name, "no MindNode contents") }
-        let map = any["mindMap"] as? [String: Any] ?? any
-        let mains = map["mainNodes"] as? [[String: Any]] ?? []
-        func text(_ n: [String: Any]) -> String {
-            if let t = (n["title"] as? [String: Any])?["text"] as? String { return DrawIOFormat.plain(t) }
-            return DrawIOFormat.plain(n["title"] as? String ?? "")
-        }
-        func topic(_ n: [String: Any]) -> ITopic {
-            var t = ITopic(text(n), ref: n["nodeID"] as? String)
-            if let note = (n["note"] as? [String: Any])?["text"] as? String { t.note = DrawIOFormat.plain(note) }
-            if let done = n["task"] as? [String: Any] { t.todo = (done["state"] as? Int ?? 0) == 1 }
-            t.link = n["link"] as? String
-            t.folded = n["folded"] as? Bool ?? false
-            t.children = (n["subnodes"] as? [[String: Any]] ?? []).map(topic)
+        let map = top["mindMap"].flatMap { $0.element.localName == "dict" ? $0 : nil } ?? top
+        func topic(_ n: Value) -> ITopic {
+            var t = ITopic(
+                DrawIOFormat.plain(n["title"]?["text"]?.string ?? n["title"]?.string ?? ""), ref: n["nodeID"]?.string)
+            if let note = n["note"]?["text"]?.string { t.note = DrawIOFormat.plain(note) }
+            if let done = n["task"], done.element.localName == "dict" { t.todo = done["state"]?.number == 1 }
+            t.link = n["link"]?.string
+            t.folded = n["folded"]?.number == 1
             return t
         }
         report.sheets = 1
-        let tops = mains.map(topic)
+        let tops = TopicTree.read(
+            map["mainNodes"]?.dictionaries ?? [], under: { $0["subnodes"]?.dictionaries ?? [] }, topic: topic)
         guard !tops.isEmpty else { throw ImportError.invalid(name, "no topics") }
         var out = [ICanvas(title: tops[0].text, root: tops[0])]
         out[0].floating = Array(tops.dropFirst())
-        for c in map["crossConnections"] as? [[String: Any]] ?? [] {
-            if let a = c["startNodeID"] as? String, let b = c["endNodeID"] as? String {
-                out[0].links.append(
-                    ICanvas.Link(from: a, to: b, label: (c["title"] as? [String: Any])?["text"] as? String ?? ""))
+        for c in map["crossConnections"]?.dictionaries ?? [] {
+            if let a = c["startNodeID"]?.string, let b = c["endNodeID"]?.string {
+                out[0].links.append(ICanvas.Link(from: a, to: b, label: c["title"]?["text"]?.string ?? ""))
             }
         }
         return out

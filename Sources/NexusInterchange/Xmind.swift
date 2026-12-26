@@ -27,7 +27,8 @@ public enum XmindFormat {
         var sheets: [ICanvas]
         if let json = files["content.json"] {
             guard let any = try? JSONSerialization.jsonObject(with: json) else {
-                throw ImportError.invalid(name, "content.json is not valid JSON")
+                throw ImportError.invalid(
+                    name, isTooDeep(json) ? "it is nested too deep to be read" : "content.json is not valid JSON")
             }
             var z = Zen(files: files, report: report, zone: timeZone)
             if let cj = files["comments.json"], let any = try? JSONSerialization.jsonObject(with: cj) {
@@ -53,6 +54,33 @@ public enum XmindFormat {
         guard !sheets.isEmpty else { throw ImportError.invalid(name, "no sheets") }
         let canvases = CanvasBuilder.build(sheets, report: &report)
         return Imported(canvases: canvases, assets: assets, report: report)
+    }
+
+    /// Whether JSON nests more than the 512 levels Foundation reads, three of them for each topic.
+    static func isTooDeep(_ json: Data) -> Bool {
+        var depth = 0
+        var inString = false
+        var isEscaped = false
+        for byte in json {
+            if inString {
+                if isEscaped {
+                    isEscaped = false
+                } else if byte == UInt8(ascii: "\\") {
+                    isEscaped = true
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = false
+                }
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\""): inString = true
+            case UInt8(ascii: "["), UInt8(ascii: "{"): depth += 1
+            case UInt8(ascii: "]"), UInt8(ascii: "}"): depth -= 1
+            default: break
+            }
+            if depth > 512 { return true }
+        }
+        return false
     }
 
     // MARK: Shared mapping
@@ -274,23 +302,26 @@ public enum XmindFormat {
             var out: [ICanvas] = []
             let list: [[String: Any]] =
                 (any as? [[String: Any]]) ?? ((any as? [String: Any]).map { [$0] } ?? [])
-            for s in list { collect(s, into: &out, nested: false) }
+            for s in list { collect(s, into: &out) }
             return out
         }
 
         /// Some files nest copies of a sheet under numeric keys ("0"); take each distinct one.
-        mutating func collect(_ s: [String: Any], into out: inout [ICanvas], nested: Bool) {
-            if s["rootTopic"] != nil {
-                let id = s["id"] as? String ?? UUID().uuidString
-                if seenSheets.insert(id).inserted {
-                    if nested { report.skip("Nested sheet copy (an Xmind file quirk), imported as its own canvas") }
-                    out.append(sheet(s))
-                } else {
-                    report.skip("Duplicate nested sheet (skipped)")
+        mutating func collect(_ s: [String: Any], into out: inout [ICanvas]) {
+            var left = [(sheet: s, nested: false)]
+            while let (s, nested) = left.popLast() {
+                if s["rootTopic"] != nil {
+                    let id = s["id"] as? String ?? UUID().uuidString
+                    if seenSheets.insert(id).inserted {
+                        if nested { report.skip("Nested sheet copy (an Xmind file quirk), imported as its own canvas") }
+                        out.append(sheet(s))
+                    } else {
+                        report.skip("Duplicate nested sheet (skipped)")
+                    }
                 }
-            }
-            for (k, v) in s where Int(k) != nil {
-                if let d = v as? [String: Any] { collect(d, into: &out, nested: true) }
+                for (k, v) in s where Int(k) != nil {
+                    if let d = v as? [String: Any] { left.append((d, true)) }
+                }
             }
         }
 
@@ -360,6 +391,7 @@ public enum XmindFormat {
                 default: kept.keys[k] = v
                 }
             }
+            kept.leaveOutDeep(&report)
             ic.extra = kept.json.map { [XmindKept.key: $0] } ?? [:]
             if let l = s["legend"] { ic.legend = XmindLegend.read(l, report: &report) }
             return ic
@@ -387,7 +419,96 @@ public enum XmindFormat {
             return ""
         }
 
+        /// What is left to read of a topic and of all that hangs from it, in the file's order.
+        private enum Step {
+            case topic([String: Any], at: Int)
+            /// A topic's boundaries, summaries and callouts, once what is under it is read.
+            case elements([String: Any], at: Int, kids: [Int])
+            case summary([String: Any], of: [String: Any], at: Int, kids: [Int])
+            case callout([String: Any], at: Int)
+            /// A summary or a callout whose own topic, at `topic`, is read.
+            case brace(ICanvas.Brace, [String: Any], topic: Int)
+            case bubble(host: String, topic: Int)
+        }
+
         mutating func topic(_ t: [String: Any]) -> ITopic {
+            var tree = TopicTree()
+            let top = tree.place(under: nil)
+            // Which place the topic of each summary and callout has; they are whole only at the end.
+            var braces: [(index: Int, at: Int)] = []
+            var bubbles: [(index: Int, at: Int)] = []
+            var left = [Step.topic(t, at: top)]
+            while let step = left.popLast() {
+                switch step {
+                case .topic(let t, let at):
+                    tree[at] = own(t)
+                    let children = t["children"] as? [String: Any] ?? [:]
+                    let kids = ((children["attached"] as? [[String: Any]]) ?? []).map { ($0, tree.place(under: at)) }
+                    left.append(.elements(t, at: at, kids: kids.map(\.1)))
+                    left += kids.reversed().map { .topic($0.0, at: $0.1) }
+                case .elements(let t, let at, let kids):
+                    boundaries(t, of: tree[at], kids: kids.map { tree[$0].ref ?? "" })
+                    let children = t["children"] as? [String: Any] ?? [:]
+                    let next =
+                        ((t["summaries"] as? [[String: Any]]) ?? []).map { Step.summary($0, of: t, at: at, kids: kids) }
+                        + ((children["callout"] as? [[String: Any]]) ?? []).map { .callout($0, at: at) }
+                    left += next.reversed()
+                case .summary(let s, let t, let at, let kids):
+                    let topics = ((t["children"] as? [String: Any])?["summary"] as? [[String: Any]]) ?? []
+                    guard let r = XmindFormat.range(s["range"] as? String, count: kids.count),
+                        let parent = tree[at].ref,
+                        let st = topics.first(where: { ($0["id"] as? String) == (s["topicId"] as? String) })
+                    else {
+                        report.skip("Summary with a missing range")
+                        continue
+                    }
+                    let own = tree.place(under: nil)
+                    let brace = ICanvas.Brace(
+                        parent: parent, from: tree[kids[r.lowerBound]].ref ?? "",
+                        to: tree[kids[r.upperBound]].ref ?? "",
+                        topic: ITopic(""), ref: s["id"] as? String)
+                    left += [.brace(brace, Self.properties(s) ?? [:], topic: own), .topic(st, at: own)]
+                case .callout(let c, let at):
+                    if let host = tree[at].ref {
+                        let own = tree.place(under: nil)
+                        left += [.bubble(host: host, topic: own), .topic(c, at: own)]
+                    } else {
+                        report.skip("Callout on a missing topic")
+                    }
+                case .brace(let brace, let props, let at):
+                    braces.append((summaries.count, at))
+                    summaries.append(brace)
+                    summaryProps.append(props)
+                case .bubble(let host, let at):
+                    bubbles.append((callouts.count, at))
+                    callouts.append(ICanvas.Bubble(host: host, topic: ITopic("")))
+                }
+            }
+            let trees = tree.trees()
+            for (i, at) in braces { summaries[i].topic = trees[at] ?? ITopic("") }
+            for (i, at) in bubbles { callouts[i].topic = trees[at] ?? ITopic("") }
+            return trees[top] ?? ITopic("")
+        }
+
+        /// The boundaries among a topic's own, `kids`, or around it.
+        mutating func boundaries(_ t: [String: Any], of it: ITopic, kids kidRefs: [String]) {
+            for b in (t["boundaries"] as? [[String: Any]]) ?? [] {
+                let title = (b["title"] as? String) ?? ""
+                if let r = XmindFormat.range(b["range"] as? String, count: kidRefs.count) {
+                    groups.append(ICanvas.Group(refs: Array(kidRefs[r]), title: title, ref: b["id"] as? String))
+                } else if let parent = it.ref, b["range"] as? String == "master" {
+                    // Around the topic and its whole branch.
+                    groups.append(ICanvas.Group(refs: [parent], title: title, ref: b["id"] as? String))
+                } else {
+                    report.skip("Boundary with a missing range")
+                    continue
+                }
+                groupProps.append(Self.properties(b) ?? [:])
+            }
+        }
+
+        /// A topic by itself, without what is under it.
+        mutating func own(_ t: [String: Any]) -> ITopic {
             var it = ITopic(text(t), ref: t["id"] as? String)
             MathInterchange.read(&it)
             if let notes = t["notes"] as? [String: Any] {
@@ -454,6 +575,7 @@ public enum XmindFormat {
             for (k, v) in t where !Self.topicKeys.contains(k) { kept.keys[k] = v }
             // Kept for export back to Xmind (D242), so not lost, but not drawn here either.
             if t["numbering"] != nil { report.approximate("Numbering kept for export, not shown") }
+            kept.leaveOutDeep(&report)
             it.extra = kept.json.map { [XmindKept.key: $0] } ?? [:]
             let props = Self.properties(t)
             if let record = Self.record(t["extensions"]), let own = XmindStyle.restore(record, written: props) {
@@ -464,44 +586,6 @@ public enum XmindFormat {
                 // Xmind's quick styles are classes (D244).
                 it.quickStyle = XmindStyle.quickStyle(class: t["class"])
                 it.style = props.flatMap(XmindStyle.style)
-            }
-            let children = t["children"] as? [String: Any] ?? [:]
-            let attached = (children["attached"] as? [[String: Any]]) ?? []
-            it.children = attached.map { topic($0) }
-            let kidRefs = it.children.map { $0.ref ?? "" }
-            for b in (t["boundaries"] as? [[String: Any]]) ?? [] {
-                let title = (b["title"] as? String) ?? ""
-                if let r = XmindFormat.range(b["range"] as? String, count: kidRefs.count) {
-                    groups.append(ICanvas.Group(refs: Array(kidRefs[r]), title: title, ref: b["id"] as? String))
-                } else if let parent = it.ref, b["range"] as? String == "master" {
-                    // Around the topic and its whole branch.
-                    groups.append(ICanvas.Group(refs: [parent], title: title, ref: b["id"] as? String))
-                } else {
-                    report.skip("Boundary with a missing range")
-                    continue
-                }
-                groupProps.append(Self.properties(b) ?? [:])
-            }
-            let summaryTopics = (children["summary"] as? [[String: Any]]) ?? []
-            for s in (t["summaries"] as? [[String: Any]]) ?? [] {
-                guard let r = XmindFormat.range(s["range"] as? String, count: kidRefs.count), let parent = it.ref,
-                    let st = summaryTopics.first(where: { ($0["id"] as? String) == (s["topicId"] as? String) })
-                else {
-                    report.skip("Summary with a missing range")
-                    continue
-                }
-                summaries.append(
-                    ICanvas.Brace(
-                        parent: parent, from: kidRefs[r.lowerBound], to: kidRefs[r.upperBound], topic: topic(st),
-                        ref: s["id"] as? String))
-                summaryProps.append(Self.properties(s) ?? [:])
-            }
-            for c in (children["callout"] as? [[String: Any]]) ?? [] {
-                if let host = it.ref {
-                    callouts.append(ICanvas.Bubble(host: host, topic: topic(c)))
-                } else {
-                    report.skip("Callout on a missing topic")
-                }
             }
             return it
         }
@@ -576,7 +660,7 @@ public enum XmindFormat {
 
         /// Reads XMind 8's `styles.xml`: styles hold one `*-properties` element whose
         /// attributes are the same keys Zen uses; themes name a default style per family.
-        mutating func readStyles(_ root: XMLElement) {
+        mutating func readStyles(_ root: MiniXMLElement) {
             for st in root.descendants("style") {
                 guard let id = st.attr("id") else { continue }
                 if st.attr("type") == "theme" { continue }
@@ -598,11 +682,11 @@ public enum XmindFormat {
             }
         }
 
-        func style(_ e: XMLElement) -> [String: Any]? { e.attr("style-id").flatMap { styleProps[$0] } }
+        func style(_ e: MiniXMLElement) -> [String: Any]? { e.attr("style-id").flatMap { styleProps[$0] } }
 
         /// OpenNexus's style extension among an element's `<extensions>`: JSON in its
         /// `<content>` (D218).
-        static func record(_ e: XMLElement) -> [String: Any]? {
+        static func record(_ e: MiniXMLElement) -> [String: Any]? {
             guard
                 let x = e.kid("extensions")?.kids("extension").first(where: {
                     $0.attr("provider") == XmindStyle.provider
@@ -617,7 +701,7 @@ public enum XmindFormat {
             return root.kids("sheet").map { sheet($0) }
         }
 
-        mutating func sheet(_ s: XMLElement) -> ICanvas {
+        mutating func sheet(_ s: MiniXMLElement) -> ICanvas {
             report.sheets += 1
             groups = []
             summaries = []
@@ -626,7 +710,7 @@ public enum XmindFormat {
             callouts = []
             let theme = s.attr("theme").flatMap { themes[$0] }
             let record = Self.record(s)
-            let rt = s.kid("topic") ?? XMLElement(name: "topic")
+            let rt = s.kid("topic") ?? MiniXMLElement(name: "topic")
             var root = topic(rt)
             var floating: [ITopic] = []
             for ts in rt.kid("children")?.kids("topics") ?? [] where ts.attr("type") == "detached" {
@@ -671,7 +755,104 @@ public enum XmindFormat {
             return ic
         }
 
-        mutating func topic(_ e: XMLElement) -> ITopic {
+        /// What is left to read, as in `Zen`.
+        private enum Step {
+            case topic(MiniXMLElement, at: Int)
+            case elements(MiniXMLElement, at: Int, kids: [Int])
+            case summary(MiniXMLElement, of: MiniXMLElement, at: Int, kids: [Int])
+            case callout(MiniXMLElement, at: Int)
+            case brace(ICanvas.Brace, [String: Any], topic: Int)
+            case bubble(host: String, topic: Int)
+            case unknown(Int)
+        }
+
+        mutating func topic(_ e: MiniXMLElement) -> ITopic {
+            var tree = TopicTree()
+            let top = tree.place(under: nil)
+            var braces: [(index: Int, at: Int)] = []
+            var bubbles: [(index: Int, at: Int)] = []
+            var left = [Step.topic(e, at: top)]
+            while let step = left.popLast() {
+                switch step {
+                case .topic(let e, let at):
+                    tree[at] = own(e)
+                    var kids: [Int] = []
+                    var next: [Step] = []
+                    for ts in e.kid("children")?.kids("topics") ?? [] {
+                        let topics = ts.kids("topic")
+                        switch ts.attr("type") {
+                        case "attached":
+                            for k in topics {
+                                kids.append(tree.place(under: at))
+                                next.append(.topic(k, at: kids[kids.count - 1]))
+                            }
+                        case "callout": next += topics.map { .callout($0, at: at) }
+                        case "summary", "detached": break
+                        default: if !topics.isEmpty { next.append(.unknown(topics.count)) }
+                        }
+                    }
+                    left += [.elements(e, at: at, kids: kids)] + next.reversed()
+                case .elements(let e, let at, let kids):
+                    boundaries(e, of: tree[at], kids: kids.map { tree[$0].ref ?? "" })
+                    let all = e.kid("summaries")?.kids("summary") ?? []
+                    left += all.reversed().map { .summary($0, of: e, at: at, kids: kids) }
+                case .summary(let s, let e, let at, let kids):
+                    let topics = (e.kid("children")?.kids("topics") ?? []).filter { $0.attr("type") == "summary" }
+                        .flatMap { $0.kids("topic") }
+                    guard let r = XmindFormat.range(s.attr("range"), count: kids.count), let parent = tree[at].ref,
+                        let st = topics.first(where: { $0.attr("id") == s.attr("topic-id") })
+                    else {
+                        report.skip("Summary with a missing range")
+                        continue
+                    }
+                    let own = tree.place(under: nil)
+                    let brace = ICanvas.Brace(
+                        parent: parent, from: tree[kids[r.lowerBound]].ref ?? "",
+                        to: tree[kids[r.upperBound]].ref ?? "",
+                        topic: ITopic(""), ref: s.attr("id"))
+                    left += [.brace(brace, style(s) ?? [:], topic: own), .topic(st, at: own)]
+                case .callout(let c, let at):
+                    if let host = tree[at].ref {
+                        let own = tree.place(under: nil)
+                        left += [.bubble(host: host, topic: own), .topic(c, at: own)]
+                    } else {
+                        report.skip("Callout on a missing topic")
+                    }
+                case .brace(let brace, let props, let at):
+                    braces.append((summaries.count, at))
+                    summaries.append(brace)
+                    summaryProps.append(props)
+                case .bubble(let host, let at):
+                    bubbles.append((callouts.count, at))
+                    callouts.append(ICanvas.Bubble(host: host, topic: ITopic("")))
+                case .unknown(let n): report.skip("Topics of an unknown kind", n)
+                }
+            }
+            let trees = tree.trees()
+            for (i, at) in braces { summaries[i].topic = trees[at] ?? ITopic("") }
+            for (i, at) in bubbles { callouts[i].topic = trees[at] ?? ITopic("") }
+            return trees[top] ?? ITopic("")
+        }
+
+        /// The boundaries among a topic's own, `kids`, or around it.
+        mutating func boundaries(_ e: MiniXMLElement, of it: ITopic, kids kidRefs: [String]) {
+            for b in e.kid("boundaries")?.kids("boundary") ?? [] {
+                if let r = XmindFormat.range(b.attr("range"), count: kidRefs.count) {
+                    let title = b.kid("title")?.stringValue ?? ""
+                    groups.append(ICanvas.Group(refs: Array(kidRefs[r]), title: title, ref: b.attr("id")))
+                } else if let parent = it.ref, b.attr("range") == "master" {
+                    groups.append(
+                        ICanvas.Group(refs: [parent], title: b.kid("title")?.stringValue ?? "", ref: b.attr("id")))
+                } else {
+                    report.skip("Boundary with a missing range")
+                    continue
+                }
+                groupProps.append(style(b) ?? [:])
+            }
+        }
+
+        /// A topic by itself, without what is under it.
+        mutating func own(_ e: MiniXMLElement) -> ITopic {
             var it = ITopic(e.kid("title")?.stringValue ?? "", ref: e.attr("id"))
             MathInterchange.read(&it)
             if let plain = e.kid("notes")?.kid("plain")?.stringValue {
@@ -755,52 +936,6 @@ public enum XmindFormat {
                     report.skip("XMind 8 extension (audio, other)")
                 }
             }
-            var summaryTopics: [XMLElement] = []
-            for ts in e.kid("children")?.kids("topics") ?? [] {
-                switch ts.attr("type") {
-                case "attached": it.children += ts.kids("topic").map { topic($0) }
-                case "summary": summaryTopics += ts.kids("topic")
-                case "callout":
-                    for c in ts.kids("topic") {
-                        if let host = it.ref {
-                            callouts.append(ICanvas.Bubble(host: host, topic: topic(c)))
-                        } else {
-                            report.skip("Callout on a missing topic")
-                        }
-                    }
-                case "detached": break
-                default:
-                    let n = ts.kids("topic").count
-                    if n > 0 { report.skip("Topics of an unknown kind", n) }
-                }
-            }
-            let kidRefs = it.children.map { $0.ref ?? "" }
-            for b in e.kid("boundaries")?.kids("boundary") ?? [] {
-                if let r = XmindFormat.range(b.attr("range"), count: kidRefs.count) {
-                    let title = b.kid("title")?.stringValue ?? ""
-                    groups.append(ICanvas.Group(refs: Array(kidRefs[r]), title: title, ref: b.attr("id")))
-                } else if let parent = it.ref, b.attr("range") == "master" {
-                    groups.append(
-                        ICanvas.Group(refs: [parent], title: b.kid("title")?.stringValue ?? "", ref: b.attr("id")))
-                } else {
-                    report.skip("Boundary with a missing range")
-                    continue
-                }
-                groupProps.append(style(b) ?? [:])
-            }
-            for s in e.kid("summaries")?.kids("summary") ?? [] {
-                guard let r = XmindFormat.range(s.attr("range"), count: kidRefs.count), let parent = it.ref,
-                    let st = summaryTopics.first(where: { $0.attr("id") == s.attr("topic-id") })
-                else {
-                    report.skip("Summary with a missing range")
-                    continue
-                }
-                summaries.append(
-                    ICanvas.Brace(
-                        parent: parent, from: kidRefs[r.lowerBound], to: kidRefs[r.upperBound], topic: topic(st),
-                        ref: s.attr("id")))
-                summaryProps.append(style(s) ?? [:])
-            }
             return it
         }
     }
@@ -817,6 +952,17 @@ struct XmindKept {
     var keys: [String: Any] = [:]
     var extensions: [[String: Any]] = []
     var layerOrder: [JSONValue]?
+
+    /// Leaves out, and reports, what nests deeper than is kept. A document is opened with a parser that reads no
+    /// more than 512 levels, its own among them.
+    mutating func leaveOutDeep(_ report: inout ImportReport) {
+        let deep = keys.filter { !XmindStyle.isShallow($0.value) }
+        for k in deep.keys { keys[k] = nil }
+        let kept = extensions.filter(XmindStyle.isShallow)
+        let n = deep.count + extensions.count - kept.count
+        extensions = kept
+        if n > 0 { report.skip("Xmind data nested more than \(XmindStyle.maxNesting) levels deep", n) }
+    }
 
     /// `{"keys": {…}, "extensions": […], "layerOrder": […]}`, or nil when there's nothing.
     var json: JSONValue? {
@@ -875,7 +1021,7 @@ enum XmindLegend {
         return l
     }
 
-    static func read(xml e: XMLElement, report: inout ImportReport) -> Legend {
+    static func read(xml e: MiniXMLElement, report: inout ImportReport) -> Legend {
         var l = Legend(visible: e.attr("visibility")?.lowercased() != "hidden")
         if let p = e.kid("position"), let x = Double(p.attr("svg:x") ?? ""), let y = Double(p.attr("svg:y") ?? "") {
             l.position = CanvasPoint(x: x, y: y)
@@ -918,19 +1064,35 @@ enum XmindComments {
     static let textKeys = ["content", "text", "body", "title", "message"]
     static let timeKeys = ["creationTime", "createdTime", "createTime", "created", "time", "date", "modifiedTime"]
 
-    /// A `comments` value: a list of comments, one comment, or an object holding a list.
+    /// A `comments` value: a list of comments, one comment, or an object holding a list. Each comes before its
+    /// replies.
     static func list(_ v: Any) -> [TopicComment] {
-        if let a = v as? [Any] { return a.flatMap(list) }
-        guard let o = v as? [String: Any] else {
-            if let s = v as? String, !s.trimmed.isEmpty { return [TopicComment(author: "", date: "", text: s.trimmed)] }
-            return []
+        var out: [TopicComment] = []
+        var left = [v]
+        while let v = left.popLast() {
+            if let a = v as? [Any] {
+                left += a.reversed()
+            } else if let o = v as? [String: Any] {
+                if textKeys.contains(where: { o[$0] != nil }) {
+                    out += own(o)
+                    left += ["comments", "children", "replies"].compactMap { o[$0] }
+                } else if let k = ["comments", "items", "list", "data"].first(where: { o[$0] != nil }) {
+                    left += [o[k]].compactMap(\.self)
+                }
+            } else if let s = v as? String, !s.trimmed.isEmpty {
+                out.append(TopicComment(author: "", date: "", text: s.trimmed))
+            }
         }
-        if textKeys.contains(where: { o[$0] != nil }) { return comment(o) }
-        for k in ["comments", "items", "list", "data"] { if let inner = o[k] { return list(inner) } }
-        return []
+        return out
     }
 
+    /// One comment and its replies.
     static func comment(_ o: [String: Any]) -> [TopicComment] {
+        own(o) + ["replies", "children", "comments"].compactMap { o[$0] }.flatMap(list)
+    }
+
+    /// A comment without its replies; none when it has no text.
+    private static func own(_ o: [String: Any]) -> [TopicComment] {
         let text =
             textKeys.lazy.compactMap { k -> String? in
                 if let s = o[k] as? String { return s }
@@ -948,9 +1110,7 @@ enum XmindComments {
                 return nil
             }.first?.trimmed ?? ""
         let date = timeKeys.lazy.compactMap { o[$0] }.compactMap(Self.date).first ?? ""
-        var out = text.isEmpty ? [] : [TopicComment(author: author, date: date, text: text)]
-        for k in ["replies", "children", "comments"] { if let r = o[k] { out += list(r) } }
-        return out
+        return text.isEmpty ? [] : [TopicComment(author: author, date: date, text: text)]
     }
 
     static func isEmpty(_ v: Any) -> Bool {
@@ -997,7 +1157,7 @@ enum XmindComments {
     }
 
     /// XMind 8's `comments.xml`.
-    static func byTopic(xml root: XMLElement) -> [String: [TopicComment]] {
+    static func byTopic(xml root: MiniXMLElement) -> [String: [TopicComment]] {
         var out: [String: [TopicComment]] = [:]
         for c in root.descendants("comment") {
             guard let id = c.attr("object-id"), let text = (c.kid("content")?.stringValue ?? c.stringValue)?.trimmed,

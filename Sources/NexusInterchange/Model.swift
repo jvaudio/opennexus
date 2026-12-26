@@ -575,6 +575,7 @@ public enum CanvasBuilder {
             var r = Relationship(
                 id: "r\(c.relationships.count + 1)", from: .topic(l.from), to: .topic(l.to), label: l.label)
             r.adopt(c.style.elements.relationship, on: c.type)
+            r.extra[Relationship.continuesKey] = true
             c.relationships.append(r)
         }
         if !continued.isEmpty {
@@ -643,11 +644,17 @@ public enum CanvasBuilder {
     }
 
     /// `ic` as a fragment to paste where a topic may have `levels` under it, itself among them: every tree of
-    /// it, but not a root made up to hold them.
+    /// it, but not a root made up to hold them. The trees that go on with a branch float: they aren't joined to the
+    /// topic it is pasted under, only to the one they go on from (OPN-490).
     public static func fragment(_ ic: ICanvas, id: CanvasID, levels: Int = Canvas.maxDepth) -> Canvas {
         var report = ImportReport(source: "Clipboard", format: "")
         let c = build(ic, id: id, levels: levels, report: &report)
-        return c.fragment((ic.synthesizedRoot ? c.nodes[c.root]?.children ?? [] : [c.root]) + c.floating)
+        var f = c.fragment((ic.synthesizedRoot ? c.nodes[c.root]?.children ?? [] : [c.root]) + c.floating)
+        let continued = c.relationships.filter(\.isContinuation).compactMap(\.to.topic)
+        let floats = Set(continued)
+        f.nodes[f.root]?.children.removeAll { floats.contains($0) }
+        f.floating = continued
+        return f
     }
 
     /// Builds several canvases with ids `c1…cN` and fills the report's counts.
@@ -668,50 +675,35 @@ enum XML {
         return out
     }
 
-    /// Parses XML with Foundation's tree parser where there is one (no network: external
-    /// entities off), `MiniXML` elsewhere.
-    static func parse(_ data: Data, name: String) throws -> XMLElement {
-        #if os(macOS)
-        do {
-            let doc = try XMLDocument(data: data, options: [.nodePreserveWhitespace])
-            guard let root = doc.rootElement() else { throw ImportError.invalid(name, "no XML root element") }
-            return root
-        } catch let e as ImportError {
-            throw e
-        } catch {
-            throw ImportError.invalid(name, "not well-formed XML")
+    /// The root element of a file's XML (no network: external entities off).
+    static func parse(_ data: Data, name: String) throws -> MiniXMLElement {
+        let (root, isTooDeep) = MiniXML.read(data)
+        guard let root else {
+            throw ImportError.invalid(name, isTooDeep ? "it is nested too deep to be read" : "not well-formed XML")
         }
-        #else
-        guard let root = MiniXML.parse(data) else { throw ImportError.invalid(name, "not well-formed XML") }
         return root
-        #endif
     }
 }
 
-#if !os(macOS)
-/// iOS has no `XMLDocument`: the importers read `MiniXML`'s tree, which `MiniXMLTests`
-/// checks against Foundation's on every fixture.
-typealias XMLElement = MiniXMLElement
-#endif
-
-extension XMLElement {
+extension MiniXMLElement {
     func attr(_ name: String) -> String? { attribute(forName: name)?.stringValue }
 
     /// Direct child elements, optionally by local name (namespace prefixes ignored).
-    func kids(_ local: String? = nil) -> [XMLElement] {
-        (children ?? []).compactMap { $0 as? XMLElement }.filter {
+    func kids(_ local: String? = nil) -> [MiniXMLElement] {
+        (children ?? []).compactMap { $0 as? MiniXMLElement }.filter {
             local == nil || $0.localName == local || $0.name == local
         }
     }
 
-    func kid(_ local: String) -> XMLElement? { kids(local).first }
+    func kid(_ local: String) -> MiniXMLElement? { kids(local).first }
 
     /// All descendants with this local name, in document order.
-    func descendants(_ local: String) -> [XMLElement] {
-        var out: [XMLElement] = []
-        for k in kids() {
-            if k.localName == local || k.name == local { out.append(k) }
-            out += k.descendants(local)
+    func descendants(_ local: String) -> [MiniXMLElement] {
+        var out: [MiniXMLElement] = []
+        var left = Array(kids().reversed())
+        while let e = left.popLast() {
+            if e.localName == local || e.name == local { out.append(e) }
+            left += e.kids().reversed()
         }
         return out
     }
