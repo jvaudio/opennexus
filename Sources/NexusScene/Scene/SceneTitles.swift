@@ -8,13 +8,22 @@ import NexusTheme
 ///
 /// A title starts at the top left of its box. Where a line, its cap or label, or a boundary inside
 /// would be drawn over it there, it slides along the top to the nearest place where nothing is. Where
-/// there is none it stays off labels and caps if it can, and is drawn over the rest with the canvas's
-/// colour behind it, as a label's chip is. Nothing here is stored: it follows from the scene.
+/// there is none it is drawn over the lines, with the canvas's colour behind it, as a label's chip is:
+/// off labels and caps if it can be, else off labels. A label it can't stay off shows through it, whole
+/// (`labels`). Nothing here is stored: it follows from the scene.
 public struct BoundaryTitle: Equatable, Sendable {
     /// What the title's text covers.
     public var rect: CGRect
     /// It is drawn over lines, on a backing (`backing`) in the canvas's colour.
     public var isBacked = false
+    /// The labels it can't stay off, when backed: they are drawn over it.
+    public var labels: [Label] = []
+
+    /// A line's label, by the chip it is drawn on.
+    public struct Label: Equatable, Sendable {
+        public var rect: CGRect
+        public var cornerRadius: CGFloat
+    }
 
     public var backing: CGRect { rect.insetBy(dx: -4, dy: 0) }
     package static let cornerRadius: CGFloat = 3
@@ -26,6 +35,7 @@ extension Scene {
         var id: String
         var rect: CGRect
         var over: [(rect: CGRect, isLine: Bool)]
+        var labels: [BoundaryTitle.Label] = []
     }
 
     /// The place of every boundary's title that has one, by the boundary's id.
@@ -59,16 +69,23 @@ extension Scene {
             }
         }
 
-        for s in strips where !s.over.isEmpty {
+        for s in strips where !(s.over.isEmpty && s.labels.isEmpty) {
             guard var title = out[s.id] else { continue }
-            func place(among over: [CGRect]) -> CGFloat? {
-                Self.clear(title.rect.minX, width: title.rect.width, in: s.rect, off: over)
+            func place(among over: [CGRect], gap: CGFloat) -> CGFloat? {
+                Self.clear(title.rect.minX, width: title.rect.width, in: s.rect, off: over, gap: gap)
             }
-            if let x = place(among: s.over.map(\.rect)) {
+            // As far as a line glows when Present follows it.
+            let labels = s.labels.map(\.rect)
+            if let x = place(among: s.over.map(\.rect) + labels, gap: 6) {
                 title.rect.origin.x = x
             } else {
                 title.isBacked = true
-                if let x = place(among: s.over.filter { !$0.isLine }.map(\.rect)) { title.rect.origin.x = x }
+                let caps = s.over.filter { !$0.isLine }.map(\.rect)
+                // The backing reaches 4 past the title.
+                title.rect.origin.x =
+                    place(among: caps + labels, gap: 6) ?? place(among: labels, gap: 5)
+                    ?? Self.leastCovered(title.rect.minX, width: title.rect.width, in: s.rect, by: labels)
+                title.labels = s.labels.filter { $0.rect.intersects(title.backing) }
             }
             out[s.id] = title
         }
@@ -146,7 +163,10 @@ extension Scene {
         if !r.relationship.label.isEmpty {
             var chip = labelRect(of: r, g, size: Self.labelSize(r.relationship), frames: frames)
             if r.flagged { chip.size.width += Self.flagWidth }
-            caps.append(chip.insetBy(dx: -2, dy: 0))
+            let radius: CGFloat = r.flagged ? 5 : r.relationship.labelStyle == "boxed" ? 4 : 11
+            for i in nearby where chip.intersects(strips[i].rect) {
+                strips[i].labels.append(BoundaryTitle.Label(rect: chip, cornerRadius: radius))
+            }
         }
         let line = path.insetBy(dx: -near, dy: -near)
         for i in nearby {
@@ -159,10 +179,10 @@ extension Scene {
         }
     }
 
-    /// The nearest place to `x` for something `width` wide in `strip`, 6 points clear of all of `over`:
-    /// as far as a line glows when Present follows it.
-    static func clear(_ x: CGFloat, width: CGFloat, in strip: CGRect, off over: [CGRect]) -> CGFloat? {
-        let gap: CGFloat = 6
+    /// The nearest place to `x` for something `width` wide in `strip`, `gap` clear of all of `over`.
+    static func clear(
+        _ x: CGFloat, width: CGFloat, in strip: CGRect, off over: [CGRect], gap: CGFloat
+    ) -> CGFloat? {
         var at = x
         // It starts at the left, so the nearest is the first to the right that is clear.
         for r in over.sorted(by: { $0.minX < $1.minX }) where r.maxX + gap > at {
@@ -170,6 +190,23 @@ extension Scene {
             at = r.maxX + gap
         }
         return at + width <= strip.maxX ? at : nil
+    }
+
+    /// Where the least of something `width` wide in `strip` is behind `labels`, when it can't stay off them:
+    /// the first such place from the left, `x` being the furthest left.
+    static func leastCovered(_ x: CGFloat, width: CGFloat, in strip: CGRect, by labels: [CGRect]) -> CGFloat {
+        let last = max(x, strip.maxX - width)
+        func covered(_ x: CGFloat) -> CGFloat {
+            labels.reduce(0) { $0 + max(0, min($1.maxX, x + width) - max($1.minX, x)) }
+        }
+        // How much is covered changes evenly between places where an end meets a label's.
+        let ends = labels.flatMap { [$0.minX - width, $0.maxX, $0.minX, $0.maxX - width] }
+        var best = (x: x, covered: covered(x))
+        for place in (ends + [last]).filter({ $0 > x && $0 <= last }).sorted() {
+            let over = covered(place)
+            if over < best.covered - 0.5 { best = (place, over) }
+        }
+        return best.x
     }
 
     /// What of `path` is in `rect`, as the box of each piece's part there.

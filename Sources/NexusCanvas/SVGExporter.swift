@@ -209,13 +209,19 @@ public enum SVGExporter {
         }
         relationships(scene, io, o, &w)
         // Boundary titles that lines run under: over them, with what the export draws behind them.
-        let behind = io.background == .white ? "#FFFFFF" : hex(scene.canvasColor)
-        for bd in scene.boundaries {
+        let behind = hex(io.backdrop(canvas: scene.canvasColor))
+        for (i, bd) in scene.boundaries.enumerated() {
             guard let place = titles[bd.boundary.id], place.isBacked else { continue }
+            var clip = ""
+            if let path = place.outsideLabels {
+                let id = "\(o.idPrefix)title\(i)"
+                w.line("<clipPath id=\"\(id)\"><path d=\"\(d(path))\"/></clipPath>")
+                clip = " clip-path=\"url(#\(id))\""
+            }
             let (title, technical) = bd.title
             let r = place.backing
             w.line(
-                "<g class=\"boundary-title\"><rect x=\"\(n(r.minX))\" y=\"\(n(r.minY))\" width=\"\(n(r.width))\" height=\"\(n(r.height))\" rx=\"\(n(BoundaryTitle.cornerRadius))\" fill=\"\(behind)\"/>"
+                "<g class=\"boundary-title\"\(clip)><rect x=\"\(n(r.minX))\" y=\"\(n(r.minY))\" width=\"\(n(r.width))\" height=\"\(n(r.height))\" rx=\"\(n(BoundaryTitle.cornerRadius))\" fill=\"\(behind)\"/>"
             )
             w.text(
                 title, at: CGPoint(x: place.rect.minX, y: bd.rect.minY + 18),
@@ -261,7 +267,7 @@ public enum SVGExporter {
         // A hollow cap (a diamond, a triangle, a cardinality's circle) hides the line under it
         // with what the export draws behind it (OPN-139): white on a white export, the canvas otherwise. A transparent export
         // draws nothing there, so the canvas colour, as on the canvas, stands in.
-        let behind = io.background == .white ? "#FFFFFF" : hex(scene.canvasColor)
+        let behind = hex(io.backdrop(canvas: scene.canvasColor))
         for r in scene.relationships {
             guard let a = scene.rect(of: r.relationship.from), let bb = scene.rect(of: r.relationship.to) else {
                 continue

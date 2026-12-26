@@ -185,6 +185,8 @@ package final class ElementRenderer {
     package let relationshipsLayer = CALayer()
     /// Boundary titles that can't get out from under lines, over them on a backing (D913).
     package let titlesLayer = CALayer()
+    /// What an export draws behind the canvas, where that isn't the canvas's own colour.
+    package var backdrop: RGBA?
     package let pointersLayer = CALayer()
     package let overlayLayer = CALayer()
 
@@ -383,13 +385,18 @@ package final class ElementRenderer {
                 back.path = CGPath(
                     roundedRect: place.backing, cornerWidth: BoundaryTitle.cornerRadius,
                     cornerHeight: BoundaryTitle.cornerRadius, transform: nil)
-                back.fillColor = scene.canvasColor.cgColor
+                back.fillColor = (backdrop ?? scene.canvasColor).cgColor
                 let copy = over.sublayers![1] as! TextLayer
                 copy.attributed = title.attributed
                 copy.contentsScale = textScale
                 // A point more than the text is wide: narrower and it would wrap.
                 copy.frame = CGRect(
                     x: place.rect.minX, y: place.rect.minY, width: place.rect.width + 1, height: place.rect.height)
+                over.mask = place.outsideLabels.map {
+                    let mask = CAShapeLayer()
+                    mask.path = $0
+                    return mask
+                }
                 backed.insert(bd.id)
             } else if place.rect.minX != title.frame.minX {
                 title.frame.origin.x = place.rect.minX
@@ -890,6 +897,19 @@ package final class ElementRenderer {
             return CGRect(x: x, y: b.rect.minY + 4, width: max(140, b.rect.maxX - 12 - x), height: 18)
         default:
             return nil
+        }
+    }
+}
+
+extension BoundaryTitle {
+    /// What of a backed title is drawn where labels stand on it: all but them, their outline included.
+    package var outsideLabels: CGPath? {
+        guard !labels.isEmpty else { return nil }
+        return labels.reduce(CGPath(rect: backing.insetBy(dx: -2, dy: -2), transform: nil)) { path, label in
+            let hole = label.rect.insetBy(dx: -0.5, dy: -0.5)
+            let radius = min(label.cornerRadius + 0.5, hole.width / 2, hole.height / 2)
+            return path.subtracting(
+                CGPath(roundedRect: hole, cornerWidth: radius, cornerHeight: radius, transform: nil))
         }
     }
 }
