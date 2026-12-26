@@ -299,24 +299,31 @@ public enum XmindWriter {
             }
             if !rels.isEmpty { s["relationships"] = rels }
             // What the original Xmind file had that OpenNexus doesn't use (D242).
-            if let kept = c.extra[XmindKept.key]?.objectValue {
-                for (k, v) in kept["keys"]?.objectValue ?? [:] where s[k] == nil {
-                    if let x = XmindStyle.any(v) { s[k] = x }
+            if let held = c.extra[XmindKept.key]?.objectValue {
+                for (k, v) in held["keys"]?.objectValue ?? [:] where s[k] == nil {
+                    if let x = kept(v) { s[k] = x }
                 }
-                for e in kept["extensions"]?.arrayValue ?? [] {
-                    guard let x = XmindStyle.any(e) as? [String: Any],
+                for e in held["extensions"]?.arrayValue ?? [] {
+                    guard let x = kept(e) as? [String: Any],
                         !extensions.contains(where: { ($0["provider"] as? String) == (x["provider"] as? String) })
                     else { continue }
                     extensions.append(x)
                 }
                 s["extensions"] = extensions
-                if let order = kept["layerOrder"]?.arrayValue {
+                if let order = held["layerOrder"]?.arrayValue {
                     s["arrangeableLayerOrder"] = order.compactMap { layer($0, links: writtenLinks) }
                 }
             }
             if let l = c.legend { s["legend"] = legend(l) }
             elementReport(c)
             return s
+        }
+
+        /// A value kept from an Xmind file, or nil, reported, when it nests too deep to be written.
+        mutating func kept(_ v: JSONValue) -> Any? {
+            if let any = XmindStyle.any(v) { return any }
+            report.skip(XmindKept.tooDeep)
+            return nil
         }
 
         /// A kept layer order entry with this file's element in it, or nil when that
@@ -473,9 +480,9 @@ public enum XmindWriter {
             if !props.isEmpty { t["style"] = ["id": "\(id(nid))-style", "properties": props] }
             if let record { extensions.append(["provider": XmindStyle.provider, "content": record]) }
             // What the original Xmind topic had that OpenNexus doesn't use (D242).
-            let kept = n.extra[XmindKept.key]?.objectValue ?? [:]
-            for e in kept["extensions"]?.arrayValue ?? [] {
-                guard let x = XmindStyle.any(e) as? [String: Any],
+            let held = n.extra[XmindKept.key]?.objectValue ?? [:]
+            for e in held["extensions"]?.arrayValue ?? [] {
+                guard let x = kept(e) as? [String: Any],
                     !extensions.contains(where: { ($0["provider"] as? String) == (x["provider"] as? String) })
                 else { continue }
                 extensions.append(x)
@@ -502,8 +509,8 @@ public enum XmindWriter {
             }
             if !kids.isEmpty { t["children"] = kids }
             if let bs = boundaries[nid], !bs.isEmpty { t["boundaries"] = bs }
-            for (k, v) in kept["keys"]?.objectValue ?? [:] where t[k] == nil {
-                if let x = XmindStyle.any(v) { t[k] = x }
+            for (k, v) in held["keys"]?.objectValue ?? [:] where t[k] == nil {
+                if let x = kept(v) { t[k] = x }
             }
             return t
         }

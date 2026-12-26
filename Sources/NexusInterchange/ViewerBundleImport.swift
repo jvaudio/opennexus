@@ -28,11 +28,15 @@ public enum ViewerBundleImport {
             var crossCanvas = 0
             var fields = 0
             var tree = Set<String>()
-            func topic(_ item: JSONValue) -> ITopic? {
-                guard let id = item["id"]?.stringValue, let t = topics[id] else { return nil }
+            /// The items under one, or all, whose topics are there.
+            func items(_ list: JSONValue?) -> [JSONValue] {
+                (list?.arrayValue ?? []).filter { $0["id"]?.stringValue.map { topics[$0] != nil } == true }
+            }
+            func topic(_ item: JSONValue) -> ITopic {
+                let id = item["id"]?.stringValue ?? ""
+                let t = topics[id] ?? .null
                 var out = ITopic(t["text"]?.stringValue ?? "", ref: id)
-                out.children = (item["children"]?.arrayValue ?? []).compactMap(topic)
-                for c in out.children { tree.insert("\(id)>\(c.ref ?? "")") }
+                for c in items(item["children"]) { tree.insert("\(id)>\(c["id"]?.stringValue ?? "")") }
                 out.folded = item["folded"]?.boolValue == true
                 out.note = t["note"]?.stringValue
                 out.labels = (t["labels"]?.arrayValue ?? []).compactMap(\.stringValue)
@@ -81,7 +85,7 @@ public enum ViewerBundleImport {
                 }
                 return out
             }
-            let tops = (cv["outline"]?.arrayValue ?? []).compactMap(topic)
+            let tops = TopicTree.read(items(cv["outline"]), under: { items($0["children"]) }, topic: topic)
             guard let root = tops.first else { continue }
             let title = cv["title"]?.stringValue ?? ""
             var ic = ICanvas(title: title == root.text ? "" : title, root: root)

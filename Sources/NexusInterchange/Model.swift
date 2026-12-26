@@ -470,11 +470,14 @@ public enum CanvasBuilder {
         let ranges = rangeLevels(ic)
         /// The connections of the topics that start a tree of their own.
         var continued: [(from: NodeID, to: NodeID, label: String)] = []
+        /// Where among its siblings each topic is in the source.
+        var places: [NodeID: Int] = [:]
         /// Each topic and then what is under it, before the next: that is the order of their ids.
         func add(_ topics: [ITopic], under parent: NodeID) {
-            var left = topics.reversed().map { (topic: $0, parent: parent, depth: 1) }
-            while let (t, parent, depth) = left.popLast() {
+            var left = topics.enumerated().reversed().map { (topic: $1, parent: parent, depth: 1, at: $0) }
+            while let (t, parent, depth, at) = left.popLast() {
                 let id = c.makeNodeID()
+                places[id] = at
                 // A summary's range stays under its parent, or it isn't drawn: the parent starts the tree then.
                 let range = t.ref.flatMap { ranges[$0] } ?? 0
                 let isTooDeep = depth >= max(levels, 1) || (range > 0 && range < levels && depth + range >= levels)
@@ -488,7 +491,9 @@ public enum CanvasBuilder {
                 } else {
                     c.nodes[parent]!.children.append(id)
                 }
-                for ch in t.children.reversed() { left.append((ch, id, isTooDeep ? 1 : depth + 1)) }
+                for (i, ch) in t.children.enumerated().reversed() {
+                    left.append((ch, id, isTooDeep ? 1 : depth + 1, i))
+                }
             }
         }
         apply(ic.root, to: c.root)
@@ -578,7 +583,15 @@ public enum CanvasBuilder {
             var r = Relationship(
                 id: "r\(c.relationships.count + 1)", from: .topic(l.from), to: .topic(l.to), label: l.label)
             r.adopt(c.style.elements.relationship, on: c.type)
+            r.extra[Relationship.continuesKey] = true
             c.relationships.append(r)
+        }
+        for (from, branches) in Dictionary(grouping: continued, by: \.from) {
+            // Alone, or with others that all go on, a branch needs no place: they come in their order.
+            guard let stayed = c.nodes[from]?.children, !stayed.isEmpty else { continue }
+            for id in stayed + branches.map(\.to) {
+                c.nodes[id]?.extra[Node.placeKey] = places[id].map { .number(Double($0)) }
+            }
         }
         if !continued.isEmpty {
             report.approximate(
@@ -637,6 +650,7 @@ public enum CanvasBuilder {
             }
         }
         for (k, v) in ic.extra { if let r = resolve(v) { c.extra[k] = r } }
+        if ic.synthesizedRoot { LongestChain.noteMadeUpRoot(&c) }
         report.relationships += c.relationships.count
         report.boundaries += c.boundaries.count
         report.summaries += c.summaries.count
@@ -666,11 +680,21 @@ public enum CanvasBuilder {
     }
 
     /// `ic` as a fragment to paste where a topic may have `levels` under it, itself among them: every tree of
-    /// it, but not a root made up to hold them.
+    /// it, but not a root made up to hold them. The trees that go on with a branch float: they aren't joined to the
+    /// topic it is pasted under, only to the one they go on from (OPN-490). A made-up root isn't pasted, so what it
+    /// holds may be a level deeper here.
     public static func fragment(_ ic: ICanvas, id: CanvasID, levels: Int = Canvas.maxDepth) -> Canvas {
         var report = ImportReport(source: "Clipboard", format: "")
-        let c = build(ic, id: id, levels: levels, report: &report)
-        return c.fragment((ic.synthesizedRoot ? c.nodes[c.root]?.children ?? [] : [c.root]) + c.floating)
+        let held = min(max(levels, 1), Canvas.maxDepth - 1) + 1
+        let c = build(ic, id: id, levels: ic.synthesizedRoot ? held : levels, report: &report)
+        var tops: [NodeID] = [c.root]
+        if ic.synthesizedRoot { tops = c.nodes[c.root]?.children ?? [] }
+        var f = c.fragment(tops + c.floating)
+        let continued = c.relationships.filter(\.isContinuation).compactMap(\.to.topic)
+        let floats = Set(continued)
+        f.nodes[f.root]?.children.removeAll { floats.contains($0) }
+        f.floating = continued
+        return f
     }
 
     /// Builds several canvases with ids `c1…cN` and fills the report's counts.
@@ -691,50 +715,35 @@ enum XML {
         return out
     }
 
-    /// Parses XML with Foundation's tree parser where there is one (no network: external
-    /// entities off), `MiniXML` elsewhere.
-    static func parse(_ data: Data, name: String) throws -> XMLElement {
-        #if os(macOS)
+    /// The root element of a file's XML (no network: external entities off).
+    static func parse(_ data: Data, name: String) throws -> MiniXMLElement {
         do {
-            let doc = try XMLDocument(data: data, options: [.nodePreserveWhitespace])
-            guard let root = doc.rootElement() else { throw ImportError.invalid(name, "no XML root element") }
-            return root
-        } catch let e as ImportError {
-            throw e
-        } catch {
-            throw ImportError.invalid(name, "not well-formed XML")
+            return try MiniXML.read(data)
+        } catch let refusal as MiniXML.Refusal {
+            throw ImportError.invalid(name, refusal.why)
         }
-        #else
-        guard let root = MiniXML.parse(data) else { throw ImportError.invalid(name, "not well-formed XML") }
-        return root
-        #endif
     }
 }
 
-#if !os(macOS)
-/// iOS has no `XMLDocument`: the importers read `MiniXML`'s tree, which `MiniXMLTests`
-/// checks against Foundation's on every fixture.
-typealias XMLElement = MiniXMLElement
-#endif
-
-extension XMLElement {
+extension MiniXMLElement {
     func attr(_ name: String) -> String? { attribute(forName: name)?.stringValue }
 
     /// Direct child elements, optionally by local name (namespace prefixes ignored).
-    func kids(_ local: String? = nil) -> [XMLElement] {
-        (children ?? []).compactMap { $0 as? XMLElement }.filter {
+    func kids(_ local: String? = nil) -> [MiniXMLElement] {
+        (children ?? []).compactMap { $0 as? MiniXMLElement }.filter {
             local == nil || $0.localName == local || $0.name == local
         }
     }
 
-    func kid(_ local: String) -> XMLElement? { kids(local).first }
+    func kid(_ local: String) -> MiniXMLElement? { kids(local).first }
 
     /// All descendants with this local name, in document order.
-    func descendants(_ local: String) -> [XMLElement] {
-        var out: [XMLElement] = []
-        for k in kids() {
-            if k.localName == local || k.name == local { out.append(k) }
-            out += k.descendants(local)
+    func descendants(_ local: String) -> [MiniXMLElement] {
+        var out: [MiniXMLElement] = []
+        var left = Array(kids().reversed())
+        while let e = left.popLast() {
+            if e.localName == local || e.name == local { out.append(e) }
+            left += e.kids().reversed()
         }
         return out
     }

@@ -44,8 +44,11 @@ public struct StyleLibrary: Equatable, Sendable {
         return .object(o)
     }
 
+    /// The value's text is written with a list of what is open. `JSONEncoder` calls itself for each level, and this is
+    /// asked for on the main thread each time a document is drawn, where one nested about 500 deep was more than an
+    /// iPad's 1 MB holds (OPN-482). The decoder only looks over what isn't in a theme, as it does for `JSONValue.parse`.
     static func decode<T: Decodable>(_ type: T.Type, _ value: JSONValue?) -> T? {
-        guard let value, let data = try? JSONEncoder().encode(value) else { return nil }
+        guard let value, let data = try? JSONValue.checked(Data(value.text(isPretty: false).utf8)) else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
     }
 

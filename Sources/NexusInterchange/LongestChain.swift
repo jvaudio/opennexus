@@ -13,19 +13,35 @@ public enum LongestChain {
     static var reason: String { "it has a chain of more than \(limit) topics, each joined to the next" }
 
     /// Throws, naming the file and the limit, when `c` has a longer chain. A title is no step of it, nor is a
-    /// root that was made up to hold several.
+    /// root that was made up to hold several, whether the caller says so or the canvas does (`noteMadeUpRoot`).
     public static func check(_ c: Canvas, rootIsStep: Bool = true, name: String) throws {
-        if length(c, rootIsStep: rootIsStep) > limit { throw ImportError.invalid(name, reason) }
+        let steps = length(c, rootIsStep: rootIsStep)
+        guard steps > limit else { return }
+        // One step more, and only the root's: a canvas can have been changed since, or say it untruly.
+        if rootIsStep, steps == limit + 1, c.extra[madeUpRootKey] == true, length(c, rootIsStep: false) <= limit {
+            return
+        }
+        throw ImportError.invalid(name, reason)
     }
 
-    /// The same for a paste. What counts is all in `after` that is joined to a topic `before` didn't have,
-    /// whichever way the lines go, so a chain on the canvas made longer counts and a part the paste doesn't touch
-    /// doesn't, even one over the limit. Comparing the two canvases' lengths wouldn't do: a ring elsewhere can
+    /// On a canvas whose root was made up to hold several topics, where that decides whether it can be pasted.
+    static let madeUpRootKey = "madeUpRoot"
+
+    /// Says on `c`, just made with such a root, that it was, if its chain is too long only with it. Nothing else in a
+    /// document tells, and without it Paste Canvas refuses a copy of what the import let in.
+    static func noteMadeUpRoot(_ c: inout Canvas) {
+        guard c.nodes.count > limit, length(c) == limit + 1, length(c, rootIsStep: false) <= limit else { return }
+        c.extra[madeUpRootKey] = true
+    }
+
+    /// The same for a paste, or for the file `name` merged into a canvas. What counts is all in `after` that is joined
+    /// to a topic `before` didn't have, whichever way the lines go, so a chain on the canvas made longer counts and a
+    /// part the paste doesn't touch doesn't, even one over the limit. Comparing the two canvases' lengths wouldn't do: a ring elsewhere can
     /// count for more than the new chain does, and hide it.
-    public static func checkPaste(from before: Canvas, to after: Canvas) throws {
+    public static func checkPaste(from before: Canvas, to after: Canvas, name: String = "Clipboard") throws {
         let joins = Joins(after)
         let part = joins.reached(from: joins.topics.filter { before.nodes[$0] == nil })
-        if joins.longest(part) > limit { throw ImportError.invalid("Clipboard", reason) }
+        if joins.longest(part) > limit { throw ImportError.invalid(name, reason) }
     }
 
     /// The topics on the longest way along children and relationships, each counted once, or more than that: never
