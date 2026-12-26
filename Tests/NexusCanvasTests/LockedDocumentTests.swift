@@ -245,6 +245,19 @@ final class StandInNoteRecorder: NoteRecorder {
         await restoring.value
     }
 
+    /// The sizes measured for the document's texts are kept by those texts, and go at a lock.
+    @Test func theTextsThatWereMeasuredGoAtALock() {
+        let h = CanvasHarness(model: launchPlanDocument())
+        func measured() -> String {
+            var all = ""
+            dump(h.controller.builder.measurer, to: &all)
+            return all
+        }
+        #expect(measured().contains("Pricing"), "the test can see them")
+        h.store.seal(showing: AILockTests.placeholder(h.canvas.root))
+        #expect(!measured().contains("Pricing"))
+    }
+
     // MARK: Commands from outside (OPN-506)
 
     /// While the consent sheet asks, or the document is locked, Run Command does nothing and says why; it

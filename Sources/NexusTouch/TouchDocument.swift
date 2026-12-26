@@ -159,7 +159,7 @@ public final class TouchDocument: UIDocument {
         super.save(to: url, for: saveOperation) { ok in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    me.saves.ended(save, ok: ok, store: me.store, fileURL: me.fileURL)
+                    me.ended(save, ok: ok)
                     // The file has another password now: the document is in doubt, and asks for it.
                     if me.saveCheck.takeRefusal() { me.mergeFromDisk() }
                 }
@@ -167,6 +167,11 @@ public final class TouchDocument: UIDocument {
             done?(ok)
         }
         MainActor.assumeIsolated { me.saves.called(save) }
+    }
+
+    /// Word of a save's end.
+    func ended(_ save: DocumentSaves.Save, ok: Bool) {
+        saves.ended(save, ok: ok, store: store, fileURL: fileURL)
     }
 
     /// `UIDocument` has the contents written beside the file, away from the main thread, and then puts them in

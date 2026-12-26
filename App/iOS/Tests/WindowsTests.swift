@@ -562,6 +562,72 @@ extension HostedTests {
             await m.document.close()
         }
 
+        /// A map that was just made here is encrypted elsewhere, and read again: it locks in its window, and its
+        /// password is asked for.
+        @Test func aMapMadeHereLocksInItsWindow() async throws {
+            let url = FileManager.default.temporaryDirectory.appending(path: "made-\(UUID().uuidString).nexus")
+            let made = try await TouchDocument.create(
+                at: url, model: nodeStyleSampleDocument(theme: "classic", style: "soft"))
+            let m = TouchDocumentModel(document: made)
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            try lockElsewhere(url, key)
+            try made.loadOnMain(try FileWrapper(url: url, options: [.immediate]))
+            #expect(made.store.isLocked && m.needsPassword && made.store.model.canvases["c1"]?.title == "Locked")
+            #expect(m.unlock("elsewhere", remember: false))
+            #expect(made.store.model.canvases["c1"]?.title == "Changed elsewhere")
+            await made.close()
+        }
+
+        /// A canvas is saved, and deleted before word of the save's end came; another device changed the file it
+        /// wrote. The merge waits for that word: the canvas doesn't come back, and what was changed is here.
+        @Test func aMergeWaitsForTheSaveUnderWay() async throws {
+            let url = try map("waits")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let (document, store) = (m.document, m.document.store)
+            m.controller.addCanvas(NexusCore.Canvas(id: "c9", title: "Added", rootText: "Added"))
+            let save = document.saves.begin()
+            _ = try document.contentsOnMain()
+            document.saves.called(save)
+            var theirs = store.model
+            theirs.canvases["c1"]?.title = "Changed elsewhere"
+            theirs.aiLocalOnly = true
+            try FileManager.default.removeItem(at: url)
+            try NexusPackage.write(theirs, to: url)
+            store.commitDocument("Delete", focus: "c1") {
+                $0.canvases["c9"] = nil
+                $0.canvasOrder.removeAll { $0 == "c9" }
+            }
+            document.mergeFromDisk()
+            #expect(store.model.canvases["c1"]?.title != "Changed elsewhere" && !store.ai.allowsCloud)
+            document.ended(save, ok: true)
+            #expect(store.model.canvases["c9"] == nil && store.model.aiLocalOnly)
+            #expect(store.model.canvases["c1"]?.title == "Changed elsewhere" && store.saveRefusal == nil)
+            await document.close()
+        }
+
+        /// The held map's file is gone for good: a canvas can still be saved as a document of its own, with the AI
+        /// lock, and what's said names that way out.
+        @Test func aHeldMapWhoseFileIsGoneCanBeExported() async throws {
+            let url = try map("gone")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            try lockElsewhere(url, key)
+            m.document.mergeFromDisk()
+            try FileManager.default.removeItem(at: url)
+            m.document.mergeFromDisk()
+            #expect(m.document.store.saveRefusal?.contains("Save Canvas as Document") == true)
+            #expect(await !save(m))
+            var saved: DocumentModel?
+            m.controller.onSaveDocument = { doc, _ in saved = doc }
+            m.run(.saveCanvasAsDocument)
+            #expect(saved?.aiLocalOnly == true && saved?.canvases.count == 1)
+            await m.document.close()
+        }
+
         /// OPN-514: an open map's file is replaced by one with the AI lock and another password. No request may
         /// leave the iPad and nothing is saved over the file until that password is entered, which is asked for
         /// at once and again at closing. Then the lock is the map's, and what was edited here is saved.

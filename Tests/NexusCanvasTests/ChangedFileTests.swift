@@ -637,6 +637,240 @@ final class PlanDocument: FileBaseDocument {
         }
     }
 
+    /// Lets everything that waits for the main thread have its turn.
+    func turn() async {
+        for _ in 0..<2 { await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } } }
+    }
+
+    /// That file is gone for good. What's here can't go in its place, and is said to need another; saved as another
+    /// document it's complete, with the lock, and the window is that one's. A copy of it can be made too. The file
+    /// that was gone is another document's, should it come back.
+    @Test func whatIsHereCanBeSavedElsewhereOnceTheFileIsGone() async throws {
+        try await inFolder {
+            let key = Self.key("Correct horse")
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            doc.title("Edited here")
+            try lockElsewhere(with: Self.key("Battery staple"))
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            try FileManager.default.removeItem(at: url)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            await #expect(throws: (any Error).self) { try await doc.saved(nil, .saveOperation) }
+            // The same place, however it's written, and also when it's chosen in Save As.
+            for name in ["Plan.nexus", "plan.nexus", "../\(root.lastPathComponent)/Plan.nexus"] {
+                await #expect(throws: (any Error).self) {
+                    try await doc.saved(root.appending(path: name), .saveAsOperation)
+                }
+            }
+            #expect(doc.store.saveRefusal?.contains("Save As") == true)
+            let (copy, another) = (root.appending(path: "Copy.nexus"), root.appending(path: "Another.nexus"))
+            func content(_ url: URL) throws -> DocumentModel {
+                let files = NexusPackage.flatten(try FileWrapper(url: url, options: [.immediate]))
+                return try NexusPackage.read(files: PackageCrypto.decrypt(files, with: key))
+            }
+            doc.noteDate()
+            try await doc.saved(copy, .saveToOperation)
+            #expect(try content(copy).aiLocalOnly && title(content(copy)) == "Edited here")
+            #expect(doc.store.ai.fileDoubt == .sealed)
+            try await doc.saved(another, .saveAsOperation)
+            #expect(try content(another).aiLocalOnly && title(content(another)) == "Edited here")
+            #expect(doc.store.saveRefusal == nil && doc.store.ai.fileDoubt == nil && doc.store.model.aiLocalOnly)
+            #expect(try content(another).manifestExtra["documentID"] != Self.plan().manifestExtra["documentID"])
+            #expect(!FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
+        }
+    }
+
+    /// A password set here isn't in the file yet when the window locks. The new one opens the window, nobody is
+    /// told of another device, and what the file gained meanwhile is taken; the next save has the new one. The
+    /// one from before opens nothing of the window's, and it's said which is wanted.
+    @Test(arguments: [true, false], [true, false]) func aPasswordSetHereOutlivesALock(_ hadOne: Bool, _ told: Bool)
+        async throws
+    {
+        try await inFolder {
+            let (old, new) = (hadOne ? Self.key("Correct horse") : nil, Self.key("Battery staple"))
+            try write(Self.plan(), old)
+            let doc = PlanDocument()
+            try doc.open(url, old)
+            SessionFile.passwordChanged(doc.store, to: new, fileURL: url)
+            doc.title("Edited here")
+            try doc.lock(.unsaved)
+            try lockElsewhere(with: old)
+            if told { _ = doc.takeFile(doc.fileOnDisk(), focus: "c1") }
+            if hadOne {
+                let error = #expect(throws: (any Error).self) {
+                    try doc.openLocked(password: "Correct horse", focus: "c1")
+                }
+                #expect(error.map { !($0 is SessionFile.EarlierPassword) } == true, "that one asks for the wrong one")
+            }
+            let seen = watch(doc.store)
+            _ = try doc.openLocked(password: "Battery staple", focus: "c1")
+            #expect(!seen.values.contains(false) && doc.store.model.aiLocalOnly)
+            #expect(doc.store.ai.fileDoubt == nil && doc.store.saveRefusal == nil)
+            // Once more, before a save.
+            try doc.lock(.unsaved)
+            _ = try doc.openLocked(password: "Battery staple", focus: "c1")
+            #expect(doc.store.ai.fileDoubt == nil && title(doc.store.model) == "Edited here")
+            doc.noteDate()
+            try await doc.saved()
+            #expect(try inFile(new).aiLocalOnly && title(inFile(new)) == "Edited here")
+            // It's in the file: the one before is another device's from here on.
+            try lockElsewhere(with: old ?? Self.key("Correct horse"))
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            #expect(doc.store.ai.fileDoubt == .sealed)
+        }
+    }
+
+    /// The file really was given another password, before the one set here was in it. The document takes the
+    /// file's, and the person is told that theirs isn't in use. Also after a lock.
+    @Test(arguments: [true, false]) func aPasswordSetHereThatIsDroppedIsSaid(_ locked: Bool) async throws {
+        try await inFolder {
+            let key = Self.key("Correct horse")
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            var said: [String] = []
+            doc.store.onNotice = { said.append($0) }
+            SessionFile.passwordChanged(doc.store, to: Self.key("Battery staple"), fileURL: url)
+            if locked {
+                try doc.lock(.unsaved)
+                try lockElsewhere(with: Self.key("Theirs"))
+                _ = try doc.openLocked(password: "Battery staple", focus: "c1")
+            } else {
+                try lockElsewhere(with: Self.key("Theirs"))
+                _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            }
+            await turn()
+            #expect(said.isEmpty && doc.store.ai.fileDoubt == .sealed)
+            // `lockElsewhere` made a key of its own for that password: the file says how.
+            _ = try doc.openFile(password: "Theirs", focus: "c1")
+            await turn()
+            #expect(said.count == 1 && said.first?.contains("password you set here") == true, "\(said)")
+        }
+    }
+
+    /// Turned off here, and not saved before the lock: the AI lock is back after the unlock, and that's said once.
+    /// One that was turned on elsewhere, or that was here all along, says nothing of it.
+    @Test(arguments: [true, false]) func aLockThatComesBackIsSaidOnce(_ turnedOff: Bool) async throws {
+        try await inFolder {
+            let key = Self.key("Correct horse")
+            try lockElsewhere(with: key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            var said: [String] = []
+            doc.store.onNotice = { said.append($0) }
+            if turnedOff { #expect(doc.store.setAILocalOnly(false)) }
+            try doc.lock(.unsaved)
+            _ = try doc.openLocked(password: "Correct horse", focus: "c1")
+            await turn()
+            #expect(doc.store.model.aiLocalOnly && said.count == (turnedOff ? 1 : 0), "\(said)")
+            try doc.lock(.unsaved)
+            _ = try doc.openLocked(password: "Correct horse", focus: "c1")
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            await turn()
+            #expect(said.count == (turnedOff ? 1 : 0), "\(said)")
+        }
+    }
+
+    /// Another device saves the file, with the password it has or without any, while a save here is under way, its
+    /// contents made. They aren't put over it: its lock and its edits are taken in, no request could leave the
+    /// device meanwhile, and the next save has both.
+    @Test(arguments: [true, false], [NSDocument.SaveOperationType.autosaveInPlaceOperation, .saveOperation])
+    func aSaveUnderWayDoesntGoOverAChange(_ hasPassword: Bool, _ operation: NSDocument.SaveOperationType)
+        async throws
+    {
+        try await inFolder {
+            let key = hasPassword ? Self.key("Correct horse") : nil
+            var m = Self.plan()
+            m.canvases["c2"] = Canvas(id: "c2", title: "Risks", rootText: "Risks")
+            m.canvasOrder.append("c2")
+            try write(m, key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            doc.title("Edited here")
+            m.aiLocalOnly = true
+            m.canvases["c2"]?.title = "Risks, changed elsewhere"
+            let theirs = m
+            doc.duringSave = { try self.write(theirs, key) }
+            await #expect(throws: (any Error).self) { try await doc.saved(nil, operation) }
+            #expect(!doc.store.ai.allowsCloud)
+            #expect(try inFile(key).canvases["c2"]?.title == "Risks, changed elsewhere")
+            #expect(try title(inFile(key)) == "Plan")
+            await turn()
+            #expect(doc.store.model.aiLocalOnly && doc.store.ai.fileDoubt == nil && doc.isDocumentEdited)
+            #expect(title(doc.store.model) == "Edited here")
+            #expect(doc.store.model.canvases["c2"]?.title == "Risks, changed elsewhere")
+            try await doc.saved(nil, operation)
+            let saved = try inFile(key)
+            #expect(saved.aiLocalOnly && title(saved) == "Edited here")
+            #expect(saved.canvases["c2"]?.title == "Risks, changed elsewhere")
+        }
+    }
+
+    /// The same for the save of a window that has locked.
+    @Test func aLockedWindowsSaveDoesntGoOverAChange() async throws {
+        try await inFolder {
+            let key = Self.key("Correct horse")
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            doc.title("Edited here")
+            try doc.lock(.unsaved)
+            doc.duringSave = { try self.lockElsewhere(with: key) }
+            await #expect(throws: (any Error).self) { try await doc.saved() }
+            await turn()
+            #expect(try inFile(key).aiLocalOnly && doc.store.isLocked)
+            _ = try doc.openLocked(password: "Correct horse", focus: "c1")
+            #expect(doc.store.model.aiLocalOnly && title(doc.store.model) == "Edited here")
+        }
+    }
+
+    /// Saves one after another, each over what the last one wrote, stop at nothing, and touch no doubt.
+    @Test(arguments: [true, false]) func itsOwnSavesArentAChange(_ hasPassword: Bool) async throws {
+        try await inFolder {
+            let key = hasPassword ? Self.key("Correct horse") : nil
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            for i in 1...3 {
+                doc.title("Edit \(i)")
+                try await doc.saved(nil, i == 2 ? .saveOperation : .autosaveInPlaceOperation)
+                #expect(try title(inFile(key)) == "Edit \(i)" && doc.store.ai.allowsCloud)
+            }
+        }
+    }
+
+    /// A file that's only partly here, as while it's being synced, stops a save, and nothing is lost once it's
+    /// whole: with its header missing, or with only a part of what's sealed.
+    @Test(arguments: ["manifest.json", PackageCrypto.payload]) func aPartialFileRecovers(_ missing: String)
+        async throws
+    {
+        try await inFolder {
+            let key = Self.key("Correct horse")
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            doc.title("Edited here")
+            doc.duringSave = {
+                try self.lockElsewhere(with: key)
+                let part = self.url.appending(path: missing)
+                if missing == PackageCrypto.payload {
+                    try Data(contentsOf: part).prefix(20).write(to: part)
+                } else {
+                    try FileManager.default.removeItem(at: part)
+                }
+            }
+            await #expect(throws: (any Error).self) { try await doc.saved() }
+            await turn()
+            #expect(!doc.store.ai.allowsCloud)
+            try lockElsewhere(with: key)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            #expect(doc.store.ai.fileDoubt == nil && doc.store.model.aiLocalOnly)
+            try await doc.saved()
+            #expect(try inFile(key).aiLocalOnly && title(inFile(key)) == "Edited here")
+        }
+    }
+
     /// The file is given another password while a save is under way, its contents made: the save stops short of
     /// the file, and says so. The document is in doubt from then on. Also when the window locked meanwhile.
     @Test(arguments: [NSDocument.SaveOperationType.autosaveInPlaceOperation, .saveOperation], [true, false])
@@ -677,7 +911,9 @@ final class PlanDocument: FileBaseDocument {
             let earlier = doc.fileBase.begin(inPlace: true)
             doc.fileBase.writing(earlier, store: doc.store)
             SessionFile.passwordChanged(doc.store, to: third, fileURL: url)
-            doc.duringSave = { try self.write(Self.plan(), second) }
+            // The earlier one lands, and no word of its end came yet.
+            try write(Self.plan(), second)
+            doc.noteDate()
             try await doc.saved()
             #expect(try title(inFile(third)) == "Plan" && doc.store.saveRefusal == nil)
             SessionFile.passwordChanged(doc.store, to: first, fileURL: url)
