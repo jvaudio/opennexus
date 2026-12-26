@@ -369,6 +369,16 @@ public enum CloudDownload {
         return v.ubiquitousItemDownloadingStatus != .current
     }
 
+    /// Nothing of it is on this device: reading it would wait for the network. An older copy that's here can be read.
+    public static func isAway(_ url: URL) -> Bool {
+        var u = url
+        u.removeAllCachedResourceValues()
+        guard let v = try? u.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+            v.isUbiquitousItem == true
+        else { return false }
+        return v.ubiquitousItemDownloadingStatus == .notDownloaded
+    }
+
     /// Starts the download and returns once the document is here.
     public static func download(_ url: URL, timeout: Duration = .seconds(300)) async throws {
         try FileManager.default.startDownloadingUbiquitousItem(at: url)

@@ -49,6 +49,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 @MainActor
 enum Launch {
     static func start() {
+        // What a kill left of a document's content outside it.
+        PrivateFiles.shared.removeLeftovers()
         TouchCanvasHost.install()
         // Formulas typeset in the background on the canvas; the engine starts now (M48).
         MathEngine.defersOnMainThread = true

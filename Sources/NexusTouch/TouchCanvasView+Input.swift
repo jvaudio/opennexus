@@ -276,6 +276,10 @@ extension TouchCanvasView: UIGestureRecognizerDelegate, UIContextMenuInteraction
             SessionFile.answer(.later, controller)
             return true
         }
+        if controller.asksAboutCapture, chord.modifiers.isEmpty, chord.key == .return || chord.key == .escape {
+            controller.keepCaptureWaiting()
+            return true
+        }
         switch controller.handleKey(chord, characters: characters, isRepeat: isRepeat) {
         case .handled:
             return true

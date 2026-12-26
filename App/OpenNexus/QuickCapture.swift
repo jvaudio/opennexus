@@ -70,9 +70,32 @@ final class QuickCapture: NSObject, NSMenuDelegate {
                 let r = CaptureComposer.compose(
                     text, multiline: Preferences.shared.string("integrations.captureMultiline"))
             else { return }
-            Integrations.shared.add(r, to: target.url ?? Inbox.url)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                MainActor.assumeIsolated { QuickCapture.shared.close() }
+            let url = target.url ?? Inbox.url
+            // The Inbox's own name when the text goes there instead (D914).
+            let moved = r.destination(url, inbox: Inbox.url) != url
+            Integrations.shared.add(r, to: url) { [weak m] landing, name in
+                let title = moved ? name : target.title
+                // The panel may have been closed by then, or be another one.
+                let panel = m.flatMap { QuickCapture.shared.model === $0 ? $0 : nil }
+                guard landing == .added else {
+                    if let panel {
+                        // It stays, and says why.
+                        panel.landed(landing, text, in: title)
+                    } else if landing == .refused {
+                        QuickCapture.shared.giveBack(text, for: title)
+                    } else {
+                        Integrations.tell(landing, name, r.items, nil)
+                    }
+                    return
+                }
+                guard panel != nil else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak m] in
+                    MainActor.assumeIsolated {
+                        // Not under someone who types the next idea.
+                        guard let m, QuickCapture.shared.model === m, m.text.isEmpty else { return }
+                        QuickCapture.shared.close()
+                    }
+                }
             }
         }
         m.onClose = { QuickCapture.shared.close() }
@@ -89,6 +112,13 @@ final class QuickCapture: NSObject, NSMenuDelegate {
         }
         panel = p
         p.makeKeyAndOrderFront(nil)
+    }
+
+    /// Text that couldn't be added to the map called `name`, and has no panel to go back to: one opens with
+    /// it, and says why. One that is open meanwhile gets it above what is typed there.
+    func giveBack(_ text: String, for name: String) {
+        if model == nil { show() }
+        model?.landed(.refused, text, in: name)
     }
 
     func close() {

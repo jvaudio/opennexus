@@ -468,6 +468,238 @@ extension HostedTests {
             await m.document.close()
         }
 
+        /// What shows a locked map's content besides the map goes: the attachment in Quick Look, whose file
+        /// isn't encrypted, and the questions about a canvas by its name.
+        @Test func aLockClosesWhatShowsTheContent() async throws {
+            let scene = TouchScene()
+            await scene.open(try map("shown"))?.value
+            let m = try #require(scene.document)
+            let (c, store) = (m.controller, m.document.store)
+            let root = c.canvas.root
+            let name = c.storeAsset(Data("The merger".utf8), ext: "txt")
+            _ = c.perform("Attach") { e in
+                e.update(root) { $0.attachments.append(AssetRef(asset: name, name: "M.txt")) }
+            }
+            m.handle(.attachment(root, 0))
+            let shown = try #require(m.quickLook)
+            #expect(FileManager.default.fileExists(atPath: shown.path(percentEncoded: false)))
+            m.renaming = "c1"
+            m.confirmingDelete = "c1"
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            let files = try PackageCrypto.encrypt(NexusPackage.files(for: store.model), with: key)
+            try m.document.loadOnMain(NexusPackage.directoryWrapper(from: files))
+            #expect(store.isLocked && m.quickLook == nil && m.renaming == nil && m.confirmingDelete == nil)
+            #expect(!FileManager.default.fileExists(atPath: shown.path(percentEncoded: false)))
+            await m.document.close()
+        }
+
+        /// The map in the file at `url`, as another device saves it with its AI lock turned on and this password.
+        func lockElsewhere(_ url: URL, _ key: PackageCrypto.Key) throws {
+            var doc = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            doc.canvases["c1"]?.title = "Changed elsewhere"
+            doc.aiLocalOnly = true
+            let files = try PackageCrypto.encrypt(NexusPackage.files(for: doc), with: key)
+            try FileManager.default.removeItem(at: url)
+            try NexusPackage.directoryWrapper(from: files).write(to: url, options: .atomic, originalContentsURL: nil)
+        }
+
+        func save(_ m: TouchDocumentModel) async -> Bool {
+            await withCheckedContinuation { done in
+                m.document.save(to: m.document.fileURL, for: .forOverwriting) { done.resume(returning: $0) }
+            }
+        }
+
+        /// OPN-514: the file gains the AI lock while the map waits for its password, whether word of that came
+        /// or not. A save puts no older file back meanwhile. Opened, the map is what the file holds, lock and
+        /// all, and was at no moment free to use the cloud.
+        @Test(arguments: [true, false]) func aLockGainedWhileLockedIsThereAtTheUnlock(_ told: Bool) async throws {
+            let url = try map("waiting")
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            let plain = try PackageCrypto.encrypt(NexusPackage.files(for: NexusPackage.read(from: url)), with: key)
+            try FileManager.default.removeItem(at: url)
+            try NexusPackage.directoryWrapper(from: plain).write(to: url, options: .atomic, originalContentsURL: nil)
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            #expect(m.document.store.isLocked && m.needsPassword)
+            try lockElsewhere(url, key)
+            if told { m.document.mergeFromDisk() }
+            #expect(await save(m))
+            var seen: [Bool?] = []
+            m.document.store.ai.onPublish = { seen.append($0) }
+            #expect(m.unlock("elsewhere", remember: false))
+            let store = m.document.store
+            #expect(!seen.contains(false) && store.model.aiLocalOnly && !store.ai.allowsCloud)
+            #expect(store.model.canvases["c1"]?.title == "Changed elsewhere" && store.saveRefusal == nil)
+            await m.document.close()
+        }
+
+        /// A map that locks as its file is read again leaves nothing of what it held in memory, and a save of it
+        /// once its file is gone says that nothing was saved.
+        @Test func aLockedMapKeepsNothingAndSaysItWasntSaved() async throws {
+            let url = try map("emptied")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            #expect(m.document.diskBase != nil)
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            try lockElsewhere(url, key)
+            let files = NexusPackage.flatten(try FileWrapper(url: url, options: [.immediate]))
+            try m.document.loadOnMain(NexusPackage.directoryWrapper(from: files))
+            #expect(m.document.store.isLocked && m.document.diskBase == nil && m.needsPassword)
+            // Read once more, it's still a map in a window, whose password is asked for.
+            m.needsPassword = false
+            try m.document.loadOnMain(NexusPackage.directoryWrapper(from: files))
+            #expect(m.document.store.isLocked && m.needsPassword)
+            try FileManager.default.removeItem(at: url)
+            m.document.updateChangeCount(.done)
+            #expect(await !save(m))
+            #expect(m.error != nil && m.document.hasUnsavedChanges)
+            #expect(!FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
+            m.error = nil
+            #expect(m.unlock("elsewhere", remember: false))
+            #expect(m.document.diskBase?.canvases["c1"]?.title == "Changed elsewhere")
+            await m.document.close()
+        }
+
+        /// A map that was just made here is encrypted elsewhere, and read again: it locks in its window, and its
+        /// password is asked for.
+        @Test func aMapMadeHereLocksInItsWindow() async throws {
+            let url = FileManager.default.temporaryDirectory.appending(path: "made-\(UUID().uuidString).nexus")
+            let made = try await TouchDocument.create(
+                at: url, model: nodeStyleSampleDocument(theme: "classic", style: "soft"))
+            let m = TouchDocumentModel(document: made)
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            try lockElsewhere(url, key)
+            try made.loadOnMain(try FileWrapper(url: url, options: [.immediate]))
+            #expect(made.store.isLocked && m.needsPassword && made.store.model.canvases["c1"]?.title == "Locked")
+            #expect(m.unlock("elsewhere", remember: false))
+            #expect(made.store.model.canvases["c1"]?.title == "Changed elsewhere")
+            await made.close()
+        }
+
+        /// A topic is saved, and deleted before word of the save's end came; another device changed the file it
+        /// wrote. The merge waits for that word: the topic doesn't come back, and what was changed is here.
+        @Test func aMergeWaitsForTheSaveUnderWay() async throws {
+            let url = try map("waits")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let (document, store) = (m.document, m.document.store)
+            let before = Set(m.controller.canvas.nodes.keys)
+            _ = m.controller.perform("Add") { e in _ = try? e.addChild(of: e.canvas.root, text: "Added") }
+            let topic = try #require(m.controller.canvas.nodes.keys.first { !before.contains($0) })
+            let save = document.saves.begin()
+            _ = try document.contentsOnMain()
+            document.saves.called(save)
+            var theirs = store.model
+            theirs.canvases["c1"]?.title = "Changed elsewhere"
+            theirs.aiLocalOnly = true
+            try FileManager.default.removeItem(at: url)
+            try NexusPackage.write(theirs, to: url)
+            _ = m.controller.perform("Delete") { e in _ = try? e.delete([topic]) }
+            document.mergeFromDisk()
+            #expect(store.model.canvases["c1"]?.title != "Changed elsewhere" && !store.ai.allowsCloud)
+            document.ended(save, ok: true)
+            #expect(store.model.canvases["c1"]?.nodes[topic] == nil && store.model.aiLocalOnly)
+            #expect(store.model.canvases["c1"]?.title == "Changed elsewhere" && store.saveRefusal == nil)
+            await document.close()
+        }
+
+        /// The file was changed elsewhere, is in iCloud only, and can't be downloaded: closing the map asks, as its
+        /// edits would be lost. Once the file is here, the save has both.
+        @Test func aMapWhoseFileCantBeDownloadedAsksBeforeItCloses() async throws {
+            struct Offline: Error {}
+            let url = try map("cloud")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let store = m.document.store
+            store.commitDocument("Edit", focus: "c1") {
+                $0.canvases["c9"] = NexusCore.Canvas(id: "c9", title: "Edited here", rootText: "Edited here")
+                $0.canvasOrder.append("c9")
+            }
+            var theirs = try NexusPackage.read(from: url)
+            theirs.canvases["c1"]?.title = "Changed elsewhere"
+            theirs.aiLocalOnly = true
+            try FileManager.default.removeItem(at: url)
+            try NexusPackage.write(theirs, to: url)
+            store.isInCloudOnly = { _ in true }
+            store.download = { _ in throw Offline() }
+            m.document.mergeFromDisk()
+            m.document.updateChangeCount(.done)
+            #expect(await !save(m) && !store.ai.allowsCloud)
+            m.askToClose()
+            #expect(m.needsFilePassword && scene.document === m)
+            #expect(store.saveRefusal?.contains("iCloud") == true)
+            m.needsFilePassword = false
+            store.isInCloudOnly = { _ in false }
+            #expect(await save(m))
+            let saved = try NexusPackage.read(from: url)
+            #expect(saved.aiLocalOnly && saved.canvases["c9"] != nil)
+            #expect(saved.canvases["c1"]?.title == "Changed elsewhere")
+            await m.document.close()
+        }
+
+        /// The held map's file is gone for good: a canvas can still be saved as a document of its own, with the AI
+        /// lock, and what's said names that way out.
+        @Test func aHeldMapWhoseFileIsGoneCanBeExported() async throws {
+            let url = try map("gone")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            try lockElsewhere(url, key)
+            m.document.mergeFromDisk()
+            try FileManager.default.removeItem(at: url)
+            m.document.mergeFromDisk()
+            #expect(m.document.store.saveRefusal?.contains("Save Canvas as Document") == true)
+            #expect(await !save(m))
+            var saved: DocumentModel?
+            m.controller.onSaveDocument = { doc, _ in saved = doc }
+            m.run(.saveCanvasAsDocument)
+            #expect(saved?.aiLocalOnly == true && saved?.canvases.count == 1)
+            await m.document.close()
+        }
+
+        /// OPN-514: an open map's file is replaced by one with the AI lock and another password. No request may
+        /// leave the iPad and nothing is saved over the file until that password is entered, which is asked for
+        /// at once and again at closing. Then the lock is the map's, and what was edited here is saved.
+        @Test func aLockWithANewPasswordHoldsTheMap() async throws {
+            let url = try map("held")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let store = m.document.store
+            // With that id: `addCanvas` gives a canvas one of the document's own.
+            store.commitDocument("Edit", focus: "c1") {
+                $0.canvases["c9"] = NexusCore.Canvas(id: "c9", title: "Edited here", rootText: "Edited here")
+                $0.canvasOrder.append("c9")
+            }
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            try lockElsewhere(url, key)
+            let there = NexusPackage.flatten(try FileWrapper(url: url, options: [.immediate]))
+            m.document.mergeFromDisk()
+            #expect(!store.ai.allowsCloud && !store.setAILocalOnly(false) && store.passwordRefusal != nil)
+            await withCheckedContinuation { asked in DispatchQueue.main.async { asked.resume() } }
+            #expect(m.needsFilePassword)
+            #expect(await !save(m))
+            #expect(NexusPackage.flatten(try FileWrapper(url: url, options: [.immediate])) == there)
+            m.document.updateChangeCount(.done)
+            m.needsFilePassword = false
+            m.askToClose()
+            #expect(m.needsFilePassword && scene.document === m)
+            #expect(!m.unlockFile("wrong", remember: false) && !store.ai.allowsCloud)
+            #expect(m.unlockFile("elsewhere", remember: false))
+            #expect(store.model.aiLocalOnly && store.saveRefusal == nil && !m.needsFilePassword)
+            #expect(store.model.canvases["c9"] != nil)
+            #expect(await save(m))
+            let files = NexusPackage.flatten(try FileWrapper(url: url, options: [.immediate]))
+            let saved = try NexusPackage.read(files: PackageCrypto.decrypt(files, with: key))
+            #expect(saved.aiLocalOnly && saved.canvases["c9"] != nil)
+            await m.document.close()
+        }
+
         final class Microphone: MapRecording {
             var onUpdate: ((String) -> Void)?
             var onStopped: (() -> Void)?

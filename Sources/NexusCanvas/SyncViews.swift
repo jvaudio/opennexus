@@ -593,7 +593,7 @@ struct ConflictCopiesNotice: View {
 
     var body: some View {
         let copies = controller.conflictCopies
-        if !copies.isEmpty, controller.resolveState == nil {
+        if !copies.isEmpty, controller.resolveState == nil, !controller.store.isLocked {
             VStack(alignment: .leading, spacing: 0) {
                 Text(
                     Loc.n(

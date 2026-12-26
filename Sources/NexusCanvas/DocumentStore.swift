@@ -1,6 +1,7 @@
 import Foundation
 import NexusAI
 import NexusCore
+import NexusFormat
 import NexusScene
 import Observation
 
@@ -101,6 +102,36 @@ public final class DocumentStore {
     /// Writes the document's own file now, and says whether that worked. The app sets it; the
     /// session's files go once it's done (D878).
     @ObservationIgnored public var onSaveNow: (@MainActor (@escaping @MainActor (Bool) -> Void) -> Void)?
+    /// What the document's own file holds as far as this window knows, sealed while the document is locked. The
+    /// iPad's document and the Mac's go by it.
+    @ObservationIgnored public let fileBase = FileBase()
+    /// How its file may be encrypted now, as last read or written; more than one while it isn't known which.
+    @ObservationIgnored var fileInfos: [PackageCrypto.Info] = []
+    /// A password was set here, and the file still has what it had before; also sealed, while the document is
+    /// locked. Until the document locks for the first time after that, `fileSeal` says so itself.
+    @ObservationIgnored var fileBefore: FileBefore?
+    @ObservationIgnored var sealedBefore: FileBefore.Sealed?
+    /// The document's password isn't in its file yet.
+    var hasUnsavedPassword: Bool {
+        if case .changing = fileSeal { true } else { fileBefore != nil }
+    }
+    /// The file wasn't there when it was last looked at.
+    @ObservationIgnored public internal(set) var isFileAway = false
+    /// The AI lock was turned off here, and the document locked before that was in the file for certain.
+    @ObservationIgnored var lockWasTurnedOff = false
+    /// The file as it was when the window last took what it holds, or saved it.
+    @ObservationIgnored var knownFile: SessionFile.KnownFile?
+    /// The file is on its way here from iCloud.
+    @ObservationIgnored var isComing = false
+    /// It was being written, and is looked at again in a moment.
+    @ObservationIgnored var looksSoon = false
+    /// Whether nothing of a file is on this device, and what asks the system for it; tests have their own.
+    @ObservationIgnored var isInCloudOnly: (URL) -> Bool = { CloudDownload.isAway($0) }
+    @ObservationIgnored var download: @MainActor (URL) async throws -> Void = { try await CloudDownload.download($0) }
+    /// Called once the file was read, and before anything is made of that (tests).
+    @ObservationIgnored var onRead: (() -> Void)?
+    /// The same for what the saves under way write, by their number.
+    @ObservationIgnored var savingAs: [Int: PackageCrypto.Info?] = [:]
     /// How what's kept on disk about this document outside its own file is written, with the
     /// document's key while it has a password (D730). `SessionFile` sets it; the live session
     /// follows it.
@@ -123,6 +154,27 @@ public final class DocumentStore {
     public func say(_ text: String) {
         if let onNotice { onNotice(text) } else if !notices.contains(text) { notices.append(text) }
     }
+    /// Said once what's going on now is over, so that no other word takes its place.
+    private func sayNext(_ text: String) {
+        DispatchQueue.main.async { [weak self] in self?.say(text) }
+    }
+
+    /// The document has another password than the one the person set here.
+    func sayPasswordDropped() {
+        sayNext(
+            Loc.t(
+                "The password you set here isn’t in use: it wasn’t saved before the file got another one. This document has the file’s password now. You can set yours again."
+            ))
+    }
+
+    /// The AI lock is back after an unlock (D929).
+    func sayLockIsBack() {
+        sayNext(
+            Loc.t(
+                "AI requests for this document use only on-device models again. You had turned that off, but it wasn’t saved before the document locked. You can turn it off again."
+            ))
+    }
+
     /// The document's contents are being made for its own file (`SessionFile.willSave`), for
     /// the save with that ticket.
     @ObservationIgnored public var onWillSaveFile: ((SaveTicket) -> Void)?
@@ -143,6 +195,9 @@ public final class DocumentStore {
     /// Where the document's file was when it was last opened or saved: an answer to `passwordGone` is
     /// about that file only (D880).
     @ObservationIgnored var savedAt: URL?
+    /// The file being read into it now: AppKit says where a document lies only once it has been read. Not
+    /// while it's read as a copy of the document there.
+    @ObservationIgnored var readingFrom: URL?
     /// Its id is settled in memory, and not in its file yet (D876).
     @ObservationIgnored var newID: NewID?
     /// The id it was found to have when it opened (`SessionFile.identify`), or was given since.
@@ -190,7 +245,18 @@ public final class DocumentStore {
     @ObservationIgnored var isNewCopy = false
     /// Something changed that isn't an undoable edit, and the person asked for it: the document is
     /// to be saved.
-    @ObservationIgnored public var onNeedsSave: (() -> Void)?
+    @ObservationIgnored public var onNeedsSave: (() -> Void)? {
+        didSet {
+            guard let onNeedsSave, needsSaveWaits else { return }
+            needsSaveWaits = false
+            onNeedsSave()
+        }
+    }
+    /// It changed so before it had a window to hear of it.
+    @ObservationIgnored private var needsSaveWaits = false
+    func needsSave() {
+        if let onNeedsSave { onNeedsSave() } else { needsSaveWaits = true }
+    }
     /// Conflict copies merged into this document, until a save has written their merge
     /// (OPN-325). One per document, whichever window merges (OPN-338), and it lives as long as
     /// the store, so a save that ends after the window went away still counts (round 3, i2).
@@ -201,6 +267,17 @@ public final class DocumentStore {
     /// True while observers hear about someone else's edit: views follow it without
     /// moving this person's canvas, selection or camera.
     @ObservationIgnored public private(set) var applyingRemote = false
+
+    /// The document's content is sealed by its password, and a placeholder is shown in its place. Nothing
+    /// goes into that: every edit is turned away until the password opens the document (`commit`).
+    public internal(set) var isLocked = false
+    /// Captures that waited for the document's password and are in it now, by id, until a save that
+    /// holds them is written: they're kept until then (D922).
+    @ObservationIgnored var landedCaptures: [String: LandedCapture] = [:]
+    /// Those that may be for this document, or for a copy of it, or for another that lay in its place.
+    var askedCaptures: [AskedCapture] = []
+    /// What the person is told of an edit that is.
+    static var lockedMessage: String { Loc.t("Enter the document’s password to change this") }
 
     /// Changes under way, one inside another, and what waits for them to be whole.
     @ObservationIgnored private var changing = 0
@@ -272,8 +349,10 @@ public final class DocumentStore {
     /// Why Set Password… and Remove Password change nothing while the document is read-only:
     /// no save would write the file with the new password, so the Keychain and the key stay
     /// as they are. Nil while it isn't.
+    /// Nor while its file has another password than the one known here (OPN-514): that's entered first.
     public var passwordRefusal: String? {
-        readOnlyMessage == nil ? nil : Loc.t("This document is read only: its password stays as it is")
+        if readOnlyMessage != nil { return Loc.t("This document is read only: its password stays as it is") }
+        return saveRefusal
     }
 
     /// Who is told, with `readOnlyMessage`, when an edit is turned away because the document
@@ -303,12 +382,16 @@ public final class DocumentStore {
     }
 
     /// Applies a new edit and registers it for undo. Turned away while the document is
-    /// read-only (`unloadedTypes`), or view only in a live session. Returns whether it applied
+    /// read-only (`unloadedTypes`) or locked, or view only in a live session. Returns whether it applied
     /// (an empty edit counts as applied). An edit that makes the document read-only (a change
     /// on disk bringing a type that didn't load) applies, and every undo step goes with it.
     @discardableResult
     public func commit(_ patch: Patch) -> Bool {
         guard !patch.isEmpty else { return true }
+        if isLocked {
+            refuseReadOnly(Self.lockedMessage)
+            return false
+        }
         if let why = readOnlyMessage {
             refuseReadOnly(why)
             return false
@@ -367,6 +450,7 @@ public final class DocumentStore {
         var model = model
         // Unlocked: what was put into the placeholder meanwhile isn't a step of the document's (D921).
         if ai.sealed { forgetHistory() }
+        isLocked = false
         fileHasLock = model.aiLocalOnly
         let kept = ai.read(fileFlag: model.aiLocalOnly)
         let lockKept = kept != model.aiLocalOnly
@@ -387,12 +471,23 @@ public final class DocumentStore {
     /// and its flag is never used. Heard by step observers as a whole replacement. The undo and redo
     /// steps go first: each holds some of the content, and would put it over the placeholder (D921).
     public func seal(showing placeholder: DocumentModel) {
+        // Not a new document's own placeholder, before anything was read.
+        if ai.hasRead { isLocked = true }
         ai.contentSealed()
         forgetHistory()
+        // Asked again once it's unlocked.
+        askedCaptures = []
         self.model = placeholder
         revision += 1
         notifyReplaced()
         step(nil)
+    }
+
+    /// The document is locked: its chats go from what's kept to compare them with the file's and this device's.
+    /// All of that is made anew when it's unlocked.
+    func forgetChats() {
+        (chatsOnDisk, shownChats, savedChats, savingChats) = (nil, nil, nil, nil)
+        (heldChats, chatsMadeHere, chatsMadeAfter) = ([:], [], [:])
     }
 
     /// No step taken so far can be undone or redone, here or in the live session.
@@ -467,6 +562,10 @@ public final class DocumentStore {
     /// was turned away (`commit`).
     @discardableResult
     public func commitDocument(_ actionName: String, focus: CanvasID, _ body: (inout DocumentModel) -> Void) -> Patch? {
+        guard !isLocked else {
+            refuseReadOnly(Self.lockedMessage)
+            return nil
+        }
         var after = model
         body(&after)
         let patch = model.canvasSetPatch(to: after, focus: focus, actionName: actionName)
@@ -546,6 +645,87 @@ public final class DocumentStore {
         ai.setDoubt(nil)
     }
 
+    /// It isn't known what the document's own file holds now, so whether it has the lock (OPN-514): it
+    /// counts as locked, whatever the session or the person says of the lock otherwise.
+    func doubtFile(_ why: FileDoubt) { ai.setFileDoubt(why) }
+
+    /// The file was read again, and its lock taken.
+    func noFileDoubt() { ai.setFileDoubt(nil) }
+
+    /// Why nothing is saved over the document's own file now, or nil: it holds something sealed with
+    /// another password, and what that is, a lock among it, would be lost.
+    public var saveRefusal: String? {
+        switch ai.fileDoubt {
+        case nil, .unread: return nil
+        case _ where ai.sealed: return Self.lockedMessage
+        case .changed, .unlocking: return Self.changedMeanwhile
+        case .notHere: return Self.fileIsNotHere(on: .current)
+        case .sealed where isFileAway: return Self.fileIsAway(on: .current)
+        case .sealed: return Self.anotherPassword
+        }
+    }
+
+    /// The file has another password, which is to be asked for: not only a change that's about to be taken in.
+    public var wantsFilePassword: Bool { ai.fileDoubt == .sealed && !ai.sealed }
+
+    /// The file changed, and can't be downloaded.
+    public var waitsForDownload: Bool { ai.fileDoubt == .notHere && !ai.sealed }
+
+    /// Nothing is saved over the file until something is done about it: the person is told, and asked before edits
+    /// are lost (D927, D929).
+    public var isHeld: Bool { wantsFilePassword || waitsForDownload }
+
+    static func fileIsNotHere(on device: HostDevice) -> String {
+        device == .mac
+            ? Loc.t(
+                "This document’s file was changed somewhere else, and that version hasn’t been downloaded from iCloud. That takes a connection. Until it’s here, nothing is saved over it. To keep what’s here now, use Save As to make another document of it."
+            )
+            : Loc.t(
+                "This document’s file was changed somewhere else, and that version hasn’t been downloaded from iCloud. That takes a connection. Until it’s here, nothing is saved over it. To keep what’s here now, export it, or use Save Canvas as Document for each canvas."
+            )
+    }
+
+    /// Save As over a file that may be the one that's gone.
+    static var maybeItsOwn: String {
+        Loc.t(
+            "The file you chose has a password that isn’t known here. It may be this document’s own file, moved there, so it isn’t replaced. Choose another name."
+        )
+    }
+
+    /// That file is gone. Nothing is saved in its place (D929), so this says where what's here can go.
+    static func fileIsAway(on device: HostDevice) -> String {
+        device == .mac
+            ? Loc.t(
+                "This document’s file was given another password somewhere else, and now it can’t be found. It may come back, so nothing is saved in its place. To keep what’s here, use Save As to make another document of it."
+            )
+            : Loc.t(
+                "This document’s file was given another password somewhere else, and now it can’t be found. It may come back, so nothing is saved in its place. To keep what’s here, export it, or use Save Canvas as Document for each canvas."
+            )
+    }
+
+    nonisolated static var changedMeanwhile: String {
+        Loc.t(
+            "The file was changed somewhere else. That change is added here first, and then it’s saved."
+        )
+    }
+
+    nonisolated static var anotherPassword: String {
+        Loc.t(
+            "This document’s file was given another password somewhere else. Enter it first, so nothing is saved over what’s in the file."
+        )
+    }
+
+    /// This window's content was saved while it wasn't known whether the file had the lock: into the file, or
+    /// as another one, which is the document's from here on (`isAnother`). What was written has the lock, and
+    /// so has the window.
+    func savedInDoubt(asAnother isAnother: Bool = false) {
+        guard let doubt = ai.fileDoubt else { return }
+        // It came while the save was under way, whose contents know nothing of it: the file is read next.
+        if !isAnother, doubt == .changed || doubt == .unlocking { return }
+        lockCopy(.fileUnread)
+        if isAnother || ai.fileDoubt == .unread { noFileDoubt() }
+    }
+
     /// What `CollabCenter.separate` changes of the AI lock.
     struct LockState {
         fileprivate var doubt: SessionDoubt?
@@ -613,6 +793,8 @@ public final class DocumentStore {
     @discardableResult
     public func setAILocalOnly(_ on: Bool) -> Bool {
         guard ai.flagGoverns || (on && ai.canChangeLock) else { return false }
+        if !on { noFileDoubt() }
+        lockWasTurnedOff = false
         if !on, ai.doubt != nil {
             onDoubtLifted?()
             noDoubt()

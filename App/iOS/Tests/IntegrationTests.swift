@@ -46,6 +46,53 @@ extension HostedTests {
             #expect(WidgetSnapshot.read(from: group)?.inbox.contains(text) == true)
         }
 
+        /// Refused text with no sheet to go back to: Quick Capture opens with it and the reason, and no map
+        /// is made. One that is open keeps what is typed in it.
+        @Test func refusedTextGoesBackIntoQuickCapture() throws {
+            let scene = TouchScene()
+            Integrations.shared.giveBack("Call the notary", for: "Plan", in: scene)
+            let sheet = try #require(scene.capture)
+            #expect(sheet.text == "Call the notary" && sheet.problem == "This couldn’t be added to “Plan”.")
+            sheet.text = "Buy stamps"
+            Integrations.shared.giveBack("Call the notary", for: "Plan", in: scene)
+            #expect(scene.capture === sheet && sheet.text == "Call the notary\nBuy stamps")
+            #expect(scene.document == nil)
+        }
+
+        /// A capture for a map that's locked, open in a window or closed: the map doesn't change, the
+        /// capture is kept, and the person is told.
+        @Test func aCaptureForALockedMapWaits() async throws {
+            let folder = FileManager.default.temporaryDirectory.appending(path: "waiting-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let waiting = WaitingCaptures(folder: folder, secrets: MemorySecrets())
+            let url = FileManager.default.temporaryDirectory.appending(path: "locked-\(UUID().uuidString).nexus")
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            let plan = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            let sealed = try PackageCrypto.encrypt(NexusPackage.files(for: plan), with: key)
+            try NexusPackage.directoryWrapper(from: sealed).write(to: url, options: .atomic, originalContentsURL: nil)
+            let idea = CaptureComposer.Result.items([.init(text: "Call the notary")])
+            func add() async -> CaptureLanding {
+                await WaitingCaptures.$current.withValue(waiting) {
+                    await withCheckedContinuation { landed in
+                        Integrations.shared.add(idea, to: url) { landing, _ in landed.resume(returning: landing) }
+                    }
+                }
+            }
+            #expect(await add() == .waits, "closed")
+            let scene = TouchScene()
+            Integrations.shared.attach(scene)
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            #expect(m.document.store.isLocked)
+            let locked = m.document.store.model
+            #expect(await add() == .waits, "open")
+            #expect(m.document.store.model == locked)
+            try WaitingCaptures.$current.withValue(waiting) { try m.document.unlock(password: "elsewhere") }
+            let c = m.controller.canvas
+            #expect(c.nodes.values.count { $0.text == "Call the notary" } == 2)
+            await m.document.close()
+        }
+
         @Test func theShortcutsActionsRun() async throws {
             #expect(Preferences.shared.bool("integrations.shortcuts"), "on by default")
             let add = AddIdeaToInbox()

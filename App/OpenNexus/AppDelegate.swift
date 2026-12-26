@@ -38,12 +38,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = AppDocumentController()
         launchedAtLogin = QuickCapture.launchedAtLogin
         NSApp.mainMenu = MainMenu.build(registry: .standard, profile: .openNexus)
+        // What a crash left of a document's content outside it.
+        PrivateFiles.shared.removeLeftovers()
         AppPreferences.shared.start()
         Integrations.shared.start()
         // Formulas typeset in the background on the canvas; the engine starts now (M48).
         MathEngine.defersOnMainThread = true
         MathEngine.shared.warmUp()
     }
+
+    func applicationWillTerminate(_ notification: Notification) { PrivateFiles.shared.removeAll() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !launchedAtLogin { Onboarding.launch() }

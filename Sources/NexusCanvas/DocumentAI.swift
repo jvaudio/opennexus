@@ -29,6 +29,8 @@ public enum SessionAILock: Equatable, Sendable {
 ///   counts as locked);
 /// - true (locked) while the document is or has been in a session this copy isn't in now, and
 ///   nothing says how that stands (`SessionDoubt`, D878);
+/// - true (locked) while the document's own file holds something this window couldn't read
+///   (`FileDoubt`, OPN-514): the lock may have been set in it;
 /// - otherwise the document's own flag (`DocumentModel.aiLocalOnly`, OPN-126).
 ///
 /// **Only the lock control unlocks.** On this device, only the control (the AI panel's
@@ -60,6 +62,8 @@ public final class DocumentAI {
     public private(set) var sessionLock: SessionAILock?
     /// Why it isn't known whether the document's session, which this copy isn't in, is locked.
     public private(set) var doubt: SessionDoubt?
+    /// Why it isn't known what the document's own file holds now.
+    public private(set) var fileDoubt: FileDoubt?
     /// Why the lock kept for the next read is there (`keepLockForReading`).
     @ObservationIgnored private(set) var keptReason: AILockReason?
     /// The document is in a live session.
@@ -181,7 +185,9 @@ public final class DocumentAI {
 
     /// Whether the document counts as locked for AI, for any reason: what the lock control
     /// shows. The same as `!allowsCloud`, but observable.
-    public var locksCloud: Bool { isClosed || sealed || sessionLocks || doubt != nil || localOnly }
+    public var locksCloud: Bool {
+        isClosed || sealed || sessionLocks || doubt != nil || fileDoubt != nil || localOnly
+    }
 
     /// Whether the live session keeps the document locked, whatever its flag.
     private var sessionLocks: Bool {
@@ -194,12 +200,16 @@ public final class DocumentAI {
     /// Whether the document's own flag is what governs the lock now, so the control may
     /// change it: the content is read, there's no live session, the document is open.
     /// A doubt that can be settled only by the other window's session isn't this one's to lift.
-    public var flagGoverns: Bool { !isClosed && !sealed && !inSession && doubt != .otherWindow }
+    /// Nor is one that the file's new password settles.
+    public var flagGoverns: Bool {
+        !isClosed && !sealed && !inSession && doubt != .otherWindow && (fileDoubt == nil || fileDoubt == .unread)
+    }
 
     /// Whether the control may change the lock now: where the flag governs, or, in a live
     /// session that isn't locked, to lock it for everyone.
     public var canChangeLock: Bool {
-        flagGoverns || (!isClosed && !sealed && !localOnly && sessionLock == .unlocked(canLock: true))
+        flagGoverns
+            || (!isClosed && !sealed && !localOnly && fileDoubt == nil && sessionLock == .unlocked(canLock: true))
     }
 
     /// The document's content was read from its file (opened, reverted, a version restored,
@@ -245,6 +255,13 @@ public final class DocumentAI {
         publish()
     }
 
+    /// It isn't known what the document's own file holds, or it is again (nil).
+    func setFileDoubt(_ why: FileDoubt?) {
+        guard why != fileDoubt else { return }
+        fileDoubt = why
+        publish()
+    }
+
     /// The session locked the document while its content is sealed: the flag is kept, for
     /// when the content is read again (`read`).
     func keepLockForReading(_ why: AILockReason?) {
@@ -270,7 +287,7 @@ public final class DocumentAI {
     /// The lock as the document stands.
     private func publish() {
         guard !isClosed else { return }
-        let value: Bool? = sealed ? nil : localOnly || sessionLocks || doubt != nil
+        let value: Bool? = sealed ? nil : localOnly || sessionLocks || doubt != nil || fileDoubt != nil
         lock.set(value)
         onPublish?(value)
     }

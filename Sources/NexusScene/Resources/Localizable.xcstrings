@@ -225,6 +225,10 @@
       "comment" : "Text with values filled in (AISettingsView.swift)",
       "extractionState" : "migrated"
     },
+    "You captured this on %@ for a map that was locked. This one may be a copy of it, or another map in its place." : {
+      "comment" : "Text with values filled in (AskedCaptureView.swift)",
+      "extractionState" : "migrated"
+    },
     "You haven’t agreed to send AI requests to this provider yet." : {
       "comment" : "UI text (Provider.swift)",
       "extractionState" : "migrated"
@@ -1509,6 +1513,90 @@
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
+    "“%@” has another password now" : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "Its file was changed somewhere else and has another password. Until you enter it, nothing is saved over the file, and AI requests use only on-device models." : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "Close Without Saving" : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "That’s the file’s new password. This window has edits from before it: enter the earlier password first, then the new one." : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file has another password now. Until you enter it, AI requests use only on-device models." : {
+      "comment" : "UI text (SessionLockMemory.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file couldn’t be read after it changed, so its AI requests use only on-device models, in case someone turned this on" : {
+      "comment" : "UI text (SessionLockMemory.swift)",
+      "extractionState" : "migrated"
+    },
+    "That’s the password from before. A new one was set here, and it’s the one that opens this window. It goes into the file with the next save." : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file can’t be found now. Enter its new password once it’s back, or save what’s here as another document." : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "Save As…" : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "The password you set here isn’t in use: it wasn’t saved before the file got another one. This document has the file’s password now. You can set yours again." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "AI requests for this document use only on-device models again. You had turned that off, but it wasn’t saved before the document locked. You can turn it off again." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file was given another password somewhere else, and now it can’t be found. It may come back, so nothing is saved in its place. To keep what’s here, use Save As to make another document of it." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file was given another password somewhere else, and now it can’t be found. It may come back, so nothing is saved in its place. To keep what’s here, export it, or use Save Canvas as Document for each canvas." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "The file was changed somewhere else. That change is added here first, and then it’s saved." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "The file you chose has a password that isn’t known here. It may be this document’s own file, moved there, so it isn’t replaced. Choose another name." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "“%@” can’t be saved now" : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file was changed somewhere else, and that version hasn’t been downloaded from iCloud. That takes a connection. Until it’s here, nothing is saved over it. To keep what’s here now, use Save As to make another document of it." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file was changed somewhere else, and that version hasn’t been downloaded from iCloud. That takes a connection. Until it’s here, nothing is saved over it. To keep what’s here now, export it, or use Save Canvas as Document for each canvas." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file isn’t where it was, and nothing was saved. Enter the document’s password, then save it again." : {
+      "comment" : "UI text (ChangedFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file couldn’t be read after it changed, so this copy couldn’t tell whether someone had turned this on. You can turn it off." : {
+      "comment" : "UI text (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
+    "This document’s file was given another password somewhere else. Enter it first, so nothing is saved over what’s in the file." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
     "Your on-device AI setting didn’t reach the others" : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
@@ -1915,6 +2003,10 @@
     },
     "“%@” is already open in another window" : {
       "comment" : "Text with values filled in (TouchScene.swift)",
+      "extractionState" : "migrated"
+    },
+    "“%@” is locked. This is added once you open it with its password." : {
+      "comment" : "Text with values filled in (WaitingCaptures.swift)",
       "extractionState" : "migrated"
     },
     "“%@” is open in another window that couldn’t be brought forward" : {
@@ -3997,6 +4089,10 @@
       "comment" : "UI text (DFD.swift)",
       "extractionState" : "migrated"
     },
+    "A recording was dropped because the document was locked before it could be added." : {
+      "comment" : "UI text (AIMessagesView.swift)",
+      "extractionState" : "migrated"
+    },
     "A sample map in the chosen theme, node style and colour theme" : {
       "comment" : "UI text (SettingsCards.swift)",
       "extractionState" : "migrated"
@@ -4297,6 +4393,10 @@
       "comment" : "UI text (CanvasAccessibility.swift)",
       "extractionState" : "migrated"
     },
+    "Add to This Map" : {
+      "comment" : "UI text (AskedCaptureView.swift)",
+      "extractionState" : "migrated"
+    },
     "Add topic" : {
       "comment" : "UI text (TouchTextEditor.swift)",
       "extractionState" : "migrated"
@@ -4328,6 +4428,30 @@
     "Added %@ from another Mac" : {
       "comment" : "Text with values filled in (Sync.swift)",
       "extractionState" : "migrated"
+    },
+    "Added %lld captures that waited" : {
+      "comment" : "Count phrase with plural variants (WaitingCaptures.swift)",
+      "extractionState" : "migrated",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Added %lld capture that waited"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Added %lld captures that waited"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "Advanced layout" : {
       "comment" : "UI text (FormatPanelMap.swift)",
@@ -5345,6 +5469,10 @@
       "comment" : "UI text (IntegrationSupport.swift)",
       "extractionState" : "migrated"
     },
+    "Captures are waiting for a locked map and can’t be opened right now. They’re kept." : {
+      "comment" : "UI text (WaitingCaptures.swift)",
+      "extractionState" : "migrated"
+    },
     "Caret at end" : {
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
@@ -6057,6 +6185,10 @@
       "comment" : "UI text (CanvasController+Styling.swift)",
       "extractionState" : "migrated"
     },
+    "Copy and Remove" : {
+      "comment" : "UI text (AskedCaptureView.swift)",
+      "extractionState" : "migrated"
+    },
     "Copy as Image" : {
       "comment" : "Command title (menus, palette, cheat sheet, Settings › Shortcuts)",
       "extractionState" : "migrated"
@@ -6759,6 +6891,10 @@
     },
     "Don’t show tips" : {
       "comment" : "UI text (TourViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "Does this belong in this map?" : {
+      "comment" : "UI text (AskedCaptureView.swift)",
       "extractionState" : "migrated"
     },
     "Done" : {
@@ -8973,6 +9109,10 @@
       "comment" : "Settings row",
       "extractionState" : "migrated"
     },
+    "Keep Waiting" : {
+      "comment" : "UI text (AskedCaptureView.swift)",
+      "extractionState" : "migrated"
+    },
     "Keeps library folders in step through your bucket in Settings › Sync" : {
       "comment" : "Settings row detail",
       "extractionState" : "migrated"
@@ -11183,6 +11323,10 @@
     },
     "OpenNexus Help" : {
       "comment" : "UI text (AppDelegate.swift)",
+      "extractionState" : "migrated"
+    },
+    "OpenNexus is asking whether to send an AI request. Answer that first." : {
+      "comment" : "UI text (CanvasController+Lock.swift)",
       "extractionState" : "migrated"
     },
     "OpenNexus is open source" : {
@@ -14353,6 +14497,10 @@
       "comment" : "UI text (CanvasController+AI.swift)",
       "extractionState" : "migrated"
     },
+    "The canvas is gone, so what was made for it wasn’t added." : {
+      "comment" : "UI text (CanvasController.swift)",
+      "extractionState" : "migrated"
+    },
     "The canvas “%@”" : {
       "comment" : "Text with values filled in (SyncViews.swift)",
       "extractionState" : "migrated"
@@ -14593,6 +14741,14 @@
       "comment" : "UI text (CanvasController+Files.swift)",
       "extractionState" : "migrated"
     },
+    "This couldn’t be added to “%@”." : {
+      "comment" : "Text with values filled in (WaitingCaptures.swift)",
+      "extractionState" : "migrated"
+    },
+    "This couldn’t be added to “%@”. It’s in a new map of its own, which has no password." : {
+      "comment" : "Text with values filled in (WaitingCaptures.swift)",
+      "extractionState" : "migrated"
+    },
     "This document" : {
       "comment" : "UI text (DocumentFiles.swift)",
       "extractionState" : "migrated"
@@ -14667,6 +14823,10 @@
     },
     "This Mac" : {
       "comment" : "Settings option",
+      "extractionState" : "migrated"
+    },
+    "This map is locked. Open it with its password first." : {
+      "comment" : "UI text (CanvasController+Lock.swift)",
       "extractionState" : "migrated"
     },
     "This map needs JavaScript to show." : {
