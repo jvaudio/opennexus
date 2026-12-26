@@ -467,6 +467,7 @@ public enum CanvasBuilder {
             if let r = t.ref { refs[r] = id }
             report.topics += 1
         }
+        let ranges = rangeLevels(ic)
         /// The connections of the topics that start a tree of their own.
         var continued: [(from: NodeID, to: NodeID, label: String)] = []
         /// Each topic and then what is under it, before the next: that is the order of their ids.
@@ -474,7 +475,9 @@ public enum CanvasBuilder {
             var left = topics.reversed().map { (topic: $0, parent: parent, depth: 1) }
             while let (t, parent, depth) = left.popLast() {
                 let id = c.makeNodeID()
-                let isTooDeep = depth >= max(levels, 1)
+                // A summary's range stays under its parent, or it isn't drawn: the parent starts the tree then.
+                let range = t.ref.flatMap { ranges[$0] } ?? 0
+                let isTooDeep = depth >= max(levels, 1) || (range > 0 && range < levels && depth + range >= levels)
                 c.nodes[id] = Node(text: t.text, kind: isTooDeep ? .floating : .topic)
                 apply(t, to: id)
                 if isTooDeep {
@@ -641,6 +644,26 @@ public enum CanvasBuilder {
         report.callouts += c.callouts.count
         report.canvases += 1
         return c
+    }
+
+    /// For each topic with a summary over children of its, by ref: how many levels under it are to stay in its
+    /// tree. That is one, and more when a child of its has a summary over its own.
+    private static func rangeLevels(_ ic: ICanvas) -> [String: Int] {
+        let parents = Set(ic.summaries.map(\.parent))
+        guard !parents.isEmpty else { return [:] }
+        var topics = [ic.root] + ic.floating + ic.summaries.map(\.topic)
+        var i = 0
+        while i < topics.count {
+            topics += topics[i].children
+            i += 1
+        }
+        var out: [String: Int] = [:]
+        // Children come after their parents in the list, so backwards each finds its own done.
+        for t in topics.reversed() {
+            guard let ref = t.ref, parents.contains(ref) else { continue }
+            out[ref] = 1 + (t.children.compactMap { $0.ref.flatMap { out[$0] } }.max() ?? 0)
+        }
+        return out
     }
 
     /// `ic` as a fragment to paste where a topic may have `levels` under it, itself among them: every tree of

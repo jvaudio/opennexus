@@ -332,8 +332,9 @@ final class Integrations: NSObject {
             NewDocument.make(model: doc)
             return
         }
-        guard case .items(let items) = result, !items.isEmpty else { return }
-        let url = target ?? defaultCaptureTarget()
+        let items = result.items
+        guard !items.isEmpty else { return }
+        let url = result.destination(target ?? defaultCaptureTarget(), inbox: Inbox.url)
         if url == Inbox.url { Inbox.ensure() }
         let wasOpen = NSDocumentController.shared.document(for: url)
         NSDocumentController.shared.openDocument(withContentsOf: url, display: false) { doc, _, _ in

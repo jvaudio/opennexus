@@ -225,8 +225,9 @@ final class Integrations {
             frontScene?.newDocument(doc)
             return
         }
-        guard case .items(var items) = result, !items.isEmpty else { return }
-        let url = target ?? TouchLibrary.inboxURL
+        var items = result.items
+        guard !items.isEmpty else { return }
+        let url = result.destination(target ?? TouchLibrary.inboxURL, inbox: TouchLibrary.inboxURL)
         if url == TouchLibrary.inboxURL { TouchLibrary.ensureInbox() }
         if let open = openDocument(url) {
             let store = open.document.store

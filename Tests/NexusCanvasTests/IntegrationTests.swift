@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import NexusInterchange
 import NexusWidgetsUI
 import Testing
 
@@ -26,6 +27,27 @@ import Testing
         }
         let c = doc.orderedCanvases[0]
         #expect(c.validate().isEmpty && c.nodes[c.root]?.text == "Ideas" && c.nodes.count == 5)
+    }
+
+    /// A text for a new map whose chain is too long to draw goes to the Inbox, wherever captures are sent (D914):
+    /// the user asked for a map, not for topics in the last one.
+    @Test func aCaptureTooLongForAMapIsForTheInbox() throws {
+        func outline(_ n: Int) -> String {
+            (1...n).map { String(repeating: "  ", count: $0 - 1) + "t\($0)\n" }.joined()
+        }
+        let long = outline(LongestChain.limit + 1)
+        let r = try #require(CaptureComposer.compose(long, multiline: "map"))
+        guard case .inbox(let items) = r else { Issue.record("not for the Inbox"); return }
+        #expect(items.map(\.text) == ["t1"] && items[0].children.count == LongestChain.limit)
+        let (last, inbox) = (URL(fileURLWithPath: "/last.nexus"), URL(fileURLWithPath: "/Inbox.nexus"))
+        #expect(r.destination(last, inbox: inbox) == inbox)
+        // The same text as topics goes where captures go, and one within the limit is a map.
+        let plain = try #require(CaptureComposer.compose(long))
+        #expect(plain == .items(items) && plain.destination(last, inbox: inbox) == last)
+        guard case .map? = CaptureComposer.compose(outline(LongestChain.limit), multiline: "map") else {
+            Issue.record("map")
+            return
+        }
     }
 
     @Test func inboxAppendIsOneUndoStep() throws {
