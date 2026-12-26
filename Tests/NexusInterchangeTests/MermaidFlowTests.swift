@@ -388,6 +388,30 @@ import Testing
         #expect(netReport.lines == ["Mermaid styling and click handlers"])
     }
 
+    /// Statements may begin on the header's line, but not in its comment.
+    @Test func aHeadersCommentHoldsNoStatement() throws {
+        for (header, steps) in [
+            ("graph TD %% note; A-->B", ["C"]), ("graph TD; A-->B", ["A", "B", "C"]),
+            ("graph TD; A-->B %% note; D-->E", ["A", "B", "C"]),
+        ] {
+            let c = try load("\(header)\nC\n").canvas
+            let texts = c.tops.flatMap { c.subtree($0) }.compactMap { c.nodes[$0]?.text }
+            // Without the root made to hold several steps, which has the file's name.
+            #expect(texts.filter { $0 != "f" }.sorted() == steps, "\(header)")
+        }
+    }
+
+    /// A flowchart keeps no style classes: one given on the step is reported as `class A red` is, and
+    /// the step and its line stay.
+    @Test func aStepsStyleClassIsReported() throws {
+        let plain = try load("flowchart TD\nA[\"Start\"] --> B\n").canvas
+        for text in ["A[\"Start\"]:::red --> B", "A[\"Start\"] --> B\nclass A red"] {
+            let r = try load("flowchart TD\n\(text)\n")
+            #expect(Flow(r.canvas, title: nil) == Flow(plain, title: nil))
+            #expect(r.report.lines == ["Mermaid styling and click handlers"], "\(text)")
+        }
+    }
+
     /// The report names the first statements it can't read, cut short, and counts the rest.
     @Test func unreadableStatementsAreNamed() throws {
         let long = "no " + String(repeating: "x", count: 100)
