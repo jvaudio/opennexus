@@ -430,9 +430,9 @@ extension DocumentWindowController {
         return (field, remember)
     }
 
-    /// The file was changed elsewhere and can't be downloaded: as with another password, but there's nothing to
-    /// enter.
-    private func sayNotDownloaded(_ window: NSWindow) -> Bool {
+    /// The file was changed elsewhere and can't be downloaded, or keeps changing: as with another password, but
+    /// there's nothing to enter.
+    private func sayNotSaved(_ window: NSWindow) -> Bool {
         let alert = NSAlert()
         alert.messageText = FilePassword.title(document_.displayName ?? Loc.t("This document"), document_.store)
         alert.informativeText = FilePassword.message(hint: nil, document_.store)
@@ -458,7 +458,7 @@ extension DocumentWindowController {
     func promptFilePassword() -> Bool {
         guard let window else { return false }
         if let asking = filePasswordSheet, window.sheets.contains(asking) { return true }
-        if document_.store.waitsForDownload { return sayNotDownloaded(window) }
+        if document_.store.waitsForFile { return sayNotSaved(window) }
         let alert = NSAlert()
         alert.messageText = FilePassword.title(document_.displayName ?? Loc.t("This document"))
         alert.informativeText = FilePassword.message(hint: document_.filePasswordHint, document_.store)

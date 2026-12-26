@@ -1351,9 +1351,15 @@ open class FileBaseDocument: NSDocument {
                 return completionHandler(asked || isImplicit ? CocoaError(.userCancelled) : Self.readOnlyError(why))
             }
             if save.refusal == .changed {
-                if self.lockedFiles == nil { self.store.say(DocumentStore.changedMeanwhile) }
+                self.store.fileIsRestless(stoppedSave: true)
                 // Once AppKit is done with this save: reading the file waits for its turn.
                 DispatchQueue.main.async { [weak self] in self?.takeChange() }
+                // It has been so for a while: as when that's known before the save.
+                if self.store.isHeld, !isImplicit, let why = self.store.saveRefusal {
+                    let asked = self.askForFilePassword()
+                    return completionHandler(asked ? CocoaError(.userCancelled) : Self.readOnlyError(why))
+                }
+                if self.lockedFiles == nil { self.store.say(DocumentStore.changedMeanwhile) }
                 return completionHandler(CocoaError(.userCancelled))
             }
             completionHandler(error)

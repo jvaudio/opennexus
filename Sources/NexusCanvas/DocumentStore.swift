@@ -130,6 +130,13 @@ public final class DocumentStore {
     @ObservationIgnored var download: @MainActor (URL) async throws -> Void = { try await CloudDownload.download($0) }
     /// Called once the file was read, and before anything is made of that (tests).
     @ObservationIgnored var onRead: (() -> Void)?
+    /// Since when something else has been writing the file without a pause, or has stopped each save here.
+    struct Unrest {
+        var since: ContinuousClock.Instant
+        var last: ContinuousClock.Instant
+        var hasStoppedSave = false
+    }
+    @ObservationIgnored var unrest: Unrest?
     /// What time it is; tests have their own.
     @ObservationIgnored var clock: () -> ContinuousClock.Instant = { .now }
     /// The same for what the saves under way write, by their number.
@@ -660,6 +667,7 @@ public final class DocumentStore {
         switch ai.fileDoubt {
         case nil, .unread: return nil
         case _ where ai.sealed: return Self.lockedMessage
+        case .changed where keepsChanging: return Self.fileKeepsChanging(on: .current)
         case .changed, .unlocking: return Self.changedMeanwhile
         case .notHere: return Self.fileIsNotHere(on: .current)
         case .sealed where isFileAway: return Self.fileIsAway(on: .current)
@@ -673,9 +681,51 @@ public final class DocumentStore {
     /// The file changed, and can't be downloaded.
     public var waitsForDownload: Bool { ai.fileDoubt == .notHere && !ai.sealed }
 
+    /// The file changed, and nothing is known to end that soon: it can't be downloaded, or it keeps changing.
+    public var waitsForFile: Bool { waitsForDownload || ai.fileDoubt == .changed && keepsChanging }
+
     /// Nothing is saved over the file until something is done about it: the person is told, and asked before edits
     /// are lost (D927, D929).
-    public var isHeld: Bool { wantsFilePassword || waitsForDownload }
+    public var isHeld: Bool { wantsFilePassword || waitsForFile }
+
+    /// The file was half written when it was last looked at, or a save was stopped because it had changed, and none
+    /// has got through since. The next may.
+    public var isRestless: Bool { unrest != nil && !ai.sealed }
+
+    /// That has gone on for so long that the person is told.
+    private var keepsChanging: Bool {
+        guard isRestless, let unrest else { return false }
+        return unrest.last - unrest.since >= Self.unrestLimit
+    }
+    /// A sync app has most documents in place within a second or two.
+    static let unrestLimit = Duration.seconds(10)
+    /// With more between two changes they're two, not one that goes on.
+    static let unrestPause = Duration.seconds(60)
+
+    /// The file was found half written, or changed as a save was about to go over it.
+    public func fileIsRestless(stoppedSave: Bool = false) {
+        let now = clock()
+        var unrest = unrest ?? Unrest(since: now, last: now)
+        if now - unrest.last > Self.unrestPause { unrest = Unrest(since: now, last: now) }
+        unrest.last = now
+        if stoppedSave { unrest.hasStoppedSave = true }
+        self.unrest = unrest
+    }
+
+    /// The file was read whole. If it has stopped a save, only one that gets through ends that.
+    func fileHasSettled() {
+        if unrest?.hasStoppedSave == false { unrest = nil }
+    }
+
+    static func fileKeepsChanging(on device: HostDevice) -> String {
+        device == .mac
+            ? Loc.t(
+                "Something else keeps changing this document’s file, such as an app that syncs it. Until that stops, nothing is saved over the file. To keep what’s here now, use Save As to make another document of it."
+            )
+            : Loc.t(
+                "Something else keeps changing this document’s file, such as an app that syncs it. Until that stops, nothing is saved over the file. To keep what’s here now, export it, or use Save Canvas as Document for each canvas."
+            )
+    }
 
     static func fileIsNotHere(on device: HostDevice) -> String {
         device == .mac

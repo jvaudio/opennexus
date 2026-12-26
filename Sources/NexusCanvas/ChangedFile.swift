@@ -67,9 +67,11 @@ extension SessionFile {
         let file = onDisk(at: url)
         store.onRead?()
         guard KnownFile(at: url)?.stamp == look?.stamp else {
+            store.fileIsRestless()
             lookSoon(store, again)
             return (.unsettled, nil)
         }
+        store.fileHasSettled()
         return (file, look)
     }
 
@@ -340,8 +342,6 @@ extension SessionFile {
             }
             return Data(hash.finalize())
         }
-    }
-
 
         private static func ends(of file: URL, _ count: Int = 1024) -> Data? {
             guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
@@ -370,6 +370,8 @@ extension SessionFile {
                 return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().hasPrefix(said)
             }
         }
+    }
+
     /// A document's file as it was last read, or saved, by its window: with the same stamp later, it's that one
     /// still, and says nothing new.
     public struct KnownFile: Sendable {
@@ -413,6 +415,7 @@ extension SessionFile {
 
     /// A save has put the document's contents at `url`. `check` says what it wrote.
     static func landed(_ store: DocumentStore, at url: URL, _ check: SaveCheck) {
+        store.unrest = nil
         guard var file = KnownFile(at: url) else { return store.knownFile = nil }
         // Ours, also where the system gave it another date. Or it was changed already: what was written is what's
         // known, so the next save finds that out.
@@ -772,19 +775,21 @@ public final class SaveCheck: @unchecked Sendable {
 @MainActor
 public enum FilePassword {
     public static func title(_ name: String) -> String { Loc.f("“%@” has another password now", name) }
-    /// The same question when the file can't be downloaded: there's no password to enter.
+    /// The same question when the file can't be downloaded, or keeps changing: there's no password to enter.
     public static func title(_ name: String, _ store: DocumentStore) -> String {
-        store.waitsForDownload ? Loc.f("“%@” can’t be saved now", name) : title(name)
+        store.wantsFilePassword ? title(name) : Loc.f("“%@” can’t be saved now", name)
     }
     /// `store`: the document's. With its file gone, how to keep what's in the window comes first.
     public static func message(hint: String?, _ store: DocumentStore) -> String {
         if store.isFileAway || store.waitsForDownload, let why = store.saveRefusal { return why }
+        // Also before it has gone on for long, when the document is closed.
+        if store.isRestless, !store.wantsFilePassword { return DocumentStore.fileKeepsChanging(on: .current) }
         let why = Loc.t(
             "Its file was changed somewhere else and has another password. Until you enter it, nothing is saved over the file, and AI requests use only on-device models."
         )
         return hint.map { why + "\n\n" + Loc.f("Hint: %@", $0) } ?? why
     }
-    /// The way out when the file is gone, or can't be downloaded (the Mac's).
+    /// The way out when the file is gone, can't be downloaded, or keeps changing (the Mac's).
     public static var saveAs: String { Loc.t("Save As…") }
     /// Unsaved edits go with the window.
     public static var closeAnyway: String { Loc.t("Close Without Saving") }
