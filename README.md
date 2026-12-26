@@ -223,6 +223,9 @@ shows diffs as outlines:
 nexus git setup
 ```
 
+Run it again after updating OpenNexus, and commit `.gitattributes`: a repository set up earlier
+doesn't merge a map's AI chats this way yet. A merge says so when it runs for the map's other files.
+
 A second worktree or clone of a repository on the same Mac holds files with the ids of the first. The
 first time you save one there, OpenNexus gives it an id of its own, which changes one line of its
 `manifest.json`. The two then keep their own AI chats and recovery snapshots on this Mac.
@@ -394,6 +397,13 @@ scripts/release-obsidian.sh --publish
 A `.nexus` document is a folder package of canonical, diff-friendly JSON: `manifest.json`,
 one `canvases/<id>.json` per canvas, `theme.json`, and `assets/`. See
 [`schema/nexus.schema.json`](schema/nexus.schema.json).
+
+A document that keeps AI on the device says so, as `"ai": {"localOnly": true}`, in `manifest.json`,
+in each canvas and in `ai/chats.json`, and is locked if any of them does: its files may arrive one
+at a time. A tool that turns this off has to take it out of all of them, and one that merges two
+changed copies keeps it if either has it. So does an open window when a change comes in from a
+copy that has it. Keys a tool doesn't know
+should stay as they are.
 
 ## Licence
 

@@ -266,13 +266,13 @@ public final class TouchDocumentModel {
     public func askToClose() {
         keepTyping()
         if editsAreHeld { return needsFilePassword = true }
-        guard chatsMayBeLost else { return close() }
+        guard chatsMayBeLost || editsMayBeStopped else { return close() }
         guard !closeWaits else { return }
         closeWaits = true
         document.autosave { _ in
             Task { @MainActor in
                 self.closeWaits = false
-                if self.editsAreHeld {
+                if self.editsAreHeld || self.editsMayBeStopped {
                     // The save found that out: the document stays, for whoever waits for the answer too.
                     self.needsFilePassword = true
                     if self.leaving != nil { self.answerLosing(goes: false) }
@@ -285,7 +285,14 @@ public final class TouchDocumentModel {
         }
     }
 
-    /// It has edits that nothing can save until its file's new password is entered, or its file is downloaded.
+    /// Its file was changing when a save was last tried, or the file looked at. It's saved before it closes, and what
+    /// is still unsaved then would be lost.
+    private var editsMayBeStopped: Bool {
+        document.lockedFiles == nil && document.hasUnsavedChanges && document.store.isRestless
+    }
+
+    /// It has edits that nothing can save until its file's new password is entered, or its file is downloaded or
+    /// stops changing.
     private var editsAreHeld: Bool {
         document.lockedFiles == nil && document.hasUnsavedChanges && document.store.isHeld
     }
@@ -308,7 +315,7 @@ public final class TouchDocumentModel {
                 needsFilePassword = true
                 return false
             }
-            guard chatsMayBeLost else { return true }
+            guard chatsMayBeLost || editsMayBeStopped else { return true }
         }
         let task = Task { await isClosing ? self.answer(asks: false) : self.saveAndAsk() }
         asking = task
@@ -322,7 +329,7 @@ public final class TouchDocumentModel {
             document.autosave { _ in saved.resume() }
         }
         closeWaits = false
-        if editsAreHeld {
+        if editsAreHeld || editsMayBeStopped {
             needsFilePassword = true
             return false
         }

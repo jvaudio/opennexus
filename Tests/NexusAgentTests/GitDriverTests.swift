@@ -140,7 +140,7 @@ import Testing
     @Test func setupIsIdempotent() throws {
         let repo = try Repo()
         let first = repo.run(["git", "setup"])
-        #expect(first.status == 0 && first.out.contains("Added 5 lines"))
+        #expect(first.status == 0 && first.out.contains("Added 6 lines"))
         let attributes = try String(contentsOf: repo.dir.appending(path: ".gitattributes"), encoding: .utf8)
         let second = repo.run(["git", "setup"])
         #expect(second.status == 0 && second.out.contains("Already set up"))
@@ -151,7 +151,7 @@ import Testing
         // Lines already there are kept, not repeated.
         try Data("*.png binary\n**/*.nexus/theme.json merge=nexus".utf8).write(
             to: repo.dir.appending(path: ".gitattributes"))
-        #expect(repo.run(["git", "setup"]).out.contains("Added 4 lines"))
+        #expect(repo.run(["git", "setup"]).out.contains("Added 5 lines"))
         let lines = try String(contentsOf: repo.dir.appending(path: ".gitattributes"), encoding: .utf8)
             .split(separator: "\n")
         #expect(lines.first == "*.png binary" && lines.filter { $0.contains("theme.json") }.count == 1)
@@ -222,5 +222,173 @@ import Testing
             "Launch.nexusjson", base: Data(DocumentJSON.export(base).utf8), mine: a,
             theirs: json { e in e.setText(node(e, "Pricing"), "Cost") })
         #expect(clash.clashes == ["“Prices”"])
+    }
+
+    /// OPN-558, OPN-559: two branches of a single-file document. The merge has the AI lock that either of them has,
+    /// whether or not they started with it, and the chats of both.
+    @Test(arguments: [true, false], [true, false])
+    func aSingleFilesMergeKeepsTheLockAndTheChats(_ isTheirs: Bool, _ wasLocked: Bool) throws {
+        var base = launchPlanDocument()
+        base.aiLocalOnly = wasLocked
+        func branch(_ name: String, _ isLocked: Bool) -> Data {
+            var d = base
+            d.canvases["c1"]?.title = name == "mine" ? "Mine" : "Launch plan"
+            d.aiLocalOnly = isLocked
+            var chat = AIChat(id: name, title: name)
+            chat.messages = [AIMessage(role: "user", text: name)]
+            d.chats = [chat]
+            return Data(DocumentJSON.export(d).utf8)
+        }
+        let merged = try NexusCLI.mergeFile(
+            "Launch.nexusjson", base: Data(DocumentJSON.export(base).utf8), mine: branch("mine", !isTheirs),
+            theirs: branch("theirs", isTheirs))
+        let doc = try DocumentJSON.parse(merged.data, name: "Launch.nexusjson")
+        #expect(doc.aiLocalOnly && doc.chats.map(\.id) == ["mine", "theirs"] && merged.clashes.isEmpty)
+    }
+
+    /// OPN-548, D937: Git merges a package one file at a time. A canvas or a manifest that both branches changed has
+    /// the lock if either branch's does, also when the other turned it off.
+    @Test func aMergedCanvasKeepsTheLock() throws {
+        func canvas(_ title: String, _ isLocked: Bool, _ topic: String) throws -> Data {
+            var d = DocumentModel(canvases: [Canvas(id: "c1", title: title, rootText: topic)])
+            d.aiLocalOnly = isLocked
+            return try #require(NexusPackage.files(for: d)["canvases/c1.json"])
+        }
+        let cases: [(base: Bool, mine: Bool, theirs: Bool, isLocked: Bool)] = [
+            (false, false, true, true), (false, true, false, true), (true, true, false, true),
+            (true, false, true, true), (true, false, false, false), (false, false, false, false),
+        ]
+        for c in cases {
+            let merged = try NexusCLI.mergeFile(
+                "Launch.nexus/canvases/c1.json", base: canvas("Plan", c.base, "Plan"),
+                mine: canvas("Mine", c.mine, "Plan"), theirs: canvas("Plan", c.theirs, "Theirs"))
+            #expect(merged.clashes.isEmpty, "\(c)")
+            let json = try CanonicalJSON.parse(merged.data)
+            #expect(json["ai"] == (c.isLocked ? ["localOnly": true] : nil), "\(c)")
+            #expect(json["title"] == "Mine", "\(c)")
+            func manifest(_ id: String, _ isLocked: Bool) throws -> Data {
+                var d = DocumentModel(canvases: [Canvas(id: "c1", title: "Plan"), Canvas(id: CanvasID(id), title: id)])
+                d.aiLocalOnly = isLocked
+                return try #require(NexusPackage.files(for: d)["manifest.json"])
+            }
+            let both = try NexusCLI.mergeFile(
+                "Launch.nexus/manifest.json", base: manifest("c2", c.base), mine: manifest("c3", c.mine),
+                theirs: manifest("c4", c.theirs))
+            #expect(both.clashes.isEmpty, "\(c)")
+            #expect(try CanonicalJSON.parse(both.data)["ai"] == json["ai"], "\(c)")
+        }
+    }
+
+    static func chat(_ id: String, _ texts: String...) -> AIChat {
+        var chat = AIChat(id: id, title: "Chat")
+        chat.messages = texts.map { AIMessage(role: "user", text: $0) }
+        return chat
+    }
+
+    static func chatsFile(_ isLocked: Bool, _ chats: [AIChat]) throws -> Data {
+        var d = DocumentModel(canvases: [Canvas(id: "c1", title: "Plan", rootText: "Plan")])
+        d.aiLocalOnly = isLocked
+        d.chats = chats
+        return try #require(NexusPackage.files(for: d)["ai/chats.json"])
+    }
+
+    /// A package's chats: both branches' are there, one that went on in each of them as two, as in any merge (D891), and
+    /// the file has the lock if either branch's has (D937).
+    @Test(arguments: [true, false], [true, false]) func aPackagesChatsMerge(_ mine: Bool, _ theirs: Bool) throws {
+        let merged = try NexusCLI.mergeFile(
+            "Launch.nexus/ai/chats.json", base: Self.chatsFile(true, [Self.chat("a", "Asked")]),
+            mine: Self.chatsFile(mine, [Self.chat("a", "Asked", "Mine"), Self.chat("b", "New")]),
+            theirs: Self.chatsFile(theirs, [Self.chat("a", "Asked", "Theirs")]))
+        #expect(merged.clashes.isEmpty)
+        let json = try CanonicalJSON.parse(merged.data)
+        #expect(json["ai"] == (mine || theirs ? ["localOnly": true] : nil))
+        guard case .array(let chats)? = json["chats"] else { Issue.record("no chats"); return }
+        let read = try chats.map { try AIChat(json: $0, path: "chats") }
+        let texts = read.map { $0.messages.map(\.text) }
+        #expect(texts == [["Asked", "Mine"], ["New"], ["Asked", "Theirs"]] && Set(read.map(\.id)).count == 3)
+        #expect(merged.data == (try Self.chatsFile(mine || theirs, read)), "as the app writes it")
+    }
+
+    /// What else the chats file says stays, as in the manifest: a later version's keys, and why it's locked.
+    @Test func aPackagesChatsKeepTheRestOfTheirFile() throws {
+        func file(_ chat: String, _ more: [String: JSONValue], ai: [String: JSONValue]) throws -> Data {
+            var file = try #require(
+                try CanonicalJSON.parse(Self.chatsFile(false, [Self.chat(chat, "Asked")])).objectValue)
+            file.merge(more) { $1 }
+            file["ai"] = .object(ai)
+            return CanonicalJSON.data(.object(file))
+        }
+        func merge(_ base: Data?, _ mine: Data, _ theirs: Data) throws -> (JSONValue, [String]) {
+            let m = try NexusCLI.mergeFile("Launch.nexus/ai/chats.json", base: base, mine: mine, theirs: theirs)
+            return (try CanonicalJSON.parse(m.data), m.clashes)
+        }
+        let why: [String: JSONValue] = ["localOnly": .bool(true), "localOnlyReason": .string("Contract")]
+        let base = try file("a", ["later": .string("kept")], ai: why)
+        let mine = try file("b", ["later": .string("kept"), "ours": .number(1)], ai: why)
+        let theirs = try file("c", ["later": .string("kept"), "theirs": .number(2)], ai: why)
+        for base in [base, nil] {
+            let (json, clashes) = try merge(base, mine, theirs)
+            #expect(json["later"] == .string("kept") && json["ours"] == .number(1) && json["theirs"] == .number(2))
+            #expect(json["ai"] == .object(why) && clashes.isEmpty)
+        }
+        // The lock is the document's, and no clash, however each branch says it.
+        let off = try file("c", ["later": .string("kept")], ai: ["localOnly": .bool(false)])
+        let more = try file("b", ["later": .string("kept")], ai: why.merging(["later": .number(3)]) { $1 })
+        let (json, clashes) = try merge(base, more, off)
+        #expect(AILock.isOn(json["ai"]) && json["ai"]?["later"] == .number(3) && clashes.isEmpty)
+        // Both changed the same key: this branch's is kept, and it's said.
+        let one = try file("b", ["later": .string("one")], ai: why)
+        let two = try file("c", ["later": .string("two")], ai: why)
+        let (kept, said) = try merge(base, one, two)
+        #expect(kept["later"] == .string("one") && said == ["chats.later"])
+    }
+
+    /// With Git itself: one branch turns the lock off, and the other goes on with a chat under it.
+    @Test func gitMergesAPackagesChatsUnderTheirLock() throws {
+        let repo = try Repo()
+        func save(_ body: (inout DocumentModel) -> Void) throws {
+            var doc = try repo.read()
+            body(&doc)
+            try NexusPackage.write(doc, to: repo.plan)
+        }
+        var plan = launchPlanDocument()
+        plan.aiLocalOnly = true
+        plan.chats = [Self.chat("a", "Asked")]
+        try NexusPackage.write(plan, to: repo.plan)
+        #expect(repo.run(["git", "setup"]).status == 0)
+        try repo.commit("Launch plan")
+        try repo.git("checkout", "-q", "-b", "feature")
+        try save { $0.chats = [Self.chat("a", "Asked", "On feature")] }
+        try repo.commit("Feature")
+        try repo.git("checkout", "-q", "main")
+        try save {
+            $0.aiLocalOnly = false
+            $0.chats.append(Self.chat("b", "On main"))
+        }
+        try repo.commit("Main")
+        let r = try repo.git("merge", "--no-edit", "feature")
+        #expect(r.status == 0, "\(r.output)")
+        let doc = try repo.read()
+        #expect(doc.aiLocalOnly)
+        #expect(doc.chats.map { $0.messages.map(\.text) } == [["Asked", "On feature"], ["On main"]])
+    }
+
+    /// A repository that was set up before chats were merged this way: a merge says what to do, once for each file it's
+    /// run for, and changes no file of the person's. Set up again, it says nothing.
+    @Test func aMergeSaysToSetUpAgain() throws {
+        let repo = try branches()
+        #expect(repo.run(["git", "setup"]).status == 0)
+        let file = repo.dir.appending(path: ".gitattributes")
+        let now = try String(contentsOf: file, encoding: .utf8)
+        let before = now.split(separator: "\n").filter { !$0.contains("chats.json") }.joined(separator: "\n") + "\n"
+        try Data(before.utf8).write(to: file)
+        try repo.commit("Set up earlier")
+        let r = try repo.git("merge", "--no-edit", "feature")
+        #expect(r.status == 0 && r.output.contains("Run “nexus git setup” again"), "\(r.output)")
+        #expect(try String(contentsOf: file, encoding: .utf8) == before)
+        try repo.git("reset", "-q", "--hard", "HEAD^")
+        #expect(repo.run(["git", "setup"]).out.contains("Added 1 line"))
+        try repo.commit("Set up again")
+        #expect(try !repo.git("merge", "--no-edit", "feature").output.contains("nexus git setup"))
     }
 }

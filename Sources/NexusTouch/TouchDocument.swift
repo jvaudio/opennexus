@@ -220,6 +220,7 @@ public final class TouchDocument: UIDocument {
                     // The file has another password now: the document is in doubt, and asks for it. Or it was
                     // only changed: that's taken in, and the save tried again.
                     let refusal = me.saveCheck.takeRefusal()
+                    if refusal == .changed { me.store.fileIsRestless(stoppedSave: true) }
                     if refusal != nil { me.mergeFromDisk() }
                     if refusal == .changed, again > 0, me.lockedFiles == nil, me.store.ai.fileDoubt == nil {
                         return me.save(to: url, for: saveOperation, again: again - 1, done)
@@ -538,11 +539,12 @@ public final class TouchDocument: UIDocument {
         filePasswordHint = SessionFile.passwordHint(file)
         // As it is, it can't be read: that's all there is to know of it.
         if store.ai.fileDoubt == .unread { SessionFile.knows(store, look) }
-        guard store.isHeld, before != store.ai.fileDoubt else { return }
+        guard store.isHeld else { return }
         // What's here can't be saved meanwhile.
         writeSnapshot()
-        // A file that's still to be downloaded may be here in a moment: that's said when the map is closed.
-        if store.wantsFilePassword { onHeld?() }
+        // A file that's still to be downloaded, or written, may be here in a moment: that's said when the map is
+        // closed.
+        if store.wantsFilePassword, before != store.ai.fileDoubt { onHeld?() }
     }
 
     /// The canvas the window shows (its model sets it): a change made elsewhere leaves the person

@@ -117,6 +117,8 @@ public final class DocumentStore {
     }
     /// The file wasn't there when it was last looked at.
     @ObservationIgnored public internal(set) var isFileAway = false
+    /// The AI lock was turned off in this window, and hasn't been on since.
+    @ObservationIgnored private var lockIsOffByChoice = false
     /// The AI lock was turned off here, and the document locked before that was in the file for certain.
     @ObservationIgnored var lockWasTurnedOff = false
     /// The file as it was when the window last took what it holds, or saved it.
@@ -130,6 +132,15 @@ public final class DocumentStore {
     @ObservationIgnored var download: @MainActor (URL) async throws -> Void = { try await CloudDownload.download($0) }
     /// Called once the file was read, and before anything is made of that (tests).
     @ObservationIgnored var onRead: (() -> Void)?
+    /// Since when something else has been writing the file without a pause, or has stopped each save here.
+    struct Unrest {
+        var since: ContinuousClock.Instant
+        var last: ContinuousClock.Instant
+        var hasStoppedSave = false
+    }
+    @ObservationIgnored var unrest: Unrest?
+    /// What time it is; tests have their own.
+    @ObservationIgnored var clock: () -> ContinuousClock.Instant = { .now }
     /// The same for what the saves under way write, by their number.
     @ObservationIgnored var savingAs: [Int: PackageCrypto.Info?] = [:]
     /// How what's kept on disk about this document outside its own file is written, with the
@@ -172,6 +183,14 @@ public final class DocumentStore {
         sayNext(
             Loc.t(
                 "AI requests for this document use only on-device models again. You had turned that off, but it wasn’t saved before the document locked. You can turn it off again."
+            ))
+    }
+
+    /// The lock was turned off here, and a change came from a copy that has it (D938).
+    private func sayLockCameWithAChange() {
+        sayNext(
+            Loc.t(
+                "AI requests for this document use only on-device models again. You had turned that off, but its file was changed somewhere else, where it’s on. You can turn it off again."
             ))
     }
 
@@ -609,9 +628,26 @@ public final class DocumentStore {
 
     /// The file changed on disk: a lock set in it elsewhere is taken; one lifted elsewhere
     /// isn't: this copy stays locked until it's unlocked here (the lock fails closed, D684).
+    /// `base`: what the window last read of the file, or wrote. That had the lock too when it was turned off here
+    /// since: the lock is back with a change by another, as with any merge of two copies (D937, D938), and not when the
+    /// file only says again what was known of it.
     func takeLock(from disk: DocumentModel, base: DocumentModel) {
-        guard disk.aiLocalOnly, !base.aiLocalOnly, !ai.sealed else { return }
+        guard disk.aiLocalOnly, !model.aiLocalOnly, !ai.sealed else { return }
+        let wasInFile = base.aiLocalOnly
+        if wasInFile, disk.chats == chatsOnDisk ?? [], SessionFile.isSameContent(disk, base) { return }
+        let wasTurnedOff = wasInFile || lockIsOffByChoice
         lockCopy()
+        // After an unlock there are words of its own (`sayLockIsBack`).
+        if wasTurnedOff, !lockWasTurnedOff { sayLockCameWithAChange() }
+    }
+
+    /// A file that keeps AI on the device was merged into this document, which does from here on (D937).
+    func takeLockOfMergedFile() {
+        guard lockCopy() else { return }
+        sayNext(
+            Loc.t(
+                "AI requests for this document use only on-device models now, because that’s on in a file merged into it. You can turn it off."
+            ))
     }
 
     /// Locks this copy to on-device AI because the live session or its file says so, not the
@@ -628,6 +664,7 @@ public final class DocumentStore {
             $0.aiLocalOnly = true
             $0.aiLockReason = why?.rawValue
         }
+        lockIsOffByChoice = false
         onEditedOutsideUndo?()
         return true
     }
@@ -658,6 +695,7 @@ public final class DocumentStore {
         switch ai.fileDoubt {
         case nil, .unread: return nil
         case _ where ai.sealed: return Self.lockedMessage
+        case .changed where keepsChanging: return Self.fileKeepsChanging(on: .current)
         case .changed, .unlocking: return Self.changedMeanwhile
         case .notHere: return Self.fileIsNotHere(on: .current)
         case .sealed where isFileAway: return Self.fileIsAway(on: .current)
@@ -671,9 +709,51 @@ public final class DocumentStore {
     /// The file changed, and can't be downloaded.
     public var waitsForDownload: Bool { ai.fileDoubt == .notHere && !ai.sealed }
 
+    /// The file changed, and nothing is known to end that soon: it can't be downloaded, or it keeps changing.
+    public var waitsForFile: Bool { waitsForDownload || ai.fileDoubt == .changed && keepsChanging }
+
     /// Nothing is saved over the file until something is done about it: the person is told, and asked before edits
     /// are lost (D927, D929).
-    public var isHeld: Bool { wantsFilePassword || waitsForDownload }
+    public var isHeld: Bool { wantsFilePassword || waitsForFile }
+
+    /// The file was half written when it was last looked at, or a save was stopped because it had changed, and none
+    /// has got through since. The next may.
+    public var isRestless: Bool { unrest != nil && !ai.sealed }
+
+    /// That has gone on for so long that the person is told.
+    private var keepsChanging: Bool {
+        guard isRestless, let unrest else { return false }
+        return unrest.last - unrest.since >= Self.unrestLimit
+    }
+    /// A sync app has most documents in place within a second or two.
+    static let unrestLimit = Duration.seconds(10)
+    /// With more between two changes they're two, not one that goes on.
+    static let unrestPause = Duration.seconds(60)
+
+    /// The file was found half written, or changed as a save was about to go over it.
+    public func fileIsRestless(stoppedSave: Bool = false) {
+        let now = clock()
+        var unrest = unrest ?? Unrest(since: now, last: now)
+        if now - unrest.last > Self.unrestPause { unrest = Unrest(since: now, last: now) }
+        unrest.last = now
+        if stoppedSave { unrest.hasStoppedSave = true }
+        self.unrest = unrest
+    }
+
+    /// The file was read whole. If it has stopped a save, only one that gets through ends that.
+    func fileHasSettled() {
+        if unrest?.hasStoppedSave == false { unrest = nil }
+    }
+
+    static func fileKeepsChanging(on device: HostDevice) -> String {
+        device == .mac
+            ? Loc.t(
+                "Something else keeps changing this document’s file, such as an app that syncs it. Until that stops, nothing is saved over the file. To keep what’s here now, use Save As to make another document of it."
+            )
+            : Loc.t(
+                "Something else keeps changing this document’s file, such as an app that syncs it. Until that stops, nothing is saved over the file. To keep what’s here now, export it, or use Save Canvas as Document for each canvas."
+            )
+    }
 
     static func fileIsNotHere(on device: HostDevice) -> String {
         device == .mac
@@ -801,6 +881,7 @@ public final class DocumentStore {
         }
         guard model.aiLocalOnly != on else { return true }
         updateDocument { $0.aiLocalOnly = on }
+        lockIsOffByChoice = !on
         onEditedOutsideUndo?()
         if !on {
             fileHasLock = false

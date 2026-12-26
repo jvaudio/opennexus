@@ -15,6 +15,7 @@ extension NexusCLI {
         "**/*.nexus/canvases/*.json merge=nexus diff=nexus",
         "**/*.nexus/manifest.json merge=nexus",
         "**/*.nexus/theme.json merge=nexus",
+        "**/*.nexus/ai/chats.json merge=nexus",
         "*.nexusjson merge=nexus diff=nexus",
     ]
 
@@ -101,7 +102,21 @@ extension NexusCLI {
         let merged = try mergeFile(path, base: try load(o), mine: try load(a) ?? Data(), theirs: try load(b) ?? Data())
         try merged.data.write(to: a, options: .atomic)
         for c in merged.clashes { io.err("\(path): both branches changed \(c); this branch’s is kept\n") }
+        if let package = packageWithoutChats(path, env) {
+            io.err(
+                "\(package): its AI chats aren’t merged by OpenNexus yet. Run “nexus git setup” again and commit .gitattributes.\n"
+            )
+        }
         return merged.clashes.isEmpty ? 0 : 1
+    }
+
+    /// The package that the file at `path` is in, when this repository was set up before the driver merged chats too.
+    private static func packageWithoutChats(_ path: String, _ env: Environment) -> String? {
+        guard let end = path.range(of: ".nexus/")?.upperBound else { return nil }
+        let package = String(path[..<end].dropLast())
+        let asked = try? runGit(["check-attr", "merge", "--", package + "/ai/chats.json"], in: env.cwd)
+        guard let asked, asked.status == 0, !asked.output.contains("merge: nexus") else { return nil }
+        return package
     }
 
     /// The merge of one file of a map, by its path in the repository.
@@ -117,6 +132,11 @@ extension NexusCLI {
             let assets = (try? CanonicalJSON.parse(mine))?.objectValue?["assets"] != nil
             return (Data(DocumentJSON.export(m.model, pretty: pretty, assets: assets).utf8), m.conflicts)
         }
+        // The document's lock, which the manifest, each canvas and the chats say. Git merges them one at a time.
+        func isLocked() throws -> Bool {
+            func says(_ d: Data) throws -> Bool { AILock.isOn(try CanonicalJSON.parse(d)[AILock.key]) }
+            return AILock.merged(try says(mine), try says(theirs))
+        }
         if (path as NSString).deletingLastPathComponent.hasSuffix("canvases") {
             let id = (name as NSString).deletingPathExtension
             func canvas(_ d: Data) throws -> DocumentModel {
@@ -128,14 +148,38 @@ extension NexusCLI {
             guard let c = m.model.canvases[CanvasID(id)] ?? m.model.orderedCanvases.first else {
                 return (mine, ["the canvas"])
             }
-            return (CanonicalJSON.data(c.json), m.conflicts)
+            return (CanonicalJSON.data(AILock.setting(try isLocked(), inFile: c.json)), m.conflicts)
+        }
+        if path.hasSuffix("/ai/chats.json") {
+            func chats(_ d: Data) throws -> [AIChat] {
+                var r = try ObjectReader(try CanonicalJSON.parse(d), path: "chats")
+                return try r.array("chats").enumerated().map { try AIChat(json: $1, path: "chats[\($0)]") }
+            }
+            // One that's gone from a branch stays, as in any merge: nobody says whether it was cleared (D904).
+            let both = AIChat.merging(try chats(theirs), into: try chats(mine))
+            // What else it says is merged key by key, but for the lock, which is the document's and no clash.
+            func rest(_ d: Data) throws -> JSONValue {
+                var file = try CanonicalJSON.parse(d).objectValue ?? [:]
+                file["chats"] = nil
+                file[AILock.key] = .object(AILock.rest(of: file[AILock.key]))
+                return .object(file)
+            }
+            var clashes: [String] = []
+            let more = mergeJSON(
+                try base.map(rest), try rest(mine), try rest(theirs), path: "chats", clashes: &clashes)
+            var file = more?.objectValue ?? [:]
+            file["chats"] = .array(both.map(\.json))
+            return (CanonicalJSON.data(AILock.setting(try isLocked(), inFile: .object(file))), clashes)
         }
         // manifest.json, theme.json: key by key.
         var clashes: [String] = []
         let merged = mergeJSON(
             try base.map { try CanonicalJSON.parse($0) }, try CanonicalJSON.parse(mine),
             try CanonicalJSON.parse(theirs), path: name == "manifest.json" ? "" : "theme", clashes: &clashes)
-        return (CanonicalJSON.data(merged ?? .object([:])), clashes)
+        guard name == "manifest.json", try isLocked() else {
+            return (CanonicalJSON.data(merged ?? .object([:])), clashes)
+        }
+        return (CanonicalJSON.data(AILock.setting(true, inFile: merged ?? .object([:]))), clashes)
     }
 
     /// Three-way merge of JSON: objects key by key, lists of strings (such as the canvas

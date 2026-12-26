@@ -55,6 +55,9 @@ public struct MergeClash: Hashable, Sendable, Identifiable {
 /// Without a base (two copies with no common version, such as an iCloud conflict version
 /// or a "conflicted copy" file) the merge is two-way: what only one side has is kept,
 /// nothing is deleted, and every difference is a clash.
+///
+/// It has the AI lock if either copy has (`AILock.merged`), and the chats of both (D891),
+/// neither as a clash.
 public struct DocumentMerge: Sendable {
     public var model: DocumentModel
     public var clashes: [MergeClash]
@@ -138,6 +141,14 @@ public struct DocumentMerge: Sendable {
             }
         }
         for (k, v) in disk.assets where out.assets[k] == nil { out.assets[k] = v }
+        if !current.aiLocalOnly, AILock.merged(current.aiLocalOnly, disk.aiLocalOnly) {
+            out.aiLocalOnly = true
+            out.aiLockReason = disk.aiLockReason
+        }
+        // One that's gone from a side stays: nobody says whether it was cleared there (D904).
+        if disk.chats != current.chats {
+            out.chats = AIChat.merging(disk.chats, into: current.chats, canvases: Set(out.canvases.keys))
+        }
         model = out
         self.clashes = clashes
         self.copiedFrom = copiedFrom

@@ -291,7 +291,9 @@ public enum Interchange {
             report.markers += c.nodes.values.reduce(0) { $0 + $1.markers.count }
             report.notes += c.nodes.values.filter { $0.note != nil }.count
         }
-        return Imported(canvases: doc.orderedCanvases, assets: doc.assets, report: report)
+        var imported = Imported(canvases: doc.orderedCanvases, assets: doc.assets, report: report)
+        imported.isLocked = doc.aiLocalOnly
+        return imported
     }
 
     /// Recognises pasted or extension-less content by its first bytes.

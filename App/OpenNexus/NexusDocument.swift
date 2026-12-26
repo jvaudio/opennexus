@@ -198,7 +198,8 @@ final class NexusDocument: FileBaseDocument {
     private func heldBack() {
         guard store.isHeld else { return }
         writeSnapshot()
-        // A file that's still to be downloaded may be here in a moment: that's said when a save is asked for.
+        // A file that's still to be downloaded, or written, may be here in a moment: that's said when a save is
+        // asked for.
         guard store.wantsFilePassword else { return }
         _ = askForFilePassword()
     }

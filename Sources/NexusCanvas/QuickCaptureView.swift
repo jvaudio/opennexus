@@ -21,15 +21,27 @@ public final class QuickCaptureModel {
     @ObservationIgnored public var onSave: (String, CaptureTargets.Target) -> Void = { _, _ in }
     @ObservationIgnored public var onClose: () -> Void = {}
 
-    public init(targets: CaptureTargets) { self.targets = targets }
+    @ObservationIgnored private let prefs: Preferences
+
+    public init(targets: CaptureTargets, prefs: Preferences = .shared) {
+        self.targets = targets
+        self.prefs = prefs
+    }
 
     public func save() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return onClose() }
         problem = nil
-        saved = Loc.f("Saved to %@", targets.current.title)
+        saved = Loc.f("Saved to %@", destination(of: t).title)
         text = ""
         onSave(t, targets.current)
+    }
+
+    /// Where `text` goes: into the Inbox, whichever map is chosen, when it's too long for a map of its own (D914).
+    private func destination(of text: String) -> CaptureTargets.Target {
+        let multiline = prefs.string("integrations.captureMultiline")
+        guard case .inbox? = CaptureComposer.compose(text, multiline: multiline) else { return targets.current }
+        return targets.targets.first { $0.url == nil } ?? targets.current
     }
 
     /// What became of `text`, saved for the map called `name`. What isn't kept is put back in the field,

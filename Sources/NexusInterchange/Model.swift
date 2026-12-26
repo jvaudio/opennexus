@@ -370,6 +370,8 @@ public struct Imported: Sendable {
     public var canvases: [Canvas]
     public var assets: [String: Data]
     public var report: ImportReport
+    /// The file is a document of ours that keeps AI on the device.
+    public var isLocked = false
 
     public init(canvases: [Canvas], assets: [String: Data] = [:], report: ImportReport) {
         self.canvases = canvases
@@ -377,7 +379,11 @@ public struct Imported: Sendable {
         self.report = report
     }
 
-    public var document: DocumentModel { DocumentModel(canvases: canvases, assets: assets) }
+    public var document: DocumentModel {
+        var doc = DocumentModel(canvases: canvases, assets: assets)
+        if isLocked { doc.aiLocalOnly = true }
+        return doc
+    }
 }
 
 public enum ImportError: Error, Equatable, CustomStringConvertible {

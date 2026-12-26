@@ -2,6 +2,7 @@ import Foundation
 import NexusCore
 import NexusFormat
 import NexusInterchange
+import NexusReplica
 import NexusScene
 
 #if os(macOS)
@@ -341,6 +342,16 @@ public enum SessionFile {
         }
         mergeChats(
             store, window: store.model.chats, held: store.heldChats, inUse: store.chatsInUse, file: file, keptChats)
+    }
+
+    /// Another version of the document is being merged into this one, and goes then: its chats go beside the
+    /// window's, as those of a changed file do (OPN-559).
+    static func takeChats(_ store: DocumentStore, from version: DocumentModel) {
+        guard !version.chats.isEmpty else { return }
+        let before = store.model.chats
+        mergeChats(
+            store, window: before, held: store.heldChats, inUse: store.chatsInUse, file: version.chats, nil)
+        if store.model.chats != before { store.onNeedsSave?() }
     }
 
     // MARK: Chats the person changes (OPN-434)
@@ -1002,6 +1013,10 @@ public enum SessionFile {
         return .merged(conflicts)
     }
 
+    /// Whether both have the same canvases, tab order and theme, as they'd be written: one that was written here and
+    /// one that was read of it are.
+    static func isSameContent(_ a: DocumentModel, _ b: DocumentModel) -> Bool { Reopening.sameShared(a, b) }
+
     /// The iPad starts closing the document; its last save is still to come. Returns the
     /// session, to hand to `closed` when the close is done.
     public static func closing(documentID: String?, center: CollabCenter = .shared) -> CollabSession? {
@@ -1351,9 +1366,15 @@ open class FileBaseDocument: NSDocument {
                 return completionHandler(asked || isImplicit ? CocoaError(.userCancelled) : Self.readOnlyError(why))
             }
             if save.refusal == .changed {
-                if self.lockedFiles == nil { self.store.say(DocumentStore.changedMeanwhile) }
+                self.store.fileIsRestless(stoppedSave: true)
                 // Once AppKit is done with this save: reading the file waits for its turn.
                 DispatchQueue.main.async { [weak self] in self?.takeChange() }
+                // It has been so for a while: as when that's known before the save.
+                if self.store.isHeld, !isImplicit, let why = self.store.saveRefusal {
+                    let asked = self.askForFilePassword()
+                    return completionHandler(asked ? CocoaError(.userCancelled) : Self.readOnlyError(why))
+                }
+                if self.lockedFiles == nil { self.store.say(DocumentStore.changedMeanwhile) }
                 return completionHandler(CocoaError(.userCancelled))
             }
             completionHandler(error)

@@ -44,7 +44,8 @@ public struct DocumentModel: Equatable, Sendable {
 
     /// AI requests for this document use only on-device models (OPN-126, OPN-173).
     /// Document-level and outside undo, like chats. Saved in the manifest as
-    /// `"ai": {"localOnly": true}`, absent when false; other keys in `ai` are kept.
+    /// `"ai": {"localOnly": true}`, absent when false; other keys in `ai` are kept. The canvas
+    /// files and the chats say it too, for a file that arrives ahead of the manifest (D936).
     ///
     /// It lives in the manifest's kept keys (`manifestExtra["ai"]`), not in a stored field of
     /// its own. That began as a workaround (PR 41): a stored `Bool` here made NexusCoreTests
@@ -52,46 +53,21 @@ public struct DocumentModel: Equatable, Sendable {
     /// thread's stack in debug builds, fixed in OPN-339 (`OutOfLine`); stored fields can be
     /// added again.
     public var aiLocalOnly: Bool {
-        // Fails closed: anything but an absent key, null or false reads as locked, whoever
-        // wrote it (the package reader writes it back as `true`).
-        get {
-            switch manifestExtra["ai"] {
-            case nil, .null?: return false
-            case .object(let ai)?:
-                switch ai["localOnly"] {
-                case nil, .null?, .bool(false)?: return false
-                default: return true
-                }
-            default: return true
-            }
-        }
-        set {
-            var ai = manifestExtra["ai"]?.objectValue ?? [:]
-            if newValue {
-                ai["localOnly"] = .bool(true)
-            } else {
-                ai.removeValue(forKey: "localOnly")
-                ai.removeValue(forKey: Self.lockReasonKey)
-            }
-            if ai.isEmpty {
-                manifestExtra.removeValue(forKey: "ai")
-            } else {
-                manifestExtra["ai"] = .object(ai)
-            }
-        }
+        // Fails closed, whoever wrote it (the package reader writes it back as `true`).
+        get { AILock.isOn(manifestExtra[AILock.key]) }
+        set { manifestExtra[AILock.key] = AILock.setting(newValue, in: manifestExtra[AILock.key]) }
     }
 
     /// Why the document is locked, when it wasn't someone's choice on this copy (D878): a word
     /// beside the lock in `ai`, which readers that don't know it keep. Goes with the lock.
     public var aiLockReason: String? {
-        get { manifestExtra["ai"]?.objectValue?[Self.lockReasonKey]?.stringValue }
+        get { manifestExtra["ai"]?.objectValue?[AILock.reasonKey]?.stringValue }
         set {
             guard aiLocalOnly, var ai = manifestExtra["ai"]?.objectValue else { return }
-            ai[Self.lockReasonKey] = newValue.map(JSONValue.string)
+            ai[AILock.reasonKey] = newValue.map(JSONValue.string)
             manifestExtra["ai"] = .object(ai)
         }
     }
-    private static let lockReasonKey = "localOnlyReason"
 
     /// Whether a new document starts locked to on-device AI (`aiLocalOnly`): the one place
     /// that decides it. Off: whether encrypted documents should start locked is a decision

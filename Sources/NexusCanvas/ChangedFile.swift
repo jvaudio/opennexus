@@ -67,9 +67,11 @@ extension SessionFile {
         let file = onDisk(at: url)
         store.onRead?()
         guard KnownFile(at: url)?.stamp == look?.stamp else {
+            store.fileIsRestless()
             lookSoon(store, again)
             return (.unsettled, nil)
         }
+        store.fileHasSettled()
         return (file, look)
     }
 
@@ -292,17 +294,78 @@ extension SessionFile {
             files.mapValues(\.size) == other.files.mapValues(\.size)
         }
 
-        /// What these files hold, at `url`. Nil when one can't be read.
+        /// How a file inside is told from another as long, without reading what may be large.
+        private enum Content {
+            /// By all of it: the manifest, the canvases, the theme, the chats; and a document that's one file.
+            case whole
+            /// What has a password is sealed: each save makes another beginning (the nonce) and end (the tag), and
+            /// with the same ones and anything else between them it doesn't open.
+            case ends
+            /// Images and recordings: by their date, or what was written (`hasMedia`).
+            case media
+            /// The preview and the viewer's copy are made of the rest, and never read into the document.
+            case made
+
+            init(_ name: String) {
+                self =
+                    if name == "/" + PackageCrypto.payload {
+                        .ends
+                    } else if name.hasPrefix("/assets/") {
+                        .media
+                    } else if name == "/" + NexusPackage.previewName || name.hasPrefix("/render/") {
+                        .made
+                    } else {
+                        .whole
+                    }
+            }
+        }
+
+        private static func place(_ name: String, in url: URL) -> URL {
+            name.isEmpty ? url : url.appending(path: String(name.dropFirst()))
+        }
+
+        /// What these files hold, at `url`, but for the media. Nil when one can't be read.
         func digest(at url: URL) -> Data? {
             let url = url.resolvingSymlinksInPath()
             var hash = SHA256()
             for name in files.keys.sorted() {
-                let file = name.isEmpty ? url : url.appending(path: String(name.dropFirst()))
-                guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+                let file = Self.place(name, in: url)
+                let data: Data?
+                switch Content(name) {
+                case .whole: data = try? Data(contentsOf: file, options: .mappedIfSafe)
+                case .ends: data = Self.ends(of: file)
+                case .media, .made: continue
+                }
+                guard let data else { return nil }
                 hash.update(data: Data("\(name)\n\(data.count)\n".utf8))
                 hash.update(data: data)
             }
             return Data(hash.finalize())
+        }
+
+        private static func ends(of file: URL, _ count: Int = 1024) -> Data? {
+            guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+            defer { try? handle.close() }
+            guard let start = try? handle.read(upToCount: count), let size = try? handle.seekToEnd() else { return nil }
+            guard size > UInt64(count) else { return start }
+            guard (try? handle.seek(toOffset: size - UInt64(count))) != nil,
+                let end = try? handle.read(upToCount: count)
+            else { return nil }
+            return start + end
+        }
+
+        /// Whether the media at `url`, whose stamp this is, are the ones of `other`, which has the same names and
+        /// sizes: with the same date they are. With another, one is read, and is the same if it's what was `written`,
+        /// by its name in the document. The name alone doesn't tell: the app makes it from the content
+        /// (`CanvasController.storeAsset`), but another program may have changed that and kept the name. One that
+        /// isn't in `written` counts as another.
+        func hasMedia(of other: Self, at url: URL, written: [String: Data]) -> Bool {
+            let url = url.resolvingSymlinksInPath()
+            return files.allSatisfy { name, file in
+                guard Content(name) == .media, other.files[name] != file else { return true }
+                guard let mine = written[String(name.dropFirst("/assets/".count))] else { return false }
+                return (try? Data(contentsOf: Self.place(name, in: url), options: .mappedIfSafe)) == mine
+            }
         }
     }
 
@@ -349,10 +412,14 @@ extension SessionFile {
 
     /// A save has put the document's contents at `url`. `check` says what it wrote.
     static func landed(_ store: DocumentStore, at url: URL, _ check: SaveCheck) {
+        store.unrest = nil
         guard var file = KnownFile(at: url) else { return store.knownFile = nil }
         // Ours, also where the system gave it another date. Or it was changed already: what was written is what's
         // known, so the next save finds that out.
-        if !check.wrote(file.stamp, at: url), let last = check.last { file.stamp = last }
+        // The base has moved to what the save wrote by now. While the document is locked there's none, and its media
+        // are sealed.
+        let media = store.fileBase.model?.assets ?? [:]
+        if !check.wrote(file.stamp, at: url, media: media), let last = check.last { file.stamp = last }
         store.knownFile = file
         check.landed()
     }
@@ -651,10 +718,14 @@ public final class SaveCheck: @unchecked Sendable {
     var last: SessionFile.FileStamp? { lock.withLock { own.last?.stamp } }
 
     /// Whether the files at `url`, whose stamp that is, are what one of these saves wrote, whatever their dates.
-    func wrote(_ stamp: SessionFile.FileStamp, at url: URL) -> Bool {
+    /// `media`: the images and recordings it wrote.
+    func wrote(_ stamp: SessionFile.FileStamp, at url: URL, media: [String: Data]) -> Bool {
         let own = lock.withLock { self.own }
         if own.contains(where: { $0.stamp == stamp }) { return true }
-        let alike = own.filter { $0.digest != nil && $0.stamp.hasSizes(of: stamp) }
+        let alike = own.filter {
+            $0.digest != nil && $0.stamp.hasSizes(of: stamp)
+                && stamp.hasMedia(of: $0.stamp, at: url, written: media)
+        }
         guard !alike.isEmpty, let digest = stamp.digest(at: url) else { return false }
         return alike.contains { $0.digest == digest }
     }
@@ -706,19 +777,21 @@ public final class SaveCheck: @unchecked Sendable {
 @MainActor
 public enum FilePassword {
     public static func title(_ name: String) -> String { Loc.f("“%@” has another password now", name) }
-    /// The same question when the file can't be downloaded: there's no password to enter.
+    /// The same question when the file can't be downloaded, or keeps changing: there's no password to enter.
     public static func title(_ name: String, _ store: DocumentStore) -> String {
-        store.waitsForDownload ? Loc.f("“%@” can’t be saved now", name) : title(name)
+        store.wantsFilePassword ? title(name) : Loc.f("“%@” can’t be saved now", name)
     }
     /// `store`: the document's. With its file gone, how to keep what's in the window comes first.
     public static func message(hint: String?, _ store: DocumentStore) -> String {
         if store.isFileAway || store.waitsForDownload, let why = store.saveRefusal { return why }
+        // Also before it has gone on for long, when the document is closed.
+        if store.isRestless, !store.wantsFilePassword { return DocumentStore.fileKeepsChanging(on: .current) }
         let why = Loc.t(
             "Its file was changed somewhere else and has another password. Until you enter it, nothing is saved over the file, and AI requests use only on-device models."
         )
         return hint.map { why + "\n\n" + Loc.f("Hint: %@", $0) } ?? why
     }
-    /// The way out when the file is gone, or can't be downloaded (the Mac's).
+    /// The way out when the file is gone, can't be downloaded, or keeps changing (the Mac's).
     public static var saveAs: String { Loc.t("Save As…") }
     /// Unsaved edits go with the window.
     public static var closeAnyway: String { Loc.t("Close Without Saving") }

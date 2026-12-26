@@ -7,7 +7,8 @@ import NexusCore
 /// MyMap.nexus/
 /// ├── manifest.json        format, schemaVersion, app, canvases (tab order), encrypted,
 /// │                        ai.localOnly (OPN-173; absent when false)
-/// ├── canvases/c1.json     one canonical JSON file per canvas
+/// ├── canvases/c1.json     one canonical JSON file per canvas; ai.localOnly as in the manifest,
+/// │                        and so in ai/chats.json (D936): one of them is enough
 /// ├── theme.json           document theme, custom colour themes, quick styles
 /// ├── assets/              images, audio, stickers (content-hashed names)
 /// ├── preview.png          Quick Look's rendered first canvas (written by the app; never
@@ -56,11 +57,13 @@ public enum NexusPackage {
         manifest.set("encrypted", .bool(doc.encrypted))
         files["manifest.json"] = CanonicalJSON.data(manifest.value)
         for canvas in doc.orderedCanvases {
-            files["canvases/\(canvas.id.rawValue).json"] = CanonicalJSON.data(canvas.json)
+            files["canvases/\(canvas.id.rawValue).json"] = CanonicalJSON.data(
+                AILock.setting(doc.aiLocalOnly, inFile: canvas.json))
         }
         files["theme.json"] = CanonicalJSON.data(doc.theme)
         if !doc.chats.isEmpty {
-            files["ai/chats.json"] = CanonicalJSON.data(.object(["chats": .array(doc.chats.map(\.json))]))
+            let chats: JSONValue = .object(["chats": .array(doc.chats.map(\.json))])
+            files["ai/chats.json"] = CanonicalJSON.data(AILock.setting(doc.aiLocalOnly, inFile: chats))
         }
         for (name, data) in doc.assets {
             files["assets/\(name)"] = data
@@ -84,11 +87,15 @@ public enum NexusPackage {
 
         var canvases: [Canvas] = []
         var repairs: [String] = []
+        // Any file with content may say so (D936): it can be here before the manifest it was saved with.
+        var isLocked = false
         guard Set(order).count == order.count else { throw ReadError.invalid("The manifest lists a canvas twice.") }
         for id in order {
             let path = "canvases/\(id.rawValue).json"
             guard let data = files[path] else { throw ReadError.missingFile(path) }
-            var canvas = try Canvas(json: try parse(data, path), path: id.rawValue)
+            let json = try parse(data, path)
+            if AILock.isOn(json[AILock.key]) { isLocked = true }
+            var canvas = try Canvas(json: json, path: id.rawValue)
             guard canvas.id == id else { throw ReadError.invalid("\(path) has id \(canvas.id)") }
             repairs += canvas.repair().map { "\(path): \($0)" }
             canvases.append(canvas)
@@ -100,19 +107,22 @@ public enum NexusPackage {
         doc.encrypted = encrypted
         doc.manifestExtra = m.leftovers
         // The lock as read, written back in its one form (`DocumentModel.aiLocalOnly`).
-        doc.aiLocalOnly = readAI(doc.manifestExtra["ai"]).localOnly
+        if readAI(doc.manifestExtra["ai"]).localOnly { isLocked = true }
         if let t = files["theme.json"] { doc.theme = try parse(t, "theme.json") }
         if let c = files["ai/chats.json"] {
-            var r = try ObjectReader(try parse(c, "ai/chats.json"), path: "chats")
+            let json = try parse(c, "ai/chats.json")
+            if AILock.isOn(json[AILock.key]) { isLocked = true }
+            var r = try ObjectReader(json, path: "chats")
             doc.chats = try r.array("chats").enumerated().map { try AIChat(json: $1, path: "chats[\($0)]") }
         }
+        doc.aiLocalOnly = isLocked
         for (path, data) in files where path.hasPrefix("assets/") && path.count > "assets/".count {
             doc.assets[String(path.dropFirst("assets/".count))] = data
         }
         return doc
     }
 
-    // MARK: The AI lock (OPN-173)
+    // MARK: The AI lock (OPN-173, D936)
 
     /// The manifest's `ai` object: `localOnly` (OPN-126), and any other key a later version
     /// writes, kept as it was. Absent or null is unlocked. A lock that can't be read (`ai`

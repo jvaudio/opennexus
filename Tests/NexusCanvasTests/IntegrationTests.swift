@@ -50,6 +50,24 @@ import Testing
         }
     }
 
+    /// Quick Capture names the map that a text went to: the Inbox, not the one chosen, when it's too long for a new
+    /// map (D914). Both apps show this model.
+    @Test func quickCaptureNamesTheInboxWhenATextGoesThere() {
+        let prefs = Preferences.isolated()
+        prefs.set("integrations.captureMultiline", "map")
+        let plan = URL(fileURLWithPath: "/Maps/Plan.nexus")
+        let model = QuickCaptureModel(targets: CaptureTargets(recents: [plan], preferLast: true), prefs: prefs)
+        var asked: [URL?] = []
+        model.onSave = { _, target in asked.append(target.url) }
+        let steps = (0...LongestChain.limit).map { String(repeating: "\t", count: $0) + "Step \($0)" }
+        model.text = steps.joined(separator: "\n")
+        model.save()
+        #expect(model.saved == "Saved to Inbox map")
+        model.text = "Call the notary"
+        model.save()
+        #expect(model.saved == "Saved to Plan" && asked == [plan, plan])
+    }
+
     @Test func inboxAppendIsOneUndoStep() throws {
         let store = DocumentStore(model: DocumentModel(canvases: [Canvas(id: "c1", title: "Inbox", rootText: "Inbox")]))
         let undo = StackUndoRegistrar()

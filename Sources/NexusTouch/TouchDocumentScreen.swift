@@ -643,8 +643,8 @@ private struct FilePasswordAlert: ViewModifier {
         content.alert(
             FilePassword.title(model.title, model.document.store), isPresented: $model.needsFilePassword
         ) {
-            // Nothing to enter when the file can't be downloaded.
-            if !model.document.store.waitsForDownload {
+            // Nothing to enter when the file can't be downloaded, or keeps changing.
+            if model.document.store.wantsFilePassword {
                 SecureField(Loc.t("Password"), text: $password)
                 Button(Loc.t("Open")) {
                     failed = !model.unlockFile(password, remember: true)
