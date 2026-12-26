@@ -152,8 +152,9 @@ extension Canvas {
     }
 
     /// The deepest nesting OpenNexus creates or opens (deeper branches are moved to
-    /// floating topics on load). Layout and drawing recurse by depth, and no real map
-    /// comes near it.
+    /// floating topics on load). No real map comes near it. Layout and drawing take the same
+    /// stack at any depth (OPN-481), but some readers and writers still call themselves once
+    /// for each level.
     public static let maxDepth = 256
 
     /// Pre-order walk of the main tree (root first), with depth (root = 0). Iterative,

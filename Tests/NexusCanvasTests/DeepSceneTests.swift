@@ -21,13 +21,14 @@ import Testing
     /// A chain of `steps` topics as an import keeps it (D912): a tree goes no deeper than a document
     /// may, and the next step starts another, joined by a relationship.
     static func chain(
-        _ steps: Int, _ type: DiagramType = .mindmap, _ structure: LayoutStructure = .mindmapBalanced
+        _ steps: Int, _ type: DiagramType = .mindmap, _ structure: LayoutStructure = .mindmapBalanced,
+        text: (Int) -> String = { "Step \($0)" }
     ) -> Canvas {
         var nodes: [NodeID: Node] = [:]
         var c = Canvas(id: "c1", title: "Chain", type: type)
         for i in 0..<steps {
             let starts = i % Canvas.maxDepth == 0
-            var n = Node(text: "Step \(i)", kind: i == 0 ? .root : starts ? .floating : .topic)
+            var n = Node(text: text(i), kind: i == 0 ? .root : starts ? .floating : .topic)
             if i + 1 < steps, (i + 1) % Canvas.maxDepth != 0 { n.children = [NodeID("n\(i + 2)")] }
             if starts, i > 0 {
                 c.floating.append(NodeID("n\(i + 1)"))
@@ -87,9 +88,11 @@ import Testing
     ]
 
     /// A flowchart's chain, 5,000 steps and the 20,000 the scene once crashed at with 8 MB (OPN-489).
+    /// Every step has the same text, which is then measured once: 20,000 texts hold the main actor for
+    /// half a minute.
     @Test(arguments: [5_000, 20_000]) func aLongChainsSceneIsBuilt(_ steps: Int) {
-        let short = Self.used(Self.chain(8, .flowchart, .flowDown))
-        let long = Self.used(Self.chain(steps, .flowchart, .flowDown))
+        let short = Self.used(Self.chain(8, .flowchart, .flowDown) { _ in "Step" })
+        let long = Self.used(Self.chain(steps, .flowchart, .flowDown) { _ in "Step" })
         print("STACK flowchart: 8 steps \(Self.kb(short)), \(steps) steps \(Self.kb(long))")
         #expect(long < Self.budget, "\(Self.kb(long)) of stack")
         #expect(long < short + Self.noise, "\(Self.kb(long)), and \(Self.kb(short)) for 8 steps")

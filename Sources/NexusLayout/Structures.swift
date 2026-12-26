@@ -99,24 +99,43 @@ struct StructureLayouts {
         _ ids: [NodeID], x: CGFloat, top: CGFloat, depth: Int, side: Side, gap: CGFloat = Self.stackGap,
         into l: inout LocalLayout
     ) -> CGFloat {
-        var y = top
-        var bottom = top
-        for k in ids {
+        /// One topic's children, part of the way down their stack.
+        struct Level {
+            let ids: [NodeID]
+            let x: CGFloat
+            let depth: Int
+            var next = 0
+            var y: CGFloat
+            var bottom: CGFloat
+        }
+        var levels = [Level(ids: ids, x: x, depth: depth, y: top, bottom: top)]
+        while true {
+            let at = levels.count - 1
+            guard levels[at].next < levels[at].ids.count else {
+                // The end of a stack: what follows its parent goes on below it.
+                let bottom = levels.removeLast().bottom
+                guard at > 0 else { return bottom }
+                levels[at - 1].bottom = bottom
+                levels[at - 1].y = bottom + gap
+                continue
+            }
+            let k = levels[at].ids[levels[at].next]
+            levels[at].next += 1
+            let (x, y, depth) = (levels[at].x, levels[at].y, levels[at].depth)
             let s = size(k)
             let cx = side == .left ? x - s.width / 2 : x + s.width / 2
             l.frames[k] = NodeFrame(center: CGPoint(x: cx, y: y + s.height / 2), size: s, side: side, depth: depth)
-            y += s.height
-            bottom = y
+            let bottom = y + s.height
+            levels[at].bottom = bottom
+            levels[at].y = bottom + gap
             if nodes[k]?.folded == true { l.families[k] = "indent" }
-            if !kids(k).isEmpty {
+            let under = kids(k)
+            if !under.isEmpty {
                 l.families[k] = "indent"
                 let nx = side == .left ? x - Self.indent : x + Self.indent
-                bottom = stack(kids(k), x: nx, top: y + gap, depth: depth + 1, side: side, gap: gap, into: &l)
-                y = bottom
+                levels.append(Level(ids: under, x: nx, depth: depth + 1, y: bottom + gap, bottom: bottom + gap))
             }
-            y += gap
         }
-        return bottom
     }
 
     // MARK: Timeline
@@ -172,13 +191,13 @@ struct StructureLayouts {
     /// reach further (they stack 14 pt in from its near edge, indented a level at a time).
     func eventExtent(_ e: NodeID) -> CGFloat {
         var extent = size(e).width
-        func walk(_ id: NodeID, inset: CGFloat) {
+        var waiting: [(id: NodeID, inset: CGFloat)] = [(e, 14)]
+        while let (id, inset) = waiting.popLast() {
             for k in kids(id) {
                 extent = max(extent, inset + size(k).width)
-                walk(k, inset: inset + Self.indent)
+                waiting.append((k, inset + Self.indent))
             }
         }
-        walk(e, inset: 14)
         return extent
     }
 
@@ -270,6 +289,17 @@ struct StructureLayouts {
     /// A logic chart of `id`'s subtree, `id` at the origin and its children's charts
     /// stacked beside it toward `side`, centred on it.
     func logicChart(_ id: NodeID, depth: Int, side: Side) -> LocalLayout {
+        // From the deepest up: a topic's children have their charts when its own is made.
+        var charts: [NodeID: LocalLayout] = [:]
+        for (id, down) in levels(from: id).reversed() {
+            let mine = kids(id).map { charts.removeValue(forKey: $0) ?? LocalLayout() }
+            charts[id] = logicChart(id, over: mine, depth: depth + down, side: side)
+        }
+        return charts[id] ?? LocalLayout()
+    }
+
+    /// The logic chart of `id` over its children's, `charts`.
+    func logicChart(_ id: NodeID, over charts: [LocalLayout], depth: Int, side: Side) -> LocalLayout {
         var l = LocalLayout()
         let s = size(id)
         l.frames[id] = NodeFrame(center: .zero, size: s, side: side, depth: depth)
@@ -278,7 +308,6 @@ struct StructureLayouts {
         l.families[id] = "logic"
         let dir: CGFloat = side == .left ? -1 : 1
         let gap = spacing.siblingGap(depth + 1)
-        let charts = ks.map { logicChart($0, depth: depth + 1, side: side) }
         let total = charts.reduce(0) { $0 + $1.bbox.height } + gap * CGFloat(ks.count - 1)
         let edge = dir * (s.width / 2 + spacing.levelGap)
         var y = -total / 2
@@ -417,6 +446,31 @@ struct StructureLayouts {
     /// one with sub-causes of its own hangs them from its rib the same way. Returns the
     /// bottom of the lowest.
     func ribs(_ parent: NodeID, drift: CGFloat, depth: Int, side: Side, into l: inout LocalLayout) -> CGFloat {
+        // From the deepest up: what hangs from a sub-cause is laid out when its parent's are.
+        var hung: [NodeID: Ribs] = [:]
+        for (id, down) in levels(from: parent).reversed() where !kids(id).isEmpty {
+            var sl = LocalLayout()
+            let bottom = ribs(id, over: &hung, drift: drift, depth: depth + down, side: side, into: &sl)
+            hung[id] = Ribs(layout: sl, bottom: bottom)
+        }
+        guard let all = hung[parent] else { return 0 }
+        l.frames.merge(all.layout.frames) { _, b in b }
+        l.families.merge(all.layout.families) { _, b in b }
+        return all.bottom
+    }
+
+    /// The sub-causes under one topic, from the point where their small bone leaves its rib, and
+    /// the bottom of the lowest.
+    struct Ribs {
+        var layout: LocalLayout
+        var bottom: CGFloat
+    }
+
+    /// `parent`'s own sub-causes, over what hangs from each of them (`hung`).
+    func ribs(
+        _ parent: NodeID, over hung: inout [NodeID: Ribs], drift: CGFloat, depth: Int, side: Side,
+        into l: inout LocalLayout
+    ) -> CGFloat {
         let lean: CGFloat = side == .left ? 1 : -1
         // The parent's rib is 2 pt above its bottom: the first sub-cause starts 6 pt below that.
         var top: CGFloat = 2 + Self.causeGap
@@ -428,14 +482,12 @@ struct StructureLayouts {
             l.frames[k] = NodeFrame(
                 center: CGPoint(x: end - lean * s.width / 2, y: top + s.height / 2), size: s, side: side, depth: depth)
             bottom = top + s.height
-            if !kids(k).isEmpty {
+            if let under = hung.removeValue(forKey: k) {
                 l.families[k] = "fishboneSub"
-                var sl = LocalLayout()
-                let deeper = ribs(k, drift: drift, depth: depth + 1, side: side, into: &sl)
-                let moved = sl.translated(by: CGPoint(x: end - lean * Self.ribInset, y: rib))
+                let moved = under.layout.translated(by: CGPoint(x: end - lean * Self.ribInset, y: rib))
                 l.frames.merge(moved.frames) { a, _ in a }
                 l.families.merge(moved.families) { a, _ in a }
-                bottom = max(bottom, rib + deeper)
+                bottom = max(bottom, rib + under.bottom)
             }
             top = bottom + Self.causeGap
         }
@@ -507,12 +559,13 @@ struct StructureLayouts {
         guard !rows.isEmpty else { return }
         let pad: CGFloat = 16
         var colW: [CGFloat] = []
-        func measure(_ id: NodeID, _ d: Int) {
+        // Every topic under the top one, a parent before its children.
+        let topics = levels(from: top).dropFirst()
+        for (id, down) in topics {
+            let d = down - 1
             if colW.count <= d { colW.append(0) }
             colW[d] = max(colW[d], size(id).width + 2 * pad, d == 0 ? 130 : 160)
-            for k in kids(id) { measure(k, d + 1) }
         }
-        for r in rows { measure(r, 0) }
         let width = colW.reduce(0, +)
         var header = l.frames[top]!
         header.size.width = max(header.size.width, width)
@@ -525,17 +578,20 @@ struct StructureLayouts {
             x += w
         }
         var extents: [NodeID: CGFloat] = [:]
-        func extent(_ id: NodeID) -> CGFloat {
-            if let e = extents[id] { return e }
+        for (id, _) in topics.reversed() {
             let ks = kids(id)
             let own = max(44, size(id).height + 18)
-            let e = ks.isEmpty ? own : max(own, ks.reduce(0) { $0 + extent($1) })
-            extents[id] = e
-            return e
+            extents[id] = ks.isEmpty ? own : max(own, ks.reduce(0) { $0 + (extents[$1] ?? 0) })
         }
-        func place(_ id: NodeID, _ d: Int, _ y0: CGFloat) {
+        var waiting: [(id: NodeID, column: Int, top: CGFloat)] = []
+        var y = header.rect.maxY + 6
+        for r in rows {
+            waiting.append((r, 0, y))
+            y += extents[r] ?? 0
+        }
+        while let (id, d, y0) = waiting.popLast() {
             let s = size(id)
-            let e = extent(id)
+            let e = extents[id] ?? 0
             let center = CGPoint(x: colLeft[d] + pad + s.width / 2, y: y0 + e / 2)
             l.frames[id] = NodeFrame(center: center, size: s, side: .right, depth: depth + 1 + d)
             l.families[id] = "none"
@@ -546,15 +602,22 @@ struct StructureLayouts {
                 kind: d == 0 ? .tableRow : .tableCell, rect: rect.offsetBy(dx: -center.x, dy: -center.y))
             var y = y0
             for k in ks {
-                place(k, d + 1, y)
-                y += extent(k)
+                waiting.append((k, d + 1, y))
+                y += extents[k] ?? 0
             }
         }
-        var y = header.rect.maxY + 6
-        for r in rows {
-            place(r, 0, y)
-            y += extent(r)
+    }
+
+    /// `id` and everything under it, a parent before its children, with how far down each is.
+    func levels(from id: NodeID) -> [(id: NodeID, down: Int)] {
+        var out = [(id: id, down: 0)]
+        var i = 0
+        while i < out.count {
+            let down = out[i].down + 1
+            for k in kids(out[i].id) { out.append((k, down)) }
+            i += 1
         }
+        return out
     }
 
     func subtree(_ id: NodeID) -> [NodeID] {

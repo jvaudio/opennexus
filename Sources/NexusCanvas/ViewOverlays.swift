@@ -718,12 +718,13 @@ struct OutlineTab: View {
 
     func rows(_ c: NexusCore.Canvas) -> [(NodeID, Int)] {
         var out: [(NodeID, Int)] = []
-        func walk(_ id: NodeID, _ d: Int) {
-            out.append((id, d))
-            guard let n = c.nodes[id], !n.folded else { return }
-            for k in n.children { walk(k, d + 1) }
+        // A list of what is still to come, not a call for each level (OPN-481).
+        var waiting = c.tops.reversed().map { (id: $0, depth: 0) }
+        while let (id, depth) = waiting.popLast() {
+            out.append((id, depth))
+            guard let n = c.nodes[id], !n.folded else { continue }
+            for k in n.children.reversed() { waiting.append((k, depth + 1)) }
         }
-        for t in c.tops { walk(t, 0) }
         return out
     }
 }

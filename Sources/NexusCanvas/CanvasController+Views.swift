@@ -965,12 +965,13 @@ extension CanvasController {
     public var outlineOrder: [NodeID] {
         let c = canvas
         var out: [NodeID] = []
-        func walk(_ id: NodeID) {
+        // A list of what is still to come, not a call for each level (OPN-481).
+        var waiting = Array(c.tops.filter { !c.summaries.map(\.topic).contains($0) }.reversed())
+        while let id = waiting.popLast() {
             out.append(id)
-            guard let n = c.nodes[id], !n.folded else { return }
-            n.children.forEach(walk)
+            guard let n = c.nodes[id], !n.folded else { continue }
+            waiting.append(contentsOf: n.children.reversed())
         }
-        c.tops.filter { !c.summaries.map(\.topic).contains($0) }.forEach(walk)
         return out
     }
 

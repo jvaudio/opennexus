@@ -109,8 +109,8 @@ import Testing
         #endif
     }
 
-    /// A chain is a straight run of ranks, so where each topic goes is known.
-    @Test func aDeepLogicChartIsWhereItAlwaysWas() {
+    /// A tree of one topic to a level runs straight, so where each goes is known.
+    static func layOutStraight() {
         let size = CGSize(width: 80, height: 32)
         var nodes: [NodeID: LayoutNode] = [:]
         for i in 0..<Canvas.maxDepth {
@@ -118,13 +118,20 @@ import Testing
                 size: size, children: i + 1 < Canvas.maxDepth ? [NodeID("n\(i + 1)")] : [])
         }
         let chain = nodes
-        // Not on the small stack: this holds whichever way the layout walks the tree.
-        let r = TreeLayout.layout(root: "n0", nodes: chain, structure: .logicRight)
+        let r = onASmallStack { TreeLayout.layout(root: "n0", nodes: chain, structure: .logicRight) }
         let s = LayoutSpacing.standard
         for i in 0..<Canvas.maxDepth {
             let x = i == 0 ? 0 : 80 + s.rootLevelGap + CGFloat(i - 1) * (80 + s.levelGap)
             #expect(r.frames[NodeID("n\(i)")]?.center == CGPoint(x: x, y: 0))
         }
+    }
+
+    @Test func aDeepLogicChartIsWhereItAlwaysWas() async {
+        #if compiler(>=6.3)
+        await #expect(processExitsWith: .success) { DeepLayoutTests.layOutStraight() }
+        #else
+        Self.layOutStraight()
+        #endif
     }
 
     /// A flowchart's chain, laid out by ranks and its lines routed.
