@@ -208,13 +208,14 @@ public enum SVGExporter {
             )
         }
         relationships(scene, io, o, &w)
-        // Boundary titles that lines run under: over them, with the canvas's colour behind.
+        // Boundary titles that lines run under: over them, with what the export draws behind them.
+        let behind = io.background == .white ? "#FFFFFF" : hex(scene.canvasColor)
         for bd in scene.boundaries {
             guard let place = titles[bd.boundary.id], place.isBacked else { continue }
             let (title, technical) = bd.title
             let r = place.backing
             w.line(
-                "<g class=\"boundary-title\"><rect x=\"\(n(r.minX))\" y=\"\(n(r.minY))\" width=\"\(n(r.width))\" height=\"\(n(r.height))\" rx=\"\(n(BoundaryTitle.cornerRadius))\" fill=\"\(hex(scene.canvasColor))\"/>"
+                "<g class=\"boundary-title\"><rect x=\"\(n(r.minX))\" y=\"\(n(r.minY))\" width=\"\(n(r.width))\" height=\"\(n(r.height))\" rx=\"\(n(BoundaryTitle.cornerRadius))\" fill=\"\(behind)\"/>"
             )
             w.text(
                 title, at: CGPoint(x: place.rect.minX, y: bd.rect.minY + 18),

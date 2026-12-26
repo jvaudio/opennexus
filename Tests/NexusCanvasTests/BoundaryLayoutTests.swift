@@ -241,6 +241,15 @@ import Testing
         print("titles: \(type.rawValue), \(all); \(slid) slid, \(backed) backed, \(onLabels) of those over a label")
     }
 
+    /// A title as wide as its box can't slide out from under a line, so it has a backing, and stays put.
+    @Test func aTitleWithNowhereToGoIsBacked() throws {
+        let s = Base.scene(RouteSamples.titleUnderALine())
+        let b = try #require(s.boundaries.first)
+        let title = try #require(s.boundaryTitles()[b.boundary.id])
+        #expect(title.isBacked && title.rect.minX == b.rect.minX + 12)
+        #expect(Self.overTitles(s).isEmpty)
+    }
+
     /// A canvas of `type` with random topics, a few of them under others, and links between any of
     /// them; boundaries round some, some with more inside them, and topics in none.
     /// `topics`: how many, or 6 to 20. `parts`: how many boundaries side by side in each, four deep;
