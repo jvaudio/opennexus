@@ -1,3 +1,4 @@
+import NexusCore
 import NexusKeys
 import NexusScene
 import SwiftUI
@@ -733,7 +734,7 @@ struct ShortcutsPane: View {
     }
 
     func importProfile(from url: URL) {
-        guard let d = try? Data(contentsOf: url), let c = KeyCustomization.decode(d) else { return }
+        guard let d = try? JSONValue.checked(Data(contentsOf: url)), let c = KeyCustomization.decode(d) else { return }
         prefs.set("shortcuts.profile", c.profile)
         save(c)
     }

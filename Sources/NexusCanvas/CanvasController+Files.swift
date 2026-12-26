@@ -764,7 +764,11 @@ extension CanvasController {
                 }
             } else {
                 let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                perform(Loc.t("Paste"), selectionAfter: { Selection($0) }) { e in try e.addChild(of: parent, text: line)
+                perform(Loc.t("Paste"), selectionAfter: { Selection($0) }) { e in
+                    let before = e.canvas
+                    let id = try e.addChild(of: parent, text: line)
+                    try LongestChain.checkPaste(from: before, to: e.canvas)
+                    return id
                 }
             }
             return
@@ -821,7 +825,7 @@ extension CanvasController {
         let same = pasteboard.string(forType: .nexusFragmentSource) == fragmentSource
         let p = floatingPlacement?() ?? defaultFloatingPoint()
         let ids = perform(f.zones.count > 1 ? Loc.t("Paste Zones") : Loc.t("Paste Zone")) { e in
-            e.pasteZones(f, at: CanvasPoint(x: Double(p.x), y: Double(p.y)), sameCanvas: same)
+            try e.pasteCheckedZones(f, at: CanvasPoint(x: Double(p.x), y: Double(p.y)), sameCanvas: same)
         }
         if let ids, !ids.isEmpty { selectZones(ids) }
     }
@@ -1179,6 +1183,9 @@ extension CanvasController {
         mergeState?.sources.removeAll { $0.name == name }
     }
 
+    /// Why no file of a merge was merged, as the toast says it.
+    private struct NotMerged: Error, CustomStringConvertible { let description: String }
+
     /// Merge · one undo.
     public func applyMerge() {
         guard let m = mergeState, !m.sources.isEmpty, !m.reading else { return }
@@ -1186,22 +1193,38 @@ extension CanvasController {
         // turned away (read-only), it keeps what was chosen.
         if m.intoThisCanvas {
             let target = canvas.root
-            let incoming = m.sources.flatMap(\.canvases)
+            var brought: [String] = []
             for s in m.sources {
-                for (k, v) in s.assets where store.model.assets[k] == nil { store.updateDocument { $0.assets[k] = v } }
+                for (k, v) in s.assets where store.model.assets[k] == nil {
+                    store.updateDocument { $0.assets[k] = v }
+                    brought.append(k)
+                }
             }
             let grafted = perform(
                 Loc.t("Merge Documents"),
                 selectionAfter: { (ids: [NodeID]) in Selection(primary: ids.first ?? target, nodes: ids) }
             ) { e in
                 var out: [NodeID] = []
-                for c in incoming {
-                    out.append(try e.graft(c, top: c.root, under: target))
-                    for f in c.floating { out.append(try e.graft(c, top: f, under: target)) }
+                for s in m.sources {
+                    let before = e.canvas
+                    for c in s.canvases {
+                        out.append(try e.graft(c, top: c.root, under: target))
+                        for f in c.floating { out.append(try e.graft(c, top: f, under: target)) }
+                    }
+                    // Measured with what it is joined to here, which its import couldn't do (D914, D924).
+                    do {
+                        try LongestChain.checkPaste(from: before, to: e.canvas, name: s.name)
+                    } catch {
+                        // It names one file, and the others aren't merged either.
+                        throw NotMerged(description: Loc.f("%@. Nothing was merged.", String(describing: error)))
+                    }
                 }
                 return out
             }
-            guard grafted != nil else { return }
+            guard grafted != nil else {
+                if !brought.isEmpty { store.updateDocument { d in for k in brought { d.assets[k] = nil } } }
+                return
+            }
             mergeState = nil
             showMergeReport(m)
             showToast(
@@ -1323,6 +1346,13 @@ extension CanvasController {
         guard let data = pasteboard.data(forType: .nexusCanvas), let v = try? CanonicalJSON.parse(data),
             let c = try? Canvas(json: v, path: "clipboard")
         else { return }
+        // Whole, as an import is: it becomes a canvas of its own, joined to nothing here (D914).
+        do {
+            try LongestChain.check(c, name: "Clipboard")
+        } catch {
+            showToast(String(describing: error))
+            return
+        }
         var target = CanvasID("")
         let added = commitDocument(Loc.t("Paste Canvas"), focus: canvasID) { d in
             target = d.add([c], after: d.canvasOrder.firstIndex(of: canvasID))[0]

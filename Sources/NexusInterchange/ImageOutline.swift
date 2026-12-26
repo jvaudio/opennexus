@@ -148,11 +148,11 @@ public struct ImageOutline: Sendable {
         }
         if root.text.isEmpty { root.text = title }
         var units: [Unit] = []
-        func collect(_ t: T, depth: Int) {
+        var left = [(topic: root, depth: 0)]
+        while let (t, depth) = left.popLast() {
             if let box = t.box { units.append(Unit(text: t.text, box: box, depth: depth, todo: t.todo)) }
-            for c in t.children { collect(c, depth: depth + 1) }
+            left += t.children.reversed().map { ($0, depth + 1) }
         }
-        collect(root, depth: 0)
         var ic = ICanvas(title: title.isEmpty ? root.text : title, root: root.topic)
         ic.synthesizedRoot = synthesized
         ic.structure = structure
@@ -204,9 +204,11 @@ struct T: Sendable {
     var todo: Bool?
 
     var topic: ITopic {
-        var t = ITopic(text, children: children.map(\.topic))
-        t.todo = todo
-        return t
+        TopicTree.read([self], under: \.children) { one in
+            var t = ITopic(one.text)
+            t.todo = one.todo
+            return t
+        }[0]
     }
 }
 
@@ -410,15 +412,12 @@ struct Builder {
                 + on(.below).sorted { lines[$0].midX > lines[$1].midX }
                 + (oneSided ? left : left.reversed())
         }
-        func tree(_ i: Int) -> T {
-            var t = Self.topic(lines[i])
-            t.children = ordered(kids[i] ?? [], under: i).map(tree)
-            return t
-        }
         let sides = Set(lines.indices.filter { $0 != r }.map { side(lines[$0]) })
         let structure: LayoutStructure? =
             sides == [.right] ? .mindmapRight : sides == [.left] ? .mindmapLeft : sides == [.below] ? .orgDown : nil
-        return (tree(r), structure)
+        return (
+            Self.tree(r, topic: { Self.topic(lines[$0]) }, under: { ordered(kids[$0] ?? [], under: $0) }), structure
+        )
     }
 
     /// A topic whose text wraps onto a second line reads as two boxes stacked tightly.
@@ -650,23 +649,20 @@ struct Builder {
                 l.marker.kind.flatMap { kinds.firstIndex(of: $0) }.map { $0 + 1 } ?? 0, l.marker.numbers,
             ]
         }
-        // Stack of (key, node path).
-        var forest: [T] = []
-        var stack: [(key: [Int], path: [Int])] = []
-        for l in items {
+        // The open lines, each with its key, and what is under each line; -1 for the top.
+        var under: [Int: [Int]] = [:]
+        var stack: [(key: [Int], line: Int)] = []
+        for (i, l) in items.enumerated() {
             let k = key(l)
             while let top = stack.last, !top.key.lexicographicallyPrecedes(k) { stack.removeLast() }
-            let t = T(text: l.text, box: l.box, todo: l.marker.todo)
-            if let parent = stack.last {
-                let path = parent.path
-                let index = Self.append(t, at: path, in: &forest)
-                stack.append((k, path + [index]))
-            } else {
-                forest.append(t)
-                stack.append((k, [forest.count - 1]))
-            }
+            under[stack.last?.line ?? -1, default: []].append(i)
+            stack.append((k, i))
         }
-        return forest
+        return (under[-1] ?? []).map { top in
+            Self.tree(
+                top, topic: { T(text: items[$0].text, box: items[$0].box, todo: items[$0].marker.todo) },
+                under: { under[$0] ?? [] })
+        }
     }
 
     /// Whether `next` can carry on `prev`'s text rather than start a line of its own (D194).
@@ -704,16 +700,23 @@ struct Builder {
         return ratios.allSatisfy { abs($0 - m) <= 0.03 * m }
     }
 
-    /// Appends `t` under the node at `path`; returns its index among the children.
-    static func append(_ t: T, at path: [Int], in forest: inout [T]) -> Int {
-        func go(_ nodes: inout [T], _ rest: ArraySlice<Int>) -> Int {
-            let i = rest.first!
-            if rest.count == 1 {
-                nodes[i].children.append(t)
-                return nodes[i].children.count - 1
-            }
-            return go(&nodes[i].children, rest.dropFirst())
+    /// The topic of line `top` and all that is under it, without a function that calls itself for each level
+    /// (OPN-482).
+    static func tree(_ top: Int, topic: (Int) -> T, under: (Int) -> [Int]) -> T {
+        // Each line after the one it is under; so from the last back, each one's own are made before it.
+        var order = [(line: top, parent: 0)]
+        var at = 0
+        while at < order.count {
+            order += under(order[at].line).map { ($0, at) }
+            at += 1
         }
-        return go(&forest, path[...])
+        var made: [Int: [T]] = [:]
+        for (i, one) in order.enumerated().reversed() {
+            var t = topic(one.line)
+            t.children = (made.removeValue(forKey: i) ?? []).reversed()
+            if i == 0 { return t }
+            made[one.parent, default: []].append(t)
+        }
+        return topic(top)
     }
 }

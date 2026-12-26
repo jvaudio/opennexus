@@ -133,7 +133,10 @@ import Testing
             guard copy != canvas, copy.root.children == canvas.root.children else { return -2 }
             // A paste under a topic three deep: every tree of it comes, and none is too deep there.
             let f = CanvasBuilder.fragment(canvas, id: "c1", levels: Canvas.maxDepth - 4)
-            let trees = f.nodes[f.root]?.children ?? []
+            // Only the first is under it; the others are joined to the step they go on from (OPN-490).
+            let under = f.nodes[f.root]?.children ?? []
+            let trees = under + f.floating
+            guard under.count == 1 else { return -5 }
             guard trees.count == Self.trees(n, Canvas.maxDepth - 4),
                 trees.allSatisfy({ f.height(of: $0) < Canvas.maxDepth - 4 })
             else { return -3 }
@@ -250,6 +253,13 @@ import Testing
         #else
         try Self.tooLong()
         #endif
+    }
+
+    /// The other tests follow the limit wherever it goes, so this one holds it down. What the iPad's main thread
+    /// can draw is why it is 500 (D916): a flowchart's chain of 1,200 was drawn with 1 MB in debug on Linux, and
+    /// 1,400 crashed. When building a scene no longer uses stack in step with the chain (OPN-489), this goes.
+    @Test func theLimitIsWhatAnIPadCanDraw() {
+        #expect(LongestChain.limit <= 1_000)
     }
 
     /// The longest way is along children and relationships; a ring counts each topic once, a line to itself

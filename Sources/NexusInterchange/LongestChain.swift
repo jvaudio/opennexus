@@ -18,14 +18,14 @@ public enum LongestChain {
         if length(c, rootIsStep: rootIsStep) > limit { throw ImportError.invalid(name, reason) }
     }
 
-    /// The same for a paste. What counts is all in `after` that is joined to a topic `before` didn't have,
-    /// whichever way the lines go, so a chain on the canvas made longer counts and a part the paste doesn't touch
-    /// doesn't, even one over the limit. Comparing the two canvases' lengths wouldn't do: a ring elsewhere can
+    /// The same for a paste, or for the file `name` merged into a canvas. What counts is all in `after` that is joined
+    /// to a topic `before` didn't have, whichever way the lines go, so a chain on the canvas made longer counts and a
+    /// part the paste doesn't touch doesn't, even one over the limit. Comparing the two canvases' lengths wouldn't do: a ring elsewhere can
     /// count for more than the new chain does, and hide it.
-    public static func checkPaste(from before: Canvas, to after: Canvas) throws {
+    public static func checkPaste(from before: Canvas, to after: Canvas, name: String = "Clipboard") throws {
         let joins = Joins(after)
         let part = joins.reached(from: joins.topics.filter { before.nodes[$0] == nil })
-        if joins.longest(part) > limit { throw ImportError.invalid("Clipboard", reason) }
+        if joins.longest(part) > limit { throw ImportError.invalid(name, reason) }
     }
 
     /// The topics on the longest way along children and relationships, each counted once, or more than that: never

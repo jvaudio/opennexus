@@ -196,8 +196,9 @@ public enum MermaidER {
         var subgraphs = Set<String>()
         var depth = 0
         var own = Set<String>()
+        var declared = Set<String>()
         func declare(_ name: String, _ alias: String? = nil) {
-            if !order.contains(name) { order.append(name) }
+            if declared.insert(name).inserted { order.append(name) }
             if let alias { text[name] = alias }
         }
         // A body's text: its columns, or the text as it is when it isn't columns.

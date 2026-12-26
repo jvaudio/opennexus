@@ -30,7 +30,7 @@ extension CanvasController {
         {
             if !f.zones.isEmpty {
                 let name = f.zones.count > 1 ? Loc.t("Paste Zones") : Loc.t("Paste Zone")
-                let ids = perform(name) { e in e.pasteZones(f, at: at, sameCanvas: same) }
+                let ids = perform(name) { e in try e.pasteCheckedZones(f, at: at, sameCanvas: same) }
                 if let ids, !ids.isEmpty { selectZones(ids) }
                 return
             }
@@ -98,5 +98,15 @@ extension CanvasController {
                 { $0.addZone(title: Loc.t("Zone"), origin: origin, width: 420, height: 240, members: []) })
         else { return }
         beginEditingElement(.zone(id))
+    }
+}
+
+extension CanvasEditor {
+    /// `pasteZones`, refused when it makes a chain longer than can be drawn (D914, D924).
+    mutating func pasteCheckedZones(_ f: Canvas, at origin: CanvasPoint, sameCanvas: Bool) throws -> [String] {
+        let before = canvas
+        let ids = pasteZones(f, at: origin, sameCanvas: sameCanvas)
+        try LongestChain.checkPaste(from: before, to: canvas)
+        return ids
     }
 }

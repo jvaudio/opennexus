@@ -57,7 +57,8 @@ public enum MermaidFormat {
         return isPlain ? text : "\(name)[\(text)]"
     }
 
-    public static func mindmap(_ c: Canvas, from top: NodeID? = nil) -> String {
+    public static func mindmap(_ canvas: Canvas, from top: NodeID? = nil) -> String {
+        let c = canvas.rejoined
         var out = "mindmap\n"
         c.walk(from: top ?? c.root) { id, n, d in
             out += String(repeating: "  ", count: d + 1) + mindmapText(id, n, root: d == 0) + "\n"
@@ -407,7 +408,8 @@ public enum MermaidFormat {
         var actors = Set<String>()
         var messages: [ICanvas.Link] = []
         var heading = title
-        func declare(_ a: String) { if !order.contains(a) { order.append(a) } }
+        var declared = Set<String>()
+        func declare(_ a: String) { if declared.insert(a).inserted { order.append(a) } }
         let msg = /^([^-<>+]+?)\s*(-->>|->>|-->|->|--x|-x|--\)|-\))\s*[+-]?([^:]+?)\s*:\s*(.*)$/
         for raw in lines {
             let l = raw.trimmed
@@ -462,6 +464,8 @@ public enum MermaidFormat {
         var members: [String: [String]] = [:]
         var links: [ICanvas.Link] = []
         var current: String?
+        var declared = Set<String>()
+        func declare(_ id: String) { if declared.insert(id).inserted { order.append(id) } }
         let rel =
             /^(\w+)\s*(?:"[^"]*"\s*)?(<\|--|--\|>|\*--|--\*|o--|--o|-->|<--|--|\.\.>|<\.\.|\.\.\|>|<\|\.\.|\.\.)\s*(?:"[^"]*"\s*)?(\w+)\s*(?::\s*(.*))?$/
         for raw in lines {
@@ -480,13 +484,13 @@ public enum MermaidFormat {
                 if open { rest = String(rest.dropLast()).trimmed }
                 let s = shapeText(rest)
                 let id = s.ref ?? s.text
-                if !order.contains(id) { order.append(id) }
+                declare(id)
                 label[id] = s.text
                 if open { current = id }
                 continue
             }
             if let m = l.wholeMatch(of: rel) {
-                for id in [String(m.1), String(m.3)] where !order.contains(id) { order.append(id) }
+                for id in [String(m.1), String(m.3)] { declare(id) }
                 links.append(
                     ICanvas.Link(from: String(m.1), to: String(m.3), label: m.4.map { String($0).trimmed } ?? ""))
                 continue
@@ -495,7 +499,7 @@ public enum MermaidFormat {
                 l[..<colon].trimmed.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" })
             {
                 let id = String(l[..<colon]).trimmed
-                if !order.contains(id) { order.append(id) }
+                declare(id)
                 members[id, default: []].append(
                     l[l.index(after: colon)...].trimmingCharacters(in: CharacterSet(charactersIn: "+-#~ ")))
                 continue
@@ -519,8 +523,9 @@ public enum MermaidFormat {
 public enum PlantUMLFormat {
     /// Mind-map types as `@startmindmap`, sequences as sequence diagrams, flows as activity
     /// diagrams, and technical graphs as component diagrams.
-    public static func export(_ c: Canvas) -> String {
-        MermaidFormat.flavour(for: c).plantUML?(c) ?? mindmap(c)
+    public static func export(_ canvas: Canvas) -> String {
+        let c = canvas.rejoined
+        return MermaidFormat.flavour(for: c).plantUML?(c) ?? mindmap(c)
     }
 
     static func clean(_ s: String) -> String { s.replacingOccurrences(of: "\n", with: " ") }

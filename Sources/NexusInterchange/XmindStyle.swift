@@ -498,8 +498,25 @@ enum XmindStyle {
         try? JSONSerialization.jsonObject(with: CanonicalJSON.data(v), options: .fragmentsAllowed)
     }
 
+    /// The most levels of lists and objects that are kept: what turns them into the document's own calls itself.
+    static let maxNesting = 64
+
+    /// Whether `v` nests no deeper than is kept.
+    static func isShallow(_ v: Any) -> Bool {
+        var left: [(value: Any, depth: Int)] = [(v, 1)]
+        while let (v, depth) = left.popLast() {
+            let inside = (v as? [Any]) ?? (v as? [String: Any]).map { Array($0.values) }
+            guard let inside else { continue }
+            if depth > maxNesting { return false }
+            left += inside.map { ($0, depth + 1) }
+        }
+        return true
+    }
+
     static func jsonValue(_ v: Any) -> JSONValue? {
-        guard JSONSerialization.isValidJSONObject(v), let d = try? JSONSerialization.data(withJSONObject: v) else {
+        guard isShallow(v), JSONSerialization.isValidJSONObject(v),
+            let d = try? JSONSerialization.data(withJSONObject: v)
+        else {
             return nil
         }
         return try? CanonicalJSON.parse(d)

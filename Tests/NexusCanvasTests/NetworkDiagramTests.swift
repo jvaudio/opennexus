@@ -5,6 +5,7 @@ import Testing
 
 @testable import NexusCanvas
 @testable import NexusCore
+@testable import NexusFormat
 @testable import NexusInterchange
 @testable import NexusKeys
 @testable import NexusScene
@@ -386,8 +387,11 @@ import Testing
             let steps = c.nodes.keys.filter { $0 != c.root }
             let parents = c.parentMap()
             #expect(steps.count == n)
-            let underAStep = steps.filter { id in parents[id] != nil && parents[id] != c.root }
-            #expect(underAStep.count + c.relationships.count == n - 1)
+            // Every connection there is: the chain's own and, pasted under a topic, the one to its first step.
+            let joined = steps.filter { parents[$0] != nil }.count + c.relationships.count
+            #expect(joined == (atPoint ? n - 1 : n))
+            #expect(c.nodes[c.root]?.children.count == (atPoint ? 0 : 1))
+            #expect(c.relationships.allSatisfy { $0.from != .topic(c.root) && $0.to != .topic(c.root) })
             let tallest = c.tops.map { c.height(of: $0) }.max() ?? 0
             #expect(tallest < Canvas.maxDepth)
             var opened = c
@@ -410,6 +414,141 @@ import Testing
             #expect(
                 h.controller.toast?.text
                     == "Clipboard: it has a chain of more than \(LongestChain.limit) topics, each joined to the next")
+        }
+    }
+
+    /// What a paste that would make a chain over the limit is answered with.
+    static let tooLong = "Clipboard: it has a chain of more than \(LongestChain.limit) topics, each joined to the next"
+
+    /// One line of text is measured as an outline is: refused at the end of a chain at the limit, and pasted where it
+    /// makes no chain longer.
+    @Test func aLinePastedOnAChainAtTheLimitIsRefused() throws {
+        let h = CanvasHarness(model: .blank(type: .flowchart, title: "Branch"), width: 1200, height: 800)
+        h.controller.pasteboard = MemoryPasteboard()
+        // The topic the chain is pasted under is its first step.
+        let n = LongestChain.limit - 1
+        var chain = "flowchart TD\n"
+        for i in 1..<n { chain += "a\(i) --> a\(i + 1)\n" }
+        h.controller.pasteboard.setString(chain, forType: .string)
+        h.controller.paste()
+        #expect(h.canvas.nodes.count == LongestChain.limit)
+        h.controller.pasteboard.setString("One more", forType: .string)
+        let parents: [(String, Bool)] = [("a\(n)", true), ("a7", false), ("Central Topic", false)]
+        for (name, isRefused) in parents {
+            let parent = try #require(h.canvas.nodes.first { $0.value.text == name }?.key)
+            h.controller.select(parent)
+            let before = h.canvas
+            h.controller.paste()
+            if isRefused {
+                #expect(h.canvas == before, "\(name)")
+                #expect(h.controller.toast?.text == Self.tooLong)
+            } else {
+                let last = try #require(h.canvas.nodes[parent]?.children.last)
+                let count: Int = before.nodes.count + 1
+                #expect(h.canvas.nodes[last]?.text == "One more" && h.canvas.nodes.count == count)
+            }
+        }
+    }
+
+    /// A copied zone is measured too, by either way to paste one: a chain at the limit in it is pasted, and one
+    /// over it, which a document can bring, isn't.
+    @Test func aZoneWithAChainTooLongIsNotPasted() throws {
+        for n in [LongestChain.limit, LongestChain.limit + 1] {
+            var c = Canvas(id: "c1", title: "", rootText: "Map")
+            var undo = UndoStack()
+            let zone = c.edit("Zone", undo: &undo) { e -> String in
+                var steps: [NodeID] = []
+                for i in 1...n {
+                    let y: Double = Double(i) * 80
+                    steps.append(e.addFloating(at: CanvasPoint(x: 0, y: y), text: "z\(i)"))
+                }
+                for (a, b) in zip(steps, steps.dropFirst()) { e.connect(a, to: b) }
+                return e.addZone(
+                    title: "Steps", origin: CanvasPoint(x: -40, y: 0), width: 400, height: 400, members: steps)
+            }
+            let copied = CanonicalJSON.data(c.zoneFragment([zone]).json)
+            for atPoint in [false, true] {
+                let h = CanvasHarness(model: .blank(type: .flowchart, title: "Branch"), width: 1200, height: 800)
+                h.controller.pasteboard = MemoryPasteboard()
+                h.controller.pasteboard.setData(copied, forType: .nexusFragment)
+                let before = h.canvas
+                if atPoint { h.controller.paste(at: CGPoint(x: 400, y: 300)) } else { h.controller.paste() }
+                if n > LongestChain.limit {
+                    #expect(h.canvas == before && h.controller.selectedElement == nil)
+                    #expect(h.controller.toast?.text == Self.tooLong)
+                } else {
+                    let pasted = try #require(h.canvas.zones.first)
+                    #expect(pasted.members.count == n && h.canvas.relationships.count == n - 1)
+                    #expect(h.controller.selectedElement == .zone(pasted.id))
+                }
+            }
+        }
+    }
+
+    /// A map whose central topic is the first of `n` in a row: the others are under it, each joined to the next.
+    static func chain(_ n: Int) throws -> Canvas {
+        var c = Canvas(id: "c1", title: "Steps", rootText: "s1")
+        var undo = UndoStack()
+        try c.edit("Steps", undo: &undo) { e in
+            var last: NodeID?
+            for i in 2...n {
+                let step = try e.addChild(of: e.canvas.root, text: "s\(i)")
+                if let last { e.connect(last, to: step) }
+                last = step
+            }
+        }
+        return c
+    }
+
+    /// Paste Canvas measures the canvas on the clipboard whole, as an import does: one at the limit becomes a canvas,
+    /// and one over it, which a document can bring, is refused and changes nothing.
+    @Test func aCanvasWithAChainTooLongIsNotPasted() throws {
+        for n in [LongestChain.limit, LongestChain.limit + 1] {
+            let h = CanvasHarness(width: 1200, height: 800)
+            h.controller.pasteboard = MemoryPasteboard()
+            h.controller.pasteboard.setData(CanonicalJSON.data(try Self.chain(n).json), forType: .nexusCanvas)
+            let before = h.store.model
+            h.controller.pasteCanvas()
+            if n > LongestChain.limit {
+                #expect(h.store.model == before && h.controller.canvasID == "c1")
+                #expect(h.controller.toast?.text == Self.tooLong)
+            } else {
+                #expect(h.store.model.canvasOrder.count == 2 && h.controller.canvasID != "c1")
+                #expect(h.canvas.nodes.count == n)
+            }
+        }
+    }
+
+    /// Merge into this canvas measures a file's topics with what they are joined to here, the topic they go under
+    /// among it. A file that makes a chain too long is named, nothing of any file is kept, and the sheet stays open.
+    @Test func aFileThatMakesAChainTooLongIsNotMerged() throws {
+        let short = Canvas(id: "c1", title: "Short", rootText: "Short")
+        // This map's central topic is one step more.
+        for n in [LongestChain.limit - 1, LongestChain.limit] {
+            let h = CanvasHarness(width: 1200, height: 800)
+            h.controller.openMerge()
+            h.controller.mergeState?.intoThisCanvas = true
+            let files: [(String, Canvas)] = [("Short.nexus", short), ("Steps.nexus", try Self.chain(n))]
+            for (name, c) in files {
+                let report = ImportReport(source: name, format: "OpenNexus")
+                h.controller.addMergeSource(
+                    name: name, Imported(canvases: [c], assets: ["\(name).png": Data([1])], report: report))
+            }
+            let before = h.store.model
+            h.controller.applyMerge()
+            if n == LongestChain.limit {
+                #expect(h.store.model == before)
+                #expect(h.controller.mergeState?.sources.map(\.name) == ["Short.nexus", "Steps.nexus"])
+                let why: String = "it has a chain of more than \(LongestChain.limit) topics, each joined to the next"
+                let toast: String = "Steps.nexus: \(why). Nothing was merged."
+                #expect(h.controller.toast?.text == toast)
+            } else {
+                #expect(h.controller.mergeState == nil)
+                let had: Int = before.canvases["c1"]!.nodes.count
+                let count: Int = had + 1 + n
+                #expect(h.canvas.nodes.count == count)
+                #expect(h.store.model.assets.count == 2)
+            }
         }
     }
 

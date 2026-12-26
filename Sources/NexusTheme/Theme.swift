@@ -318,6 +318,6 @@ public enum ThemeCodec {
     }
 
     public static func decode(_ data: Data) throws -> Theme {
-        try JSONDecoder().decode(Theme.self, from: data)
+        try JSONDecoder().decode(Theme.self, from: JSONValue.checked(data))
     }
 }
