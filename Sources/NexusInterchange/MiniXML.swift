@@ -156,14 +156,14 @@ public enum MiniXML {
         return (parser.parse() ? builder.root : nil, builder, parser.parserError)
     }
 
-    /// A file in an encoding in which every `<` and `&` it has is that byte and no other byte is like them, so that
+    /// A file in an encoding in which every `<` and `&` it has is that byte, and no other byte is like an `&`, so that
     /// `ownEntity` can look through it. There is none for the others (UTF-7, UTF-32, ISO-2022, EBCDIC): D928.
     private struct Looked {
         /// What to look through: the file's bytes, or in UTF-8 what was in UTF-16.
         var text: Data
         /// What the parser is given.
         var file: Data
-        /// Whether a `[` or `]` is always that too.
+        /// Whether the brackets, `<`, `>` and `?` are always those too.
         var isSure = true
 
         init?(_ data: Data) {
@@ -198,14 +198,15 @@ public enum MiniXML {
             for encoding in encodings {
                 let name = encoding.uppercased()
                 if ["UTF-8", "UTF8"].contains(name) || name.hasPrefix("UTF-16") { continue }
-                if name.contains("UCS-2") || name.contains("UCS2") {
+                let isUnicode: Bool = name.contains("UNICODE") && !name.contains("UTF")
+                if isUnicode || name.contains("UCS-2") || name.contains("UCS2") {
                     // UTF-16 by another name, but which way its bytes go the parser may take otherwise. So it gets
                     // the text, which no longer is in what it says. (No file in bytes can be in it: it has no zeros.)
                     if wide != nil { file = Data(text.dropFirst(declaration.count + 1)) }
                     continue
                 }
                 guard writesASCII(encoding) else { return nil }
-                if wide == nil, text.range(of: Data("<!DOCTYPE".utf8)) != nil, takesBrackets(encoding, in: text) {
+                if wide == nil, text.range(of: Data("<!DOCTYPE".utf8)) != nil, takesMarks(encoding, in: text) {
                     isSure = false
                 }
             }
@@ -219,28 +220,42 @@ public enum MiniXML {
     private static func writesASCII(_ encoding: String) -> Bool {
         // ISO-2022 does until an escape, which only its own files have.
         guard !encoding.contains("2022") else { return false }
-        let shown = "ABCXYZabcxyz0189!\"'-./:;=?"
-        guard let text = read([UInt8]("\(shown)&lt;&amp;+ACY-~{VP~}".utf8), in: encoding) else { return false }
-        // Shift JIS may have another character for the `~`.
-        return text.hasPrefix("\(shown)<&+ACY-") && text.contains("VP")
+        let shown: String = "ABCXYZabcxyz0189!\"'-./:;=?"
+        // The last is Java's and C's way to write an `&`.
+        let sample: String = "\(shown)&lt;&amp;+ACY-~{VP~}\\u0026"
+        guard let text = read([UInt8](sample.utf8), in: encoding) else { return false }
+        // Shift JIS may have other characters for the `~` and the `\`.
+        return text.hasPrefix("\(shown)<&+ACY-") && text.contains("VP") && text.hasSuffix("u0026")
     }
 
-    /// Whether a bracket's byte in the text may be the second half of a character, as in Shift JIS, GBK and Big5, or is
-    /// another character, as in the seven-bit sets of some countries.
-    private static func takesBrackets(_ encoding: String, in text: Data) -> Bool {
-        let (open, close) = (UInt8(ascii: "["), UInt8(ascii: "]"))
-        guard read([open, close], in: encoding) == "[]" else { return true }
-        let isAfterAHalf = text.withUnsafeBytes { bytes in
-            bytes.indices.dropFirst().contains { (bytes[$0] == open || bytes[$0] == close) && bytes[$0 - 1] > 0x80 }
+    /// Whether the byte of a bracket, `<`, `>` or `?` in the text may be the second half of a character (a bracket's in
+    /// Shift JIS, GBK and Big5, any of them in Johab), or a bracket's is another character, as in the seven-bit sets
+    /// of some countries.
+    private static func takesMarks(_ encoding: String, in text: Data) -> Bool {
+        guard read([UInt8]("[]".utf8), in: encoding) == "[]" else { return true }
+        let marks: [UInt8] = [UInt8]("[]<>?".utf8)
+        // Those that stand after what could be a first half.
+        var found = Set<UInt8>()
+        var last: UInt8 = 0
+        for byte in text {
+            if last > 0x80, marks.contains(byte) { found.insert(byte) }
+            last = byte
         }
-        return isAfterAHalf
-            && (0x81...0xFE).contains { read([$0, close], in: encoding).map { !$0.contains("]") } ?? false }
+        for mark in found {
+            let shown = Character(Unicode.Scalar(mark))
+            for first in UInt8(0x81)...0xFE {
+                if let pair = read([first, mark], in: encoding), !pair.contains(shown) { return true }
+            }
+        }
+        return false
     }
 
     /// The text the parser reads from bytes in an encoding, or nil if it doesn't.
     private static func read(_ bytes: [UInt8], in encoding: String) -> String? {
-        let start = Data("<?xml version=\"1.0\" encoding=\"\(encoding)\"?><a>".utf8)
-        return parsed(start + Data(bytes) + Data("</a>".utf8)).root?.stringValue
+        var file = Data("<?xml version=\"1.0\" encoding=\"\(encoding)\"?><a>".utf8)
+        file.append(contentsOf: bytes)
+        file.append(contentsOf: "</a>".utf8)
+        return parsed(file).root?.stringValue
     }
 
     private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09 }
@@ -253,8 +268,8 @@ public enum MiniXML {
     ///
     /// The type comes before the root element, or it isn't one: a note may hold a web page's.
     ///
-    /// Where a bracket may be half of a character (`isSure` is false), the end of the type and of a CDATA section can't
-    /// be told, so after the type's start an entity counts wherever it stands.
+    /// Where a mark may be half of a character (`isSure` is false), the end of the type and of a CDATA section can't be
+    /// told, nor the start of a comment, so after the type's start an entity counts wherever it stands.
     private static func ownEntity(_ data: Data, isSure: Bool) -> String? {
         data.withUnsafeBytes { bytes -> String? in
             var at = 0
@@ -272,7 +287,15 @@ public enum MiniXML {
                 return true
             }
             while !begins("<!DOCTYPE") {
-                if pass("<!--", to: "-->") || pass("<?", to: "?>") { continue }
+                if pass("<!--", to: "-->") { continue }
+                if pass("<?", to: "?>") {
+                    // The end of an instruction may be none too: then the first thing like a type is taken for it.
+                    if !isSure, at > 2, bytes[at - 3] > 0x80 {
+                        while at < bytes.count, !begins("<!DOCTYPE") { at += 1 }
+                        guard at < bytes.count else { return nil }
+                    }
+                    continue
+                }
                 guard at < bytes.count, isSpace(bytes[at]) else { return nil }
                 at += 1
             }

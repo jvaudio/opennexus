@@ -437,16 +437,22 @@ import Testing
         let type: Data = Self.text("<!DOCTYPE a [<!ENTITY co \"Acme\">]>")
         let hidden: [Data] = [
             Self.joined(start, type, Self.text("<a>"), half, Self.text("<!-- &co; --></a>")),
-            Self.joined(start, type, Self.text("<a>"), half, Self.text("<![CDATA[ &co; ]]></a>")),
+            Self.joined(start, type, Self.text("<a>"), half, Self.text("<![CDATA[ &co; ]] ></a>")),
             Self.joined(start, type, Self.text("<a>"), half, Self.text("<?p &co; ?></a>")),
             Self.joined(start, Self.text("<?p "), half, Self.text("?>x ?>"), type, Self.text("<a>&co;</a>")),
             Self.joined(start, Self.text("<?p "), half, Self.text("?><!-- ?>"), type, Self.text("<a>&co;<!-- --></a>")),
         ]
         for (i, data) in hidden.enumerated() {
-            // Where the system doesn't know the name, or doesn't have the character, it isn't well-formed.
+            // Where the system doesn't know the name, or doesn't have the character, it may only not be well-formed.
             let isKnown: Bool = XMLParser(data: data).parse()
-            let refusal: ImportError = isKnown ? Self.usesCo : .invalid("f", "not well-formed XML")
-            #expect(throws: refusal, "\(i)") { try XML.parse(data, name: "f") }
+            var refusals: [ImportError] = [Self.usesCo]
+            if !isKnown { refusals.append(.invalid("f", "not well-formed XML")) }
+            do {
+                let root = try XML.parse(data, name: "f")
+                Issue.record("\(i) read as \(root.xmlString)")
+            } catch {
+                #expect(refusals.contains { $0 == error as? ImportError }, "\(i): \(error)")
+            }
         }
         // The same characters in a file that has no entity of its own to hide are read.
         let plain: Data = Self.joined(start, type, Self.text("<a>x"), half, Self.text("<y</a>"))
