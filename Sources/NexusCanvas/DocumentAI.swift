@@ -141,19 +141,23 @@ public final class DocumentAI {
             config, allowList: HostAllowList(), network: settings.network(), key: settings.keys.reader(for: config),
             policy: .settings(for: config.id, prefs: settings.prefs))
         if router.needsListing {
-            Task { [weak self, router] in
-                await router.readListing()
-                self?.listingWasRead()
+            // This one, whichever is chosen by the time it's asked or answers.
+            let asked = router.provider
+            Task { [weak self] in
+                await asked?.readListing()
+                self?.listingWasRead(asked, in: settings)
             }
         }
         return true
     }
 
-    /// The chosen provider's listing was asked for (D753): Settings › AI and the interface say
-    /// what is known now.
-    func listingWasRead() {
+    /// A provider's listing was asked for (D753): Settings › AI and the interface say what is
+    /// known now. `asked` is the provider that was asked and `settings` the ones it was chosen in,
+    /// both from before the wait, during which another may have been chosen. Whether it failed is
+    /// looked at here, not when the answer came: a test in Settings may have read it since.
+    func listingWasRead(_ asked: GuardedProvider?, in settings: ProviderSettings?) {
         listingReads += 1
-        if let applied { settings?.listingWasRead(applied.id, failed: router.needsListing) }
+        if let asked { settings?.listingWasRead(asked.id, failed: asked.needsListing) }
     }
 
     /// Where the next request someone asks for goes, for the interface: observable, and read
