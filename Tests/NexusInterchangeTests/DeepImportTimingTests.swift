@@ -39,15 +39,16 @@ import TimingBudget
     @Test(arguments: texts.map(\.name)) func importTakesNoLongerThanItsText(_ name: String) throws {
         let (_, limit, isRefused, text) = try #require(Self.texts.first { $0.name == name })
         let data = Data(text().utf8)
-        let result = SmallStack.run { () -> (Duration, Bool) in
+        let result = SmallStack.run { () -> (Duration, (any Error)?) in
             var refusal: (any Error)?
             let took = ContinuousClock().measure {
                 do { _ = try Interchange.importFile(name: "f.mmd", data: data) } catch { refusal = error }
             }
-            return (took, refusal != nil)
+            return (took, refusal)
         }
-        let (took, wasRefused) = try #require(result, "\(name) never ended").get()
-        #expect(wasRefused == isRefused, "\(name)")
+        let (took, refusal) = try #require(result, "\(name) never ended").get()
+        // Refused for its length and nothing else, or the canvas wasn't made in that time.
+        #expect(refusal.map { "\($0)" } == (isRefused ? "f: \(LongestChain.reason)" : nil), "\(name)")
         let ms = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
         let measured = timed(name, ms, under: limit)
         #expect(ms < limit, "\(measured)")

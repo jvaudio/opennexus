@@ -266,6 +266,44 @@ import Testing
         #expect(ring == 400)
     }
 
+    /// Rings on the way don't make a chain shorter, whichever of their topics the canvas lists first.
+    @Test func aChainThroughRingsIsCountedWhole() {
+        /// A canvas of topics named by `order`, joined by `lines` alone.
+        func length(_ order: [String], _ lines: [(String, String)]) -> Int {
+            var c = Canvas(id: "c1", title: "", rootText: "")
+            for id in order {
+                c.nodes[NodeID(id)] = Node(text: id, kind: .floating)
+                c.floating.append(NodeID(id))
+            }
+            for (i, (a, b)) in lines.enumerated() {
+                c.relationships.append(
+                    Relationship(id: "r\(i)", from: .topic(NodeID(a)), to: .topic(NodeID(b))))
+            }
+            return LongestChain.length(c)
+        }
+        // Listed backwards, with a line from its last to its second.
+        let back = (1..<501).map { ("n\($0 + 1)", "n\($0)") } + [("n1", "n500")]
+        #expect(length((1...501).map { "n\($0)" }, back) == 501)
+        // Forty chains of ten, each ending in a ring of two that the next starts from; the rings are listed first,
+        // the topic the way leaves by before the one it comes in by.
+        var (rings, steps, lines): ([String], [String], [(String, String)]) = ([], [], [])
+        for k in 0..<40 {
+            let chain = (1...10).map { "c\(k)-\($0)" }
+            rings += ["out\(k)", "in\(k)"]
+            steps += chain
+            lines += zip(chain, chain.dropFirst()).map { ($0, $1) }
+            lines += [("c\(k)-10", "in\(k)"), ("in\(k)", "out\(k)"), ("out\(k)", "in\(k)")]
+            if k > 0 { lines.append(("out\(k - 1)", "c\(k)-1")) }
+        }
+        #expect(length(rings + steps, lines) == 480)
+        // Every line both ways: the way along is as long as the chain, and no topic counts twice.
+        let both = (1..<300).flatMap { [("n\($0)", "n\($0 + 1)"), ("n\($0 + 1)", "n\($0)")] }
+        #expect(length((1...300).map { "n\($0)" }, both) == 300)
+        // Lines both ways between a hub and its topics are no long chain: one topic, the hub, another.
+        let hub = (1...600).flatMap { [("hub", "n\($0)"), ("n\($0)", "hub")] }
+        #expect(length(["hub"] + (1...600).map { "n\($0)" }, hub) <= 3)
+    }
+
     /// Pasting is refused in the same words when the canvas gets a chain over the limit, not when it had one.
     @Test func aPasteThatMakesTooLongAChainIsRefused() throws {
         func canvas(_ n: Int) -> Canvas {
@@ -338,6 +376,41 @@ import Testing
         // Two first steps are under the title, a level down.
         let titled = try Self.made("f.mmd", "flowchart TD\nb\n" + chain(256))
         #expect(titled.relationships == 1 && titled.topics.last == "0 n258 a256" && titled.repairs.isEmpty)
+    }
+
+    /// A summary is drawn over topics that are children of its one parent. So where such topics would be too deep,
+    /// their parent starts the new tree and takes them along, and so on up when that one is in a summary's range too.
+    @Test func aSummaryKeepsItsRangeWhereABranchIsContinued() throws {
+        /// `t1` over `t2` and so on, the last over `a` and `b`, with a summary over those and one over each of `over`.
+        func canvas(_ n: Int, over: [Int] = [], levels: Int) -> Canvas {
+            var topic = ITopic("t\(n)", ref: "t\(n)", children: [ITopic("a", ref: "a"), ITopic("b", ref: "b")])
+            for i in (1..<n).reversed() { topic = ITopic("t\(i)", ref: "t\(i)", children: [topic]) }
+            var ic = ICanvas(title: "", root: topic)
+            ic.summaries = [.init(parent: "t\(n)", from: "a", to: "b", topic: ITopic("both"))]
+            ic.summaries += over.map {
+                .init(parent: "t\($0 - 1)", from: "t\($0)", to: "t\($0)", topic: ITopic("over"))
+            }
+            var report = ImportReport(source: "", format: "")
+            return CanvasBuilder.build(ic, id: "c1", levels: levels, report: &report)
+        }
+        func check(_ c: Canvas, _ levels: Int, starts: [String], _ comment: Comment) {
+            #expect(c.floating.compactMap { c.nodes[$0]?.text } == starts, comment)
+            #expect((c.tops.map { c.height(of: $0) }.max() ?? 0) < levels && c.validate().isEmpty, comment)
+            for s in c.summaries {
+                let kids = c.nodes[s.parent]?.children ?? []
+                #expect(kids.contains(s.from) && kids.contains(s.to), comment)
+            }
+        }
+        // The last level a document is opened with, and the first past it.
+        check(canvas(255, levels: 256), 256, starts: [], "in one tree")
+        check(canvas(256, levels: 256), 256, starts: ["t256"], "a and b would be too deep")
+        check(canvas(7, levels: 8), 8, starts: [], "in one tree")
+        check(canvas(8, over: [8], levels: 8), 8, starts: ["t7"], "t8 is in a range too")
+        check(canvas(8, over: [8, 7], levels: 8), 8, starts: ["t6"], "and t7")
+        check(canvas(9, levels: 8), 8, starts: ["t9"], "t9 is too deep itself")
+        // Ranges all the way down can't all be kept; no tree is too deep for that.
+        let all = canvas(12, over: Array(2...12), levels: 4)
+        #expect((all.tops.map { all.height(of: $0) }.max() ?? 0) < 4 && all.validate().isEmpty)
     }
 
     // MARK: Deep
