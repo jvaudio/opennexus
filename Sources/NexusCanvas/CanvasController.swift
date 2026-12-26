@@ -51,7 +51,15 @@ let signposter = OSSignposter(subsystem: "com.opennexus.canvas", category: .poin
 public final class CanvasController {
     public let store: DocumentStore
     public private(set) var canvasID: CanvasID {
-        didSet { if canvasID != oldValue { presenceDidChange() } }
+        didSet {
+            guard canvasID != oldValue else { return }
+            presenceDidChange()
+            // Ideas are for a topic of the canvas they were asked on, and every canvas has its own n1.
+            dropIdeas()
+            aiAnswerSeen()
+            // The consent sheet asks for that canvas too; once the switch is done, it goes.
+            if aiConsent != nil { Task { @MainActor [weak self] in self?.dropStaleConsent() } }
+        }
     }
     public internal(set) var mode: CanvasMode = .select
     public internal(set) var selection: Selection {
@@ -110,7 +118,10 @@ public final class CanvasController {
     public internal(set) var promptBar: PromptBarState?
     /// The AI panel and the guide share the trailing slot: opening one closes the other.
     public var aiPanelVisible = false {
-        didSet { if aiPanelVisible { guideVisible = false } }
+        didSet {
+            if aiPanelVisible { guideVisible = false }
+            aiAnswerSeen()
+        }
     }
     /// Guide mode's panel (⌃⌘G, M41). Window state: never stored.
     public var guideVisible = false {
@@ -136,6 +147,9 @@ public final class CanvasController {
     public internal(set) var previewPlan: ChangePlan?
     /// "Apple Intelligence is off…": shown in place when an entry point can't run.
     public internal(set) var aiNotice: String?
+    /// An answer that came while its chat was out of sight, until the person sees it or puts the word of
+    /// it away. It says nothing of what the answer is.
+    public internal(set) var aiAnswerWaits: AIAnswerWaiting?
     /// The consent sheet: the provider an AI request is waiting to be sent to (OPN-171).
     public internal(set) var aiConsent: AIConsentAsk?
     /// The request waiting for it. In memory only, and gone with the sheet.
@@ -304,7 +318,13 @@ public final class CanvasController {
     // MARK: Views & navigation (M5)
     /// Canvas, Outline, Split or Gantt (⌘1–4).
     public var viewMode: CanvasViewMode = .canvas {
-        didSet { if viewMode != oldValue { onViewMode?(viewMode) } }
+        didSet {
+            guard viewMode != oldValue else { return }
+            onViewMode?(viewMode)
+            aiAnswerSeen()
+            // The view that came up took the focus from the consent sheet over it.
+            consentShowing?.takeFocus()
+        }
     }
     public internal(set) var palette: PaletteState?
     public internal(set) var jump: JumpState?
@@ -567,6 +587,23 @@ public final class CanvasController {
         return nil
     }
 
+    /// The document was sealed by its password: nothing AI made from what it held stays on the screen
+    /// or still comes, nor a question that waits (D730). Toasts and the notice go too, whatever they
+    /// say: an error can repeat what was asked.
+    private func dropAIContent() {
+        dropHeldAI()
+        aiTask?.cancel()
+        aiTask = nil
+        dropIdeas()
+        aiBusy = nil
+        aiStreaming = nil
+        aiGoing = nil
+        aiSheet = nil
+        aiAnswerWaits = nil
+        aiNotice = nil
+        toast = nil
+    }
+
     private func storeDidApply(_ patch: Patch) {
         defer {
             tour?.didChange()
@@ -577,7 +614,7 @@ public final class CanvasController {
         // Someone else's edit in a live session (M46) never moves this person to its canvas.
         let remote = store.applyingRemote
         if patch.isEmpty { hideOrShowTexts() }
-        if store.replacingWhole, store.ai.sealed { dropHeldAI() }
+        if store.replacingWhole, store.ai.sealed { dropAIContent() }
         let ended = !committingOwnPatch && endEditingWithoutAPlace(patch)
         // Read whole (opening, Revert To Saved, a read-only document's change on disk): every
         // window redraws, whichever tab it shows; one whose tab is gone shows the first.
@@ -845,11 +882,12 @@ public final class CanvasController {
         case ignored
     }
 
-    /// Select-mode key handling. The view calls this for every key down.
-    public func handleKey(_ chord: KeyChord, characters: String?) -> KeyResult {
+    /// Select-mode key handling. The view calls this for every key down. `isRepeat`: a held key's, or
+    /// one that may be.
+    public func handleKey(_ chord: KeyChord, characters: String?, isRepeat: Bool = false) -> KeyResult {
         if !hasPressedKey { hasPressedKey = true }
         if tip != nil { tip = nil }
-        if aiConsent != nil { return handleConsentKey(chord) ? .handled : .ignored }
+        if aiConsent != nil { return handleConsentKey(chord, isRepeat: isRepeat) ? .handled : .ignored }
         if palette != nil { return handlePaletteKey(chord, characters: characters) ? .handled : .ignored }
         if jump != nil { return handleJumpKey(chord, characters: characters) ? .handled : .ignored }
         if present != nil, mode == .select {

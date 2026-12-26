@@ -323,10 +323,10 @@ extension ProviderSettingsTests {
     /// One place in the app records a consent, the consent sheet's Send button, and it does so
     /// once; no code makes a consent or a policy outside the places R3 defines them.
     @Test func noProductionCodeGrantsConsent() throws {
-        let sheet = "CanvasController+AI.swift"
+        let sheet = "AIConsentHost.swift"
         let allowed: [String: Set<String>] = [
-            "recordConsent(": ["ProviderPolicySettings.swift", sheet],
-            "agreeToSend(": [sheet, "AIViews.swift", "AIConsentHost.swift"],
+            // Without its parenthesis: a bare reference would hand it on to be called elsewhere.
+            "recordConsent": ["ProviderPolicySettings.swift", sheet],
             "aiConsent = AIConsentAsk": [],
             "AIConsentView(controller:": ["AIConsentHost.swift"],
             "ProviderConsent(version:": ["ProviderPolicySettings.swift"],
@@ -337,17 +337,19 @@ extension ProviderSettingsTests {
         for dir in ["Sources", "App"] {
             for f in NetworkPrivacyTests.files(under: dir, ext: ["swift"]) {
                 let text = try String(contentsOf: f, encoding: .utf8)
+                    .split(separator: "\n", omittingEmptySubsequences: false)
+                    .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
                 for (needle, files) in allowed where text.contains(needle) {
                     #expect(files.contains(f.lastPathComponent), "\(f.lastPathComponent) uses \(needle)")
                 }
                 guard f.lastPathComponent == sheet else { continue }
-                #expect(text.components(separatedBy: "recordConsent(").count == 2, "one call")
-                let agree = try #require(text.range(of: "    func agreeToSend() {"))
+                #expect(text.components(separatedBy: "recordConsent").count == 2, "one call")
+                let agree = try #require(text.range(of: "    private func agree() {"), "no other file can reach it")
                 let end = try #require(text[agree.upperBound...].range(of: "\n    }\n"))
                 #expect(text[agree.upperBound..<end.lowerBound].contains("recordConsent("), "in the Send button's")
                 // Only for a sheet on the screen, checked before anything else is done.
                 let first = text[agree.upperBound...].split(separator: "\n").first ?? ""
-                #expect(first.contains("consentShowing != nil else { return }"), "\(first)")
+                #expect(first.contains("isShowing(ask) else { return }"), "\(first)")
             }
         }
     }

@@ -13,7 +13,7 @@ import Foundation
 ///
 /// The guard reads it at each request (`ProviderPolicy.consent`) and refuses with
 /// `ProviderError.noConsent` before anything is masked or sent. Only the consent sheet records
-/// one (`CanvasController.agreeToSend`), through `ProviderSettings.recordConsent`.
+/// one (`AIConsentHost.agree`), through `ProviderSettings.recordConsent`.
 public struct ProviderConsent: Codable, Equatable, Sendable {
     /// The consent text's version the person agreed to.
     public var version: Int
