@@ -225,6 +225,10 @@
       "comment" : "Text with values filled in (AISettingsView.swift)",
       "extractionState" : "migrated"
     },
+    "You captured this on %@ for a map that was locked. This one may be a copy of it, or another map in its place." : {
+      "comment" : "Text with values filled in (AskedCaptureView.swift)",
+      "extractionState" : "migrated"
+    },
     "You haven’t agreed to send AI requests to this provider yet." : {
       "comment" : "UI text (Provider.swift)",
       "extractionState" : "migrated"
@@ -4305,6 +4309,10 @@
       "comment" : "UI text (CanvasAccessibility.swift)",
       "extractionState" : "migrated"
     },
+    "Add to This Map" : {
+      "comment" : "UI text (AskedCaptureView.swift)",
+      "extractionState" : "migrated"
+    },
     "Add topic" : {
       "comment" : "UI text (TouchTextEditor.swift)",
       "extractionState" : "migrated"
@@ -5373,6 +5381,10 @@
       "comment" : "UI text (IntegrationSupport.swift)",
       "extractionState" : "migrated"
     },
+    "Captures are waiting for a locked map and can’t be opened right now. They’re kept." : {
+      "comment" : "UI text (WaitingCaptures.swift)",
+      "extractionState" : "migrated"
+    },
     "Caret at end" : {
       "comment" : "Command note (palette subtitle)",
       "extractionState" : "migrated"
@@ -6085,6 +6097,10 @@
       "comment" : "UI text (CanvasController+Styling.swift)",
       "extractionState" : "migrated"
     },
+    "Copy and Remove" : {
+      "comment" : "UI text (AskedCaptureView.swift)",
+      "extractionState" : "migrated"
+    },
     "Copy as Image" : {
       "comment" : "Command title (menus, palette, cheat sheet, Settings › Shortcuts)",
       "extractionState" : "migrated"
@@ -6787,6 +6803,10 @@
     },
     "Don’t show tips" : {
       "comment" : "UI text (TourViews.swift)",
+      "extractionState" : "migrated"
+    },
+    "Does this belong in this map?" : {
+      "comment" : "UI text (AskedCaptureView.swift)",
       "extractionState" : "migrated"
     },
     "Done" : {
@@ -8999,6 +9019,10 @@
     },
     "Keep versions" : {
       "comment" : "Settings row",
+      "extractionState" : "migrated"
+    },
+    "Keep Waiting" : {
+      "comment" : "UI text (AskedCaptureView.swift)",
       "extractionState" : "migrated"
     },
     "Keeps library folders in step through your bucket in Settings › Sync" : {

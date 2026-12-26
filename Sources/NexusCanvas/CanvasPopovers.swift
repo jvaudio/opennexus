@@ -128,7 +128,7 @@ final class CanvasPopovers: NSObject, NSPopoverDelegate {
     func locked() {
         player?.stop()
         player = nil
-        if let view { AttachmentPreview.shared.close(for: view.controller) }
+        if let view { AttachmentPreview.shared.close(for: view.controller.store) }
         if popover != nil { close() }
     }
 
@@ -572,15 +572,20 @@ public final class AttachmentPreview: NSObject, QLPreviewPanelDataSource {
     private var requested: URL?
     private var shown: URL?
     private weak var controlled: QLPreviewPanel?
-    /// The window whose attachment it is, and the file made for it.
-    private weak var owner: CanvasController?
-    private var file: URL?
+    /// The document whose attachment it is, whichever window opened it, and the file made for it.
+    private weak var owner: DocumentStore?
+    private var file: (url: URL, in: PrivateFiles)?
+    /// Takes the panel off the screen, also when no window of the document controls it any more (tests
+    /// have no panel).
+    var hidePanel: @MainActor () -> Void = {
+        guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared() else { return }
+        if panel.isVisible { panel.orderOut(nil) }
+    }
 
     public var hasItem: Bool { requested != nil || shown != nil }
 
     func show(_ url: URL, of controller: CanvasController) {
-        removeFile()
-        (owner, file) = (controller, url)
+        take(url, of: controller.store, in: controller.privateFiles)
         requested = url
         defer { requested = nil }
         guard let panel = QLPreviewPanel.shared() else {
@@ -604,17 +609,19 @@ public final class AttachmentPreview: NSObject, QLPreviewPanelDataSource {
         }
     }
 
-    /// The document in `controller` was locked: its attachment leaves the screen, and the file goes.
-    func close(for controller: CanvasController) {
-        guard owner === controller else { return }
-        if let controlled, controlled.isVisible { controlled.orderOut(nil) }
-        shown = nil
+    /// `url` is what's shown from now on; the file of the one before goes.
+    func take(_ url: URL, of store: DocumentStore, in files: PrivateFiles) {
         removeFile()
-        owner = nil
+        owner = store
+        file = (url, files)
+    }
+
+    /// The document was locked: its attachment leaves the screen, and the file goes.
+    func close(for store: DocumentStore) {
     }
 
     private func removeFile() {
-        if let file { (owner?.privateFiles ?? .shared).remove(file) }
+        if let file { file.in.remove(file.url) }
         file = nil
     }
 

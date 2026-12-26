@@ -57,6 +57,18 @@ public struct WaitingCaptures: Sendable {
         var marks: Set<String>
         var topics: [Topic]
         var image: Data?
+
+        var items: [CaptureComposer.Item] {
+            topics.map { .init(text: $0.text, note: $0.note, link: $0.link, children: $0.children) }
+        }
+
+        /// All of what was captured, to read or to take back.
+        var text: String {
+            topics.map { t in
+                ([t.text] + t.children.map { "- " + $0 } + [t.note, t.link].compactMap { $0 }.filter { !$0.isEmpty })
+                    .joined(separator: "\n")
+            }.joined(separator: "\n\n")
+        }
     }
 
     private func key(making: Bool) -> SymmetricKey? {
@@ -89,22 +101,55 @@ public struct WaitingCaptures: Sendable {
         } catch { return false }
     }
 
-    /// Those for the map at `path`, or with one of `marks`, oldest first. They stay until `remove`.
-    func waiting(path: String?, marks: Set<String>) -> [Waiting] {
-        let files = files
-        // The Keychain isn't asked when nothing waits.
-        guard !files.isEmpty, let key = key(making: false) else { return [] }
-        return files.compactMap { url -> Waiting? in
-            guard let sealed = try? Data(contentsOf: url), let box = try? AES.GCM.SealedBox(combined: sealed),
-                let data = try? AES.GCM.open(box, using: key)
-            else { return nil }
-            return try? JSONDecoder().decode(Waiting.self, from: data)
-        }
-        .filter { $0.path == path || !$0.marks.isDisjoint(with: marks) }
-        .sorted { $0.date < $1.date }
+    /// What waits, as far as it can be told.
+    struct Found {
+        /// Those for the map at this place with this encryption, oldest first.
+        var sure: [Waiting] = []
+        /// Those of which only one of the two is this map's: a copy of it has its encryption, and another
+        /// map can lie in its place. The person says.
+        var unsure: [Waiting] = []
+        /// Some can't be opened now. Whose they are isn't known.
+        var unreadable = false
     }
 
-    func remove(_ w: Waiting) { try? FileManager.default.removeItem(at: file(w)) }
+    func find(path: String?, marks: Set<String>) -> Found {
+        let files = files
+        var found = Found()
+        // The Keychain isn't asked when nothing waits.
+        guard !files.isEmpty else { return found }
+        guard let key = key(making: false) else {
+            found.unreadable = true
+            return found
+        }
+        var all: [Waiting] = []
+        for url in files {
+            guard let sealed = try? Data(contentsOf: url), let box = try? AES.GCM.SealedBox(combined: sealed),
+                let data = try? AES.GCM.open(box, using: key),
+                let w = try? JSONDecoder().decode(Waiting.self, from: data)
+            else {
+                found.unreadable = true
+                continue
+            }
+            all.append(w)
+        }
+        for w in all.sorted(by: { $0.date < $1.date }) {
+            switch (w.path == path, !w.marks.isDisjoint(with: marks)) {
+            case (true, true): found.sure.append(w)
+            case (false, false): break
+            default: found.unsure.append(w)
+            }
+        }
+        return found
+    }
+
+    private func isKept(_ id: String) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appending(path: id + ".capture").path(percentEncoded: false))
+    }
+
+    func remove(_ w: Waiting) { remove(w.id) }
+    private func remove(_ id: String) {
+        try? FileManager.default.removeItem(at: folder.appending(path: id + ".capture"))
+    }
 
     // MARK: Landing
 
@@ -136,24 +181,58 @@ public struct WaitingCaptures: Sendable {
         return store.model
     }
 
-    /// The map in `store` was opened with its password: what waited for it goes in. Only into one that
-    /// has a password: a plain file in an encrypted one's place doesn't get it (as in D877).
+    /// The map in `store` was opened with its password: what waited for it goes in, and what may be for it
+    /// is asked about. Only into one that has a password: a plain file in an encrypted one's place doesn't
+    /// get it (as in D877). Each stays kept until a save that holds it is written (`saved`).
     @MainActor
     func landWaiting(in store: DocumentStore, at url: URL?) {
         guard !store.isLocked, let key = store.fileSeal.key else { return }
         let marks = FileIdentity.marks(manifest: store.model.manifestExtra, encryption: key.info)
+        let found = find(path: url.map(Self.path), marks: marks)
         var added = 0
-        for w in waiting(path: url.map(Self.path), marks: marks) {
-            let items = w.topics.map {
-                CaptureComposer.Item(text: $0.text, note: $0.note, link: $0.link, children: $0.children)
-            }
-            guard Self.add(items, image: w.image, to: store) else { continue }
+        for w in found.sure + found.unsure where Self.add(w.items, image: w.image, to: store) {
             remove(w)
             added += 1
         }
         guard added > 0 else { return }
         store.onNeedsSave?()
-        store.say(Loc.n("Added %lld capture that waited", "Added %lld captures that waited", added))
+        store.say(Self.addedLine(added))
+    }
+
+    static func addedLine(_ n: Int) -> String {
+        Loc.n("Added %lld capture that waited", "Added %lld captures that waited", n)
+    }
+
+    /// Adds it, and notes in the document that it has it, so it's never added twice.
+    @MainActor
+    func put(_ w: Waiting, in store: DocumentStore) -> Bool {
+        guard Self.add(w.items, image: w.image, to: store) else { return false }
+        Self.setLanded(Self.landed(in: store) + [w.id], in: store)
+        store.landedCaptures[w.id] = LandedCapture(after: store.savesStarted, from: self)
+        return true
+    }
+
+    /// The document's own file was written by that save: what it holds needn't wait any more.
+    @MainActor
+    static func saved(_ store: DocumentStore, _ ticket: SaveTicket) {
+        for (id, landed) in store.landedCaptures where ticket.number > landed.after {
+            landed.from.remove(id)
+            store.landedCaptures[id] = nil
+        }
+    }
+
+    /// The captures the document has been given that may still be kept, by id, in its manifest.
+    private static let landedKey = "landedCaptures"
+
+    @MainActor
+    static func landed(in store: DocumentStore) -> [String] {
+        guard case .array(let ids)? = store.model.manifestExtra[landedKey] else { return [] }
+        return ids.compactMap { if case .string(let s) = $0 { s } else { nil } }
+    }
+
+    @MainActor
+    private static func setLanded(_ ids: [String], in store: DocumentStore) {
+        store.updateDocument { $0.manifestExtra[landedKey] = ids.isEmpty ? nil : .array(ids.map { .string($0) }) }
     }
 
     @MainActor
@@ -177,5 +256,23 @@ public struct WaitingCaptures: Sendable {
             let w = p[kCGImagePropertyPixelWidth] as? Double, let h = p[kCGImagePropertyPixelHeight] as? Double
         else { return nil }
         return (w, h)
+    }
+}
+
+/// A capture that was put into a document, and what it was kept in until that is saved.
+struct LandedCapture: Sendable {
+    /// The saves started by then: a later one holds it.
+    var after: Int
+    var from: WaitingCaptures
+}
+
+/// A waiting capture that may be for the document that was opened: the person is asked.
+struct AskedCapture: Sendable, Identifiable {
+    var waiting: WaitingCaptures.Waiting
+    var from: WaitingCaptures
+    var id: String { waiting.id }
+
+    enum Answer {
+        case add, keepWaiting, takeBack
     }
 }

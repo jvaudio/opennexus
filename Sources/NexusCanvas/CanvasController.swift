@@ -488,8 +488,13 @@ public final class CanvasController {
         rebuildScene()
         store.addObserver(self) { [weak self] patch in self?.storeDidApply(patch) }
         // An edit turned away because the document is read-only (OPN-297): the notice says
-        // why; the toast, in the window whose edit it was, says it happened.
-        store.observeReadOnly(self) { [weak self] _ in self?.showToast(Loc.t("Read only: your changes aren’t kept")) }
+        // why; the toast, in the window whose edit it was, says it happened. A locked one has no notice, so
+        // the toast says why.
+        store.observeReadOnly(self) { [weak self] why in
+            guard let self else { return }
+            _ = why
+            self.showToast(Loc.t("Read only: your changes aren’t kept"))
+        }
         observePreferences()
     }
 

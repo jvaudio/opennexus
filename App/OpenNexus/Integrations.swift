@@ -344,7 +344,7 @@ final class Integrations: NSObject {
             landed?(.refused, name)
             return
         }
-        let done = landed ?? { landing, name in Self.tell(landing, name, items, image) }
+        let done = landed ?? { landing, name in Self.tell(landing, name, result, image) }
         if url == Inbox.url { Inbox.ensure() }
         let wasOpen = NSDocumentController.shared.document(for: url)
         NSDocumentController.shared.openDocument(withContentsOf: url, display: false) { doc, _, _ in
@@ -368,13 +368,15 @@ final class Integrations: NSObject {
         }
     }
 
-    /// A capture that isn't in its map, from somewhere that can't say so itself (Share, Services): one
-    /// that isn't kept either opens as a map of its own.
-    private static func tell(
-        _ landing: CaptureLanding, _ name: String, _ items: [CaptureComposer.Item], _ image: Data?
+    /// A capture that isn't in its map, from somewhere that can't say so itself (Share, Services, a panel
+    /// closed meanwhile): one that isn't kept either opens as a map of its own.
+    static func tell(
+        _ landing: CaptureLanding, _ name: String, _ capture: CaptureComposer.Result, _ image: Data?
     ) {
         guard let line = landing.line(name) else { return }
-        if landing == .refused { NewDocument.make(model: WaitingCaptures.newMap(items, image: image)) }
+        if landing == .refused, case .items(let items) = capture {
+            NewDocument.make(model: WaitingCaptures.newMap(items, image: image))
+        }
         CollabJoin.alert(Loc.t("Capture"), line)
     }
 

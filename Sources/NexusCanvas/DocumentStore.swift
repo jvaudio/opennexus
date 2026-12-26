@@ -167,6 +167,11 @@ public final class DocumentStore {
     /// The document's content is sealed by its password, and a placeholder is shown in its place. Nothing
     /// goes into that: every edit is turned away until the password opens the document (`commit`).
     public internal(set) var isLocked = false
+    /// Captures that waited for the document's password and are in it now, by id, until a save that
+    /// holds them is written: they're kept until then (D922).
+    @ObservationIgnored var landedCaptures: [String: LandedCapture] = [:]
+    /// Those that may be for this document, or for a copy of it, or for another that lay in its place.
+    var askedCaptures: [AskedCapture] = []
     /// What the person is told of an edit that is.
     static var lockedMessage: String { Loc.t("Enter the document’s password to change this") }
 
@@ -364,6 +369,8 @@ public final class DocumentStore {
         if ai.hasRead { isLocked = true }
         ai.contentSealed()
         forgetHistory()
+        // Asked again once it's unlocked.
+        askedCaptures = []
         self.model = placeholder
         revision += 1
         notifyReplaced()

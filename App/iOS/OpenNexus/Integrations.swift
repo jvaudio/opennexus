@@ -40,8 +40,14 @@ final class Integrations {
         scenes.append(WeakScene(scene: scene))
         scene.onDocumentOpened = { [weak self] m in self?.documentOpened(m) }
         scene.onCapture = { [weak self, weak scene] text, target in
-            self?.capture(text, to: target.url) { landing, _ in
-                scene?.capture?.landed(landing, text, in: target.title)
+            let asked = scene?.capture
+            self?.capture(text, to: target.url) { [weak self, weak asked] landing, name in
+                // The sheet may have been closed by then, or be another one.
+                if let asked, scene?.capture === asked {
+                    asked.landed(landing, text, in: target.title)
+                } else if let r = CaptureComposer.compose(text), case .items(let items) = r {
+                    self?.tell(landing, name, items, nil)
+                }
             }
         }
     }

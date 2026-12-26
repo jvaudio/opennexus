@@ -70,14 +70,25 @@ final class QuickCapture: NSObject, NSMenuDelegate {
                 let r = CaptureComposer.compose(
                     text, multiline: Preferences.shared.string("integrations.captureMultiline"))
             else { return }
-            Integrations.shared.add(r, to: target.url ?? Inbox.url) { [weak m] landing, _ in
+            Integrations.shared.add(r, to: target.url ?? Inbox.url) { [weak m] landing, name in
+                // The panel may have been closed by then, or be another one.
+                let panel = m.flatMap { QuickCapture.shared.model === $0 ? $0 : nil }
                 guard landing == .added else {
-                    // The panel stays, and says why.
-                    m?.landed(landing, text, in: target.title)
+                    if let panel {
+                        // It stays, and says why.
+                        panel.landed(landing, text, in: target.title)
+                    } else {
+                        Integrations.tell(landing, name, r, nil)
+                    }
                     return
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    MainActor.assumeIsolated { QuickCapture.shared.close() }
+                guard panel != nil else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak m] in
+                    MainActor.assumeIsolated {
+                        // Not under someone who types the next idea.
+                        guard let m, QuickCapture.shared.model === m, m.text.isEmpty else { return }
+                        QuickCapture.shared.close()
+                    }
                 }
             }
         }

@@ -117,6 +117,7 @@ public enum SessionFile {
         guard let ticket else { return }
         store.onWroteFile?(ticket, ok)
         guard ok else { return }
+        WaitingCaptures.saved(store, ticket)
         store.wroteLock(ticket)
         if let fileURL { store.savedAt = fileURL }
         let center = center ?? store.center

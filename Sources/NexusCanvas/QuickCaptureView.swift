@@ -32,7 +32,8 @@ public final class QuickCaptureModel {
         onSave(t, targets.current)
     }
 
-    /// What became of `text`, saved for the map called `name`. What isn't kept is put back in the field.
+    /// What became of `text`, saved for the map called `name`. What isn't kept is put back in the field,
+    /// on lines of its own above whatever was typed since.
     public func landed(_ landing: CaptureLanding, _ text: String, in name: String) {
         guard let line = landing.line(name) else { return }
         (saved, problem) = (nil, line)

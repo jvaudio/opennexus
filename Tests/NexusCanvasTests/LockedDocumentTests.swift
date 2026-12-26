@@ -222,68 +222,230 @@ final class StandInNoteRecorder: NoteRecorder {
         return c.nodes[c.root]?.children.compactMap { c.nodes[$0]?.text } ?? []
     }
 
+    static let plan = URL(fileURLWithPath: "/Maps/Plan.nexus")
+
+    static func key(_ password: String = "Correct horse") -> PackageCrypto.Key {
+        PackageCrypto.derive(password: password, info: PackageCrypto.newInfo(hint: nil))
+    }
+
+    /// The captures for the plan, encrypted with `key`, sent while it's closed.
+    func capture(_ waiting: WaitingCaptures, for document: DocumentModel, _ key: PackageCrypto.Key) throws {
+        let closed = DocumentStore(unread: .blank())
+        SessionFile.openedLocked(closed)
+        let blank = closed.model
+        let sealed = try PackageCrypto.encrypt(NexusPackage.files(for: document), with: key)
+        let landing = waiting.land(
+            Self.ideas, image: Data("no picture".utf8), in: closed, at: Self.plan, locked: sealed)
+        #expect(landing == .waits && closed.model == blank && files().count == 1)
+    }
+
+    /// `document` read from its file with `key`, by a later launch, and what waits for it looked for.
+    func opened(
+        _ document: DocumentModel, _ key: PackageCrypto.Key?, at url: URL, _ waiting: WaitingCaptures
+    ) -> DocumentStore {
+        let store = DocumentStore(unread: .blank())
+        SessionFile.read(store, document, key: key)
+        waiting.landWaiting(in: store, at: url)
+        return store
+    }
+
+    /// A save of the document's own file, that ends well or not.
+    func save(_ store: DocumentStore, ok: Bool) {
+        let ticket = SessionFile.willSave(store, inPlace: true)
+        SessionFile.wrote(store, ok: ok, ticket: ticket)
+    }
+
+    func count(_ store: DocumentStore) -> Int { topics(store).filter { $0 == "Call the notary" }.count }
+
     /// A map that is open and locked takes no capture: it's kept, sealed, and added when the password opens
-    /// the map, once.
+    /// the map. It's kept on until a save that holds it is written, and is added once, whatever comes between.
     @Test func aCaptureForAnOpenLockedMapWaits() throws {
         defer { clean() }
         let waiting = WaitingCaptures(folder: root, secrets: MemorySecrets())
-        let url = URL(fileURLWithPath: "/Maps/Plan.nexus")
         let store = DocumentStore(model: launchPlanDocument())
-        let document = store.model
-        let key = PackageCrypto.derive(password: "Correct horse", info: PackageCrypto.newInfo(hint: nil))
-        let sealed = try PackageCrypto.encrypt(NexusPackage.files(for: document), with: key)
+        let (document, key) = (store.model, Self.key())
+        store.savedAt = Self.plan
         SessionFile.locked(store, placeholder: CollabFileTests.lockedPlaceholder)
         let locked = store.model
-        #expect(waiting.land(Self.ideas, in: store, at: url, locked: sealed) == .waits)
+        let sealed = try PackageCrypto.encrypt(NexusPackage.files(for: document), with: key)
+        #expect(waiting.land(Self.ideas, in: store, at: Self.plan, locked: sealed) == .waits)
         #expect(store.model == locked && files().count == 1)
         for file in files() {
             let data = try Data(contentsOf: file)
             #expect(data.range(of: Data("notary".utf8)) == nil && data.range(of: Data("Plan".utf8)) == nil)
         }
-        WaitingCaptures.$current.withValue(waiting) {
-            _ = SessionFile.unlocked(store, document, key: key)
-        }
-        #expect(topics(store).last == "Call the notary" && files().isEmpty)
+        var saves = 0
+        store.onNeedsSave = { saves += 1 }
+        WaitingCaptures.$current.withValue(waiting) { _ = SessionFile.unlocked(store, document, key: key) }
+        #expect(count(store) == 1 && saves == 1 && store.askedCaptures.isEmpty)
         let c = store.model.orderedCanvases[0]
         let node = c.nodes.values.first { $0.text == "Call the notary" }
         #expect(node?.note?.text == "Before May" && node?.link == "https://example.com" && node?.children.count == 1)
         #expect(store.notices.contains("Added 1 capture that waited"))
-        let once = store.model
-        waiting.landWaiting(in: store, at: url)
-        #expect(store.model == once)
+        #expect(files().count == 1, "not saved yet")
+        save(store, ok: false)
+        #expect(files().count == 1, "the save failed")
+        // Locked and unlocked again before it's saved: what it held is in memory.
+        let held = store.model
+        SessionFile.locked(store, placeholder: CollabFileTests.lockedPlaceholder)
+        WaitingCaptures.$current.withValue(waiting) { _ = SessionFile.unlocked(store, held, key: key) }
+        #expect(count(store) == 1 && files().count == 1)
+        save(store, ok: true)
+        #expect(files().isEmpty && count(store) == 1)
     }
 
-    /// A closed encrypted map without its password at hand: kept until it's opened, also from another place,
-    /// and also by a later launch. No other map gets it, nor does a plain file in its place.
+    /// A save that was under way when the capture went in doesn't hold it.
+    @Test func anEarlierSaveDoesntCount() throws {
+        defer { clean() }
+        let waiting = WaitingCaptures(folder: root, secrets: MemorySecrets())
+        let (document, key) = (launchPlanDocument(), Self.key())
+        try capture(waiting, for: document, key)
+        let store = DocumentStore(unread: .blank())
+        SessionFile.read(store, document, key: key)
+        let ticket = SessionFile.willSave(store, inPlace: true)
+        waiting.landWaiting(in: store, at: Self.plan)
+        SessionFile.wrote(store, ok: true, ticket: ticket)
+        #expect(count(store) == 1 && files().count == 1)
+    }
+
+    /// A closed encrypted map without its password at hand: kept, for a later launch too. The app dies before
+    /// the save: it's added again next time. It dies after the save, before the kept one was removed: it's
+    /// only removed. A map with neither the place nor the encryption, or without a password, doesn't get it.
     @Test func aCaptureForAClosedEncryptedMapWaits() throws {
         defer { clean() }
         let secrets = MemorySecrets()
-        let url = URL(fileURLWithPath: "/Maps/Plan.nexus")
-        let document = launchPlanDocument()
-        let key = PackageCrypto.derive(password: "Correct horse", info: PackageCrypto.newInfo(hint: nil))
-        let sealed = try PackageCrypto.encrypt(NexusPackage.files(for: document), with: key)
-        let closed = DocumentStore(unread: .blank())
-        SessionFile.openedLocked(closed)
-        let blank = closed.model
-        let first = WaitingCaptures(folder: root, secrets: secrets)
-        #expect(first.land(Self.ideas, image: Data("no picture".utf8), in: closed, at: url, locked: sealed) == .waits)
-        #expect(closed.model == blank)
-
+        let (document, key) = (launchPlanDocument(), Self.key())
+        try capture(WaitingCaptures(folder: root, secrets: secrets), for: document, key)
         let later = WaitingCaptures(folder: root, secrets: secrets)
-        #expect(later.waiting(path: "/Maps/Plan.nexus", marks: []).count == 1, "its password may have changed")
-        #expect(later.waiting(path: "/Maps/Other.nexus", marks: []).isEmpty)
-        func open(_ key: PackageCrypto.Key?) -> DocumentStore {
-            let store = DocumentStore(unread: .blank())
-            WaitingCaptures.$current.withValue(later) { SessionFile.read(store, document, key: key) }
-            return store
-        }
-        let another = PackageCrypto.derive(password: "Other", info: PackageCrypto.newInfo(hint: nil))
-        #expect(!topics(open(another)).contains("Call the notary"))
-        #expect(!topics(open(nil)).contains("Call the notary"), "a plain file")
+        let other = opened(document, Self.key("Other"), at: URL(fileURLWithPath: "/Maps/Other.nexus"), later)
+        #expect(count(other) == 0 && other.askedCaptures.isEmpty)
+        let plain = opened(document, nil, at: Self.plan, later)
+        #expect(count(plain) == 0 && plain.askedCaptures.isEmpty, "a plain file in its place")
+        let died = opened(document, key, at: Self.plan, later)
+        #expect(count(died) == 1 && died.model.assets.values.contains(Data("no picture".utf8)))
         #expect(files().count == 1)
-        let moved = open(key)
-        #expect(topics(moved).last == "Call the notary" && files().isEmpty)
-        #expect(moved.model.assets.values.contains(Data("no picture".utf8)))
+        let again = opened(document, key, at: Self.plan, later)
+        #expect(count(again) == 1 && files().count == 1)
+        let saved = try NexusPackage.read(files: NexusPackage.files(for: again.model))
+        let once = opened(saved, key, at: Self.plan, later)
+        #expect(count(once) == 1 && files().isEmpty)
+    }
+
+    enum Doubt: CaseIterable {
+        /// A copy made in Finder: the same encryption in another place.
+        case copy
+        /// Another encrypted map put in its place.
+        case another
+    }
+
+    /// With only the place or only the encryption the same, nothing is added by itself: the person is asked,
+    /// with their own text, and it goes in, waits on, or is taken back.
+    @Test(arguments: Doubt.allCases, [AskedCapture.Answer.add, .keepWaiting, .takeBack])
+    func aDoubtfulMapIsAskedAbout(_ doubt: Doubt, _ answer: AskedCapture.Answer) throws {
+        defer { clean() }
+        let waiting = WaitingCaptures(folder: root, secrets: MemorySecrets())
+        let (document, key) = (launchPlanDocument(), Self.key())
+        try capture(waiting, for: document, key)
+        let copy = URL(fileURLWithPath: "/Maps/Plan copy.nexus")
+        let store =
+            doubt == .copy
+            ? opened(document, key, at: copy, waiting) : opened(document, Self.key("Other"), at: Self.plan, waiting)
+        let c = CanvasController(store: store)
+        c.host = MemoryCanvasHost()
+        c.pasteboard = MemoryPasteboard()
+        let before = store.model
+        #expect(count(store) == 0 && store.askedCaptures.count == 1 && c.asksAboutCapture)
+        #expect(store.askedCaptures.first?.waiting.text == "Call the notary\n- Fee\nBefore May\nhttps://example.com")
+        c.answerCapture(answer)
+        #expect(!c.asksAboutCapture && count(store) == (answer == .add ? 1 : 0))
+        #expect(files().count == (answer == .takeBack ? 0 : 1))
+        let taken = c.pasteboard.string(forType: .string)?.contains("Call the notary") == true
+        #expect(taken == (answer == .takeBack))
+        if answer != .add { #expect(store.model == before) }
+        save(store, ok: true)
+        #expect(files().isEmpty == (answer != .keepWaiting))
+    }
+
+    /// Locked again under the question: it goes, and is asked again after the next unlock.
+    @Test func theQuestionGoesAtALock() throws {
+        defer { clean() }
+        let waiting = WaitingCaptures(folder: root, secrets: MemorySecrets())
+        let (document, key) = (launchPlanDocument(), Self.key())
+        try capture(waiting, for: document, key)
+        let store = opened(document, key, at: URL(fileURLWithPath: "/Maps/Copy.nexus"), waiting)
+        #expect(store.askedCaptures.count == 1)
+        SessionFile.locked(store, placeholder: CollabFileTests.lockedPlaceholder)
+        #expect(store.askedCaptures.isEmpty && files().count == 1)
+        WaitingCaptures.$current.withValue(waiting) { _ = SessionFile.unlocked(store, document, key: key) }
+        #expect(store.askedCaptures.count == 1)
+    }
+
+    /// The Keychain can't be read, or has lost the key, at the unlock: nothing is added or removed, and it's
+    /// said that captures wait. With none waiting nothing is said.
+    @Test(arguments: [false, true]) func anUnreadableKeychainIsSaid(_ lost: Bool) throws {
+        defer { clean() }
+        let secrets = FailingSecrets()
+        let waiting = WaitingCaptures(folder: root, secrets: secrets)
+        let (document, key) = (launchPlanDocument(), Self.key())
+        let line = "Captures are waiting for a locked map and can’t be opened right now. They’re kept."
+        secrets.failing = true
+        #expect(!opened(document, key, at: Self.plan, waiting).notices.contains(line), "none waits")
+        secrets.failing = false
+        try capture(waiting, for: document, key)
+        let kept = try #require(secrets.secret("key"))
+        if lost { secrets.deleteSecret("key") } else { secrets.failing = true }
+        let store = opened(document, key, at: Self.plan, waiting)
+        #expect(store.notices.contains(line) && count(store) == 0 && files().count == 1)
+        secrets.failing = false
+        #expect(lost == (secrets.secret("key") == nil), "no new key is made")
+        secrets.setSecret(kept, "key")
+        #expect(count(opened(document, key, at: Self.plan, waiting)) == 1)
+    }
+
+    // MARK: Files outside the document
+
+    /// An attachment opened from a window that has closed since: a lock of its document closes it and its
+    /// file goes; another document's lock doesn't touch it.
+    @Test func aLockClosesTheQuickLookOfAClosedWindow() throws {
+        defer { clean() }
+        let made = PrivateFiles(root: root)
+        let preview = AttachmentPreview()
+        var hidden = 0
+        preview.hidePanel = { hidden += 1 }
+        let (store, other) = (DocumentStore(model: launchPlanDocument()), DocumentStore(model: .blank()))
+        let url = try made.url(named: "Contract.pdf")
+        try StandInNoteRecorder.sound.write(to: url)
+        // The window that opened it isn't in this at all: only its document is.
+        preview.take(url, of: store, in: made)
+        preview.close(for: other)
+        #expect(hidden == 0 && files().count == 1)
+        preview.close(for: store)
+        #expect(hidden == 1 && files().isEmpty)
+        preview.close(for: store)
+        #expect(hidden == 1)
+    }
+
+    /// Only a file made here in this launch counts as the app's own, however another path is written. This
+    /// asks the check alone, which removes nothing: no path outside is ever handed to `remove` in a test.
+    @Test func onlyThisLaunchsFilesAreItsOwn() throws {
+        defer { clean() }
+        let p = PrivateFiles(root: root)
+        let own = try p.url(named: "Note.m4a")
+        let place = own.deletingLastPathComponent()
+        let launch = place.deletingLastPathComponent()
+        let elsewhere = root.appending(path: "Home/\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let link = launch.appending(path: UUID().uuidString)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+        let another = try PrivateFiles(root: root).url(named: "Note.m4a")
+        let up = "../../../Home/\(elsewhere.lastPathComponent)/Thesis.txt"
+        let others = [
+            elsewhere.appending(path: "Thesis.txt"), elsewhere, root, launch, place, another,
+            launch.appending(path: "Note.m4a"), link.appending(path: "Thesis.txt"), place.appending(path: up),
+            place.appending(path: "Deeper/Note.m4a"), try #require(URL(string: "https://example.com/a/b")),
+        ]
+        #expect(p.owns(own))
+        for url in others { #expect(!p.owns(url), "\(url)") }
     }
 
     /// Where it can't be sealed it isn't kept in the clear: it's refused, and Quick Capture says so and has
@@ -303,6 +465,10 @@ final class StandInNoteRecorder: NoteRecorder {
         model.save()
         #expect(model.text == "Call the notary" && model.saved == nil)
         #expect(model.problem == "This couldn’t be added to “Inbox map”.")
+        // The next idea is being typed when the word of the last one comes: neither is lost.
+        model.text = "Buy stamps"
+        model.landed(landing, "Call the notary", in: "Inbox map")
+        #expect(model.text == "Call the notary\nBuy stamps")
         model.onSave = { text, target in model.landed(.waits, text, in: target.title) }
         model.save()
         #expect(model.text.isEmpty && model.saved == nil && model.problem?.contains("is locked") == true)
