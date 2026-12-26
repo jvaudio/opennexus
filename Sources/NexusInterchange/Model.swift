@@ -469,11 +469,11 @@ public enum CanvasBuilder {
         }
         let ranges = rangeLevels(ic)
         /// The connections of the topics that start a tree of their own.
-        var continued: [(from: NodeID, to: NodeID, label: String)] = []
+        var continued: [(from: NodeID, to: NodeID, label: String, at: Int)] = []
         /// Each topic and then what is under it, before the next: that is the order of their ids.
         func add(_ topics: [ITopic], under parent: NodeID) {
-            var left = topics.reversed().map { (topic: $0, parent: parent, depth: 1) }
-            while let (t, parent, depth) = left.popLast() {
+            var left = topics.enumerated().reversed().map { (topic: $1, parent: parent, depth: 1, at: $0) }
+            while let (t, parent, depth, at) = left.popLast() {
                 let id = c.makeNodeID()
                 // A summary's range stays under its parent, or it isn't drawn: the parent starts the tree then.
                 let range = t.ref.flatMap { ranges[$0] } ?? 0
@@ -484,11 +484,13 @@ public enum CanvasBuilder {
                     c.nodes[id]!.position = CanvasPoint(x: 0, y: 260 + Double(c.floating.count) * 80)
                     c.nodes[id]!.edgeLabel = nil
                     c.floating.append(id)
-                    continued.append((parent, id, t.edgeLabel ?? ""))
+                    continued.append((parent, id, t.edgeLabel ?? "", at))
                 } else {
                     c.nodes[parent]!.children.append(id)
                 }
-                for ch in t.children.reversed() { left.append((ch, id, isTooDeep ? 1 : depth + 1)) }
+                for (i, ch) in t.children.enumerated().reversed() {
+                    left.append((ch, id, isTooDeep ? 1 : depth + 1, i))
+                }
             }
         }
         apply(ic.root, to: c.root)
@@ -579,6 +581,7 @@ public enum CanvasBuilder {
                 id: "r\(c.relationships.count + 1)", from: .topic(l.from), to: .topic(l.to), label: l.label)
             r.adopt(c.style.elements.relationship, on: c.type)
             r.extra[Relationship.continuesKey] = true
+            r.extra[Relationship.continuesAtKey] = .number(Double(l.at))
             c.relationships.append(r)
         }
         if !continued.isEmpty {
@@ -638,6 +641,7 @@ public enum CanvasBuilder {
             }
         }
         for (k, v) in ic.extra { if let r = resolve(v) { c.extra[k] = r } }
+        if ic.synthesizedRoot { LongestChain.noteMadeUpRoot(&c) }
         report.relationships += c.relationships.count
         report.boundaries += c.boundaries.count
         report.summaries += c.summaries.count
@@ -668,10 +672,12 @@ public enum CanvasBuilder {
 
     /// `ic` as a fragment to paste where a topic may have `levels` under it, itself among them: every tree of
     /// it, but not a root made up to hold them. The trees that go on with a branch float: they aren't joined to the
-    /// topic it is pasted under, only to the one they go on from (OPN-490).
+    /// topic it is pasted under, only to the one they go on from (OPN-490). A made-up root isn't pasted, so what it
+    /// holds may be a level deeper here.
     public static func fragment(_ ic: ICanvas, id: CanvasID, levels: Int = Canvas.maxDepth) -> Canvas {
         var report = ImportReport(source: "Clipboard", format: "")
-        let c = build(ic, id: id, levels: levels, report: &report)
+        let held = min(max(levels, 1) + 1, Canvas.maxDepth)
+        let c = build(ic, id: id, levels: ic.synthesizedRoot ? held : levels, report: &report)
         var tops: [NodeID] = [c.root]
         if ic.synthesizedRoot { tops = c.nodes[c.root]?.children ?? [] }
         var f = c.fragment(tops + c.floating)

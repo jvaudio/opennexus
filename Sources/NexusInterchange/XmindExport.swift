@@ -322,7 +322,7 @@ public enum XmindWriter {
         /// A value kept from an Xmind file, or nil, reported, when it nests too deep to be written.
         mutating func kept(_ v: JSONValue) -> Any? {
             if let any = XmindStyle.any(v) { return any }
-            report.skip("Xmind data nested more than \(XmindStyle.maxNesting) levels deep")
+            report.skip(XmindKept.tooDeep)
             return nil
         }
 

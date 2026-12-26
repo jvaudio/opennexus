@@ -44,10 +44,20 @@ public enum XmindFormat {
             assets = z.assets
         } else if let xml = files["content.xml"] {
             var x = Legacy(files: files, report: report, zone: timeZone)
-            if let cx = files["comments.xml"], let root = try? XML.parse(cx, name: "comments.xml") {
-                x.pending = XmindComments.byTopic(xml: root)
+            if let cx = files["comments.xml"] {
+                if let root = try? XML.parse(cx, name: "comments.xml") {
+                    x.pending = XmindComments.byTopic(xml: root)
+                } else {
+                    x.report.skip("Comments in a file that can’t be read")
+                }
             }
-            if let sx = files["styles.xml"], let root = try? XML.parse(sx, name: "styles.xml") { x.readStyles(root) }
+            if let sx = files["styles.xml"] {
+                if let root = try? XML.parse(sx, name: "styles.xml") {
+                    x.readStyles(root)
+                } else {
+                    x.report.skip("Styles in a file that can’t be read")
+                }
+            }
             sheets = try x.sheets(xml, name: name)
             x.reportUnplaced()
             report = x.report
@@ -439,7 +449,7 @@ public enum XmindFormat {
                     // Xmind's zones aren't imported, and they'd name topics by Xmind's ids.
                     let n = (v as? [Any])?.count ?? 0
                     if n > 0 { report.skip("Xmind zone (not imported)", n) }
-                case "arrangeableLayerOrder": kept.layerOrder = XmindKept.layerOrder(v)
+                case "arrangeableLayerOrder": kept.layerOrder = XmindKept.layerOrder(v, report: &report)
                 default: kept.keys[k] = v
                 }
             }
@@ -1020,13 +1030,15 @@ struct XmindKept {
         let kept = extensions.filter(XmindStyle.isShallow)
         let n = deep.count + extensions.count - kept.count
         extensions = kept
-        if n > 0 { report.skip("Xmind data nested more than \(XmindStyle.maxNesting) levels deep", n) }
+        if n > 0 { report.skip(Self.tooDeep, n) }
     }
+
+    static var tooDeep: String { "Xmind data nested more than \(XmindStyle.maxNesting) levels deep" }
 
     /// `{"keys": {…}, "extensions": […], "layerOrder": […]}`, or nil when there's nothing.
     var json: JSONValue? {
         var o: [String: JSONValue] = [:]
-        let k = keys.compactMapValues(Self.value)
+        let k = keys.compactMapValues(XmindStyle.anyValue)
         if !k.isEmpty { o["keys"] = .object(k) }
         let e = extensions.compactMap(XmindStyle.jsonValue)
         if !e.isEmpty { o["extensions"] = .array(e) }
@@ -1034,19 +1046,19 @@ struct XmindKept {
         return o.isEmpty ? nil : .object(o)
     }
 
-    /// Any JSON value, a bare number or string included.
-    static func value(_ v: Any) -> JSONValue? { XmindStyle.jsonValue(["v": v])?["v"] }
-
     /// Each entry of Xmind's layer order (an id, or an object with an `id`) as
     /// `{"ref": {"sourceRef": id}, "item": …}`; the builder turns the source id into this
-    /// file's element, or drops the entry (D242).
-    static func layerOrder(_ v: Any) -> [JSONValue] {
+    /// file's element, or drops the entry (D242). An object that nests deeper than is kept keeps its place alone,
+    /// which is reported.
+    static func layerOrder(_ v: Any, report: inout ImportReport) -> [JSONValue] {
         ((v as? [Any]) ?? []).compactMap { item -> JSONValue? in
             if let id = item as? String { return ["ref": ["sourceRef": .string(id)]] }
             guard var o = item as? [String: Any], let id = o["id"] as? String else { return nil }
             // The export writes the element's id afresh.
             o["id"] = nil
-            return ["ref": ["sourceRef": .string(id)], "item": XmindStyle.jsonValue(o) ?? [:]]
+            let item = XmindStyle.jsonValue(o)
+            if item == nil { report.skip(tooDeep) }
+            return ["ref": ["sourceRef": .string(id)], "item": item ?? [:]]
         }
     }
 }

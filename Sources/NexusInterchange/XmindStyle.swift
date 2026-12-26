@@ -516,10 +516,14 @@ enum XmindStyle {
         return true
     }
 
-    static func jsonValue(_ v: Any) -> JSONValue? {
-        guard isShallow(v), JSONSerialization.isValidJSONObject(v),
-            let d = try? JSONSerialization.data(withJSONObject: v)
-        else {
+    static func jsonValue(_ v: Any) -> JSONValue? { isShallow(v) ? converted(v) : nil }
+
+    /// Any JSON value, a bare number or text included, or nil when it nests deeper than is kept. The object it is
+    /// put in for the conversion is no level of it.
+    static func anyValue(_ v: Any) -> JSONValue? { isShallow(v) ? converted(["v": v])?["v"] : nil }
+
+    private static func converted(_ v: Any) -> JSONValue? {
+        guard JSONSerialization.isValidJSONObject(v), let d = try? JSONSerialization.data(withJSONObject: v) else {
             return nil
         }
         return try? CanonicalJSON.parse(d)

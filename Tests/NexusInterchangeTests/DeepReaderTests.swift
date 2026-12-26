@@ -519,4 +519,143 @@ import Testing
         try Self.trips()
         #endif
     }
+
+    // MARK: CodeRabbit's review of pull request 146
+
+    /// `n` lists, one in another.
+    private static func lists(_ n: Int) -> String {
+        String(repeating: "[", count: n) + String(repeating: "]", count: n)
+    }
+
+    private static let tooDeep = "Xmind data nested more than 64 levels deep"
+
+    /// What a sheet or a topic holds that isn't known is kept at 64 levels, and at 65 left out, which the report says.
+    @Test func aKeptValueAtTheLimit() throws {
+        for (depth, isKept) in [(63, true), (64, true), (65, false)] {
+            let other: String = Self.lists(depth)
+            let topic: String = "{\"id\":\"t\",\"title\":\"T\",\"other\":\(other)}"
+            let sheet: String = "[{\"id\":\"s\",\"other\":\(other),\"rootTopic\":\(topic)}]"
+            let made = try XmindFormat.parse(Self.zip([("content.json", sheet)]), name: "f.xmind")
+            let c = made.canvases[0]
+            let onSheet = c.extra[XmindKept.key]?["keys"]?["other"]
+            let onTopic = c.nodes[c.root]?.extra[XmindKept.key]?["keys"]?["other"]
+            #expect((onSheet != nil) == isKept && (onTopic != nil) == isKept, "\(depth)")
+            let left: Int = made.report.skipped.filter { $0.0 == Self.tooDeep }.reduce(0) { $0 + $1.1 }
+            #expect(left == (isKept ? 0 : 2), "\(depth)")
+        }
+    }
+
+    /// An entry of the layer order that nests too deep keeps its place, and the report says what it lost.
+    @Test func aLayerOrderTooDeepIsReported() throws {
+        for (depth, isKept) in [(63, true), (64, false)] {
+            let entry: String = "{\"id\":\"t\",\"z\":1,\"other\":\(Self.lists(depth))}"
+            let sheet: String =
+                "[{\"id\":\"s\",\"arrangeableLayerOrder\":[\(entry)],\"rootTopic\":{\"id\":\"t\",\"title\":\"T\"}}]"
+            let made = try XmindFormat.parse(Self.zip([("content.json", sheet)]), name: "f.xmind")
+            let order = try #require(made.canvases[0].extra[XmindKept.key]?["layerOrder"]?.arrayValue)
+            #expect(order.count == 1 && (order[0]["item"]?["z"] != nil) == isKept, "\(depth)")
+            #expect(made.report.skipped.contains { $0.0 == Self.tooDeep } != isKept, "\(depth)")
+        }
+    }
+
+    /// XMind 8 keeps its comments and its styles in files of their own. One that is refused doesn't stop the import,
+    /// and the report says what is missing; one that isn't there is no loss.
+    @Test func aRefusedPartOfAnXMind8FileIsReported() throws {
+        let content: String =
+            "<xmap-content><sheet id=\"s\"><topic id=\"t\"><title>T</title></topic></sheet></xmap-content>"
+        let entity: String = "<!DOCTYPE a [<!ENTITY e \"x\">]><a>&e;</a>"
+        let parts: [(String, String)] = [
+            ("comments.xml", "Comments in a file that can’t be read"),
+            ("styles.xml", "Styles in a file that can’t be read"),
+        ]
+        for (name, line) in parts {
+            for text in [entity, "<a><b></a>"] {
+                let made = try XmindFormat.parse(
+                    Self.zip([("content.xml", content), (name, text)]), name: "f.xmind")
+                #expect(made.canvases[0].nodes.count == 1)
+                #expect(made.report.skipped.map(\.0) == [line], "\(name): \(text)")
+            }
+        }
+        let alone = try XmindFormat.parse(Self.zip([("content.xml", content)]), name: "f.xmind")
+        #expect(alone.report.skipped.isEmpty)
+    }
+
+    /// The oldest form of a property list, however much space is before it.
+    @Test func anOldPropertyListAfterMuchSpace() throws {
+        for spaces in [0, 63, 64, 500] {
+            let list: String = "{ mainNodes = ({ title = Root; nodeID = a; }); }"
+            let text: String = String(repeating: " ", count: spaces) + list
+            var report = ImportReport(source: "", format: "")
+            let ic = try MindNodeFormat.parse(
+                files: ["contents.xml": Data(text.utf8)], name: "f", report: &report)[0]
+            #expect(ic.root.text == "Root", "\(spaces)")
+        }
+    }
+
+    /// Put together again, a branch that went on in a tree of its own is where it was among its siblings, before
+    /// those that stayed.
+    @Test func aContinuedBranchKeepsItsPlace() throws {
+        func leaf(_ t: String) -> ITopic { ITopic(t, ref: t) }
+        // `x` and `y` have a summary over what is under them, so at this depth each starts a tree.
+        let x = ITopic("x", ref: "x", children: [leaf("x1"), leaf("x2")])
+        let y = ITopic("y", ref: "y", children: [leaf("y1")])
+        var topic = ITopic("t3", ref: "t3", children: [leaf("a"), x, leaf("b"), y, leaf("c")])
+        for i in (1...2).reversed() { topic = ITopic("t\(i)", ref: "t\(i)", children: [topic]) }
+        var ic = ICanvas(title: "", root: topic)
+        ic.summaries = [
+            .init(parent: "x", from: "x1", to: "x2", topic: ITopic("over x")),
+            .init(parent: "y", from: "y1", to: "y1", topic: ITopic("over y")),
+        ]
+        var report = ImportReport(source: "", format: "")
+        let c = CanvasBuilder.build(ic, id: "c1", levels: 4, report: &report)
+        func under(_ c: Canvas) -> [String] {
+            let host = c.nodes.values.first { $0.text == "t3" }
+            return (host?.children ?? []).compactMap { c.nodes[$0]?.text }
+        }
+        #expect(under(c) == ["a", "b", "c"] && c.floating.count == 2)
+        #expect(under(c.rejoined) == ["a", "x", "b", "y", "c"])
+        // The document it is saved in says where, and siblings that have gone since are no trouble.
+        var read = try Canvas(json: try CanonicalJSON.parse(CanonicalJSON.data(c.json)), path: "c")
+        #expect(under(read.rejoined) == ["a", "x", "b", "y", "c"])
+        let host = try #require(read.nodes.first { $0.value.text == "t3" }?.key)
+        read.nodes[host]?.children = []
+        #expect(under(read.rejoined) == ["x", "y"])
+    }
+
+    /// Several topics pasted under one near the last level are under it, as they were before a paste could go on in
+    /// more trees, and not left out without a word.
+    @Test func severalTopicsPastedAtTheLastLevel() throws {
+        let (ic, _) = try #require(Interchange.parsePasted("A\nB"))
+        for depth in [Canvas.maxDepth - 2, Canvas.maxDepth - 1] {
+            var c = Canvas(id: "c1", title: "", rootText: "Map")
+            var undo = UndoStack()
+            var host = c.root
+            for i in 1...depth {
+                let id = NodeID("h\(i)")
+                c.nodes[id] = Node(text: "h\(i)")
+                c.nodes[host]?.children = [id]
+                host = id
+            }
+            #expect(c.depth(of: host) == depth)
+            let f = CanvasBuilder.fragment(ic, id: "c1", levels: Canvas.maxDepth - depth - 1)
+            try c.edit("Paste", undo: &undo) { _ = try $0.paste(f, under: host) }
+            let made: [String] = (c.nodes[host]?.children ?? []).compactMap { c.nodes[$0]?.text }
+            #expect(made == ["A", "B"] && c.floating.isEmpty && c.validate().isEmpty, "\(depth)")
+            // A paste doesn't refuse a level too many, as adding a topic does; opening the document floats those.
+            #expect(c.repair().isEmpty == (depth == Canvas.maxDepth - 2), "\(depth)")
+        }
+    }
+
+    /// What only floats in a fragment is pasted too.
+    @Test func aFragmentThatOnlyFloatsIsPasted() throws {
+        var f = Canvas(id: "c2", title: "", rootText: "")
+        f.nodes["x"] = Node(text: "X", kind: .floating)
+        f.floating = ["x"]
+        var c = Canvas(id: "c1", title: "", rootText: "Map")
+        var undo = UndoStack()
+        let root = c.root
+        let ids: [NodeID] = try c.edit("Paste", undo: &undo) { try $0.paste(f, under: root) }
+        #expect(ids.count == 1 && c.floating == ids && c.nodes[ids[0]]?.text == "X")
+        #expect(c.validate().isEmpty)
+    }
 }

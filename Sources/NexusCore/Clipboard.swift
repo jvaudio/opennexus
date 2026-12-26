@@ -322,9 +322,9 @@ extension CanvasEditor {
     @discardableResult
     public mutating func paste(_ fragment: Canvas, under parent: NodeID, sameCanvas: Bool = false) throws -> [NodeID] {
         let tops = fragment.nodes[fragment.root]?.children ?? []
-        guard !tops.isEmpty else { return [] }
         // What the clipboard holds may name a topic that isn't there.
         let floating = fragment.floating.filter { fragment.nodes[$0] != nil }
+        guard !tops.isEmpty || !floating.isEmpty else { return [] }
         return try graft(fragment, tops: tops, floating: floating, under: parent, sameCanvas: sameCanvas)
     }
 }

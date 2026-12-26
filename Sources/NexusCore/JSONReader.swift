@@ -321,9 +321,10 @@ struct JSONReader {
             if digits() == 0 { return nil }
         }
         if !isFraction, !isPower, !isNegative, whole <= 15 {
-            var n = 0
+            // Fifteen digits don't fit in an `Int` of 32 bits, which WebAssembly's is.
+            var n: Int64 = 0
             for byte in bytes[first..<at] {
-                let digit = Int(byte - UInt8(ascii: "0"))
+                let digit = Int64(byte - UInt8(ascii: "0"))
                 n = n * 10 + digit
             }
             return Double(n)

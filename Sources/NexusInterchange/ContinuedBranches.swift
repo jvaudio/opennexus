@@ -5,6 +5,8 @@ import NexusCore
 extension Relationship {
     /// On a relationship that stands for the line to a topic further down the same branch.
     static let continuesKey = "continues"
+    /// Beside it, where among its siblings the branch was.
+    static let continuesAtKey = "continuesAt"
 
     var isContinuation: Bool { extra[Self.continuesKey] == true }
 }
@@ -39,7 +41,11 @@ extension Canvas {
             floats.remove(to)
             above[to] = top
             joined.insert(r.id)
-            c.nodes[from]?.children.append(to)
+            // Those that go on from one topic come in the order they had, so each finds its place. Without one, as
+            // with siblings that have gone since, it is the last.
+            let count = c.nodes[from]?.children.count ?? 0
+            let at = r.extra[Relationship.continuesAtKey]?.doubleValue.flatMap { Int(exactly: $0) } ?? count
+            c.nodes[from]?.children.insert(to, at: (0...count).contains(at) ? at : count)
             c.nodes[to]?.kind = .topic
             c.nodes[to]?.position = nil
             c.nodes[to]?.edgeLabel = r.label.isEmpty ? nil : r.label

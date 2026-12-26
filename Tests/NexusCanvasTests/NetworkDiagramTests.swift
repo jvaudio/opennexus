@@ -519,6 +519,34 @@ import Testing
         }
     }
 
+    /// An outline of two branches gets a root made up to hold them, which is no step of a chain. So one whose longer
+    /// branch is at the limit is imported, and its copy is a canvas too, here and in another document.
+    @Test func aCopiedCanvasWithAMadeUpRootIsPasted() throws {
+        var text = "aside\n"
+        for i in 0..<LongestChain.limit { text += String(repeating: "\t", count: i) + "s\(i)\n" }
+        let made = try Interchange.importFile(name: "Steps.txt", data: Data(text.utf8))
+        let c = made.canvases[0]
+        // Through the document's own file, as it is when it's copied another day.
+        let saved = try NexusPackage.read(files: NexusPackage.files(for: DocumentModel(canvases: [c])))
+        let from = CanvasHarness(model: saved, width: 1200, height: 800)
+        from.controller.pasteboard = MemoryPasteboard()
+        from.controller.copyCanvas()
+        let copied = try #require(from.controller.pasteboard.data(forType: .nexusCanvas))
+        for h in [from, CanvasHarness(width: 1200, height: 800)] {
+            h.controller.pasteboard = MemoryPasteboard()
+            h.controller.pasteboard.setData(copied, forType: .nexusCanvas)
+            h.controller.pasteCanvas()
+            #expect(h.controller.toast?.text != Self.tooLong)
+            #expect(h.store.model.canvasOrder.count == 2 && h.canvas.nodes.count == LongestChain.limit + 2)
+        }
+        // A step more is one too many, whoever says its root was made up.
+        var longer = c
+        let last = try #require(longer.nodes.first { $0.value.text == "s\(LongestChain.limit - 1)" }?.key)
+        longer.nodes["more"] = Node(text: "more")
+        longer.nodes[last]?.children = ["more"]
+        #expect(throws: ImportError.self) { try LongestChain.check(longer, name: "Clipboard") }
+    }
+
     /// Merge into this canvas measures a file's topics with what they are joined to here, the topic they go under
     /// among it. A file that makes a chain too long is named, nothing of any file is kept, and the sheet stays open.
     @Test func aFileThatMakesAChainTooLongIsNotMerged() throws {
