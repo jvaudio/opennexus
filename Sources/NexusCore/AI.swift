@@ -645,12 +645,10 @@ extension AIChat {
         for i in out.indices { out[i].canvas = known(out[i].canvas) }
         var ids: [String: String] = [:]
         var taken = Set((file + window).map(\.id))
-        for (n, mine) in window.enumerated() {
+        for (n, var mine) in window.enumerated() {
+            mine.canvas = known(mine.canvas)
             if let i = places[n] {
-                var own = mine
-                own.canvas = known(mine.canvas)
-                guard var one = out[i].merged(with: own) else { continue }
-                (one.depth, one.discussion) = (mine.depth, mine.discussion)
+                guard let one = out[i].taking(mine) else { continue }
                 out[i] = one
                 if one.id != mine.id { ids[mine.id] = one.id }
             } else if file.contains(where: { $0.id == mine.id }) {
@@ -680,6 +678,14 @@ extension AIChat {
             n += 1
         }
         return copy
+    }
+
+    /// This chat, the file's, and a window's own as one, under this one's id; nil when they're different ones.
+    /// What the window says of the canvas, the depth and Discussion holds, and a plan applied there is applied.
+    public func taking(_ mine: AIChat) -> AIChat? {
+        guard var one = merged(with: mine) else { return nil }
+        (one.depth, one.discussion) = (mine.depth, mine.discussion)
+        return one
     }
 
     /// `joined`, about the canvas `own` names (OPN-419): not the one that a chat from elsewhere does, which

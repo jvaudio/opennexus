@@ -55,7 +55,7 @@ public enum SessionFile {
         let doc = contents(store, documentID: documentID, fileURL: fileURL, prefs: prefs)
         // The first contents after `willSave` are what that save writes; a snapshot's come at other times.
         if let ticket = store.savingChats {
-            store.savedChats = (ticket, doc.chats, tookOut: store.chatsCleared)
+            store.savedChats[ticket] = (doc.chats, tookOut: store.chatsCleared)
             store.savingChats = nil
         }
         return doc
@@ -143,9 +143,12 @@ public enum SessionFile {
     ) {
         guard let ticket else { return }
         store.onWroteFile?(ticket, ok)
+        let saved = store.savedChats.removeValue(forKey: ticket)
         guard ok else { return }
         if let fileURL { store.savedAt = fileURL }
-        if let saved = store.savedChats, saved.ticket == ticket {
+        if let saved {
+            // The file has these now, whenever an earlier save is heard of.
+            store.savedChats = store.savedChats.filter { $0.key.number > ticket.number }
             store.chatsOnDisk = saved.chats
             if saved.tookOut { store.chatsCleared = false }
             // One that stays here since this save's contents were made: the file has what it wrote of it.
@@ -386,7 +389,7 @@ public enum SessionFile {
         store.updateDocument { $0.chats = [] }
         (store.keptChatsUnread, store.chatsCleared) = (false, true)
         // A save that's under way still writes them.
-        store.savedChats?.tookOut = false
+        for ticket in store.savedChats.keys { store.savedChats[ticket]?.tookOut = false }
         (store.heldChats, store.chatsMadeHere) = ([:], [])
     }
 
