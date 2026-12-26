@@ -211,7 +211,8 @@ public final class TouchScene: FileWindow {
             }
             return nil
         case .elsewhere(let other):
-            if let then { other.open(url, then: then) }
+            // Even with nothing to do there: if it only waits to be shown, it's what the person wants now.
+            other.open(url, then: then)
             bringForward(other, showing: url)
             return nil
         case .open: break
@@ -233,9 +234,10 @@ public final class TouchScene: FileWindow {
             // Renamed while another window had it, and only now read (it was in iCloud): its own
             // id says so (D784).
             if let other = Self.windows.holder(of: url, marks: doc.marks, except: self) {
-                // As that window knows it: it may only wait to be shown there, and another be on screen.
-                let held = Self.windows.file(url, marks: doc.marks, heldBy: other) ?? url
                 await doc.closed()
+                // As that window knows it by now: it may only wait to be shown there, and another be on screen.
+                let held = Self.windows.file(url, marks: doc.marks, heldBy: other) ?? url
+                other.open(held)
                 for then in opening.then { other.open(held, then: then) }
                 self.bringForward(other, showing: url)
                 return
