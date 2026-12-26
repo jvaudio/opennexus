@@ -100,6 +100,91 @@ import Testing
         return count
     }
 
+    /// Whether line `r` could keep out of every boundary neither of its ends is in: whether there is a
+    /// way from one end to the other that
+    /// - goes only with the flow, from rank to rank, never back;
+    /// - moves across the flow only in the gaps between ranks;
+    /// - in each rank it passes is in no such boundary's box; and
+    /// - in each gap moves through no such box that spans both ranks beside the gap.
+    ///
+    /// Topics and other lines are left out of account: there is always a way round those. This is what
+    /// "avoidable" means in D913, and a line that could must.
+    static func couldKeepOut(_ r: SceneRelationship, _ s: Scene, _ c: Canvas) -> Bool {
+        let owners = c.compartmentOwners()
+        let (from, to) = r.relationship.topics!
+        var ends = [from, to].map { s.nodes[owners[$0] ?? $0]!.frame }
+        ends.sort { $0.depth < $1.depth }
+        let down = DiagramDescriptor[c.type].spacing(for: c.layout.structure).direction == "down"
+        func across(_ r: CGRect) -> (low: CGFloat, high: CGFloat) { down ? (r.minX, r.maxX) : (r.minY, r.maxY) }
+        let inside = topics(c)
+        let boxes = s.boundaries.compactMap { b -> (first: Int, last: Int, low: CGFloat, high: CGFloat)? in
+            let own = inside[b.boundary.id]!
+            let ranks = own.filter { owners[$0] == nil }.compactMap { s.nodes[$0]?.frame.depth }
+            guard !own.contains(from), !own.contains(to), let first = ranks.min(), let last = ranks.max() else {
+                return nil
+            }
+            return (first, last, across(b.rect).low, across(b.rect).high)
+        }
+        /// What is free across the flow between the boxes that span both ranks.
+        func free(_ rank: Int, and other: Int) -> [(low: CGFloat, high: CGFloat)] {
+            var out: [(low: CGFloat, high: CGFloat)] = []
+            var at = -CGFloat.infinity
+            for b in boxes.sorted(by: { $0.low < $1.low }) where b.first <= rank && b.last >= other {
+                if b.low > at { out.append((at, b.low)) }
+                at = max(at, b.high)
+            }
+            return out + [(at, .infinity)]
+        }
+        func meet(_ a: (low: CGFloat, high: CGFloat), _ b: (low: CGFloat, high: CGFloat)) -> Bool {
+            a.low < b.high && b.low < a.high
+        }
+        // Rank by rank, the stretches the line can be in.
+        var can = [across(ends[0].rect)]
+        for rank in ends[0].depth..<ends[1].depth {
+            let next = rank + 1 == ends[1].depth ? [across(ends[1].rect)] : free(rank + 1, and: rank + 1)
+            let between = free(rank, and: rank + 1)
+            can = next.filter { n in between.contains { b in meet(b, n) && can.contains { meet(b, $0) } } }
+        }
+        return ends[0].depth < ends[1].depth && !can.isEmpty
+    }
+
+    /// 300 seeded diagrams of each routed type: a line goes through a boundary neither of its ends is
+    /// in only when it can't help it (`couldKeepOut`), and the routing gate holds. How many can't is
+    /// printed (D886, D913).
+    @Test(arguments: DiagramDescriptor.all.filter { $0.relationships.router != nil }.map(\.type))
+    func noLineGoesThroughABoundaryItCanAvoid(_ type: DiagramType) {
+        var state: UInt64 = 400
+        var (lines, can, through) = (0, 0, 0)
+        var wrong: [String] = []
+        for i in 0..<300 {
+            let c = Self.random(type, &state)
+            let s = Base.scene(c)
+            let inside = Self.topics(c)
+            for r in s.relationships where r.route != nil {
+                lines += 1
+                let (from, to) = r.relationship.topics!
+                let path = Base.drawn(s, r).path
+                let hits = s.boundaries.filter { b in
+                    let own = inside[b.boundary.id]!
+                    return !own.contains(from) && !own.contains(to) && Self.passes(path, b.rect)
+                }
+                if hits.isEmpty { continue }
+                through += hits.count
+                guard Self.couldKeepOut(r, s, c) else { continue }
+                can += 1
+                wrong.append("\(i): \(c.nodes[from]!.text) to \(c.nodes[to]!.text)")
+            }
+            // An entity's crow's feet are wider than the room labels leave for caps: three of these
+            // diagrams had a label on one before lines kept off boundaries, and have it still.
+            let faults = Base.gateFaults(s, c).filter {
+                $0 != "it has no lines" && !(type == "erDiagram" && $0.contains(" on a cap of "))
+            }
+            #expect(faults.isEmpty, "\(type.rawValue) \(i): \(faults)")
+        }
+        print("unavoidable crossings: \(type.rawValue), \(through) by \(lines) lines; \(can) avoidable")
+        #expect(wrong.count == 0, "\(type.rawValue): \(wrong.prefix(3))")
+    }
+
     /// A canvas of `type` with random topics, a few of them under others, and links between any of
     /// them; boundaries round some, some with more inside them, and topics in none.
     /// `topics`: how many, or 6 to 20. `parts`: how many boundaries side by side in each, four deep;
