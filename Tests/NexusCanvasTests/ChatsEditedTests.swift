@@ -426,6 +426,40 @@ extension SecondFileTests {
         #expect(Set(texts(w)) == all && w.said.isEmpty)
     }
 
+    /// Chats are cleared while those kept on this Mac can't be read, nor removed: a later save, when they can
+    /// be, brings none back.
+    @Test func clearedChatsDontComeBackWithASave() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try file([], nil)
+        mac.use { _ = ChatStore.save([Self.asked("chat1", "Earlier?", "E.")], documentID: id, seal: .plain) }
+        let place = mac.use { ChatStore.url(id) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: place.path)
+        let w = try open(mac, url)
+        SessionFile.clearChats(w.store)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: place.path)
+        try w.save()
+        #expect(texts(w).isEmpty && keptHere(mac).isEmpty)
+        #expect(try Self.read(url, nil).chats.isEmpty)
+    }
+
+    /// Nor do those in the file stay there because nothing can be kept on this Mac just then.
+    @Test func clearedChatsLeaveTheFile() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try file([Self.asked("chat1", "B?", "B.")], nil)
+        try open(mac, url).save()
+        try rewrite(url) { $0 = [Self.asked("chat1", "B?", "B.")] }
+        let w = try open(mac, url)
+        #expect(!texts(w).isEmpty)
+        let chats = mac.kept.appending(path: "Chats")
+        try setWritable(chats, false)
+        SessionFile.clearChats(w.store)
+        try w.save()
+        try setWritable(chats, true)
+        #expect(try Self.read(url, nil).chats.isEmpty)
+    }
+
     /// The same for a second file, which takes a copy of what's kept for the original with its first save. It
     /// keeps the id it has, and its own chats, until that can be read.
     @Test func aSecondFileWaitsForKeptChatsThatCantBeRead() throws {

@@ -79,8 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return typed || d.fileURL != nil && SessionFile.mayLoseChats(d.store)
         }
         guard !changed.isEmpty else { return .terminateNow }
+        // Every document is looked at then: an answer may have come to another while these were saved.
         let saves = SavesBeforeQuitting(changed.count) {
-            !changed.contains { $0.losesChatsOnClosing }
+            !open.contains { $0.losesChatsOnClosing }
                 || LosingChats.alert(quitting: true).runModal() == .alertSecondButtonReturn
         }
         for d in changed {

@@ -61,6 +61,11 @@ public enum SessionFile {
         return doc
     }
 
+    /// The file's own chats, for a save that can't keep them on this device: not those the person cleared.
+    private static func chatsToLeave(_ store: DocumentStore) -> [AIChat] {
+        store.chatsCleared ? [] : store.chatsOnDisk ?? []
+    }
+
     private static func contents(_ store: DocumentStore, documentID: String, fileURL: URL?, prefs: Preferences)
         -> DocumentModel
     {
@@ -70,7 +75,7 @@ public enum SessionFile {
             // The file keeps the id it has, and nothing is kept under either: the next save tries again.
             doc.manifestExtra["documentID"] = .string(new.inFile)
             switch prefs.string("privacy.keepChats") {
-            case "mac": doc.chats = store.chatsOnDisk ?? []
+            case "mac": doc.chats = chatsToLeave(store)
             case "none": doc.chats = []
             default: doc.chats = store.chatsForFile
             }
@@ -88,14 +93,14 @@ public enum SessionFile {
                 // Nothing sealed is written over (D863), and nothing plain is written while the file
                 // still has its password. The file's own stay in it until they're kept here (OPN-436).
                 store.chatsWait = true
-                doc.chats = store.chatsOnDisk ?? []
+                doc.chats = chatsToLeave(store)
             } else {
                 readUnreadChats(store)
                 doc.chats = store.model.chats
                 let kept = ChatStore.save(doc.chats, documentID: documentID, seal: seal)
                 sayIfNotKept(store, kept)
                 // The file's own may be nowhere else, so they stay in it until they're kept here (OPN-427).
-                doc.chats = kept ? [] : store.chatsOnDisk ?? []
+                doc.chats = kept ? [] : chatsToLeave(store)
             }
         case "none":
             doc.chats = []
@@ -142,6 +147,7 @@ public enum SessionFile {
         if let fileURL { store.savedAt = fileURL }
         if let saved = store.savedChats, saved.ticket == ticket {
             store.chatsOnDisk = saved.chats
+            if saved.chats.isEmpty { store.chatsCleared = false }
             // One that stays here since this save's contents were made: the file has what it wrote of it.
             // Another device's change may have given that id to another chat meanwhile.
             for chat in saved.chats where store.heldChats[chat.id] != nil {
@@ -285,7 +291,7 @@ public enum SessionFile {
     private static func noteChatsInFile(_ store: DocumentStore, _ doc: DocumentModel) {
         store.shownChats = ShownChats(id: nil, inFile: doc.chats, shown: store.model.chats)
         store.heldChats = [:]
-        (store.chatsOnDisk, store.chatsMadeHere) = (doc.chats, [])
+        (store.chatsOnDisk, store.chatsMadeHere, store.chatsCleared) = (doc.chats, [], false)
         store.idOnDisk = if case .string(let id)? = doc.manifestExtra["documentID"] { id } else { nil }
     }
 
@@ -297,7 +303,7 @@ public enum SessionFile {
         _ store: DocumentStore, _ file: [AIChat], _ keptChats: ((String) -> [AIChat])? = nil
     ) {
         guard file != store.chatsOnDisk ?? [] else { return }
-        store.chatsOnDisk = file
+        (store.chatsOnDisk, store.chatsCleared) = (file, false)
         guard !file.isEmpty else {
             // What stays here goes on staying here, and nothing of it is in the file.
             store.heldChats = store.heldChats.mapValues { _ in HeldChat(inFile: nil) }
@@ -374,9 +380,11 @@ public enum SessionFile {
         return Set(lost.map(\.id))
     }
 
-    /// Settings › Clear AI Chats, in an open document: its next save writes none.
+    /// Settings › Clear AI Chats, in an open document: its next save writes none, nor brings back any that
+    /// couldn't be read, or removed, when they were cleared.
     public static func clearChats(_ store: DocumentStore) {
         store.updateDocument { $0.chats = [] }
+        (store.keptChatsUnread, store.chatsCleared) = (false, true)
         (store.heldChats, store.chatsMadeHere) = ([:], [])
     }
 

@@ -510,6 +510,68 @@ extension HostedTests {
             await scene.document?.document.close()
         }
 
+        /// A file, or a new map, that waits for the person's answer about the document it replaces is this
+        /// window's already: renamed meanwhile and opened in another window, it comes up here, and only here.
+        @Test(arguments: [false, true]) func aDocumentWaitingForTheAnswerIsHeld(_ new: Bool) async throws {
+            let unkept = try UnkeptChats()
+            defer { unkept.restore() }
+            let (scene, m, first) = try await withUnkeptChat(unkept)
+            let request: Task<Void, Never>?
+            if new {
+                scene.newDocument(nodeStyleSampleDocument(theme: "classic", style: "soft"), named: "Held")
+                request = scene.landing
+            } else {
+                // With an id, as every file the app has saved: that tells it once it's renamed.
+                var model = nodeStyleSampleDocument(theme: "classic", style: "soft")
+                model.manifestExtra["documentID"] = .string(UUID().uuidString)
+                let url = FileManager.default.temporaryDirectory.appending(path: "held-\(UUID().uuidString).nexus")
+                try NexusPackage.write(model, to: url)
+                request = scene.open(url)
+            }
+            try await untilAsked(m, or: request)
+            let file = try #require(scene.heldFiles.last { $0 != first })
+            let renamed = file.deletingLastPathComponent().appending(path: "renamed-\(UUID().uuidString).nexus")
+            try FileManager.default.moveItem(at: file, to: renamed)
+            defer { try? FileManager.default.removeItem(at: renamed) }
+            let other = TouchScene()
+            var reached: TouchDocumentModel?
+            let elsewhere = other.open(renamed) { reached = $0 }
+            await elsewhere?.value
+            #expect(elsewhere == nil && other.document == nil)
+            answer(m, goes: true)
+            await request?.value
+            let shown = try #require(scene.document)
+            #expect(shown !== m && reached === shown, "what the other was asked to show, this one shows")
+            for w in [scene, other] { await w.document?.document.close() }
+        }
+
+        /// The person asks for another file while the window waits for their answer: that one comes up, and
+        /// the one asked for before it isn't shown on the way.
+        @Test func aRequestOvertakenDuringTheQuestionIsntShown() async throws {
+            let unkept = try UnkeptChats()
+            defer { unkept.restore() }
+            let (scene, m, _) = try await withUnkeptChat(unkept)
+            var shown: [String] = []
+            scene.onDocumentOpened = { shown.append($0.document.fileURL.lastPathComponent) }
+            let (before, after) = (try sample(), try sample())
+            let first = scene.open(before)
+            try await untilAsked(m, or: first)
+            let second = scene.open(after)
+            // Asked again if the second file is read only after the first answer.
+            let answering = Task {
+                while !Task.isCancelled {
+                    if m.losingChats { answer(m, goes: true) }
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+            defer { answering.cancel() }
+            await first?.value
+            await second?.value
+            #expect(shown == [after.lastPathComponent])
+            #expect(scene.document?.document.fileURL.lastPathComponent == after.lastPathComponent)
+            await scene.document?.document.close()
+        }
+
         /// Quick Capture, from the widgets' link, makes a map of several lines in the window of a document whose
         /// chat can't be kept. Whatever the person answers, the text is in a map: on screen, or in Home.
         @Test(arguments: [false, true]) func aCapturedMapIsKeptWhateverIsAnswered(_ goes: Bool) async throws {

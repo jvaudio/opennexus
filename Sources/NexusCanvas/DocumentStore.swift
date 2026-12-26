@@ -120,6 +120,8 @@ public final class DocumentStore {
     @ObservationIgnored var chatsNotKept: Int?
     /// Chats are kept for it that couldn't be read when the window asked for them, so it doesn't show them.
     @ObservationIgnored var keptChatsUnread = false
+    /// The person cleared the chats, and no save has taken them out of the file yet.
+    @ObservationIgnored var chatsCleared = false
     /// The chats the window shows that stay on this device, by id (D896).
     public internal(set) var heldChats: [String: HeldChat] = [:]
     /// The window's chats as they go into a file, or anywhere else but this device.
