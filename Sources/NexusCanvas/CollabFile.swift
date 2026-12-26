@@ -52,7 +52,12 @@ public enum SessionFile {
     public static func modelForSaving(_ store: DocumentStore, documentID: String, fileURL: URL?, prefs: Preferences)
         -> DocumentModel
     {
-        let doc = contents(store, documentID: documentID, fileURL: fileURL, prefs: prefs)
+        var doc = contents(store, documentID: documentID, fileURL: fileURL, prefs: prefs)
+        // Wherever it goes: nobody knows whether the file has the lock (OPN-514).
+        if store.ai.fileDoubt != nil, !doc.aiLocalOnly {
+            doc.aiLocalOnly = true
+            doc.aiLockReason = AILockReason.fileUnread.rawValue
+        }
         // The first contents after `willSave` are what that save writes; a snapshot's come at other times.
         if let ticket = store.savingChats {
             store.savedChats = (ticket, doc.chats)
@@ -142,6 +147,7 @@ public enum SessionFile {
         guard ok else { return }
         WaitingCaptures.saved(store, ticket)
         store.wroteLock(ticket)
+        store.savedInDoubt()
         if let fileURL { store.savedAt = fileURL }
         if let saved = store.savedChats, saved.ticket == ticket {
             store.chatsOnDisk = saved.chats
@@ -224,6 +230,8 @@ public enum SessionFile {
         _ store: DocumentStore, _ doc: DocumentModel, key: PackageCrypto.Key? = nil, fileURL: URL? = nil,
         keptChats: ((String) -> [AIChat])? = nil
     ) {
+        // Whole, with its lock.
+        defer { store.noFileDoubt() }
         // Its content is here again: in a live session it comes in as an edit.
         store.isLocked = false
         defer {
@@ -931,24 +939,10 @@ public enum SessionFile {
     }
 
     /// What the open document's file holds, now that the file presenter says it changed. Nil when it can't be
-    /// read, or is sealed with another key than the one in memory: it's passed over whole then, and no
-    /// remembered password is tried (D788, D790).
+    /// read, or is sealed with another key than those in memory: nothing is taken from it then, and no
+    /// remembered password is tried (D788, D790). What follows from that is `changed`'s.
     public static func changedFile(_ store: DocumentStore, at url: URL) -> DocumentModel? {
-        if isSingleFile(url) {
-            return (try? Data(contentsOf: url)).flatMap { try? DocumentJSON.parse($0, name: url.lastPathComponent) }
-        }
-        guard let wrapper = try? FileWrapper(url: url, options: [.immediate]) else { return nil }
-        if wrapper.isRegularFile, let data = wrapper.regularFileContents {
-            return try? DocumentJSON.parse(data, name: url.lastPathComponent)
-        }
-        var files = NexusPackage.flatten(wrapper)
-        if PackageCrypto.isEncrypted(files) {
-            guard let key = store.fileSeal.key, let opened = try? PackageCrypto.decrypt(files, with: key) else {
-                return nil
-            }
-            files = opened
-        }
-        return try? NexusPackage.read(files: files)
+        if case .document(let doc) = opened(store, onDisk(at: url)) { doc } else { nil }
     }
 
     /// The file presenter says that the file changed, and `disk` is what it holds now; the Mac and the iPad
@@ -957,6 +951,8 @@ public enum SessionFile {
     public static func diskChanged(
         _ store: DocumentStore, _ disk: DocumentModel, base: DocumentModel, focus: CanvasID
     ) -> DiskChange {
+        // Only once its lock is taken (OPN-514).
+        defer { store.noFileDoubt() }
         // Once `disk` is the base, a lock that wasn't taken from it never would be.
         store.takeLock(from: disk, base: base)
         guard disk.canvases != base.canvases || disk.canvasOrder != base.canvasOrder || disk.theme != base.theme
@@ -1125,7 +1121,7 @@ open class FileBaseDocument: NSDocument {
     /// An encrypted package waiting for its password (the window shows the unlock prompt): what every
     /// save writes until then.
     public nonisolated(unsafe) var lockedFiles: [String: Data]?
-    /// How that compares with the file.
+    /// How that compares with the file. Whoever sets `lockedFiles` says it.
     public nonisolated(unsafe) var held = HeldContent.unsaved
 
     open override func save(
@@ -1138,6 +1134,20 @@ open class FileBaseDocument: NSDocument {
             let autosave = saveOperation == .autosaveInPlaceOperation || saveOperation == .autosaveElsewhereOperation
             return completionHandler(autosave ? nil : Self.readOnlyError(why))
         }
+        let inPlace =
+            saveOperation == .saveOperation || saveOperation == .saveAsOperation
+            || saveOperation == .autosaveInPlaceOperation
+        let isOwn = inPlace && SessionFile.isOwnFile(fileURL, url)
+        // The file was given another password elsewhere: nothing goes over it until that opens it (OPN-514).
+        // AppKit's own autosave stops without a word; otherwise the password is asked for, or the reason said.
+        if isOwn, let why = store.saveRefusal {
+            if autosavingIsImplicitlyCancellable || askForFilePassword() {
+                return completionHandler(CocoaError(.userCancelled))
+            }
+            return completionHandler(Self.readOnlyError(why))
+        }
+        // What a locked window holds is in the file, or was: there's nothing to write, and it may be older.
+        if isOwn, lockedFiles != nil, held != .unsaved { return completionHandler(nil) }
         // Save As makes another document of the window (D876): an id of its own, with the chats the
         // window has, and the file left behind keeps its id and what's kept beside it. A new
         // document's first save isn't one, and a window in a live session stays the session's.
@@ -1150,9 +1160,6 @@ open class FileBaseDocument: NSDocument {
         if isCopy { CollabCenter.separate(store) }
         // A live session learns what the document's own file holds (OPN-63): only saves that
         // write it count, not a copy saved or autosaved elsewhere.
-        let inPlace =
-            saveOperation == .saveOperation || saveOperation == .saveAsOperation
-            || saveOperation == .autosaveInPlaceOperation
         let save = fileBase.begin(inPlace: inPlace)
         currentSave = save
         currentOperation = saveOperation
@@ -1174,6 +1181,8 @@ open class FileBaseDocument: NSDocument {
                 self.store.putBack(lock)
             }
             self.fileBase.finished(save, ok: error == nil, store: self.store, url: url)
+            // Another file is the document's now.
+            if error == nil, saveOperation == .saveAsOperation, !isOwn { self.store.savedInDoubt(asAnother: true) }
             completionHandler(error)
         }
     }
@@ -1243,36 +1252,84 @@ open class FileBaseDocument: NSDocument {
         }
     }
 
+    // MARK: Changes made elsewhere (OPN-514)
+
+    /// Asks for the password that the file was given elsewhere, and says whether it could. The app does.
+    open func askForFilePassword() -> Bool { false }
+    /// The hint of that password, as the file was found.
+    public private(set) var filePasswordHint: String?
+
     /// What the document's own file holds now.
     public func fileOnDisk() -> SessionFile.OnDisk {
-        fileURL.flatMap { SessionFile.changedFile(store, at: $0) }.map(SessionFile.OnDisk.document) ?? .missing
+        guard let url = fileURL else { return .missing }
+        var found = SessionFile.OnDisk.unreadable
+        var error: NSError?
+        NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: url, options: [], error: &error) { u in
+            found = SessionFile.onDisk(at: u)
+        }
+        return found
     }
 
-    /// The file changed: what it holds is merged with the window's edits.
+    /// The file changed, or may have: what it holds is merged with the window's edits, and its AI lock taken.
+    /// Nil when nothing came of it: the document is locked, or the file can't be opened (`saveRefusal`).
     @discardableResult
     public func takeFile(_ file: SessionFile.OnDisk, focus: CanvasID) -> SessionFile.DiskChange? {
-        guard lockedFiles == nil, let base = fileBase.model, case .document(let disk) = file else { return nil }
+        if lockedFiles != nil {
+            if let files = SessionFile.changedWhileLocked(store, file, held: held) { lockedFiles = files }
+            return nil
+        }
+        guard let base = fileBase.model, let disk = SessionFile.changed(store, file) else {
+            filePasswordHint = SessionFile.passwordHint(file)
+            return nil
+        }
+        let wasClean = !isDocumentEdited
         let change = SessionFile.diskChanged(store, disk, base: base, focus: focus)
         if change != .nothing { fileBase.read(disk) }
+        if let url = fileURL,
+            let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        {
+            fileModificationDate = date
+        }
+        if case .merged(let conflicts) = change, wasClean, conflicts.isEmpty { updateChangeCount(.changeCleared) }
         return change
     }
 
-    /// Opens a locked document with its password.
+    /// Opens a locked document with its password. The window then holds what the file holds now, with what
+    /// was edited here and not saved, before any request can be sent or any save written. Returns the
+    /// encryption that the password opened, and what the file changed in the window.
+    /// `rejoin`: as for `SessionFile.unlocked`.
     public func openLocked(password: String, rejoin controller: CanvasController? = nil, focus: CanvasID) throws
         -> (PackageCrypto.Info, SessionFile.DiskChange?)?
     {
-        guard let files = lockedFiles, let info = PackageCrypto.info(files) else { return nil }
-        let key = PackageCrypto.derive(password: password, info: info)
-        let doc = try NexusPackage.read(files: try PackageCrypto.decrypt(files, with: key))
+        guard let sealed = lockedFiles else { return nil }
+        let (file, held) = (fileOnDisk(), self.held)
+        let opened = try SessionFile.unseal(sealed, held, file, password: password)
         lockedFiles = nil
-        fileBase.read(doc)
-        SessionFile.unlocked(store, doc, key: key, rejoin: controller, fileURL: fileURL)
-        return (info, nil)
+        if held == .asRead || fileBase.model == nil {
+            fileBase.read(opened.doc)
+        } else if !opened.isNewer, case .document(let disk) = SessionFile.opened(file, with: opened.key),
+            SessionFile.isSameMap(disk, opened.doc)
+        {
+            // The save it was locked with is in the file, though no word of it came.
+            fileBase.read(disk)
+        }
+        SessionFile.willUnlock(store)
+        // A document opened locked joins its live session now, as on opening (OPN-347).
+        SessionFile.unlocked(store, opened.doc, key: opened.key, rejoin: controller, fileURL: fileURL)
+        let before = store.revision
+        let change = takeFile(file, focus: focus)
+        return (opened.key.info, store.revision == before ? nil : change)
     }
 
-    /// Opens the file, which was given another password while the document was open, with that password.
+    /// Opens the file, which was given another password while the document was open, with that password: it's
+    /// the document's from here on, and the file's content is merged with the window's. Nil when the file
+    /// had no other password after all.
     public func openFile(password: String, focus: CanvasID) throws -> (PackageCrypto.Info?, SessionFile.DiskChange?) {
-        (nil, nil)
+        let file = fileOnDisk()
+        guard let opened = try SessionFile.takePassword(store, password, of: file, fileURL: fileURL) else {
+            return (nil, takeFile(file, focus: focus))
+        }
+        return (opened.key.info, takeFile(.document(opened.doc), focus: focus))
     }
 
     /// Never written off the main thread: the base's bookkeeping in `write` needs the main actor.

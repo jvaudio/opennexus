@@ -44,7 +44,8 @@ public final class TouchDocumentModel {
     public var renameText = ""
     public var confirmingDelete: CanvasID?
     public var needsPassword = false
-    /// The document's file was given another password elsewhere while it's open here (OPN-514).
+    /// The document's file was given another password elsewhere while it's open here (OPN-514): it's asked
+    /// for, and again when the person closes the document with edits that couldn't be saved.
     public var needsFilePassword = false
     /// Closing it loses chats that couldn't be kept on this device, so the person is asked.
     public var losingChats = false
@@ -204,7 +205,14 @@ public final class TouchDocumentModel {
         }
         controller.onLocked = { [weak self] in self?.locked() }
         document.canvasInView = { [weak self] in self?.controller.canvasID }
-        document.onLocked = { [weak self] in self?.needsPassword = true }
+        document.onLocked = { [weak self] in
+            self?.needsFilePassword = false
+            self?.needsPassword = true
+        }
+        // Once the prompt that opened a locked document has gone.
+        document.onHeld = { [weak self] in
+            DispatchQueue.main.async { self?.needsFilePassword = self?.document.store.saveRefusal != nil }
+        }
         document.store.onNotice = { [weak self] text in self?.controller.showToast(text) }
         document.store.onNeedsSave = { [weak self] in self?.document.updateChangeCount(.done) }
         document.onNotice = { [weak self] text in self?.controller.showToast(text) }
@@ -257,6 +265,7 @@ public final class TouchDocumentModel {
     /// doesn't keep them either it stays open and asks (`losingChats`).
     public func askToClose() {
         keepTyping()
+        if editsAreHeld { return needsFilePassword = true }
         guard chatsMayBeLost else { return close() }
         guard !closeWaits else { return }
         closeWaits = true
@@ -270,6 +279,11 @@ public final class TouchDocumentModel {
                 }
             }
         }
+    }
+
+    /// It has edits that nothing can save until its file's new password is entered.
+    private var editsAreHeld: Bool {
+        document.lockedFiles == nil && document.hasUnsavedChanges && document.store.saveRefusal != nil
     }
 
     private var chatsMayBeLost: Bool {
@@ -286,6 +300,10 @@ public final class TouchDocumentModel {
         let isClosing = closeWaits || losingChats
         if !isClosing {
             keepTyping()
+            if editsAreHeld {
+                needsFilePassword = true
+                return false
+            }
             guard chatsMayBeLost else { return true }
         }
         let task = Task { await isClosing ? self.answer(asks: false) : self.saveAndAsk() }
@@ -749,7 +767,15 @@ public final class TouchDocumentModel {
     }
 
     /// Open, where the password that the file has now is asked for.
-    public func unlockFile(_ password: String, remember: Bool) -> Bool { false }
+    public func unlockFile(_ password: String, remember: Bool) -> Bool {
+        do {
+            try document.unlockFile(password: password, remember: remember)
+            needsFilePassword = false
+            return true
+        } catch {
+            return false
+        }
+    }
 
     /// The password prompt's Open.
     public func unlock(_ password: String, remember: Bool) -> Bool {

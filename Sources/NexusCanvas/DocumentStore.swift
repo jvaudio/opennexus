@@ -297,8 +297,10 @@ public final class DocumentStore {
     /// Why Set Password… and Remove Password change nothing while the document is read-only:
     /// no save would write the file with the new password, so the Keychain and the key stay
     /// as they are. Nil while it isn't.
+    /// Nor while its file has another password than the one known here (OPN-514): that's entered first.
     public var passwordRefusal: String? {
-        readOnlyMessage == nil ? nil : Loc.t("This document is read only: its password stays as it is")
+        if readOnlyMessage != nil { return Loc.t("This document is read only: its password stays as it is") }
+        return saveRefusal
     }
 
     /// Who is told, with `readOnlyMessage`, when an edit is turned away because the document
@@ -584,8 +586,31 @@ public final class DocumentStore {
         ai.setDoubt(nil)
     }
 
-    /// Why nothing is saved over the document's own file now, or nil.
-    public var saveRefusal: String? { nil }
+    /// It isn't known what the document's own file holds now, so whether it has the lock (OPN-514): it
+    /// counts as locked, whatever the session or the person says of the lock otherwise.
+    func doubtFile(_ why: FileDoubt) { ai.setFileDoubt(why) }
+
+    /// The file was read again, and its lock taken.
+    func noFileDoubt() { ai.setFileDoubt(nil) }
+
+    /// Why nothing is saved over the document's own file now, or nil: it holds something sealed with
+    /// another password, and what that is, a lock among it, would be lost.
+    public var saveRefusal: String? {
+        guard ai.fileDoubt == .sealed || ai.fileDoubt == .unlocking else { return nil }
+        guard !ai.sealed else { return Self.lockedMessage }
+        return Loc.t(
+            "This document’s file was given another password somewhere else. Enter it first, so nothing is saved over what’s in the file."
+        )
+    }
+
+    /// This window's content was saved while it wasn't known whether the file had the lock: into the file, or
+    /// as another one, which is the document's from here on (`isAnother`). What was written has the lock, and
+    /// so has the window.
+    func savedInDoubt(asAnother isAnother: Bool = false) {
+        guard ai.fileDoubt != nil else { return }
+        lockCopy(.fileUnread)
+        if isAnother || ai.fileDoubt == .unread { noFileDoubt() }
+    }
 
     /// What `CollabCenter.separate` changes of the AI lock.
     struct LockState {
@@ -654,6 +679,7 @@ public final class DocumentStore {
     @discardableResult
     public func setAILocalOnly(_ on: Bool) -> Bool {
         guard ai.flagGoverns || (on && ai.canChangeLock) else { return false }
+        if !on { noFileDoubt() }
         if !on, ai.doubt != nil {
             onDoubtLifted?()
             noDoubt()

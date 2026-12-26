@@ -124,6 +124,17 @@ public final class TouchDocument: UIDocument {
             done?(false)
             return
         }
+        // The file was given another password elsewhere: nothing goes over it until that opens it (OPN-514).
+        // What a locked document holds was read from the file: there's nothing to write, and it may be older.
+        let (isHeld, isUnchanged) = MainActor.assumeIsolated {
+            let isOwn = SessionFile.isOwnFile(me.fileURL, url)
+            return (isOwn && me.store.saveRefusal != nil, isOwn && me.lockedFiles != nil)
+        }
+        if isHeld || isUnchanged {
+            if !isHeld { updateChangeCount(.cleared) }
+            done?(!isHeld)
+            return
+        }
         // UIDocument makes this save's contents during `super.save`, on this queue (the main one).
         let save = MainActor.assumeIsolated { me.saves.begin() }
         super.save(to: url, for: saveOperation) { ok in
@@ -213,19 +224,39 @@ public final class TouchDocument: UIDocument {
 
     /// Opens a locked document with its password (remembered in the Keychain when asked
     /// and Settings › Security allows).
+    /// It then holds what the file holds now, not what it did when it was read, before any request can be
+    /// sent or any save written (OPN-514).
     public func unlock(password: String, remember: Bool = false) throws {
-        guard let files = lockedFiles, let info = PackageCrypto.info(files) else { return }
-        let key = PackageCrypto.derive(password: password, info: info)
-        let opened = try PackageCrypto.decrypt(files, with: key)
-        let doc = try NexusPackage.read(files: opened)
+        guard let sealed = lockedFiles else { return }
+        let file = fileOnDisk()
+        let opened = try SessionFile.unseal(sealed, .asRead, file, password: password)
         lockedFiles = nil
+        SessionFile.willUnlock(store)
         // Chats kept on this device come back with it (OPN-349).
-        SessionFile.unlocked(store, doc, key: key, fileURL: fileURL)
-        diskBase = doc
-        if remember && prefs.bool("files.keychain") {
-            Self.passwords.setSecret(Data(password.utf8), info.keychainAccount)
-        }
+        SessionFile.unlocked(store, opened.doc, key: opened.key, fileURL: fileURL)
+        diskBase = opened.doc
+        take(file)
+        self.remember(password, opened.key.info, if: remember)
     }
+
+    /// Opens the file, which was given another password while the document was open, with that password: it's
+    /// the document's from here on, and the file's content is merged with what's here.
+    public func unlockFile(password: String, remember: Bool = false) throws {
+        let file = fileOnDisk()
+        guard let opened = try SessionFile.takePassword(store, password, of: file, fileURL: fileURL) else {
+            return take(file)
+        }
+        take(.document(opened.doc))
+        self.remember(password, opened.key.info, if: remember)
+    }
+
+    private func remember(_ password: String, _ info: PackageCrypto.Info, if wanted: Bool) {
+        guard wanted, prefs.bool("files.keychain") else { return }
+        Self.passwords.setSecret(Data(password.utf8), info.keychainAccount)
+    }
+
+    /// The hint of the password the file has now, as it was found.
+    public private(set) var filePasswordHint: String?
 
     /// Opens a locked document with the password the Keychain kept for it, if any.
     public func unlockFromKeychain() -> Bool {
@@ -339,16 +370,33 @@ public final class TouchDocument: UIDocument {
         super.revert(toContentsOf: url, completionHandler: done)
     }
 
-    public func mergeFromDisk() {
-        guard lockedFiles == nil, let base = diskBase else { return }
-        var disk: DocumentModel?
-        var coordError: NSError?
-        NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: fileURL, options: [], error: &coordError) {
-            u in
-            disk = SessionFile.changedFile(store, at: u)
+    /// While it's locked nothing is merged, but what the unlock and the next save do follows from it
+    /// (OPN-514).
+    public func mergeFromDisk() { take(fileOnDisk()) }
+
+    /// What the document's own file holds now.
+    private func fileOnDisk() -> SessionFile.OnDisk {
+        var found = SessionFile.OnDisk.unreadable
+        var error: NSError?
+        NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: fileURL, options: [], error: &error) { u in
+            found = SessionFile.onDisk(at: u)
         }
-        guard let disk else { return }
-        merge(disk, base: base)
+        return found
+    }
+
+    private func take(_ file: SessionFile.OnDisk) {
+        if lockedFiles != nil {
+            if let files = SessionFile.changedWhileLocked(store, file, held: .asRead) { lockedFiles = files }
+            return
+        }
+        guard let base = diskBase else { return }
+        let before = store.ai.fileDoubt
+        if let disk = SessionFile.changed(store, file) { return merge(disk, base: base) }
+        filePasswordHint = SessionFile.passwordHint(file)
+        guard store.saveRefusal != nil, before != .sealed else { return }
+        // What's here can't be saved meanwhile.
+        writeSnapshot()
+        onHeld?()
     }
 
     /// The canvas the window shows (its model sets it): a change made elsewhere leaves the person
@@ -371,7 +419,8 @@ public final class TouchDocument: UIDocument {
     /// iCloud kept other devices' versions of this document: each is merged in, then the
     /// conflict is resolved (M45's three-way merge, against what was last read here).
     public func resolveConflicts() {
-        guard lockedFiles == nil else { return }
+        // Nor while nothing can be saved: they'd be gone before what they hold was in the file (OPN-514).
+        guard lockedFiles == nil, store.saveRefusal == nil else { return }
         guard !(NSFileVersion.unresolvedConflictVersionsOfItem(at: fileURL) ?? []).isEmpty else { return }
         // A view-only session copy can't take them (D377): they stay iCloud's (OPN-63).
         if let s = store.collab as? CollabSession, !s.canEdit {
@@ -405,6 +454,8 @@ public final class TouchDocument: UIDocument {
 
     /// Saving or reading failed (the screen shows it).
     public var onError: ((String) -> Void)?
+    /// The open document's file was given another password elsewhere, and that is needed.
+    public var onHeld: (() -> Void)?
     /// The open document locked, and its password is needed.
     public var onLocked: (() -> Void)?
     /// Something to tell the person that isn't an error (a toast).

@@ -9,6 +9,9 @@ public enum AILockReason: String, Sendable {
     case session
     /// Its live session is over for this copy, which couldn't tell whether someone had.
     case sessionUnknown
+    /// The document's file couldn't be read once it had changed, and this copy was saved in its place
+    /// (OPN-514).
+    case fileUnread
 }
 
 /// Why it isn't known whether a document's live session is locked, while this copy isn't in that
@@ -116,7 +119,7 @@ extension CollabCenter {
 
     /// The window says why its document counts as locked (`takeNote`).
     func addDoubtNote(_ store: DocumentStore) {
-        guard let why = store.ai.doubtNote else { return }
+        guard let why = store.ai.sessionDoubtNote else { return }
         note = [note, why].compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -133,6 +136,22 @@ extension CollabCenter {
 extension DocumentAI {
     /// What the person is told of the doubt.
     var doubtNote: String? {
+        switch fileDoubt {
+        case nil: break
+        case .sealed:
+            return Loc.t(
+                "This document’s file has another password now. Until you enter it, AI requests use only on-device models."
+            )
+        case .unread, .unlocking:
+            return Loc.t(
+                "This document’s file couldn’t be read after it changed, so its AI requests use only on-device models, in case someone turned this on"
+            )
+        }
+        return sessionDoubtNote
+    }
+
+    /// Its session's part of it.
+    var sessionDoubtNote: String? {
         switch doubt {
         case nil: nil
         case .unresumed:

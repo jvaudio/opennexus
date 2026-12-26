@@ -181,26 +181,38 @@ final class NexusDocument: FileBaseDocument {
         }
     }
 
+    /// While it's locked nothing is merged, but what the unlock and the next save do follows from it
+    /// (OPN-514).
     func mergeFromDisk() {
-        guard let url = fileURL, lockedFiles == nil, let base = diskBase else { return }
-        var disk: DocumentModel?
-        var coordError: NSError?
-        NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: url, options: [], error: &coordError) { u in
-            disk = SessionFile.changedFile(store, at: u)
-        }
-        guard let disk else { return }
-        let wasClean = !isDocumentEdited
-        let controller = (windowControllers.first as? DocumentWindowController)?.controller
-        let change = SessionFile.diskChanged(store, disk, base: base, focus: controller?.canvasID ?? "c1")
-        guard change != .nothing else { return }
-        diskBase = disk
-        if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
-            fileModificationDate = date
-        }
+        guard fileURL != nil else { return }
+        let before = store.ai.fileDoubt
+        let change = takeFile(fileOnDisk(), focus: focus)
+        if lockedFiles == nil, before != .sealed { heldBack() }
+        say(change)
+    }
+
+    private var focus: CanvasID { controllers.first?.canvasID ?? "c1" }
+
+    /// The file was given another password elsewhere, so nothing is saved until the person enters it: what's
+    /// in the window is kept in a recovery snapshot meanwhile.
+    private func heldBack() {
+        guard store.saveRefusal != nil else { return }
+        writeSnapshot()
+        _ = askForFilePassword()
+    }
+
+    /// Asks for the password the file has now, unless it's being asked for.
+    override func askForFilePassword() -> Bool {
+        guard lockedFiles == nil, let wc = windowControllers.first as? DocumentWindowController else { return false }
+        return wc.promptFilePassword()
+    }
+
+    /// What a change to the file did in the window.
+    private func say(_ change: SessionFile.DiskChange?) {
         // Chats alone are in the panel, and there's nothing for ⌘Z to undo (OPN-410). A view-only session
         // copy can't take the change to the map: the session kept it and said so.
-        guard case .merged(let conflicts) = change else { return }
-        if wasClean && conflicts.isEmpty { updateChangeCount(.changeCleared) }
+        guard let url = fileURL, case .merged(let conflicts)? = change else { return }
+        let controller = controllers.first
         // The topics whose unsaved edits here clashed with the file, and kept.
         let kept = conflicts.prefix(3).joined(separator: ", ") + (conflicts.count > 3 ? "…" : "")
         // Sync's merges (M45) say so, and point at the clashes they kept this Mac's side of.
@@ -268,6 +280,7 @@ final class NexusDocument: FileBaseDocument {
             }
             MainActor.assumeIsolated {
                 lockedFiles = files
+                held = .asRead
                 isFreshBlank = false
                 // In an open window it locks as `lockNow` does, and the password is asked for;
                 // otherwise the window asks as it opens. Its AI lock is sealed too: it counts as
@@ -367,19 +380,26 @@ final class NexusDocument: FileBaseDocument {
         }
     }
 
+    /// The window then has what the file holds now, not what it held when it locked (OPN-514).
     func unlock(password: String, remember: Bool) throws {
-        guard let files = lockedFiles, let info = PackageCrypto.info(files) else { return }
-        let key = PackageCrypto.derive(password: password, info: info)
-        let opened = try PackageCrypto.decrypt(files, with: key)
-        let doc = try NexusPackage.read(files: opened)
-        lockedFiles = nil
-        diskBase = doc
-        // A document opened locked joins its live session now, as on opening (OPN-347).
-        SessionFile.unlocked(
-            store, doc, key: key, rejoin: (windowControllers.first as? DocumentWindowController)?.controller,
-            fileURL: fileURL)
+        guard let (info, change) = try openLocked(password: password, rejoin: controllers.first, focus: focus) else {
+            return
+        }
         if remember && prefs.bool("files.keychain") { Keychain.setPassword(password, account: info.keychainAccount) }
         use.used()
+        // Once the password's own sheet has gone.
+        DispatchQueue.main.async { [weak self] in self?.heldBack() }
+        say(change)
+    }
+
+    /// The person entered the password that the file was given elsewhere.
+    func unlockFile(password: String, remember: Bool) throws {
+        let (info, change) = try openFile(password: password, focus: focus)
+        if let info, remember, prefs.bool("files.keychain") {
+            Keychain.setPassword(password, account: info.keychainAccount)
+        }
+        use.used()
+        say(change)
     }
 
     /// It has a password, locked or not, or its file still has one.
@@ -437,6 +457,8 @@ final class NexusDocument: FileBaseDocument {
     }
 
     private var use = IdleClock()
+    /// How often it was locked: a save that was started for an earlier time says nothing of this one.
+    private var locks = 0
     private var lastSnapshotAt = Date()
     private var prefsObserver: (any NSObjectProtocol)?
 
@@ -463,7 +485,18 @@ final class NexusDocument: FileBaseDocument {
     func lockNow() {
         if cryptoKey != nil, lockedFiles == nil { keepTypedText() }
         guard let key = cryptoKey, let sealed = try? PackageCrypto.encrypt(packageFiles(), with: key) else { return }
-        autosave(withImplicitCancellability: false) { _ in }
+        held = .unsaved
+        locks += 1
+        if store.saveRefusal == nil {
+            let lock = locks
+            autosave(withImplicitCancellability: false) { [weak self] error in
+                // The file has it, or had it already. Not if the document was unlocked, and locked again, since.
+                if let self, error == nil, lock == locks { held = .saved }
+            }
+        } else {
+            // It can't go into the file, and what a locked window holds goes when it closes.
+            writeSnapshot()
+        }
         lockedFiles = sealed
         // Through the session's file code, so a live session leaves the window alone (OPN-286);
         // it seals the store, so the AI lock reads as locked before the placeholder is in (bot

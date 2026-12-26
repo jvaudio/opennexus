@@ -135,6 +135,7 @@ public struct TouchDocumentScreen: View {
         } message: {
             Text(verbatim: passwordMessage)
         }
+        .modifier(FilePasswordAlert(model: model))
         .alert(LosingChats.closeTitle, isPresented: $model.losingChats) {
             Button(LosingChats.closeAnyway, role: .destructive) { model.answerLosing(goes: true) }
             Button(LosingChats.keepOpen, role: .cancel) { model.answerLosing(goes: false) }
@@ -632,4 +633,32 @@ struct QuickLookView: UIViewControllerRepresentable {
         }
     }
 }
+/// Asks for the password that the open document's file was given elsewhere (OPN-514).
+private struct FilePasswordAlert: ViewModifier {
+    @Bindable var model: TouchDocumentModel
+    @State private var password = ""
+    @State private var failed = false
+
+    func body(content: Content) -> some View {
+        content.alert(FilePassword.title(model.title), isPresented: $model.needsFilePassword) {
+            SecureField(Loc.t("Password"), text: $password)
+            Button(Loc.t("Open")) {
+                failed = !model.unlockFile(password, remember: true)
+                password = ""
+                if failed { DispatchQueue.main.async { model.needsFilePassword = true } }
+            }
+            Button(FilePassword.closeAnyway, role: .destructive) { model.close() }
+            Button(Loc.t("Later"), role: .cancel) {
+                password = ""
+                failed = false
+            }
+        } message: {
+            Text(
+                verbatim: failed
+                    ? Loc.t("That password didn’t open it. Try again.")
+                    : FilePassword.message(hint: model.document.filePasswordHint))
+        }
+    }
+}
+
 #endif
