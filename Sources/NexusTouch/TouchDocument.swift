@@ -29,7 +29,7 @@ public final class TouchDocument: UIDocument {
         s.onSaveNow = { [weak self] done in
             guard let self else { return done(false) }
             updateChangeCount(.done)
-            autosave { ok in done(ok) }
+            autosave { ok in Task { @MainActor in done(ok) } }
         }
         return s
     }()
@@ -46,7 +46,7 @@ public final class TouchDocument: UIDocument {
     /// Its content has been here: read again and found locked, it locks in its window.
     private var wasOpen = false
     /// Looks at the file once more just before a save is put in its place (OPN-527).
-    private nonisolated let saveCheck = SaveCheck()
+    nonisolated let saveCheck = SaveCheck()
     /// Each save and the ticket of the contents it made (round 3 of the review of #37, i1).
     let saves = DocumentSaves()
     /// An encrypted package waiting for its password.
@@ -99,8 +99,17 @@ public final class TouchDocument: UIDocument {
     /// `UIDocument` asks for contents on the main queue (it writes them in the background).
     public nonisolated override func contents(forType typeName: String) throws -> Any {
         nonisolated(unsafe) let me = self
-        return try onMain { try me.contentsOnMain() }
+        return try onMain {
+            do {
+                return try me.contentsOnMain()
+            } catch {
+                me.contentsFailed = true
+                throw error
+            }
+        }
     }
+    /// The contents of the save that's starting couldn't be made.
+    private var contentsFailed = false
 
     func contentsOnMain() throws -> Any {
         if let lockedFiles { return NexusPackage.directoryWrapper(from: lockedFiles) }
@@ -135,9 +144,16 @@ public final class TouchDocument: UIDocument {
         save(to: url, for: saveOperation, again: 2, Done(call: completionHandler))
     }
 
-    /// Who asked for a save, told of its end where `UIDocument` tells it: on the main thread.
-    private struct Done: @unchecked Sendable {
-        var call: ((Bool) -> Void)?
+    /// Who asked for a save, told of its end where `UIDocument` tells it: on the main thread, and once.
+    private final class Done: @unchecked Sendable {
+        private var completion: ((Bool) -> Void)?
+        init(call completion: ((Bool) -> Void)?) { self.completion = completion }
+
+        func call(_ ok: Bool) {
+            let completion = completion
+            self.completion = nil
+            completion?(ok)
+        }
     }
 
     /// What a save that's about to start may do.
@@ -178,11 +194,11 @@ public final class TouchDocument: UIDocument {
         let (save, check): (DocumentSaves.Save, Int?)
         switch MainActor.assumeIsolated({ me.start(url, saveOperation) }) {
         case .refused:
-            done.call?(false)
+            done.call(false)
             return
         case .unchanged:
             updateChangeCount(.cleared)
-            done.call?(true)
+            done.call(true)
             return
         case .waits:
             MainActor.assumeIsolated {
@@ -191,6 +207,7 @@ public final class TouchDocument: UIDocument {
             return
         case .goes(let begun, let number): (save, check) = (begun, number)
         }
+        MainActor.assumeIsolated { me.contentsFailed = false }
         // UIDocument makes this save's contents during `super.save`, on this queue (the main one).
         super.save(to: url, for: saveOperation) { ok in
             DispatchQueue.main.async {
@@ -205,17 +222,24 @@ public final class TouchDocument: UIDocument {
                     if refusal == .changed, again > 0, me.lockedFiles == nil, me.store.ai.fileDoubt == nil {
                         return me.save(to: url, for: saveOperation, again: again - 1, done)
                     }
-                    done.call?(false)
+                    done.call(false)
                 }
             }
-            if ok { done.call?(true) }
+            if ok { done.call(true) }
         }
-        MainActor.assumeIsolated { me.saves.called(save) }
+        MainActor.assumeIsolated {
+            me.saves.called(save)
+            // `UIDocument` says nothing more of a save without contents: it ends here.
+            guard me.contentsFailed else { return }
+            if let check { me.saveCheck.ended(check) }
+            me.ended(save, ok: false)
+            done.call(false)
+        }
     }
 
     /// Word of a save's end.
     func ended(_ save: DocumentSaves.Save, ok: Bool) {
-        saves.ended(save, ok: ok, store: store, fileURL: fileURL)
+        saves.ended(save, ok: ok, store: store, fileURL: fileURL, saveCheck)
         guard mergeWaits else { return }
         mergeFromDisk()
         guard !mergeWaits else { return }
@@ -266,6 +290,12 @@ public final class TouchDocument: UIDocument {
         SessionFile.modelForSaving(store, documentID: documentID, fileURL: fileURL, prefs: prefs)
     }
 
+    /// What's read is known by how the file was before that.
+    public nonisolated override func read(from url: URL) throws {
+        saveCheck.willRead(url)
+        try super.read(from: url)
+    }
+
     /// Called on the main queue after a background read.
     public nonisolated override func load(fromContents contents: Any, ofType typeName: String?) throws {
         nonisolated(unsafe) let (me, contents) = (self, contents)
@@ -273,9 +303,13 @@ public final class TouchDocument: UIDocument {
     }
 
     func loadOnMain(_ contents: Any) throws {
+        let look = saveCheck.didRead()
         let doc = try Self.read(contents, name: fileURL.lastPathComponent, key: cryptoKey)
+        if let look { SessionFile.knows(store, look) }
         switch doc {
         case .locked(let files):
+            // What was edited here and not saved goes with the window's content: a recovery snapshot has it.
+            if wasOpen, hasUnsavedChanges { writeSnapshot() }
             lockedFiles = files
             // On screen already (read again): it locks, and the password is asked for. As it
             // opens, the document's model asks. Its AI lock is sealed too: it counts as locked
@@ -324,11 +358,10 @@ public final class TouchDocument: UIDocument {
         let file = fileOnDisk()
         let opened = try SessionFile.unseal(sealed, .asRead, file, password: password)
         lockedFiles = nil
-        SessionFile.willUnlock(store)
-        // Chats kept on this device come back with it (OPN-349).
-        SessionFile.unlocked(store, opened.doc, key: opened.key, fileURL: fileURL)
-        diskBase = opened.doc
-        take(file)
+        wasOpen = true
+        if SessionFile.unlock(store, opened, file, look, fileURL: fileURL, take: { take(file) }) {
+            updateChangeCount(.done)
+        }
         self.remember(password, opened.key.info, if: remember)
     }
 
@@ -478,26 +511,37 @@ public final class TouchDocument: UIDocument {
 
     /// What the document's own file holds now.
     private func fileOnDisk() -> SessionFile.OnDisk {
+        look = nil
         var found = SessionFile.OnDisk.unreadable
         var error: NSError?
         NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: fileURL, options: [], error: &error) { u in
+            look = SessionFile.KnownFile(at: u)
             found = SessionFile.onDisk(at: u)
         }
         return found
     }
 
+    /// The file as it was just before it was last looked into.
+    private var look: SessionFile.KnownFile?
+
     private func take(_ file: SessionFile.OnDisk) {
         if let sealed = lockedFiles {
             if let files = SessionFile.changedWhileLocked(store, file, held: .asRead, sealed: sealed) {
                 lockedFiles = files
+                SessionFile.knows(store, look)
             }
             return
         }
         guard let base = diskBase else { return }
         let before = store.ai.fileDoubt
-        if let disk = SessionFile.changed(store, file) { return merge(disk, base: base) }
+        if let disk = SessionFile.changed(store, file) {
+            SessionFile.knows(store, look)
+            return merge(disk, base: base)
+        }
         filePasswordHint = SessionFile.passwordHint(file)
-        guard store.saveRefusal != nil, before != .sealed else { return }
+        // As it is, it can't be read: that's all there is to know of it.
+        if store.ai.fileDoubt == .unread { SessionFile.knows(store, look) }
+        guard store.wantsFilePassword, before != .sealed else { return }
         // What's here can't be saved meanwhile.
         writeSnapshot()
         onHeld?()

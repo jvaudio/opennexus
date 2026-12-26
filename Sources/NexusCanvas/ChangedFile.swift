@@ -87,7 +87,7 @@ extension SessionFile {
 
     /// Whether both name one place, whatever its spelling, though nothing need be there: the same name, in
     /// upper case or lower, in the same folder.
-    private static func isSamePlace(_ a: URL, _ b: URL) -> Bool {
+    static func isSamePlace(_ a: URL, _ b: URL) -> Bool {
         let (a, b) = (a.standardizedFileURL, b.standardizedFileURL)
         guard a.lastPathComponent.compare(b.lastPathComponent, options: .caseInsensitive) == .orderedSame else {
             return false
@@ -192,13 +192,14 @@ extension SessionFile {
         public var errorDescription: String? { DocumentStore.changedMeanwhile }
     }
 
-    /// Which files lie at a document's place, told without reading them: each one's number on its volume, its
-    /// size and when it was last written. Folders don't count, nor hidden files, which Finder leaves.
-    struct FileStamp: Equatable, Sendable {
+    /// Which files lie at a document's place, told without reading them: each one's size and when it was last
+    /// written. Not its number on the volume, as some may number them anew. Folders don't count, nor hidden
+    /// files, which Finder leaves.
+    public struct FileStamp: Equatable, Sendable {
         private struct One: Equatable, Sendable {
-            var number: Int?
             var size: Int?
-            var date: Date?
+            /// In milliseconds: a copy that keeps the date may not keep more of it.
+            var date: Int?
         }
         private var files: [String: One] = [:]
 
@@ -207,10 +208,10 @@ extension SessionFile {
             let fm = FileManager.default
             func one(_ url: URL) -> (One, isFolder: Bool)? {
                 guard let a = try? fm.attributesOfItem(atPath: url.path(percentEncoded: false)) else { return nil }
-                let number = (a[.systemFileNumber] as? NSNumber)?.intValue
                 let size = (a[.size] as? NSNumber)?.intValue
+                let date = (a[.modificationDate] as? Date).map { Int(($0.timeIntervalSince1970 * 1000).rounded()) }
                 let isFolder = a[.type] as? FileAttributeType == .typeDirectory
-                return (One(number: number, size: size, date: a[.modificationDate] as? Date), isFolder)
+                return (One(size: size, date: date), isFolder)
             }
             func add(_ url: URL, _ name: String) {
                 guard let (file, isFolder) = one(url) else { return }
@@ -224,6 +225,77 @@ extension SessionFile {
             guard one(url) != nil else { return nil }
             add(url, "")
         }
+
+        /// The same files, each as long as in the other, whenever they were written.
+        func hasSizes(of other: Self) -> Bool {
+            files.mapValues(\.size) == other.files.mapValues(\.size)
+        }
+    }
+
+    /// A document's file as it was last read, or saved, by its window: with the same stamp later, it's that one
+    /// still, and says nothing new.
+    public struct KnownFile: Sendable {
+        var url: URL
+        var stamp: FileStamp
+
+        /// The file as it's now, taken before it's read: a change that lands during the reading shows later.
+        /// Nil when nothing's there.
+        public init?(at url: URL) {
+            guard let stamp = FileStamp(at: url) else { return nil }
+            (self.url, self.stamp) = (url, stamp)
+        }
+
+        @MainActor func isStill(_ other: KnownFile?) -> Bool {
+            guard let other else { return false }
+            return stamp == other.stamp && isSamePlace(url, other.url)
+        }
+    }
+
+    /// The document was read from its file, or that was looked at and is known now.
+    public static func knows(_ store: DocumentStore, _ file: KnownFile?) { store.knownFile = file }
+
+    /// A save has put the document's contents at `url`. `check` says what it wrote.
+    static func landed(_ store: DocumentStore, at url: URL, _ check: SaveCheck) {
+        guard var file = KnownFile(at: url) else { return store.knownFile = nil }
+        // Ours, also where the system gave it another date. Or it was changed already: what was written is what's
+        // known, so the next save finds that out.
+        if !check.wroteSizes(of: file.stamp), let last = check.last { file.stamp = last }
+        store.knownFile = file
+    }
+
+    /// The unlock found the file to be the one that was known when the document locked, and what the window held
+    /// was read (`opened`), not edited since the file was. So the file has nothing new, and none of it goes over
+    /// what was read, which may be an older version, or what the file never had. Its AI lock is taken all the
+    /// same. Returns whether the document is to be saved, as the file holds something else.
+    /// Before `unlocked`; `base` is then what the file holds.
+    static func unchangedBase(_ store: DocumentStore, _ file: OnDisk, _ look: KnownFile?, opened: Unsealed)
+        -> DocumentModel?
+    {
+        guard store.ai.fileDoubt == nil, let look, look.isStill(store.knownFile) else { return nil }
+        guard case .document(let disk) = Self.opened(file, with: opened.key) else { return nil }
+        return disk
+    }
+
+    /// After `unlocked`, with what `unchangedBase` found.
+    static func unlockedUnchanged(_ store: DocumentStore, _ base: DocumentModel) -> Bool {
+        if base.aiLocalOnly { store.lockCopy() }
+        store.noFileDoubt()
+        return !isSameMap(store.model, base)
+    }
+
+    /// The iPad's part of `FileBaseDocument.openLocked`: what the window held was read from the file.
+    public static func unlock(
+        _ store: DocumentStore, _ opened: Unsealed, _ file: OnDisk, _ look: KnownFile?, fileURL: URL,
+        take: () -> Void
+    ) -> Bool {
+        let base = unchangedBase(store, file, look, opened: opened)
+        willUnlock(store)
+        store.fileBase.read(base ?? opened.doc)
+        // Chats kept on this device come back with it (OPN-349).
+        unlocked(store, opened.doc, key: opened.key, fileURL: fileURL)
+        if let base { return unlockedUnchanged(store, base) }
+        take()
+        return false
     }
 
     /// Checks the document's own file once a save has made its contents, just before they take its place
@@ -233,7 +305,7 @@ extension SessionFile {
         let url: URL
         /// The passwords the file may have as far as this window knows.
         let known: [PackageCrypto.Info]
-        /// What was there as the save began.
+        /// What was there when the window last read it, or saved it; as the save began where that isn't known.
         let start: FileStamp?
 
         /// `original`: where the system has put the file for the while of the save, if it has. `own`: what the
@@ -259,7 +331,20 @@ extension SessionFile {
         let keys = [store.fileSeal.key, store.fileSeal.sealingKey, store.fileBefore?.key].compactMap { $0?.info }
         let underWay = store.savingAs.values.compactMap { $0 }
         let held = [sealed.flatMap { PackageCrypto.info($0) }, store.sealedBefore?.info].compactMap { $0 }
-        return FileCheck(url: url, known: keys + store.fileInfos + underWay + held, start: FileStamp(at: url))
+        // A file that can't be read is saved over (D927), if it's the one that was looked at.
+        let last = store.knownFile.flatMap { isSamePlace($0.url, url) ? $0.stamp : nil }
+        return FileCheck(
+            url: url, known: keys + store.fileInfos + underWay + held, start: last ?? FileStamp(at: url))
+    }
+
+    /// Whether what lies at `url` is encrypted with a password that isn't known here.
+    static func hasAnotherPassword(_ store: DocumentStore, at url: URL) -> Bool {
+        do {
+            try fileCheck(store, at: url, sealed: nil).run(original: nil, own: [])
+            return false
+        } catch {
+            return error is AnotherPassword
+        }
     }
 
     /// The file changed while a save is under way: what it holds is to be read once that has ended, and until then
@@ -433,6 +518,7 @@ public final class SaveCheck: @unchecked Sendable {
     /// What the last saves wrote: it's in the file's place next, and is no change by another.
     private var own: [SessionFile.FileStamp] = []
     private var refusal: Refusal?
+    private var reading: SessionFile.KnownFile?
 
     public init() {}
 
@@ -458,6 +544,31 @@ public final class SaveCheck: @unchecked Sendable {
         } catch {
             lock.withLock { refusal = error is SessionFile.AnotherPassword ? .anotherPassword : .changed }
             throw error
+        }
+    }
+
+    /// The last contents that were written.
+    var last: SessionFile.FileStamp? { lock.withLock { own.last } }
+
+    /// Whether files of those sizes are what one of the last saves wrote.
+    func wroteSizes(of stamp: SessionFile.FileStamp) -> Bool {
+        lock.withLock { own.contains { $0.hasSizes(of: stamp) } }
+    }
+
+    /// No save is under way.
+    var isIdle: Bool { lock.withLock { checks.isEmpty } }
+
+    /// The file as it was before the system read it, until the document takes what was read.
+    public func willRead(_ url: URL) {
+        let file = SessionFile.KnownFile(at: url)
+        lock.withLock { reading = file }
+    }
+
+    /// That, once; nil when nothing was read since.
+    public func didRead() -> SessionFile.KnownFile? {
+        lock.withLock {
+            defer { reading = nil }
+            return reading
         }
     }
 

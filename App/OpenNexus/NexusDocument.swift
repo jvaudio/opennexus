@@ -196,7 +196,7 @@ final class NexusDocument: FileBaseDocument {
     /// The file was given another password elsewhere, so nothing is saved until the person enters it: what's
     /// in the window is kept in a recovery snapshot meanwhile.
     private func heldBack() {
-        guard store.saveRefusal != nil else { return }
+        guard store.wantsFilePassword else { return }
         writeSnapshot()
         _ = askForFilePassword()
     }

@@ -119,6 +119,8 @@ public final class DocumentStore {
     @ObservationIgnored public internal(set) var isFileAway = false
     /// The AI lock was turned off here, and the document locked before that was in the file for certain.
     @ObservationIgnored var lockWasTurnedOff = false
+    /// The file as it was when the window last took what it holds, or saved it.
+    @ObservationIgnored var knownFile: SessionFile.KnownFile?
     /// The same for what the saves under way write, by their number.
     @ObservationIgnored var savingAs: [Int: PackageCrypto.Info?] = [:]
     /// How what's kept on disk about this document outside its own file is written, with the
@@ -653,6 +655,16 @@ public final class DocumentStore {
         }
     }
 
+    /// The file has another password, which is to be asked for: not only a change that's about to be taken in.
+    public var wantsFilePassword: Bool { ai.fileDoubt == .sealed && !ai.sealed }
+
+    /// Save As over a file that may be the one that's gone.
+    static var maybeItsOwn: String {
+        Loc.t(
+            "The file you chose has a password that isn’t known here. It may be this document’s own file, moved there, so it isn’t replaced. Choose another name."
+        )
+    }
+
     /// That file is gone. Nothing is saved in its place (D929), so this says where what's here can go.
     static func fileIsAway(on device: HostDevice) -> String {
         device == .mac
@@ -666,7 +678,7 @@ public final class DocumentStore {
 
     nonisolated static var changedMeanwhile: String {
         Loc.t(
-            "The file was changed somewhere else while it was being saved. That change is added here first, and then it’s saved."
+            "The file was changed somewhere else. That change is added here first, and then it’s saved."
         )
     }
 

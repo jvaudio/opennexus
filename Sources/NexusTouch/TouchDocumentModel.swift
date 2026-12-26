@@ -211,7 +211,7 @@ public final class TouchDocumentModel {
         }
         // Once the prompt that opened a locked document has gone.
         document.onHeld = { [weak self] in
-            DispatchQueue.main.async { self?.needsFilePassword = self?.document.store.saveRefusal != nil }
+            DispatchQueue.main.async { self?.needsFilePassword = self?.document.store.wantsFilePassword == true }
         }
         document.store.onNotice = { [weak self] text in self?.controller.showToast(text) }
         document.store.onNeedsSave = { [weak self] in self?.document.updateChangeCount(.done) }
@@ -283,7 +283,7 @@ public final class TouchDocumentModel {
 
     /// It has edits that nothing can save until its file's new password is entered.
     private var editsAreHeld: Bool {
-        document.lockedFiles == nil && document.hasUnsavedChanges && document.store.saveRefusal != nil
+        document.lockedFiles == nil && document.hasUnsavedChanges && document.store.wantsFilePassword
     }
 
     private var chatsMayBeLost: Bool {

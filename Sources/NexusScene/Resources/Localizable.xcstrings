@@ -1565,7 +1565,11 @@
       "comment" : "UI text (DocumentStore.swift)",
       "extractionState" : "migrated"
     },
-    "The file was changed somewhere else while it was being saved. That change is added here first, and then it’s saved." : {
+    "The file was changed somewhere else. That change is added here first, and then it’s saved." : {
+      "comment" : "UI text (DocumentStore.swift)",
+      "extractionState" : "migrated"
+    },
+    "The file you chose has a password that isn’t known here. It may be this document’s own file, moved there, so it isn’t replaced. Choose another name." : {
       "comment" : "UI text (DocumentStore.swift)",
       "extractionState" : "migrated"
     },

@@ -1098,9 +1098,11 @@ public final class DocumentSaves {
     public func ended(_ save: Save) -> SaveTicket? { save.ticket }
 
     /// The save ended, and `store` hears of it all. A session hears only at closing (`SessionFile.closed`).
-    public func ended(_ save: Save, ok: Bool, store: DocumentStore, fileURL: URL?) {
+    public func ended(_ save: Save, ok: Bool, store: DocumentStore, fileURL: URL, _ check: SaveCheck) {
         SessionFile.wrote(store, ok: ok, ticket: ended(save), fileURL: fileURL)
-        if let base = save.base { store.fileBase.ended(base, ok: ok) }
+        guard let base = save.base else { return }
+        store.fileBase.ended(base, ok: ok)
+        if ok { SessionFile.landed(store, at: fileURL, check) }
     }
 }
 
@@ -1257,9 +1259,23 @@ open class FileBaseDocument: NSDocument {
         let inPlace =
             saveOperation == .saveOperation || saveOperation == .saveAsOperation
             || saveOperation == .autosaveInPlaceOperation
-        let isOwn = inPlace && SessionFile.isOwnFile(fileURL, url)
+        var isOwn = inPlace && SessionFile.isOwnFile(fileURL, url)
+        if isOwn, saveOperation == .saveAsOperation, store.ai.fileDoubt == .sealed, let fileURL,
+            !SessionFile.isSamePlace(fileURL, url), SessionFile.isGone(fileURL)
+        {
+            // The document's file is gone, and could be this one. If it's another, the person has said that it
+            // may be replaced.
+            guard !SessionFile.hasAnotherPassword(store, at: url) else {
+                return completionHandler(Self.readOnlyError(DocumentStore.maybeItsOwn))
+            }
+            isOwn = false
+        }
         // The file was given another password elsewhere: nothing goes over it until that opens it (OPN-514).
         // AppKit's own autosave stops without a word; otherwise the password is asked for, or the reason said.
+        // A change that's only waiting to be taken in is saved with, a moment later: nobody is asked.
+        if isOwn, lockedFiles == nil, store.saveRefusal != nil, !store.wantsFilePassword {
+            return completionHandler(CocoaError(.userCancelled))
+        }
         if isOwn, let why = store.saveRefusal {
             store.isFileAway = SessionFile.isGone(url)
             if autosavingIsImplicitlyCancellable || askForFilePassword() {
@@ -1310,6 +1326,7 @@ open class FileBaseDocument: NSDocument {
                 self.store.putBack(lock)
             }
             self.fileBase.finished(save, ok: error == nil, store: self.store, url: url)
+            if error == nil, inPlace { SessionFile.landed(self.store, at: url, self.saveCheck) }
             // Another file is the document's now.
             if error == nil, saveOperation == .saveAsOperation, !isOwn { self.store.savedInDoubt(asAnother: true) }
             // As when it's known before the save: the password is asked for, or the reason said.
@@ -1393,12 +1410,16 @@ open class FileBaseDocument: NSDocument {
             // which says so itself. Kept, every save would write it over what's edited next (D880).
             let locked = lockedFiles
             lockedFiles = nil
+            // An older version, which lies elsewhere, says nothing of the file.
+            let isFile = !Self.duplicating && (fileURL.map { SessionFile.isSamePlace($0, url) } ?? true)
+            let look = SessionFile.KnownFile(at: url)
             do {
                 try super.read(from: url, ofType: typeName)
             } catch {
                 lockedFiles = locked
                 throw error
             }
+            if isFile { SessionFile.knows(store, look) }
             // AppKit has said where it lies by now, unless it's just opening.
             if lockedFiles == nil { SessionFile.settleFileDoubt(store, at: fileURL) }
         }
@@ -1410,13 +1431,17 @@ open class FileBaseDocument: NSDocument {
     open func askForFilePassword() -> Bool { false }
     /// The hint of that password, as the file was found.
     public private(set) var filePasswordHint: String?
+    /// The file as it was just before it was last looked into.
+    private var look: SessionFile.KnownFile?
 
     /// What the document's own file holds now.
     public func fileOnDisk() -> SessionFile.OnDisk {
+        look = nil
         guard let url = fileURL else { return .missing }
         var found = SessionFile.OnDisk.unreadable
         var error: NSError?
         NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: url, options: [], error: &error) { u in
+            look = SessionFile.KnownFile(at: u)
             found = SessionFile.onDisk(at: u)
         }
         return found
@@ -1429,13 +1454,17 @@ open class FileBaseDocument: NSDocument {
         if let sealed = lockedFiles {
             if let files = SessionFile.changedWhileLocked(store, file, held: held, sealed: sealed) {
                 lockedFiles = files
+                SessionFile.knows(store, look)
             }
             return nil
         }
         guard let base = fileBase.model, let disk = SessionFile.changed(store, file) else {
             filePasswordHint = SessionFile.passwordHint(file)
+            // As it is, it can't be read: that's all there is to know of it.
+            if case .unread? = store.ai.fileDoubt { SessionFile.knows(store, look) }
             return nil
         }
+        SessionFile.knows(store, look)
         let wasClean = !isDocumentEdited
         let change = SessionFile.diskChanged(store, disk, base: base, focus: focus)
         if change != .nothing { fileBase.read(disk) }
@@ -1460,12 +1489,13 @@ open class FileBaseDocument: NSDocument {
         let opened = try SessionFile.unseal(
             sealed, held, file, password: password, before: store.sealedBefore?.info)
         lockedFiles = nil
+        let unchanged = held == .unsaved ? nil : SessionFile.unchangedBase(store, file, look, opened: opened)
         fileBase.open(with: opened.key)
         store.lockWasTurnedOff =
             held == .unsaved && fileBase.model?.aiLocalOnly == true && !opened.doc.aiLocalOnly
         if held != .unsaved || fileBase.model == nil {
-            // It was all in the file.
-            fileBase.read(opened.doc)
+            // It was all in the file, or read in place of what that holds.
+            fileBase.read(unchanged ?? opened.doc)
         } else if case .document(let disk) = SessionFile.opened(file, with: opened.key),
             SessionFile.isSameMap(disk, opened.doc)
         {
@@ -1478,6 +1508,10 @@ open class FileBaseDocument: NSDocument {
         SessionFile.willUnlock(store)
         // A document opened locked joins its live session now, as on opening (OPN-347).
         SessionFile.unlocked(store, opened.doc, key: opened.key, rejoin: controller, fileURL: fileURL)
+        if let unchanged {
+            if SessionFile.unlockedUnchanged(store, unchanged) { updateChangeCount(.changeDone) }
+            return (opened.key.info, nil)
+        }
         let before = store.revision
         let change = takeFile(file, focus: focus)
         return (opened.key.info, store.revision == before ? nil : change)
@@ -1518,7 +1552,7 @@ open class FileBaseDocument: NSDocument {
             try super.write(
                 to: url, ofType: typeName, for: saveOperation, originalContentsURL: absoluteOriginalContentsURL)
             // AppKit has it written beside the file, and puts it in the file's place next (OPN-527).
-            if own != nil { saveCheck.wrote(at: url) }
+            if own != nil || saveOperation == .saveAsOperation { saveCheck.wrote(at: url) }
             try checkFile(own, absoluteOriginalContentsURL, save)
         }
     }

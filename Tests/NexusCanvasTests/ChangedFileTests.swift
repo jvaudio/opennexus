@@ -33,6 +33,15 @@ final class PlanDocument: FileBaseDocument {
         return NexusPackage.directoryWrapper(from: files)
     }
 
+    /// As AppKit reads it, from its place (`read(from:ofType:)`); without a password.
+    nonisolated override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
+        let doc = try NexusPackage.read(files: NexusPackage.flatten(fileWrapper))
+        MainActor.assumeIsolated {
+            SessionFile.read(store, doc)
+            fileBase.read(doc)
+        }
+    }
+
     func packaged() throws -> [String: Data] {
         prefs.set("privacy.keepChats", "document")
         let files = NexusPackage.files(
@@ -843,6 +852,30 @@ final class PlanDocument: FileBaseDocument {
             try await doc.saved()
             #expect(try inFile(key).aiLocalOnly && title(inFile(key)) == "Edited here")
             #expect(try inFile(key).canvases["c2"] != nil)
+        }
+    }
+
+    /// The same when the file was read once only, as AppKit opens it. An older version that's read later, from where
+    /// the system keeps it, isn't taken for the file.
+    @Test(arguments: [true, false]) func theFileIsKnownFromItsOpening(_ readsAVersion: Bool) async throws {
+        try await inFolder {
+            try write(Self.plan(), nil)
+            let doc = PlanDocument()
+            try doc.read(from: url, ofType: PlanDocument.type)
+            (doc.fileURL, doc.fileType) = (url, PlanDocument.type)
+            try lockElsewhere(with: nil)
+            doc.noteDate()
+            if readsAVersion {
+                let version = root.appending(path: "Version.nexus")
+                try NexusPackage.write(Self.plan(), to: version)
+                try doc.read(from: version, ofType: PlanDocument.type)
+            }
+            doc.title("Edited here")
+            await #expect(throws: (any Error).self) { try await doc.saved() }
+            await turn()
+            #expect(try inFile(nil).aiLocalOnly && doc.store.model.aiLocalOnly)
+            try await doc.saved()
+            #expect(try inFile(nil).aiLocalOnly && title(inFile(nil)) == "Edited here")
         }
     }
 
