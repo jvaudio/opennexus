@@ -36,9 +36,9 @@ import Testing
         }
     }
 
-    /// What the report says of `n` chains cut at the deepest a document is opened with.
+    /// What the report says of `n` branches cut at the deepest a document is opened with.
     static func continued(_ n: Int) -> String {
-        "\(n) approximated\n~ Chains continued in a new tree past 256 levels (every connection is kept)"
+        "\(n) approximated\n~ Branches over 256 levels deep, continued in new trees (every connection is kept)"
             + (n > 1 ? " ×\(n)" : "") + "\n"
     }
 
@@ -177,6 +177,108 @@ import Testing
         await #expect(processExitsWith: .success) { try DeepImportTests.reopened() }
         #else
         try Self.reopened()
+        #endif
+    }
+
+    // MARK: Too long
+
+    /// A chain over the limit (D914) is refused by the file's name, whatever draws it: a flowchart's steps, a
+    /// ring, an outline. The limit itself imports, as `chain`, `pastedAndRing` and `reopened` show.
+    static func tooLong() throws {
+        let n = LongestChain.limit + 1
+        #expect(n == 5_001)
+        let refusal = ImportError.invalid("f", "it has a chain of more than 5000 topics, each joined to the next")
+        #expect("\(refusal)" == "f: it has a chain of more than 5000 topics, each joined to the next")
+        let steps = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        for (name, text) in [
+            ("f.mmd", steps), ("f.mmd", steps + "a\(n) --> a1\n"), ("f.mmd", steps + "b\n"), ("f.opml", opml(n)),
+        ] {
+            #expect(throws: refusal, "\(name)") { try Self.made(name, text) }
+        }
+        // A title is no step: two first steps under one, the longer chain at the limit.
+        let titled = "flowchart TD\nb\n" + (1..<5_000).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        #expect(try made("f.mmd", titled).topics.count == 5_002)
+    }
+
+    @Test func aChainOf5001IsRefused() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { try DeepImportTests.tooLong() }
+        #else
+        try Self.tooLong()
+        #endif
+    }
+
+    /// The longest way is along children and relationships; a ring counts each topic once, a line to itself
+    /// nothing, and of two ways to a topic the longer counts.
+    @Test func howLongAChainIs() throws {
+        func length(_ text: String) throws -> Int {
+            LongestChain.length(try Interchange.importFile(name: "f.mmd", data: Data(text.utf8)).canvases[0])
+        }
+        #expect(try length("flowchart TD\na\n") == 1)
+        #expect(try length("flowchart TD\na --> b --> c\na --> c\nc --> c\n") == 3)
+        #expect(try length("flowchart TD\na --> c\na --> b --> c --> d\n") == 4)
+        #expect(try length("flowchart TD\na --> b --> c --> a\n") == 3)
+        let ring = try length("flowchart TD\n" + (1..<600).map { "a\($0) --> a\($0 + 1)\n" }.joined() + "a600 --> a1\n")
+        #expect(ring == 600)
+    }
+
+    /// Pasting is refused in the same words when the canvas gets a chain over the limit, not when it had one.
+    @Test func aPasteThatMakesTooLongAChainIsRefused() throws {
+        func canvas(_ n: Int) -> Canvas {
+            var c = Canvas(id: "c1", title: "", rootText: "1")
+            var last = c.root
+            for i in 1..<n {
+                let id = NodeID("x\(i)")
+                c.nodes[id] = Node(text: "\(i + 1)")
+                if i % 200 == 0 {
+                    c.floating.append(id)
+                    c.relationships.append(Relationship(id: "r\(i)", from: .topic(last), to: .topic(id)))
+                } else {
+                    c.nodes[last]?.children.append(id)
+                }
+                last = id
+            }
+            return c
+        }
+        let (short, whole, over) = (canvas(3), canvas(5_000), canvas(5_001))
+        #expect(LongestChain.length(over) == 5_001)
+        try LongestChain.checkPaste(from: short, to: whole)
+        try LongestChain.checkPaste(from: over, to: over)
+        let refusal = ImportError.invalid(
+            "Clipboard", "it has a chain of more than 5000 topics, each joined to the next")
+        #expect(throws: refusal) { try LongestChain.checkPaste(from: whole, to: over) }
+    }
+
+    // MARK: Outlines
+
+    /// An outline `n` levels deep, `t1` at the top.
+    static func opml(_ n: Int) -> String {
+        "<opml version=\"2.0\"><head/><body>" + (1...n).map { "<outline text=\"t\($0)\">" }.joined()
+            + String(repeating: "</outline>", count: n) + "</body></opml>"
+    }
+
+    /// The outline formats go on past 256 levels in the same way (D912): what makes their canvas is shared with
+    /// every other format. Each of these is an outline 300 deep.
+    static func outlines() throws {
+        let n = 300
+        let expected = (1...n).map { "\(($0 - 1) % 256) t\($0)" }
+        func indented(_ mark: String) -> String {
+            (1...n).map { String(repeating: "  ", count: $0 - 1) + mark + "t\($0)\n" }.joined()
+        }
+        for (name, text) in [("f.opml", opml(n)), ("f.txt", indented("")), ("f.md", indented("- "))] {
+            let made = try made(name, text)
+            #expect(made.topics.map { $0.replacing(#/ [^ ]+ /#, with: " ", maxReplacements: 1) } == expected, "\(name)")
+            #expect(made.connections.count == n - 1 && made.connections.last == "t256 t257 ", "\(name)")
+            #expect(made.relationships == 1 && made.repairs.isEmpty, "\(name)")
+            #expect(made.report.hasSuffix(continued(1)), "\(name): \(made.report)")
+        }
+    }
+
+    @Test func anOutline300Deep() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { try DeepImportTests.outlines() }
+        #else
+        try Self.outlines()
         #endif
     }
 

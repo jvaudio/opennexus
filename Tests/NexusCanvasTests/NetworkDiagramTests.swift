@@ -384,10 +384,30 @@ import Testing
             let steps = c.nodes.keys.filter { $0 != c.root }
             let parents = c.parentMap()
             #expect(steps.count == 600)
-            #expect(steps.count { parents[$0].map { $0 != c.root } ?? false } + c.relationships.count == 599)
-            #expect(c.tops.allSatisfy { c.height(of: $0) < Canvas.maxDepth })
+            let underAStep = steps.filter { id in parents[id] != nil && parents[id] != c.root }
+            #expect(underAStep.count + c.relationships.count == 599)
+            let tallest = c.tops.map { c.height(of: $0) }.max() ?? 0
+            #expect(tallest < Canvas.maxDepth)
             var opened = c
-            #expect(opened.repair().isEmpty)
+            let repairs = opened.repair()
+            #expect(repairs.isEmpty)
+        }
+    }
+
+    /// A paste that would make a chain over the limit is refused in the words an import has (D914), and
+    /// changes nothing.
+    @Test func aChainTooLongIsNotPasted() {
+        let text = "flowchart TD\n" + (1...LongestChain.limit).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        for atPoint in [false, true] {
+            let h = CanvasHarness(model: .blank(type: .flowchart, title: "Branch"), width: 1200, height: 800)
+            h.controller.pasteboard = MemoryPasteboard()
+            h.controller.pasteboard.setString(text, forType: .string)
+            let before = h.canvas
+            if atPoint { h.controller.paste(at: CGPoint(x: 400, y: 300)) } else { h.controller.paste() }
+            #expect(h.canvas == before)
+            #expect(
+                h.controller.toast?.text
+                    == "Clipboard: it has a chain of more than 5000 topics, each joined to the next")
         }
     }
 

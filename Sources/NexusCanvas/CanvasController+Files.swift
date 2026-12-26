@@ -742,7 +742,10 @@ extension CanvasController {
                 Loc.t("Paste"),
                 selectionAfter: { (ids: [NodeID]) in Selection(primary: ids.first ?? parent, nodes: ids) }
             ) { e in
-                try e.paste(f, under: parent, sameCanvas: same)
+                let before = e.canvas
+                let ids = try e.paste(f, under: parent, sameCanvas: same)
+                try LongestChain.checkPaste(from: before, to: e.canvas)
+                return ids
             }
             return
         }
@@ -754,7 +757,10 @@ extension CanvasController {
                     Loc.t("Paste Outline"),
                     selectionAfter: { (ids: [NodeID]) in Selection(primary: ids.first ?? parent, nodes: ids) }
                 ) { e in
-                    try e.paste(f, under: parent)
+                    let before = e.canvas
+                    let ids = try e.paste(f, under: parent)
+                    try LongestChain.checkPaste(from: before, to: e.canvas)
+                    return ids
                 }
             } else {
                 let line = text.trimmingCharacters(in: .whitespacesAndNewlines)

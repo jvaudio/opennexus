@@ -87,7 +87,9 @@ public enum ViewerBundleImport {
             var ic = ICanvas(title: title == root.text ? "" : title, root: root)
             ic.type = type
             ic.floating = Array(tops.dropFirst())
-            canvases.append(CanvasBuilder.build(ic, id: CanvasID("c\(i + 1)"), report: &report))
+            let c = CanvasBuilder.build(ic, id: CanvasID("c\(i + 1)"), report: &report)
+            try LongestChain.check(c, name: name)
+            canvases.append(c)
             if crossCanvas > 0 { report.skip("Link to a topic on another canvas", crossCanvas) }
             if fields > 0 { report.skip("Field", fields) }
             // What the drawing shows but the bundle doesn't say.

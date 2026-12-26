@@ -117,8 +117,11 @@ public enum CaptureComposer {
         let tree = IndentedText.parse(lines.joined(separator: "\n"), title: title)
         if multiline == "map" {
             var report = ImportReport(source: title, format: "Text")
-            let canvases = CanvasBuilder.build([tree], report: &report)
-            return .map(DocumentModel(canvases: canvases))
+            let canvas = CanvasBuilder.build(tree, id: "c1", report: &report)
+            // One with a chain too long to draw becomes topics instead, which are one level deep (D914).
+            if (try? LongestChain.check(canvas, rootIsStep: !tree.synthesizedRoot, name: title)) != nil {
+                return .map(DocumentModel(canvases: [canvas]))
+            }
         }
         // Indented text parses under a made-up root when there are several top lines.
         let tops = tree.synthesizedRoot ? tree.root.children : [tree.root]
@@ -126,7 +129,13 @@ public enum CaptureComposer {
     }
 
     static func flatten(_ t: ITopic) -> [String] {
-        t.children.flatMap { [$0.text] + flatten($0) }
+        var out: [String] = []
+        var left = Array(t.children.reversed())
+        while let next = left.popLast() {
+            out.append(next.text)
+            left += next.children.reversed()
+        }
+        return out
     }
 
     /// Bullets and checkboxes typed out of habit are dropped.

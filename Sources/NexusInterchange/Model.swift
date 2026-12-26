@@ -579,7 +579,7 @@ public enum CanvasBuilder {
         }
         if !continued.isEmpty {
             report.approximate(
-                CoreText.f("Chains continued in a new tree past %lld levels (every connection is kept)", levels),
+                CoreText.f("Branches over %lld levels deep, continued in new trees (every connection is kept)", levels),
                 continued.count)
         }
         // Task dependencies name their predecessors by ref.

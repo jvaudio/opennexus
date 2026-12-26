@@ -383,7 +383,14 @@ extension Integrations {
         guard let text = pb.string(forType: .string), !text.isEmpty else { return }
         if let (ic, _) = Interchange.parsePasted(text, title: "Selection") {
             var report = ImportReport(source: "Selection", format: "Text")
-            NewDocument.make(model: DocumentModel(canvases: CanvasBuilder.build([ic], report: &report)))
+            let canvas = CanvasBuilder.build(ic, id: "c1", report: &report)
+            do {
+                try LongestChain.check(canvas, rootIsStep: !ic.synthesizedRoot, name: "Selection")
+            } catch let failure {
+                error.pointee = "\(failure)" as NSString
+                return
+            }
+            NewDocument.make(model: DocumentModel(canvases: [canvas]))
         } else {
             var c = Canvas(id: "c1", title: "", rootText: text.trimmingCharacters(in: .whitespacesAndNewlines))
             CanvasController.applyDefaults(&c, prefs: prefs)
