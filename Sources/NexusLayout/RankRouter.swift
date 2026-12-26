@@ -201,9 +201,12 @@ extension RankRouter {
 final class RankScratch {
     private var blocks: [UnsafeMutablePointer<Int>] = []
     private var fractions: [Doubles] = []
+    /// How many whole numbers have been handed out.
+    private(set) var taken = 0
 
     /// `count` numbers, each `value`.
     func take(_ count: Int, _ value: Int = 0) -> UnsafeMutablePointer<Int> {
+        taken += count
         let p = UnsafeMutablePointer<Int>.allocate(capacity: count + 1)
         var i = 0
         while i <= count {

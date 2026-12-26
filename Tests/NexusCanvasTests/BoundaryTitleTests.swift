@@ -178,6 +178,40 @@ import Testing
         #expect(seen > 0)
     }
 
+    /// A title that can't stay off the labels is where the least of it is hidden: labels that lie over each
+    /// other hide what one of them does.
+    @Test func labelsOverEachOtherCountOnce() {
+        func label(_ from: CGFloat, _ to: CGFloat) -> CGRect { CGRect(x: from, y: 0, width: to - from, height: 16) }
+        let strip = label(0, 140)
+        let labels = [label(0, 20), label(40, 60), label(40, 60), label(40, 60), label(80, 140)]
+        // From 20 to 80 it is behind 20 of them, from 60 to 120 behind 40.
+        #expect(Scene.leastCovered(0, width: 60, in: strip, by: labels) == 20)
+        #expect(Scene.leastCovered(0, width: 60, in: strip, by: labels.reversed()) == 20)
+        // One it doesn't reach doesn't count: from 0 to 60 it is behind 30, from 30 to 90 behind 10.
+        #expect(Scene.leastCovered(0, width: 60, in: strip, by: [label(10, 40), label(90, 140)]) == 30)
+    }
+
+    /// A label being typed on a line that had none, so that the router kept no place for it: titles make way
+    /// for it as for any other.
+    @Test(arguments: ["c4Diagram", "stateDiagram", "classDiagram"])
+    func titlesMakeWayForALabelBeingTyped(_ type: DiagramType) {
+        var state: UInt64 = 416
+        var typed = 0
+        var over: [String] = []
+        for i in 0..<25 {
+            let s = RouteSceneTests.scene(BoundaryLayoutTests.random(type, &state))
+            for (at, r) in s.relationships.enumerated() where r.route != nil && r.relationship.label.isEmpty {
+                var live = s
+                live.relationships[at].relationship.label = "sends the news to"
+                live.placeTitlesAgain()
+                typed += 1
+                over += BoundaryLayoutTests.overTitles(live).map { "\(i): \($0)" }
+            }
+        }
+        print("titles: \(type.rawValue), \(typed) labels typed")
+        #expect(typed > 50 && over.isEmpty, "\(over.count): \(over.prefix(4))")
+    }
+
     /// What changes no layout places no title again: another selection, a pan, a zoom, another update.
     /// Another name does, once.
     @Test func onlyAChangedSceneHasItsTitlesPlacedAgain() throws {
