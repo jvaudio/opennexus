@@ -317,6 +317,29 @@ extension SecondFileTests {
         #expect(store.model.chats == [doc.chats[0]])
     }
 
+    /// The last answer may be to a question asked since the chat was set apart, so its chat never had another id.
+    /// That one makes them one too. Two chats that only began alike, and were never one, stay two.
+    @Test(arguments: [true, false]) func aQuestionAskedWhileAChatIsApartIsTheLast(_ setApart: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        prefs.set("privacy.keepChats", "document")
+        let w = try open(mac, try file([]))
+        let c = w.harness.controller
+        let theirs = Self.asked("chat1", "Q?", "A.", "More?", "More.")
+        w.store.updateDocument { $0.chats = [theirs, Self.asked("chat2", "Q?", "A.")] }
+        let engine = WaitingEngine()
+        c.ai = engine
+        c.selectChat("chat2")
+        c.ask("More?")
+        // The answer that was arriving when the chat got its id, in another window.
+        if setApart { w.store.answered("chat2") }
+        #expect(w.store.model.chats.map(\.id) == ["chat1", "chat2"])
+        engine.arrive("More.")
+        await c.aiTask?.value
+        #expect(w.store.model.chats.map(\.id) == (setApart ? ["chat1"] : ["chat1", "chat2"]))
+        #expect(c.currentChat?.messages.map(\.text) == ["Q?", "A.", "More?", "More."])
+    }
+
     /// When they become one, a plan applied in this window stays applied, and its depth and Discussion hold.
     @Test func aPlanStaysAppliedWhenAChatIsNoLongerApart() {
         var doc = DocumentModel(canvases: [Canvas(id: "c1", title: "Map", type: .mindmap, rootText: "Map")])

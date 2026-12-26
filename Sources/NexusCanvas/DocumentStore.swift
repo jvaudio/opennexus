@@ -340,15 +340,21 @@ public final class DocumentStore {
     /// window stays in the chat it was in (`inUse`, from before the change).
     func setChats(_ chats: [AIChat], ids: [String: String], inUse: ChatsInUse) {
         if chats != model.chats { updateDocument { $0.chats = chats } }
+        chatsSetApart = Set(chatsSetApart.map { ids[$0] ?? $0 })
         for (window, inView) in inUse.windows { window.chatsRenamed(ids, inView: inView) }
     }
 
-    /// The answer has arrived in a chat that was set apart from the file's while it did. When the file's says
-    /// all of it, there's one (D891), unless another answer is still arriving in it.
-    func answered(_ id: String) {
+    /// Chats set apart from the file's while an answer arrived in them, until the last answer there has.
+    @ObservationIgnored private var chatsSetApart: Set<String> = []
+
+    /// An answer has arrived in a chat. If the chat was set apart from the file's, while this one arrived
+    /// (`setApart`) or an earlier one, and the file's says all of it, there's one (D891), unless another answer is
+    /// still arriving in it: then the last to arrive does this.
+    func answered(_ id: String, setApart: Bool = true) {
+        if setApart { chatsSetApart.insert(id) }
         let inUse = chatsInUse
-        guard !inUse.answering.contains(id), let mine = model.chats.first(where: { $0.id == id }),
-            !mine.messages.isEmpty,
+        guard !inUse.answering.contains(id), chatsSetApart.remove(id) != nil,
+            let mine = model.chats.first(where: { $0.id == id }), !mine.messages.isEmpty,
             let at = model.chats.firstIndex(where: { $0.id != id && heldChats[$0.id] == nil && $0.continues(mine) }),
             let one = model.chats[at].taking(mine)
         else { return }
