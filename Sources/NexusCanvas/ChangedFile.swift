@@ -251,6 +251,14 @@ extension SessionFile {
         }
     }
 
+    /// The document's file at `url` isn't the one that was last read or saved here, nor what `check` says was just
+    /// written. Nil when that can't be told, as none is known there.
+    static func isChanged(_ store: DocumentStore, at url: URL, _ check: SaveCheck) -> Bool? {
+        guard let known = store.knownFile, isSamePlace(known.url, url) else { return nil }
+        guard let now = FileStamp(at: url) else { return false }
+        return now != known.stamp && !check.isOwn(now)
+    }
+
     /// The document was read from its file, or that was looked at and is known now.
     public static func knows(_ store: DocumentStore, _ file: KnownFile?) { store.knownFile = file }
 
@@ -554,6 +562,9 @@ public final class SaveCheck: @unchecked Sendable {
     func wroteSizes(of stamp: SessionFile.FileStamp) -> Bool {
         lock.withLock { own.contains { $0.hasSizes(of: stamp) } }
     }
+
+    /// Whether that's what one of the last saves wrote.
+    func isOwn(_ stamp: SessionFile.FileStamp) -> Bool { lock.withLock { own.contains(stamp) } }
 
     /// No save is under way.
     var isIdle: Bool { lock.withLock { checks.isEmpty } }

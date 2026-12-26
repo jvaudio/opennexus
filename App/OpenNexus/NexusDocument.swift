@@ -485,12 +485,18 @@ final class NexusDocument: FileBaseDocument {
     /// Touch ID) unlocks it again.
     /// What's being typed, or shown in a card, goes into the document first (D882).
     func lockNow() {
-        if cryptoKey != nil, lockedFiles == nil { keepTypedText() }
+        if cryptoKey != nil, lockedFiles == nil {
+            keepTypedText()
+            // Before what's here is sealed, so that it's in that too.
+            takeUnreported()
+        }
         guard let key = cryptoKey, let sealed = try? PackageCrypto.encrypt(packageFiles(), with: key) else { return }
         held = .unsaved
         locks += 1
         if store.saveRefusal == nil {
             let lock = locks
+            takesUnreported = false
+            defer { takesUnreported = true }
             autosave(withImplicitCancellability: false) { [weak self] error in
                 // The file has it, or had it already. Not if the document was unlocked, and locked again, since.
                 if let self, error == nil, lock == locks { held = .saved }

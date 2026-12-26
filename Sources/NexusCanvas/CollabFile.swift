@@ -1307,7 +1307,7 @@ open class FileBaseDocument: NSDocument {
         let isImplicit = autosavingIsImplicitlyCancellable
         let check = isOwn ? fileURL.map { SessionFile.fileCheck(store, at: $0, sealed: lockedFiles) } : nil
         let number = check.map(saveCheck.begin)
-        super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
+        let ended: ((any Error)?) -> Void = { [weak self] error in
             guard let self else { return completionHandler(error) }
             if let number { self.saveCheck.ended(number) }
             if self.currentSave === save {
@@ -1329,6 +1329,18 @@ open class FileBaseDocument: NSDocument {
             if error == nil, inPlace { SessionFile.landed(self.store, at: url, self.saveCheck) }
             // Another file is the document's now.
             if error == nil, saveOperation == .saveAsOperation, !isOwn { self.store.savedInDoubt(asAnother: true) }
+            if error == nil {
+                self.systemRefusals = 0
+            } else if isOwn, save.refusal == nil, let error, Self.isRefusedAsChanged(error) {
+                self.systemRefusals += 1
+                // What AppKit offers with it, Save Anyway, goes over the other's change and its AI lock. So it's
+                // taken as a change that was found here. If that doesn't help, the person is told, without the offer.
+                guard self.systemRefusals == 1 else {
+                    return completionHandler(Self.readOnlyError(error.localizedDescription))
+                }
+                save.refusal = .changed
+                self.store.doubtFile(.changed)
+            }
             // As when it's known before the save: the password is asked for, or the reason said.
             if save.refusal == .anotherPassword, let why = self.store.saveRefusal {
                 let asked = self.askForFilePassword()
@@ -1342,6 +1354,61 @@ open class FileBaseDocument: NSDocument {
             }
             completionHandler(error)
         }
+        if isOwn {
+            // Before AppKit compares the file's date with the one it knows, and refuses, or asks whether to save
+            // anyway: a change is taken in first, and a file that's known here has a date that AppKit knows.
+            do { try checkFile(fileURL, nil, save) } catch { return ended(error) }
+            if let fileURL, SessionFile.isChanged(store, at: fileURL, saveCheck) != nil { noteFileDate() }
+        }
+        super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: ended)
+    }
+
+    /// How often in a row AppKit has refused to save over a file it takes for changed.
+    private var systemRefusals = 0
+
+    /// AppKit's refusal of a file with another date than the document's (seen on macOS 27, not documented).
+    static func isRefusedAsChanged(_ error: any Error) -> Bool {
+        let error = error as NSError
+        return error.domain == NSCocoaErrorDomain && error.code == 67000
+    }
+
+    /// AppKit knows the file by the date it has now. `SaveCheck` tells whether it's still the one that's known.
+    private func noteFileDate() {
+        guard let fileURL else { return }
+        // A place of its own: a URL keeps the values that were read of it until the main thread's next turn.
+        let place = URL(filePath: fileURL.path(percentEncoded: false))
+        let values = try? place.resourceValues(forKeys: [.contentModificationDateKey])
+        if let date = values?.contentModificationDate { fileModificationDate = date }
+    }
+
+    /// A save is about to be asked for: a change to the file that the system hasn't told of is taken in first, so
+    /// that the save has both. Not during a save, whose own check finds it.
+    public func takeUnreported() {
+        guard let fileURL, saveCheck.isIdle, takesUnreported, store.ai.fileDoubt != .sealed else { return }
+        if SessionFile.isChanged(store, at: fileURL, saveCheck) == true { return mergeFromDisk() }
+        // Its date is another only because AppKit wasn't told.
+        if SessionFile.isChanged(store, at: fileURL, saveCheck) == false { noteFileDate() }
+    }
+    /// Off while a document that's locking saves: what it holds is sealed by then, and a change found now is for
+    /// the unlock.
+    public var takesUnreported = true
+
+    /// AppKit's timer, closing and quitting save through this one (`save(to:)` comes after it).
+    open override func autosave(
+        withImplicitCancellability autosavingIsImplicitlyCancellable: Bool,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        takeUnreported()
+        super.autosave(
+            withImplicitCancellability: autosavingIsImplicitlyCancellable, completionHandler: completionHandler)
+    }
+
+    /// File › Save: AppKit looks at the file's date here, and asks, before `save(to:)`.
+    open override func save(
+        withDelegate delegate: Any?, didSave didSaveSelector: Selector?, contextInfo: UnsafeMutableRawPointer?
+    ) {
+        takeUnreported()
+        super.save(withDelegate: delegate, didSave: didSaveSelector, contextInfo: contextInfo)
     }
 
     /// The change that stopped a save is taken in, and the document is to be saved again: AppKit does.
@@ -1456,23 +1523,22 @@ open class FileBaseDocument: NSDocument {
                 lockedFiles = files
                 SessionFile.knows(store, look)
             }
+            noteFileDate()
             return nil
         }
         guard let base = fileBase.model, let disk = SessionFile.changed(store, file) else {
             filePasswordHint = SessionFile.passwordHint(file)
             // As it is, it can't be read: that's all there is to know of it.
             if case .unread? = store.ai.fileDoubt { SessionFile.knows(store, look) }
+            // What may be saved over it is said here, by the doubt: AppKit isn't to ask besides.
+            noteFileDate()
             return nil
         }
         SessionFile.knows(store, look)
         let wasClean = !isDocumentEdited
         let change = SessionFile.diskChanged(store, disk, base: base, focus: focus)
         if change != .nothing { fileBase.read(disk) }
-        if let url = fileURL,
-            let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        {
-            fileModificationDate = date
-        }
+        noteFileDate()
         if case .merged(let conflicts) = change, wasClean, conflicts.isEmpty { updateChangeCount(.changeCleared) }
         return change
     }
@@ -1510,6 +1576,7 @@ open class FileBaseDocument: NSDocument {
         SessionFile.unlocked(store, opened.doc, key: opened.key, rejoin: controller, fileURL: fileURL)
         if let unchanged {
             if SessionFile.unlockedUnchanged(store, unchanged) { updateChangeCount(.changeDone) }
+            noteFileDate()
             return (opened.key.info, nil)
         }
         let before = store.revision
