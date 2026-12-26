@@ -879,6 +879,30 @@ final class PlanDocument: FileBaseDocument {
         }
     }
 
+    /// The same through the document's own autosave, as its timer and closing ask for it: the change is taken in
+    /// before the save, which then goes through with both.
+    @Test(arguments: [true, false]) func anAutosaveTakesTheChangeInFirst(_ hasPassword: Bool) async throws {
+        try await inFolder {
+            let key = hasPassword ? Self.key("Correct horse") : nil
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            doc.title("Edited here")
+            var theirs = Self.plan()
+            theirs.canvases["c2"] = Canvas(id: "c2", title: "Risks", rootText: "Risks")
+            theirs.canvasOrder.append("c2")
+            theirs.aiLocalOnly = true
+            try write(theirs, key)
+            let error: (any Error)? = await withCheckedContinuation { done in
+                doc.autosave(withImplicitCancellability: false) { done.resume(returning: $0) }
+            }
+            #expect(error == nil && !doc.store.ai.allowsCloud && doc.store.ai.fileDoubt == nil)
+            let saved = try inFile(key)
+            #expect(saved.aiLocalOnly && title(saved) == "Edited here" && saved.canvases["c2"] != nil)
+        }
+    }
+
     /// A volume that numbers its files anew, with nothing else changed, stops no save.
     @Test func anotherNumberAloneIsntAChange() async throws {
         try await inFolder {
