@@ -551,7 +551,8 @@ extension SecondFileTests {
             #expect(SessionFile.mayLoseChats(w.store), "the first is still nowhere")
         }
         #expect(!loses() && !SessionFile.mayLoseChats(w.store))
-        #expect(Set(said(keptHere(mac))) == (another ? [["Mine?", "Mine."], ["Later?", "L."]] : [["Mine?", "Mine."]]))
+        #expect(
+            Set(said(keptHere(mac))) == (another ? [["Mine?", "Mine."], ["Later?", "L."]] : [["Mine?", "Mine."]]))
         #expect(try Self.read(url, nil).chats.isEmpty, "never put into the file unasked")
     }
 
