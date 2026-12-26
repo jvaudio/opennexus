@@ -1104,17 +1104,23 @@ extension CanvasController {
     func readMergeImage(_ data: Data, name: String) -> Task<Void, Never> {
         startMergeRow(name, detail: Loc.t("Reading the text in the image…"))
         let refine = prefs.bool(ImageToMap.refineKey)
+        let (seals, read) = (aiSeals, mediaAI.readImage)
         let task = Task { @MainActor [weak self] in
             do {
-                let im = try await ImageToMap.importImage(data, name: name, refine: refine) { done, total in
-                    Task { @MainActor in self?.mergeProgress(name, done: done, of: total) }
-                }
+                let im = try await read(
+                    data, name, refine,
+                    { done, total in Task { @MainActor in self?.mergeProgress(name, done: done, of: total) } }, nil)
                 guard !Task.isCancelled else { return }
-                self?.addMergeSource(name: name, im)
+                if self?.aiSeals == seals {
+                    self?.addMergeSource(name: name, im)
+                } else {
+                    // The document was sealed meanwhile: nothing comes into it, and Merge doesn't wait.
+                    self?.mergeState?.sources.removeAll { $0.name == name }
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.mergeState?.sources.removeAll { $0.name == name }
-                self?.showToast(name + ": " + String(describing: error))
+                self?.sayAI(name + ": " + String(describing: error), since: seals)
             }
             self?.mergeReads[name] = nil
         }

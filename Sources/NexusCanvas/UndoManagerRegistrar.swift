@@ -27,6 +27,9 @@ public final class UndoManagerRegistrar: UndoRegistrar {
         undoManager()?.removeAllActions(withTarget: store)
     }
 
+    /// The text fields of the document's window register what's typed with the same undo manager.
+    public func forgetEverything(of store: DocumentStore) { undoManager()?.removeAllActions() }
+
     /// In a live session (M46) undo is selective: the session puts back only what still
     /// holds this person's own change, never someone else's later one. Each registration
     /// here is one of the session's undo steps, so the two stacks stay in step.

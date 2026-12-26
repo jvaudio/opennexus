@@ -14441,6 +14441,14 @@
       "comment" : "UI text (FileViews.swift)",
       "extractionState" : "migrated"
     },
+    "The recording ended because the microphone stopped." : {
+      "comment" : "UI text (AIMessagesView.swift)",
+      "extractionState" : "migrated"
+    },
+    "The recording was stopped because the document was locked." : {
+      "comment" : "UI text (AIMessagesView.swift)",
+      "extractionState" : "migrated"
+    },
     "The request couldn’t be encoded." : {
       "comment" : "UI text (MacNetwork.swift)",
       "extractionState" : "migrated"
