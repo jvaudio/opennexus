@@ -1273,7 +1273,7 @@ open class FileBaseDocument: NSDocument {
         // The file was given another password elsewhere: nothing goes over it until that opens it (OPN-514).
         // AppKit's own autosave stops without a word; otherwise the password is asked for, or the reason said.
         // A change that's only waiting to be taken in is saved with, a moment later: nobody is asked.
-        if isOwn, lockedFiles == nil, store.saveRefusal != nil, !store.wantsFilePassword {
+        if isOwn, lockedFiles == nil, store.saveRefusal != nil, !store.isHeld {
             return completionHandler(CocoaError(.userCancelled))
         }
         if isOwn, let why = store.saveRefusal {
@@ -1496,7 +1496,8 @@ open class FileBaseDocument: NSDocument {
     // MARK: Changes made elsewhere (OPN-514)
     // Nothing here waits on the main thread for the file: not for AppKit's own save, which goes on there.
 
-    /// Asks for the password that the file was given elsewhere, and says whether it could. The app does.
+    /// Asks for the password that the file was given elsewhere, or says that the file can't be downloaded, with what
+    /// can be done about either; and says whether it could. The app does.
     open func askForFilePassword() -> Bool { false }
     /// The hint of that password, as the file was found.
     public private(set) var filePasswordHint: String?

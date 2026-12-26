@@ -430,11 +430,35 @@ extension DocumentWindowController {
         return (field, remember)
     }
 
+    /// The file was changed elsewhere and can't be downloaded: as with another password, but there's nothing to
+    /// enter.
+    private func sayNotDownloaded(_ window: NSWindow) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = FilePassword.title(document_.displayName ?? Loc.t("This document"), document_.store)
+        alert.informativeText = FilePassword.message(hint: nil, document_.store)
+        alert.addButton(withTitle: FilePassword.saveAs)
+        alert.addButton(withTitle: Loc.t("Later")).keyEquivalent = "\u{1B}"
+        alert.addButton(withTitle: FilePassword.closeAnyway).hasDestructiveAction = true
+        filePasswordSheet = alert.window
+        alert.beginSheetModal(for: window) { [weak self] r in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.filePasswordSheet = nil
+                if r == .alertThirdButtonReturn { return self.document_.close() }
+                guard r == .alertFirstButtonReturn else { return }
+                // Once this sheet has gone.
+                DispatchQueue.main.async { self.document_.saveAs(nil) }
+            }
+        }
+        return true
+    }
+
     /// The document's file was given another password elsewhere while it's open here (OPN-514). Later leaves
     /// the window as it is, and nothing is saved; saving or closing asks again. False without a window.
     func promptFilePassword() -> Bool {
         guard let window else { return false }
         if let asking = filePasswordSheet, window.sheets.contains(asking) { return true }
+        if document_.store.waitsForDownload { return sayNotDownloaded(window) }
         let alert = NSAlert()
         alert.messageText = FilePassword.title(document_.displayName ?? Loc.t("This document"))
         alert.informativeText = FilePassword.message(hint: document_.filePasswordHint, document_.store)

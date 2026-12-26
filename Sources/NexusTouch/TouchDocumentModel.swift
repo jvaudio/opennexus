@@ -281,9 +281,9 @@ public final class TouchDocumentModel {
         }
     }
 
-    /// It has edits that nothing can save until its file's new password is entered.
+    /// It has edits that nothing can save until its file's new password is entered, or its file is downloaded.
     private var editsAreHeld: Bool {
-        document.lockedFiles == nil && document.hasUnsavedChanges && document.store.wantsFilePassword
+        document.lockedFiles == nil && document.hasUnsavedChanges && document.store.isHeld
     }
 
     private var chatsMayBeLost: Bool {

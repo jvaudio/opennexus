@@ -123,6 +123,8 @@ public final class DocumentStore {
     @ObservationIgnored var knownFile: SessionFile.KnownFile?
     /// The file is on its way here from iCloud.
     @ObservationIgnored var isComing = false
+    /// It was being written, and is looked at again in a moment.
+    @ObservationIgnored var looksSoon = false
     /// Whether nothing of a file is on this device, and what asks the system for it; tests have their own.
     @ObservationIgnored var isInCloudOnly: (URL) -> Bool = { CloudDownload.isAway($0) }
     @ObservationIgnored var download: @MainActor (URL) async throws -> Void = { try await CloudDownload.download($0) }
@@ -657,6 +659,7 @@ public final class DocumentStore {
         case nil, .unread: return nil
         case _ where ai.sealed: return Self.lockedMessage
         case .changed, .unlocking: return Self.changedMeanwhile
+        case .notHere: return Self.fileIsNotHere(on: .current)
         case .sealed where isFileAway: return Self.fileIsAway(on: .current)
         case .sealed: return Self.anotherPassword
         }
@@ -664,6 +667,23 @@ public final class DocumentStore {
 
     /// The file has another password, which is to be asked for: not only a change that's about to be taken in.
     public var wantsFilePassword: Bool { ai.fileDoubt == .sealed && !ai.sealed }
+
+    /// The file changed, and can't be downloaded.
+    public var waitsForDownload: Bool { ai.fileDoubt == .notHere && !ai.sealed }
+
+    /// Nothing is saved over the file until something is done about it: the person is told, and asked before edits
+    /// are lost (D927, D929).
+    public var isHeld: Bool { wantsFilePassword || waitsForDownload }
+
+    static func fileIsNotHere(on device: HostDevice) -> String {
+        device == .mac
+            ? Loc.t(
+                "This document’s file was changed somewhere else, and that version hasn’t been downloaded from iCloud. That takes a connection. Until it’s here, nothing is saved over it. To keep what’s here now, use Save As to make another document of it."
+            )
+            : Loc.t(
+                "This document’s file was changed somewhere else, and that version hasn’t been downloaded from iCloud. That takes a connection. Until it’s here, nothing is saved over it. To keep what’s here now, export it, or use Save Canvas as Document for each canvas."
+            )
+    }
 
     /// Save As over a file that may be the one that's gone.
     static var maybeItsOwn: String {

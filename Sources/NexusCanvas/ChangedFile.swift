@@ -15,6 +15,9 @@ public enum FileDoubt: Equatable, Sendable {
     /// It changed while the document was locked, or while a save was under way, with a password that's known or
     /// without any, and is read next: at the unlock, or once the save has ended. Nothing is saved until then.
     case changed
+    /// It changed, and what it holds now is in iCloud only: it couldn't be downloaded, or hasn't been yet. Nothing
+    /// is saved over it until it's here; what's in the window can be saved somewhere else.
+    case notHere
     /// The document is just being unlocked, and the file hasn't been looked at yet. Nothing is saved.
     case unlocking
 }
@@ -36,8 +39,10 @@ extension SessionFile {
     public enum OnDisk: Sendable {
         case missing
         case unreadable
-        /// It's in iCloud only, and on its way here.
+        /// It's in iCloud only. The system has been asked to download it.
         case away
+        /// It was written to while it was read. It's read again in a moment.
+        case unsettled
         case document(DocumentModel)
         case sealed([String: Data])
     }
@@ -45,9 +50,11 @@ extension SessionFile {
     /// The file as a document looks at it on the main thread, and how it was just before it was read. Not through
     /// `NSFileCoordinator`, which waits for whoever writes the file: a save of the document's own, or another writer
     /// that waits for the document to let go of it, and both of those need the main thread. So a file may be read
-    /// half written. Then it can't be read, or holds a part of the change, and in both cases it's another file than
-    /// the one that was looked at once it's whole: the next word of it, or the next save, reads it again.
-    /// Nor does it wait for iCloud: what isn't here is fetched, and `again` is called once it is.
+    /// half written. If anything of it was written meanwhile it isn't used: a new canvas would come without the new
+    /// AI lock. `again` is called soon after. A writer that paused for as long as the reading took isn't noticed;
+    /// once it goes on, it's another file than the one that was looked at, and the next word of it, or the next
+    /// save, reads it again.
+    /// Nor does it wait for iCloud: the system is asked for what isn't here, and `again` is called once it is.
     public static func look(_ store: DocumentStore, at url: URL, again: @escaping @MainActor () -> Void) -> (
         file: OnDisk, look: KnownFile?
     ) {
@@ -58,18 +65,31 @@ extension SessionFile {
         let look = KnownFile(at: url)
         let file = onDisk(at: url)
         store.onRead?()
+        guard KnownFile(at: url)?.stamp == look?.stamp else {
+            lookSoon(store, again)
+            return (.unsettled, nil)
+        }
         return (file, look)
     }
 
+    private static func lookSoon(_ store: DocumentStore, _ again: @escaping @MainActor () -> Void) {
+        guard !store.looksSoon else { return }
+        store.looksSoon = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            store.looksSoon = false
+            again()
+        }
+    }
+
+    /// Asks the system for the file, once at a time. When it can't be had, the next save asks again.
     private static func bringHere(_ store: DocumentStore, _ url: URL, _ again: @escaping @MainActor () -> Void) {
         guard !store.isComing else { return }
         store.isComing = true
         Task {
             let isHere = (try? await store.download(url)) != nil
             store.isComing = false
-            if isHere { return again() }
-            // It can't be had now, as when it can't be read: the person may save over it, with the lock (D927).
-            if store.ai.fileDoubt == .changed, !store.ai.sealed { store.doubtFile(.unread) }
+            if isHere { again() }
         }
     }
 
@@ -164,8 +184,9 @@ extension SessionFile {
         switch opened(store, file) {
         case .document(let doc): return doc
         case .sealed: store.doubtFile(.sealed)
-        // It's read once it's here, and nothing is saved until then.
-        case .away: if store.ai.fileDoubt != .sealed { store.doubtFile(.changed) }
+        // It's read once it's here, or whole, and nothing is saved until then.
+        case .away: if store.ai.fileDoubt != .sealed { store.doubtFile(.notHere) }
+        case .unsettled: if store.ai.fileDoubt != .sealed { store.doubtFile(.changed) }
         // What it held when it was last seen may still come back.
         case .unreadable: if store.ai.fileDoubt != .sealed { store.doubtFile(.unread) }
         case .missing:
@@ -174,7 +195,7 @@ extension SessionFile {
             // hear of that would go over it. The document can be saved somewhere else meanwhile.
             case .sealed: break
             // Nothing is there to save over, but what was there may have had the lock.
-            case .changed: store.doubtFile(.unread)
+            case .changed, .notHere: store.doubtFile(.unread)
             case .unlocking: store.noFileDoubt()
             case .unread, nil: break
             }
@@ -200,8 +221,11 @@ extension SessionFile {
     ) -> [String: Data]? {
         switch file {
         case .missing, .unreadable: return nil
-        case .document, .away:
-            if case .away = file, store.ai.fileDoubt == .sealed { return nil }
+        case .away, .unsettled:
+            // What it holds isn't known, and so not that it's no longer sealed with another password.
+            if store.ai.fileDoubt != .sealed { store.doubtFile(.changed) }
+            return nil
+        case .document:
             store.doubtFile(.changed)
             return nil
         case .sealed(let files):
@@ -487,7 +511,7 @@ extension SessionFile {
     /// `changed` and `diskChanged` have said what the file holds.
     public static func willUnlock(_ store: DocumentStore) {
         switch store.ai.fileDoubt {
-        case .sealed, .changed: break
+        case .sealed, .changed, .notHere: break
         // Should it have gone meanwhile, it may still have had the lock.
         case .unread: store.doubtFile(.changed)
         case .unlocking, nil: store.doubtFile(.unlocking)
@@ -649,15 +673,19 @@ public final class SaveCheck: @unchecked Sendable {
 @MainActor
 public enum FilePassword {
     public static func title(_ name: String) -> String { Loc.f("“%@” has another password now", name) }
+    /// The same question when the file can't be downloaded: there's no password to enter.
+    public static func title(_ name: String, _ store: DocumentStore) -> String {
+        store.waitsForDownload ? Loc.f("“%@” can’t be saved now", name) : title(name)
+    }
     /// `store`: the document's. With its file gone, how to keep what's in the window comes first.
     public static func message(hint: String?, _ store: DocumentStore) -> String {
-        if store.isFileAway, let why = store.saveRefusal { return why }
+        if store.isFileAway || store.waitsForDownload, let why = store.saveRefusal { return why }
         let why = Loc.t(
             "Its file was changed somewhere else and has another password. Until you enter it, nothing is saved over the file, and AI requests use only on-device models."
         )
         return hint.map { why + "\n\n" + Loc.f("Hint: %@", $0) } ?? why
     }
-    /// The way out when the file is gone (the Mac's).
+    /// The way out when the file is gone, or can't be downloaded (the Mac's).
     public static var saveAs: String { Loc.t("Save As…") }
     /// Unsaved edits go with the window.
     public static var closeAnyway: String { Loc.t("Close Without Saving") }

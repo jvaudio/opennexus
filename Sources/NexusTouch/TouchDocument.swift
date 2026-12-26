@@ -169,6 +169,8 @@ public final class TouchDocument: UIDocument {
         // edited either (`updateChangeCount`), so only a save asked for in code gets here.
         if store.readOnlyMessage != nil { return .refused }
         let isOwn = SessionFile.isOwnFile(fileURL, url)
+        // It may be here by now, or can be had now.
+        if isOwn, store.waitsForDownload { mergeFromDisk() }
         if isOwn, mergeWaits { return .waits }
         // The file was given another password elsewhere: nothing goes over it until that opens it (OPN-514).
         if isOwn, store.saveRefusal != nil { return .refused }
@@ -536,10 +538,11 @@ public final class TouchDocument: UIDocument {
         filePasswordHint = SessionFile.passwordHint(file)
         // As it is, it can't be read: that's all there is to know of it.
         if store.ai.fileDoubt == .unread { SessionFile.knows(store, look) }
-        guard store.wantsFilePassword, before != .sealed else { return }
+        guard store.isHeld, before != store.ai.fileDoubt else { return }
         // What's here can't be saved meanwhile.
         writeSnapshot()
-        onHeld?()
+        // A file that's still to be downloaded may be here in a moment: that's said when the map is closed.
+        if store.wantsFilePassword { onHeld?() }
     }
 
     /// The canvas the window shows (its model sets it): a change made elsewhere leaves the person

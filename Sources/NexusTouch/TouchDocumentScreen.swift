@@ -640,12 +640,17 @@ private struct FilePasswordAlert: ViewModifier {
     @State private var failed = false
 
     func body(content: Content) -> some View {
-        content.alert(FilePassword.title(model.title), isPresented: $model.needsFilePassword) {
-            SecureField(Loc.t("Password"), text: $password)
-            Button(Loc.t("Open")) {
-                failed = !model.unlockFile(password, remember: true)
-                password = ""
-                if failed { DispatchQueue.main.async { model.needsFilePassword = true } }
+        content.alert(
+            FilePassword.title(model.title, model.document.store), isPresented: $model.needsFilePassword
+        ) {
+            // Nothing to enter when the file can't be downloaded.
+            if !model.document.store.waitsForDownload {
+                SecureField(Loc.t("Password"), text: $password)
+                Button(Loc.t("Open")) {
+                    failed = !model.unlockFile(password, remember: true)
+                    password = ""
+                    if failed { DispatchQueue.main.async { model.needsFilePassword = true } }
+                }
             }
             Button(FilePassword.closeAnyway, role: .destructive) { model.close() }
             Button(Loc.t("Later"), role: .cancel) {
