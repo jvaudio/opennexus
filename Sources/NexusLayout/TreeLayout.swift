@@ -109,6 +109,11 @@ public struct LayoutSpacing: Sendable, Equatable {
 }
 
 /// Pure tree layouts. Given sizes and visible children, returns a frame per node.
+///
+/// Nothing here or in `StructureLayouts` calls itself once per level: an iPad's main thread has
+/// 1 MB of stack, and a tree as deep as a document may have (`Canvas.maxDepth`) ran out of it
+/// (OPN-481). What a topic takes from the ones under it is worked out from the deepest up, over
+/// a list of the topics (`DeepLayoutTests`).
 public enum TreeLayout {
     public static func layout(
         root: NodeID, nodes: [NodeID: LayoutNode], structure: LayoutStructure,
@@ -227,6 +232,25 @@ public enum TreeLayout {
         /// Children of `id` are placed by the parent's effective structure. A child that
         /// overrides the structure lays out its own subtree with it.
         mutating func place(_ id: NodeID, structure: LayoutStructure, depth: Int, into result: inout LayoutResult) {
+            var waiting = [(id: id, structure: structure, depth: depth)]
+            while let next = waiting.popLast() {
+                let structure = next.structure
+                placeChildren(of: next.id, structure: structure, depth: next.depth, into: &result)
+                for child in (nodes[next.id]?.children ?? []).reversed() {
+                    if let f = result.frames[child], let b = block(child, side: f.side, depth: next.depth + 1) {
+                        merge(b.translated(by: f.center), into: &result)
+                        continue
+                    }
+                    let s = nodes[child]?.structure ?? childStructure(structure, depth: next.depth)
+                    waiting.append((child, s, next.depth + 1))
+                }
+            }
+        }
+
+        /// The frames of `id`'s own children, and no deeper.
+        mutating func placeChildren(
+            of id: NodeID, structure: LayoutStructure, depth: Int, into result: inout LayoutResult
+        ) {
             guard let node = nodes[id], !node.children.isEmpty, let frame = result.frames[id] else { return }
             let family = structure.family
             result.families[id] = family
@@ -263,14 +287,6 @@ public enum TreeLayout {
                 let side: Side = frame.side == .left ? .left : .right
                 placeHorizontal(node.children, parent: frame, side: side, depth: depth, into: &result, owner: id)
             }
-            for child in node.children {
-                if let f = result.frames[child], let b = block(child, side: f.side, depth: depth + 1) {
-                    merge(b.translated(by: f.center), into: &result)
-                    continue
-                }
-                let s = nodes[child]?.structure ?? childStructure(structure, depth: depth)
-                place(child, structure: s, depth: depth + 1, into: &result)
-            }
         }
 
         /// Leaf children in indented columns under their parent (org chart, artboard S4).
@@ -305,15 +321,28 @@ public enum TreeLayout {
         mutating func height(_ id: NodeID, depth: Int, side: Side = .right) -> CGFloat {
             if let b = block(id, side: side, depth: depth) { return b.bbox.height }
             if let h = extent[id] { return h }
-            guard let node = nodes[id] else { return 0 }
-            var total: CGFloat = 0
-            let gap = node.siblingGap ?? spacing.siblingGap(depth + 1)
-            for (i, c) in node.children.enumerated() {
-                total += height(c, depth: depth + 1) + (i > 0 ? gap : 0)
+            // Every branch under it whose height isn't known, a parent before its children.
+            var open = [(id: id, depth: depth)]
+            var i = 0
+            while i < open.count {
+                let below = open[i].depth + 1
+                for c in nodes[open[i].id]?.children ?? []
+                where extent[c] == nil && block(c, side: .right, depth: below) == nil {
+                    open.append((c, below))
+                }
+                i += 1
             }
-            let h = max(node.size.height, total) + node.marginBefore + node.margin
-            extent[id] = h
-            return h
+            for (id, depth) in open.reversed() {
+                guard let node = nodes[id] else { continue }
+                var total: CGFloat = 0
+                let gap = node.siblingGap ?? spacing.siblingGap(depth + 1)
+                for (i, c) in node.children.enumerated() {
+                    let h = extent[c] ?? block(c, side: .right, depth: depth + 1)?.bbox.height ?? 0
+                    total += h + (i > 0 ? gap : 0)
+                }
+                extent[id] = max(node.size.height, total) + node.marginBefore + node.margin
+            }
+            return extent[id] ?? 0
         }
 
         mutating func placeHorizontal(
@@ -358,21 +387,35 @@ public enum TreeLayout {
         mutating func width(_ id: NodeID) -> CGFloat {
             if let b = block(id, side: .down, depth: 1) { return b.bbox.width }
             if let w = widths[id] { return w }
-            guard let node = nodes[id] else { return 0 }
-            if stacksLeaves(id) {
-                let colW = node.children.compactMap { nodes[$0]?.size.width }.max() ?? 0
-                let cols = CGFloat((node.children.count + Self.stackColumn - 1) / Self.stackColumn)
-                let w = max(node.size.width, StructureLayouts.indent + cols * colW + (cols - 1) * 16) + 2 * node.margin
-                widths[id] = w
-                return w
+            // Every branch under it whose width isn't known, a parent before its children.
+            var open = [id]
+            var i = 0
+            while i < open.count {
+                if !stacksLeaves(open[i]) {
+                    for c in nodes[open[i]]?.children ?? []
+                    where widths[c] == nil && block(c, side: .down, depth: 1) == nil {
+                        open.append(c)
+                    }
+                }
+                i += 1
             }
-            var total: CGFloat = 0
-            for (i, c) in node.children.enumerated() {
-                total += width(c) + (i > 0 ? spacing.horizontalSiblingGap : 0)
+            for id in open.reversed() {
+                guard let node = nodes[id] else { continue }
+                if stacksLeaves(id) {
+                    let colW = node.children.compactMap { nodes[$0]?.size.width }.max() ?? 0
+                    let cols = CGFloat((node.children.count + Self.stackColumn - 1) / Self.stackColumn)
+                    widths[id] =
+                        max(node.size.width, StructureLayouts.indent + cols * colW + (cols - 1) * 16) + 2 * node.margin
+                    continue
+                }
+                var total: CGFloat = 0
+                for (i, c) in node.children.enumerated() {
+                    let w = widths[c] ?? block(c, side: .down, depth: 1)?.bbox.width ?? 0
+                    total += w + (i > 0 ? spacing.horizontalSiblingGap : 0)
+                }
+                widths[id] = max(node.size.width, total) + 2 * node.margin
             }
-            let w = max(node.size.width, total) + 2 * node.margin
-            widths[id] = w
-            return w
+            return widths[id] ?? 0
         }
 
         mutating func placeVertical(_ kids: [NodeID], parent: NodeFrame, depth: Int, into result: inout LayoutResult) {
