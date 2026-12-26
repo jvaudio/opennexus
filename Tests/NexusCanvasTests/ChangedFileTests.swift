@@ -1100,6 +1100,36 @@ final class PlanDocument: FileBaseDocument {
         }
     }
 
+    /// The same once the file was saved without the lock, and got it back with a change: that's said too. A window in
+    /// which it was never turned off takes one without these words. Each time it's said once.
+    @Test(arguments: [true, false]) func aLockIsSaidToBeBackWhereItWasTurnedOff(_ wasTurnedOff: Bool) async throws {
+        try await inFolder {
+            var plan = Self.plan()
+            plan.aiLocalOnly = wasTurnedOff
+            try write(plan, nil)
+            let doc = PlanDocument()
+            try doc.open(url)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            let said = Said()
+            doc.store.onNotice = { said.lines.append($0) }
+            if wasTurnedOff {
+                #expect(doc.store.setAILocalOnly(false))
+                try await doc.saved()
+            }
+            try #require(try !inFile(nil).aiLocalOnly && doc.store.ai.allowsCloud)
+            for n in 1...2 {
+                var theirs = try inFile(nil)
+                theirs.aiLocalOnly = true
+                theirs.canvases["c1"]?.nodes["n1"]?.text = "Changed elsewhere \(n)"
+                try write(theirs, nil)
+                doc.mergeFromDisk()
+                await turn()
+                #expect(doc.store.model.aiLocalOnly && !doc.store.ai.allowsCloud)
+                #expect(said.lines.count == (wasTurnedOff ? 1 : 0), "\(said.lines)")
+            }
+        }
+    }
+
     /// The window's own save, which had the lock, is seen again after it was turned off here: with the date it had, or
     /// another. Nobody changed anything, so it stays off, and is saved so.
     @Test(arguments: [true, false]) func itsOwnLockedSaveLocksNothingAgain(_ hasAnotherDate: Bool) async throws {

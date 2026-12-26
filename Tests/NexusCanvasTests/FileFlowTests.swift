@@ -479,4 +479,31 @@ import Testing
         h.controller.runExport(s)
         #expect(saved?.1 == "Launch plan.xlsx")
     }
+
+    /// D937: a file that keeps AI on the device is merged into a document that doesn't: the document does from then on,
+    /// and says why. Undoing the merge leaves that as it is.
+    @Test(arguments: [false, true], [false, true])
+    func aMergedFileBringsItsLock(_ intoThisCanvas: Bool, _ isLocked: Bool) async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "merge-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "Notes.nexus")
+        var other = DocumentModel(canvases: [Canvas(id: "c1", title: "Notes", rootText: "Notes")])
+        other.aiLocalOnly = isLocked
+        try NexusPackage.write(other, to: url)
+        let h = harness()
+        var said: [String] = []
+        h.store.onNotice = { said.append($0) }
+        h.controller.openMerge()
+        h.controller.mergeState?.intoThisCanvas = intoThisCanvas
+        h.controller.addMergeSource(url)
+        #expect(!h.store.model.aiLocalOnly, "nothing is merged yet")
+        h.controller.applyMerge()
+        #expect(h.controller.mergeState == nil && h.store.model.aiLocalOnly == isLocked)
+        #expect(h.store.ai.allowsCloud == !isLocked)
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        #expect(said.contains { $0.contains("a file merged into it") } == isLocked, "\(said)")
+        h.undo.undo(h.store)
+        #expect(h.store.model.aiLocalOnly == isLocked)
+    }
 }

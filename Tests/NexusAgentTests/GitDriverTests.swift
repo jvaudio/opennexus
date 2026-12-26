@@ -140,7 +140,7 @@ import Testing
     @Test func setupIsIdempotent() throws {
         let repo = try Repo()
         let first = repo.run(["git", "setup"])
-        #expect(first.status == 0 && first.out.contains("Added 5 lines"))
+        #expect(first.status == 0 && first.out.contains("Added 6 lines"))
         let attributes = try String(contentsOf: repo.dir.appending(path: ".gitattributes"), encoding: .utf8)
         let second = repo.run(["git", "setup"])
         #expect(second.status == 0 && second.out.contains("Already set up"))
@@ -151,7 +151,7 @@ import Testing
         // Lines already there are kept, not repeated.
         try Data("*.png binary\n**/*.nexus/theme.json merge=nexus".utf8).write(
             to: repo.dir.appending(path: ".gitattributes"))
-        #expect(repo.run(["git", "setup"]).out.contains("Added 4 lines"))
+        #expect(repo.run(["git", "setup"]).out.contains("Added 5 lines"))
         let lines = try String(contentsOf: repo.dir.appending(path: ".gitattributes"), encoding: .utf8)
             .split(separator: "\n")
         #expect(lines.first == "*.png binary" && lines.filter { $0.contains("theme.json") }.count == 1)
@@ -279,4 +279,82 @@ import Testing
         }
     }
 
+    static func chat(_ id: String, _ texts: String...) -> AIChat {
+        var chat = AIChat(id: id, title: "Chat")
+        chat.messages = texts.map { AIMessage(role: "user", text: $0) }
+        return chat
+    }
+
+    static func chatsFile(_ isLocked: Bool, _ chats: [AIChat]) throws -> Data {
+        var d = DocumentModel(canvases: [Canvas(id: "c1", title: "Plan", rootText: "Plan")])
+        d.aiLocalOnly = isLocked
+        d.chats = chats
+        return try #require(NexusPackage.files(for: d)["ai/chats.json"])
+    }
+
+    /// A package's chats: both branches' are there, one that went on in each of them as two, as in any merge (D891), and
+    /// the file has the lock if either branch's has (D937).
+    @Test(arguments: [true, false], [true, false]) func aPackagesChatsMerge(_ mine: Bool, _ theirs: Bool) throws {
+        let merged = try NexusCLI.mergeFile(
+            "Launch.nexus/ai/chats.json", base: Self.chatsFile(true, [Self.chat("a", "Asked")]),
+            mine: Self.chatsFile(mine, [Self.chat("a", "Asked", "Mine"), Self.chat("b", "New")]),
+            theirs: Self.chatsFile(theirs, [Self.chat("a", "Asked", "Theirs")]))
+        #expect(merged.clashes.isEmpty)
+        let json = try CanonicalJSON.parse(merged.data)
+        #expect(json["ai"] == (mine || theirs ? ["localOnly": true] : nil))
+        guard case .array(let chats)? = json["chats"] else { Issue.record("no chats"); return }
+        let read = try chats.map { try AIChat(json: $0, path: "chats") }
+        let texts = read.map { $0.messages.map(\.text) }
+        #expect(texts == [["Asked", "Mine"], ["New"], ["Asked", "Theirs"]] && Set(read.map(\.id)).count == 3)
+        #expect(merged.data == (try Self.chatsFile(mine || theirs, read)), "as the app writes it")
+    }
+
+    /// With Git itself: one branch turns the lock off, and the other goes on with a chat under it.
+    @Test func gitMergesAPackagesChatsUnderTheirLock() throws {
+        let repo = try Repo()
+        func save(_ body: (inout DocumentModel) -> Void) throws {
+            var doc = try repo.read()
+            body(&doc)
+            try NexusPackage.write(doc, to: repo.plan)
+        }
+        var plan = launchPlanDocument()
+        plan.aiLocalOnly = true
+        plan.chats = [Self.chat("a", "Asked")]
+        try NexusPackage.write(plan, to: repo.plan)
+        #expect(repo.run(["git", "setup"]).status == 0)
+        try repo.commit("Launch plan")
+        try repo.git("checkout", "-q", "-b", "feature")
+        try save { $0.chats = [Self.chat("a", "Asked", "On feature")] }
+        try repo.commit("Feature")
+        try repo.git("checkout", "-q", "main")
+        try save {
+            $0.aiLocalOnly = false
+            $0.chats.append(Self.chat("b", "On main"))
+        }
+        try repo.commit("Main")
+        let r = try repo.git("merge", "--no-edit", "feature")
+        #expect(r.status == 0, "\(r.output)")
+        let doc = try repo.read()
+        #expect(doc.aiLocalOnly)
+        #expect(doc.chats.map { $0.messages.map(\.text) } == [["Asked", "On feature"], ["On main"]])
+    }
+
+    /// A repository that was set up before chats were merged this way: a merge says what to do, once for each file it's
+    /// run for, and changes no file of the person's. Set up again, it says nothing.
+    @Test func aMergeSaysToSetUpAgain() throws {
+        let repo = try branches()
+        #expect(repo.run(["git", "setup"]).status == 0)
+        let file = repo.dir.appending(path: ".gitattributes")
+        let now = try String(contentsOf: file, encoding: .utf8)
+        let before = now.split(separator: "\n").filter { !$0.contains("chats.json") }.joined(separator: "\n") + "\n"
+        try Data(before.utf8).write(to: file)
+        try repo.commit("Set up earlier")
+        let r = try repo.git("merge", "--no-edit", "feature")
+        #expect(r.status == 0 && r.output.contains("Run “nexus git setup” again"), "\(r.output)")
+        #expect(try String(contentsOf: file, encoding: .utf8) == before)
+        try repo.git("reset", "-q", "--hard", "HEAD^")
+        #expect(repo.run(["git", "setup"]).out.contains("Added 1 line"))
+        try repo.commit("Set up again")
+        #expect(try !repo.git("merge", "--no-edit", "feature").output.contains("nexus git setup"))
+    }
 }

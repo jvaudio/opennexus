@@ -370,6 +370,8 @@ public struct Imported: Sendable {
     public var canvases: [Canvas]
     public var assets: [String: Data]
     public var report: ImportReport
+    /// The file is a document of ours that keeps AI on the device.
+    public var isLocked = false
 
     public init(canvases: [Canvas], assets: [String: Data] = [:], report: ImportReport) {
         self.canvases = canvases
