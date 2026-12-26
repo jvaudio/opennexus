@@ -223,6 +223,9 @@ shows diffs as outlines:
 nexus git setup
 ```
 
+Run it again after updating OpenNexus, and commit `.gitattributes`: a repository set up earlier
+doesn't merge a map's AI chats this way yet. A merge says so when it runs for the map's other files.
+
 A second worktree or clone of a repository on the same Mac holds files with the ids of the first. The
 first time you save one there, OpenNexus gives it an id of its own, which changes one line of its
 `manifest.json`. The two then keep their own AI chats and recovery snapshots on this Mac.
