@@ -18,10 +18,11 @@ public enum AISheet: Equatable, Sendable {
 /// The system's own models behind the AI sheets and Image to Map, so that tests can stand in for each.
 @MainActor
 struct MediaAI {
-    typealias ReadImage = @MainActor (
-        _ data: Data, _ name: String, _ refine: Bool, _ progress: (@Sendable (Int, Int) -> Void)?,
-        _ grouping: (@Sendable () -> Void)?
-    ) async throws -> Imported
+    typealias ReadImage =
+        @MainActor (
+            _ data: Data, _ name: String, _ refine: Bool, _ progress: (@Sendable (Int, Int) -> Void)?,
+            _ grouping: (@Sendable () -> Void)?
+        ) async throws -> Imported
 
     var recorder: @MainActor () -> any MapRecording = { MapRecorder() }
     var translate: @MainActor ([String], Locale.Language, Locale.Language) async throws -> [String: String] = {
