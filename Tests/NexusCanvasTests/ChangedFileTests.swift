@@ -1023,6 +1023,105 @@ final class PlanDocument: FileBaseDocument {
         }
     }
 
+    enum Unrest: CaseIterable {
+        /// It's written to whenever it's looked at.
+        case always
+        /// It's changed again during each save, and can be read in between.
+        case atEachSave
+    }
+
+    /// Something keeps changing the file, so no save gets through. For a while that's nothing to say; after ten seconds
+    /// a save the person asks for, and closing, say why, and where what's here can go. AppKit's own autosave stops
+    /// quietly. Once the file is left alone, the change is taken in and saved with.
+    @Test(arguments: Unrest.allCases, [true, false])
+    func aFileThatKeepsChangingHoldsTheDocument(_ unrest: Unrest, _ stops: Bool) async throws {
+        try await inFolder {
+            try write(Self.plan(), nil)
+            let doc = PlanDocument()
+            try doc.open(url)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            let start = ContinuousClock.now
+            var seconds = 0
+            doc.store.clock = { start + .seconds(seconds) }
+            var n = 0
+            let change = {
+                n += 1
+                var theirs = Self.plan()
+                theirs.canvases["c2"] = Canvas(id: "c2", title: "Risks \(n)", rootText: "Risks")
+                theirs.canvasOrder.append("c2")
+                try self.write(theirs, nil)
+            }
+            let asksToSave = { (isImplicit: Bool) async -> (any Error)? in
+                if unrest == .atEachSave { doc.duringSave = change }
+                let error: (any Error)? = await withCheckedContinuation { done in
+                    PlanDocument.watched {
+                        doc.autosave(withImplicitCancellability: isImplicit) { done.resume(returning: $0) }
+                    }
+                }
+                await self.turn()
+                return error
+            }
+            doc.title("Edited here")
+            if unrest == .always {
+                doc.store.onRead = { try? change() }
+                doc.mergeFromDisk()
+            }
+            for _ in 1...3 {
+                #expect(await asksToSave(false) != nil && doc.asked == 0 && !doc.store.isHeld)
+                seconds += 4
+                if unrest == .always { doc.mergeFromDisk() }
+            }
+            #expect(await asksToSave(true) != nil && doc.asked == 0)
+            let error = await asksToSave(false)
+            #expect(error?.localizedDescription.contains("Save As") == true && doc.asked == 1)
+            #expect(try title(inFile(nil)) == "Plan" && doc.isDocumentEdited)
+            #expect(title(doc.store.model) == "Edited here")
+            doc.duringSave = nil
+            guard stops else {
+                let another = root.appending(path: "Another.nexus")
+                try await doc.saved(another, .saveAsOperation)
+                #expect(try title(NexusPackage.read(from: another)) == "Edited here")
+                #expect(try title(inFile(nil)) == "Plan" && !doc.store.isHeld)
+                return
+            }
+            doc.store.onRead = nil
+            doc.mergeFromDisk()
+            #expect(!doc.store.isHeld && doc.store.saveRefusal == nil)
+            try await doc.saved()
+            let saved = try inFile(nil)
+            #expect(title(saved) == "Edited here" && saved.canvases["c2"]?.title == "Risks \(n)")
+            // The next change is one like any other again.
+            doc.title("Edited once more")
+            if unrest == .atEachSave { #expect(await asksToSave(false) != nil && doc.asked == 1) }
+        }
+    }
+
+    /// Changes that are far apart, each caught while it's written, don't add up to a file that keeps changing.
+    @Test func changesFarApartHoldNothing() async throws {
+        try await inFolder {
+            try write(Self.plan(), nil)
+            let doc = PlanDocument()
+            try doc.open(url)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            let start = ContinuousClock.now
+            var seconds = 0
+            doc.store.clock = { start + .seconds(seconds) }
+            for i in 1...4 {
+                doc.store.onRead = {
+                    var theirs = Self.plan()
+                    theirs.canvases["c1"]?.title = "Changed \(i)"
+                    try? self.write(theirs, nil)
+                }
+                doc.mergeFromDisk()
+                #expect(!doc.store.isHeld)
+                doc.store.onRead = nil
+                doc.mergeFromDisk()
+                #expect(title(doc.store.model) == "Changed \(i)" && doc.store.saveRefusal == nil)
+                seconds += 6
+            }
+        }
+    }
+
     /// The document was renamed or moved, and the file changed at its new place, with no word of it: that's still
     /// told from the file that was known. Not so when nothing changed, or when it's not certain which file it is,
     /// and then the file is read.
@@ -1299,6 +1398,58 @@ final class PlanDocument: FileBaseDocument {
             check.wrote(at: beside)
             try FileManager.default.moveItem(at: beside, to: url)
             if isChanged { try Data("hers".utf8).write(to: inside) }
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSinceNow: 5)], ofItemAtPath: inside.path(percentEncoded: false))
+            SessionFile.landed(store, at: url, check)
+            #expect(SessionFile.isChanged(store, at: url, check) == isChanged)
+        }
+    }
+
+    /// An image or a recording got another date, or is another one as long, between a save's putting the file in place
+    /// and the word of its end. One that's named by its content, as the app names them, is told by that. Any other
+    /// counts as changed, which stops one save at most.
+    @Test(arguments: [true, false], [true, false]) func mediaIsKnownByItsName(_ isNamed: Bool, _ isChanged: Bool)
+        async throws
+    {
+        try await inFolder {
+            let store = DocumentStore(model: Self.plan())
+            let check = SaveCheck()
+            let image = Data("mine".utf8)
+            let name = isNamed ? CanvasController.storeAsset(image, ext: "png", in: store) : "photo.png"
+            let beside = root.appending(path: "Beside.nexus")
+            try FileManager.default.createDirectory(
+                at: beside.appending(path: "assets"), withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: beside.appending(path: "manifest.json"))
+            try image.write(to: beside.appending(path: "assets/\(name)"))
+            check.wrote(at: beside)
+            try FileManager.default.moveItem(at: beside, to: url)
+            let inside = url.appending(path: "assets/\(name)")
+            if isChanged { try Data("hers".utf8).write(to: inside) }
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSinceNow: 5)], ofItemAtPath: inside.path(percentEncoded: false))
+            SessionFile.landed(store, at: url, check)
+            #expect(SessionFile.isChanged(store, at: url, check) == (isChanged || !isNamed))
+        }
+    }
+
+    /// The same for a file with a password: another save of the same length has another beginning and end.
+    @Test(arguments: [true, false]) func aSealedFileIsKnownByItsEnds(_ isChanged: Bool) async throws {
+        try await inFolder {
+            let store = DocumentStore(model: Self.plan())
+            let check = SaveCheck()
+            let key = Self.key("Correct horse")
+            let beside = root.appending(path: "Beside.nexus")
+            try NexusPackage.directoryWrapper(
+                from: PackageCrypto.encrypt(NexusPackage.files(for: Self.plan()), with: key)
+            )
+            .write(to: beside, options: [], originalContentsURL: nil)
+            check.wrote(at: beside)
+            try FileManager.default.moveItem(at: beside, to: url)
+            let inside = url.appending(path: PackageCrypto.payload)
+            if isChanged {
+                let other = try PackageCrypto.encrypt(NexusPackage.files(for: Self.plan()), with: key)
+                try #require(other[PackageCrypto.payload]).write(to: inside)
+            }
             try FileManager.default.setAttributes(
                 [.modificationDate: Date(timeIntervalSinceNow: 5)], ofItemAtPath: inside.path(percentEncoded: false))
             SessionFile.landed(store, at: url, check)

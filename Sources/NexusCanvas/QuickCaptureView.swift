@@ -21,7 +21,12 @@ public final class QuickCaptureModel {
     @ObservationIgnored public var onSave: (String, CaptureTargets.Target) -> Void = { _, _ in }
     @ObservationIgnored public var onClose: () -> Void = {}
 
-    public init(targets: CaptureTargets) { self.targets = targets }
+    @ObservationIgnored private let prefs: Preferences
+
+    public init(targets: CaptureTargets, prefs: Preferences = .shared) {
+        self.targets = targets
+        self.prefs = prefs
+    }
 
     public func save() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)

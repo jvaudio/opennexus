@@ -641,6 +641,48 @@ extension HostedTests {
             await m.document.close()
         }
 
+        /// Something keeps changing the map's file, so its edits can't be saved: closing the map, or opening another
+        /// in its place, asks, whether that began just now or a while ago. Once it's left alone, the save has both.
+        @Test(arguments: [1, 12], [true, false])
+        func aMapWhoseFileKeepsChangingAsksBeforeItCloses(_ seconds: Int, _ closes: Bool) async throws {
+            let url = try map("restless")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let store = m.document.store
+            let start = ContinuousClock.now
+            var passed = 0
+            store.clock = { start + .seconds(passed) }
+            store.commitDocument("Edit", focus: "c1") {
+                $0.canvases["c9"] = NexusCore.Canvas(id: "c9", title: "Edited here", rootText: "Edited here")
+                $0.canvasOrder.append("c9")
+            }
+            m.document.updateChangeCount(.done)
+            var theirs = try NexusPackage.read(from: url)
+            var n = 0
+            store.onRead = {
+                n += 1
+                theirs.canvases["c1"]?.title = "Changed elsewhere \(n)"
+                try? FileManager.default.removeItem(at: url)
+                try? NexusPackage.write(theirs, to: url)
+            }
+            m.document.mergeFromDisk()
+            passed = seconds
+            m.document.mergeFromDisk()
+            if closes { m.askToClose() } else { #expect(await !m.mayGo()) }
+            for _ in 0..<400 where !m.needsFilePassword { try await Task.sleep(for: .milliseconds(25)) }
+            #expect(m.needsFilePassword && scene.document === m && !m.document.documentState.contains(.closed))
+            #expect(FilePassword.message(hint: nil, store).contains("export"))
+            #expect(try NexusPackage.read(from: url).canvases["c9"] == nil)
+            m.needsFilePassword = false
+            store.onRead = nil
+            m.document.mergeFromDisk()
+            #expect(await save(m))
+            let saved = try NexusPackage.read(from: url)
+            #expect(saved.canvases["c9"] != nil && saved.canvases["c1"]?.title == "Changed elsewhere \(n)")
+            await m.document.close()
+        }
+
         /// Two saves overlap: the first is in the file, the second fails. The map then takes in another version of
         /// its file, and the first save's is put back, with its dates: the next save takes that in too, and doesn't go
         /// over it.

@@ -130,6 +130,8 @@ public final class DocumentStore {
     @ObservationIgnored var download: @MainActor (URL) async throws -> Void = { try await CloudDownload.download($0) }
     /// Called once the file was read, and before anything is made of that (tests).
     @ObservationIgnored var onRead: (() -> Void)?
+    /// What time it is; tests have their own.
+    @ObservationIgnored var clock: () -> ContinuousClock.Instant = { .now }
     /// The same for what the saves under way write, by their number.
     @ObservationIgnored var savingAs: [Int: PackageCrypto.Info?] = [:]
     /// How what's kept on disk about this document outside its own file is written, with the
