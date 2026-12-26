@@ -76,6 +76,9 @@ final class NexusDocument: FileBaseDocument {
         }
         store.onNotice = { [weak wc] in wc?.controller.showToast($0) }
         store.onNeedsSave = { [weak self] in self?.updateChangeCount(.changeDone) }
+        store.onSealChange = { [weak self] in
+            if let self { Integrations.shared.passwordChanged(self) }
+        }
         // Copies other apps' sync left beside it (M45).
         wc.findConflictCopies(offer: true)
         // A document in a live session reconnects (M46).
@@ -182,32 +185,21 @@ final class NexusDocument: FileBaseDocument {
         guard let url = fileURL, lockedFiles == nil, let base = diskBase else { return }
         var disk: DocumentModel?
         var coordError: NSError?
-        let key = cryptoKey
         NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: url, options: [], error: &coordError) { u in
-            if u.pathExtension.lowercased() == "nexusjson" {
-                disk = (try? Data(contentsOf: u)).flatMap { try? DocumentJSON.parse($0, name: u.lastPathComponent) }
-                return
-            }
-            guard let w = try? FileWrapper(url: u, options: [.immediate]) else { return }
-            var files = NexusPackage.flatten(w)
-            if PackageCrypto.isEncrypted(files) {
-                guard let key, let opened = try? PackageCrypto.decrypt(files, with: key) else { return }
-                files = opened
-            }
-            disk = try? NexusPackage.read(files: files)
+            disk = SessionFile.changedFile(store, at: u)
         }
-        guard let disk,
-            disk.canvases != base.canvases || disk.canvasOrder != base.canvasOrder || disk.theme != base.theme
-        else { return }
+        guard let disk else { return }
         let wasClean = !isDocumentEdited
         let controller = (windowControllers.first as? DocumentWindowController)?.controller
-        let merged = SessionFile.changedOnDisk(store, disk, base: base, focus: controller?.canvasID ?? "c1")
+        let change = SessionFile.diskChanged(store, disk, base: base, focus: controller?.canvasID ?? "c1")
+        guard change != .nothing else { return }
         diskBase = disk
         if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
             fileModificationDate = date
         }
-        // A view-only session copy can't take the change: the session kept it and said so.
-        guard let conflicts = merged else { return }
+        // Chats alone are in the panel, and there's nothing for ⌘Z to undo (OPN-410). A view-only session
+        // copy can't take the change to the map: the session kept it and said so.
+        guard case .merged(let conflicts) = change else { return }
         if wasClean && conflicts.isEmpty { updateChangeCount(.changeCleared) }
         // The topics whose unsaved edits here clashed with the file, and kept.
         let kept = conflicts.prefix(3).joined(separator: ", ") + (conflicts.count > 3 ? "…" : "")
@@ -389,6 +381,9 @@ final class NexusDocument: FileBaseDocument {
         if remember && prefs.bool("files.keychain") { Keychain.setPassword(password, account: info.keychainAccount) }
         use.used()
     }
+
+    /// It has a password, locked or not, or its file still has one.
+    var isSealed: Bool { lockedFiles != nil || SessionFile.isSealed(store) }
 
     /// Whether it's a single file, or a new document that will be saved as one: no password (D787).
     var isSingleFile: Bool { SessionFile.isSingleFile(fileURL) || fileType == Self.jsonType }

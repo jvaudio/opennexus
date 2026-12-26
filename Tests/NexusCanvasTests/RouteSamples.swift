@@ -201,6 +201,31 @@ enum RouteSamples {
         return c
     }
 
+    /// A line from above into a boundary whose title is as wide as its box: the title has no place clear
+    /// of it (D913).
+    static func titleUnderALine() -> Canvas {
+        build(
+            "Shop", "c4Diagram", [("Customer", []), ("Web app", [])],
+            [("Customer", "Web app", "relationship", "")]
+        ) { e, ids in
+            let title = "The systems that the shop runs for its customers, all of them, and for its own people"
+            let b = try! e.addBoundary(around: [ids["Web app"]!], title: title)
+            e.updateBoundary(b) { $0.meaning = "system" }
+        }
+    }
+
+    /// A boundary round two boxes side by side, a line from above into each: the first comes in through
+    /// the title where it starts, and there is room for it between the two.
+    static func titleBesideALine() -> Canvas {
+        build(
+            "Shop", "c4Diagram", [("Customer", []), ("Web app", []), ("Phone app", [])],
+            [("Customer", "Web app", "relationship", ""), ("Customer", "Phone app", "relationship", "")]
+        ) { e, ids in
+            let b = try! e.addBoundary(around: ["Web app", "Phone app"].map { ids[$0]! }, title: "Internet shop")
+            e.updateBoundary(b) { $0.meaning = "system" }
+        }
+    }
+
     /// A hub linked to a laptop in no zone and to a router, listed after it, whose zone holds two
     /// more devices (OPN-415).
     static func zonedNetwork() -> Canvas {

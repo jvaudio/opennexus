@@ -231,7 +231,10 @@ public enum MermaidFormat {
         }
         let opened = Flavour.allCases.filter { $0.opens(head) }
         // `graph TD; A --> B`: a flowchart's statements may begin on its header's line.
-        if opened.contains(where: \.needsDirection), let first = body.first, let end = first.firstIndex(of: ";") {
+        // Not in its comment: `graph TD %% note; A --> B` has none.
+        if opened.contains(where: \.needsDirection), let first = body.first, let end = first.firstIndex(of: ";"),
+            !first[..<end].contains("%%")
+        {
             let more = first[first.index(after: end)...].trimmed
             if !more.isEmpty { rest.insert(more, at: 0) }
         }

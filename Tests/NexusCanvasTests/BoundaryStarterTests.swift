@@ -9,8 +9,8 @@ import Testing
 /// only their own topics, and how many times a line goes through one neither of its ends is in.
 @MainActor
 @Suite struct BoundaryStarterTests {
-    /// How often that is, at most. Lines aren't kept out of boundaries yet: what is left is the
-    /// router's to avoid, and a line that needn't go round shouldn't. None may rise.
+    /// How often that is, at most. The two that are left are on types whose lines aren't routed, and
+    /// wait for that (S7, D913). None may rise.
     static let crossings: [String: Int] = [
         "c4Components": 0, "c4Containers": 0, "dmzNetwork": 0, "homeNetwork": 0, "kubernetes": 0,
         "mobileThreatModel": 1, "networkSegmentation": 0, "siteVpn": 0, "systemDesign": 0, "threeTier": 0,

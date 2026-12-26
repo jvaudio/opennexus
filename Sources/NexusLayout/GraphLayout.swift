@@ -470,7 +470,8 @@ public enum GraphLayout {
                         clearance: isClear ? (0, 0) : options.clearance[ids[v]] ?? (0, 0)))
                 v += 1
             }
-            plan = RankRouter.plan(nodes: boxes, links: routed, ends: ends, options: o)
+            plan = RankRouter.plan(
+                nodes: boxes, links: routed, ends: ends, options: o, boundaries: bands?.forRouter(cross, across))
         }
         // Each rank's thickness, its nodes' overhang included, and its middle along the flow.
         let thick = scratch.numbers(ranks)

@@ -225,7 +225,7 @@ final class AppPreferences {
             if a.runModal() == .alertFirstButtonReturn {
                 for d in NSDocumentController.shared.documents {
                     if let nx = d as? NexusDocument {
-                        nx.store.updateDocument { $0.chats = [] }
+                        SessionFile.clearChats(nx.store)
                         nx.updateChangeCount(.changeDone)
                     }
                 }

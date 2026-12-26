@@ -493,6 +493,17 @@ func reviewDocument() -> DocumentModel {
         #expect(!v.validate(["id": "dfd", "skipped": "stores"], definition: "guide").isEmpty)
     }
 
+    /// The most items masked that the schema takes is the most `AIVia` reads: above it the badge
+    /// would be dropped from a file the schema calls right.
+    @Test func theSchemasMaskedCountIsWhatIsRead() throws {
+        for (masked, reads) in [(0, true), (1_000_000, true), (1_000_001, false)] {
+            let via: JSONValue = ["name": "OpenAI", "runs": "cloud", "masked": .number(Double(masked))]
+            #expect(((try? AIVia(json: via, path: "via")) != nil) == reads)
+            let message: JSONValue = ["role": "assistant", "text": "Hello", "via": via]
+            #expect(SchemaValidator.bundled.validate(message, definition: "chatMessage").isEmpty == reads, "\(masked)")
+        }
+    }
+
     @Test func publishedSchemaMatchesBundledCopy() throws {
         let published = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

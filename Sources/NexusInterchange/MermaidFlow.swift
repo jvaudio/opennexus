@@ -454,7 +454,10 @@ struct MermaidFlowReader {
     /// anything in it is taken for a node.
     private mutating func chain() {
         let known = classes.count
-        guard var from = nodes() else { return refuse() }
+        guard var from = nodes() else {
+            classes.removeSubrange(known...)
+            return refuse()
+        }
         var named = from
         var made: [Link] = []
         var bent = 0
@@ -524,7 +527,7 @@ struct MermaidFlowReader {
             (out.text, out.shape) = shape() ?? (nil, nil)
         }
         while rest.hasPrefix(":::"), let m = take(patterns.classOf) {
-            if dialect.classPrefix != nil { style(out.ref, String(m.1)) }
+            style(out.ref, String(m.1))
         }
         return out
     }

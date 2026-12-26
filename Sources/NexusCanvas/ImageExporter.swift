@@ -43,6 +43,10 @@ public enum ImageExporter {
         /// paths (M48).
         public var formulas = true
         public init() {}
+
+        /// The colour behind what hides a line (a title, a hollow cap): the background that is drawn, and
+        /// on a transparent one, where there is none, the canvas's.
+        func backdrop(canvas: RGBA) -> RGBA { background == .white ? RGBA(r: 1, g: 1, b: 1, a: 1) : canvas }
     }
 
     /// Largest bitmap edge (Core Graphics and most viewers cope; beyond this, use PDF or SVG).
@@ -127,12 +131,12 @@ public enum ImageExporter {
         let size = CGSize(width: (rect.width * k).rounded(), height: (rect.height * k).rounded())
         guard size.width >= 1, size.height >= 1 else { return nil }
         // The layers are laid out at zoom k, so text rasterises at the export's resolution.
-        let renderer = renderer(controller, size: size)
+        let backdrop = o.backdrop(canvas: controller.scene.canvasColor)
+        let renderer = renderer(controller, size: size, backdrop: backdrop)
         renderer.place(Camera(offset: CGPoint(x: -rect.minX * k, y: -rect.minY * k), zoom: k))
         let bg: RGBA? =
             switch o.background {
-            case .theme: controller.scene.canvasColor
-            case .white: RGBA(r: 1, g: 1, b: 1, a: 1)
+            case .theme, .white: backdrop
             case .transparent: nil
             }
         let img = draw(renderer, size: size, background: bg, displayP3: o.displayP3)
@@ -274,10 +278,11 @@ public enum ImageExporter {
     /// A renderer showing the controller's scene in a view of `size`, as an export draws
     /// it: final frames, no selection ring or grid, Reduce Motion. One pixel per point,
     /// so text rasterises at the export's own scale, whatever the display.
-    static func renderer(_ controller: CanvasController, size: CGSize) -> SceneRenderer {
+    static func renderer(_ controller: CanvasController, size: CGSize, backdrop: RGBA? = nil) -> SceneRenderer {
         let renderer = SceneRenderer()
         renderer.backingScale = 1
         renderer.exportMode = true
+        renderer.elements.backdrop = backdrop
         renderer.viewSize = size
         renderer.asset = { [weak controller] in controller?.store.model.assets[$0] }
         renderer.update(controller.scene, state: controller.renderState(reduceMotion: true), animated: false)
