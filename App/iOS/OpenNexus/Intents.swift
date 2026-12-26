@@ -73,8 +73,13 @@ struct CreateMapFromClipboard: AppIntent {
         else { throw IntentFailure.noText }
         if let (ic, _) = Interchange.parsePasted(text, title: "Clipboard") {
             var report = ImportReport(source: "Clipboard", format: "Text")
-            Integrations.shared.frontScene?.newDocument(
-                DocumentModel(canvases: CanvasBuilder.build([ic], report: &report)))
+            let canvas = CanvasBuilder.build(ic, id: "c1", report: &report)
+            do {
+                try LongestChain.check(canvas, rootIsStep: !ic.synthesizedRoot, name: "Clipboard")
+            } catch {
+                throw IntentFailure.unreadable("\(error)")
+            }
+            Integrations.shared.frontScene?.newDocument(DocumentModel(canvases: [canvas]))
         } else {
             var c = Canvas(id: "c1", title: "", rootText: text)
             CanvasController.applyDefaults(&c, prefs: .shared)

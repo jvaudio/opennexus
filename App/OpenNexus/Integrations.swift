@@ -357,8 +357,9 @@ final class Integrations: NSObject {
             NewDocument.make(model: doc)
             return
         }
-        guard case .items(let items) = result, !items.isEmpty else { return }
-        let url = target ?? defaultCaptureTarget()
+        let items = result.items
+        guard !items.isEmpty else { return }
+        let url = result.destination(target ?? defaultCaptureTarget(), inbox: Inbox.url)
         if url == Inbox.url { Inbox.ensure() }
         let wasOpen = NSDocumentController.shared.document(for: url)
         NSDocumentController.shared.openDocument(withContentsOf: url, display: false) { doc, _, _ in
@@ -408,7 +409,14 @@ extension Integrations {
         guard let text = pb.string(forType: .string), !text.isEmpty else { return }
         if let (ic, _) = Interchange.parsePasted(text, title: "Selection") {
             var report = ImportReport(source: "Selection", format: "Text")
-            NewDocument.make(model: DocumentModel(canvases: CanvasBuilder.build([ic], report: &report)))
+            let canvas = CanvasBuilder.build(ic, id: "c1", report: &report)
+            do {
+                try LongestChain.check(canvas, rootIsStep: !ic.synthesizedRoot, name: "Selection")
+            } catch let failure {
+                error.pointee = "\(failure)" as NSString
+                return
+            }
+            NewDocument.make(model: DocumentModel(canvases: [canvas]))
         } else {
             var c = Canvas(id: "c1", title: "", rootText: text.trimmingCharacters(in: .whitespacesAndNewlines))
             CanvasController.applyDefaults(&c, prefs: prefs)

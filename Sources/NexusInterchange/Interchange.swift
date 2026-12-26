@@ -202,10 +202,17 @@ public enum Interchange {
         let base = ((name as NSString).lastPathComponent as NSString).deletingPathExtension
         if let data, data.isEmpty, files == nil { throw ImportError.empty(name) }
         var report = ImportReport(source: (name as NSString).lastPathComponent, format: format.title)
-        func one(_ ic: ICanvas) -> Imported {
-            if report.sheets == 0 { report.sheets = 1 }
-            let canvases = CanvasBuilder.build([ic], report: &report)
+        /// The canvases `list` makes, unless one has a chain longer than can be drawn (D914, D916).
+        func built(_ list: [ICanvas]) throws -> Imported {
+            let canvases = CanvasBuilder.build(list, report: &report)
+            for (ic, c) in zip(list, canvases) {
+                try LongestChain.check(c, rootIsStep: !ic.synthesizedRoot, name: base)
+            }
             return Imported(canvases: canvases, report: report)
+        }
+        func one(_ ic: ICanvas) throws -> Imported {
+            if report.sheets == 0 { report.sheets = 1 }
+            return try built([ic])
         }
         func text() throws -> String {
             guard let data else { throw ImportError.empty(name) }
@@ -214,33 +221,35 @@ public enum Interchange {
         switch format {
         case .xmind:
             guard let data else { throw ImportError.empty(name) }
-            return try XmindFormat.parse(data, name: report.source, timeZone: timeZone)
+            let imported = try XmindFormat.parse(data, name: report.source, timeZone: timeZone)
+            for c in imported.canvases { try LongestChain.check(c, name: base) }
+            return imported
         case .opml:
             guard let data else { throw ImportError.empty(name) }
-            return one(try OPMLFormat.parse(data, name: report.source, report: &report))
+            return try one(OPMLFormat.parse(data, name: report.source, report: &report))
         case .markdown:
-            return one(MarkdownFormat.parse(try text(), title: base, report: &report, sourceLines: sourceLines))
+            return try one(MarkdownFormat.parse(text(), title: base, report: &report, sourceLines: sourceLines))
         case .text:
-            return one(IndentedText.parse(try text(), title: base))
+            return try one(IndentedText.parse(text(), title: base))
         case .mermaid:
-            return one(try MermaidFormat.parse(try text(), title: base, report: &report))
+            return try one(MermaidFormat.parse(text(), title: base, report: &report))
         case .plantuml:
-            return one(try PlantUMLFormat.parse(try text(), title: base, report: &report))
+            return try one(PlantUMLFormat.parse(text(), title: base, report: &report))
         case .drawio:
             guard let data else { throw ImportError.empty(name) }
             let list = try DrawIOFormat.parse(data, name: report.source, report: &report)
             guard !list.isEmpty else { throw ImportError.invalid(name, "no diagrams") }
-            return Imported(canvases: CanvasBuilder.build(list, report: &report), report: report)
+            return try built(list)
         case .freemind:
             guard let data else { throw ImportError.empty(name) }
-            return one(try FreeMindFormat.parse(data, name: report.source, report: &report))
+            return try one(FreeMindFormat.parse(data, name: report.source, report: &report))
         case .mindmanager:
             guard let data else { throw ImportError.empty(name) }
-            return one(try MindManagerFormat.parse(data, name: report.source, report: &report))
+            return try one(MindManagerFormat.parse(data, name: report.source, report: &report))
         case .mindnode:
             let f = try files ?? data.map { try Zip.read($0) } ?? [:]
             let list = try MindNodeFormat.parse(files: f, name: report.source, report: &report)
-            return Imported(canvases: CanvasBuilder.build(list, report: &report), report: report)
+            return try built(list)
         case .textbundle:
             let f = try files ?? data.map { try Zip.read($0) } ?? [:]
             guard
@@ -248,10 +257,10 @@ public enum Interchange {
                     ["text.md", "text.markdown", "text.txt"].contains(($0.key as NSString).lastPathComponent)
                 })?.value
             else { throw ImportError.invalid(name, "no text.md inside") }
-            return one(MarkdownFormat.parse(String(decoding: md, as: UTF8.self), title: base, report: &report))
+            return try one(MarkdownFormat.parse(String(decoding: md, as: UTF8.self), title: base, report: &report))
         case .docx:
             guard let data else { throw ImportError.empty(name) }
-            return one(try WordFormat.parse(data, name: base, report: &report))
+            return try one(WordFormat.parse(data, name: base, report: &report))
         case .json:
             guard let data else { throw ImportError.empty(name) }
             let doc = try DocumentJSON.parse(data, name: report.source)
@@ -266,7 +275,9 @@ public enum Interchange {
             }
         case .image:
             guard let data else { throw ImportError.empty(name) }
-            return try ImageOutline.read(data, name: report.source).imported(source: report.source)
+            let imported = try ImageOutline.read(data, name: report.source).imported(source: report.source)
+            for c in imported.canvases { try LongestChain.check(c, name: base) }
+            return imported
         case .yaml, .csv:
             throw ImportError.unrecognised(name)
         }

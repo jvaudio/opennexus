@@ -363,7 +363,16 @@ public enum MermaidFormat {
         }
         var children: [String: [String]] = [:]
         for ref in g.order { if let p = parent[ref] { children[p.0, default: []].append(ref) } }
-        func topic(_ ref: String) -> ITopic {
+        // Every topic after the one it is under, so that read backwards each comes when all of its own are
+        // made. A step may be thousands from the first, too many for a function that calls itself.
+        var order = sources
+        var at = 0
+        while at < order.count {
+            order += children[order[at]] ?? []
+            at += 1
+        }
+        var made: [String: ITopic] = [:]
+        for ref in order.reversed() {
             var t = ITopic(g.text[ref] ?? ref, ref: ref)
             switch g.shape[ref] {
             case "stadium", "circle": t.nodeType = .start
@@ -373,22 +382,14 @@ public enum MermaidFormat {
             default: t.nodeType = DiagramDescriptor[type].importKind
             }
             t.edgeLabel = parent[ref].flatMap { $0.1.isEmpty ? nil : $0.1 }
-            t.children = (children[ref] ?? []).map(topic)
-            return t
+            if let own = children[ref] { t.children = own.compactMap { made.removeValue(forKey: $0) } }
+            // A start step's last children are often end steps: a stadium with nothing under it is an end.
+            if t.children.isEmpty, t.nodeType == .start, ref != sources.first { t.nodeType = .end }
+            made[ref] = t
         }
-        var root: ITopic
-        if sources.count == 1 {
-            root = topic(sources[0])
-        } else {
-            root = ITopic(title, children: sources.map(topic))
-        }
+        let tops = sources.compactMap { made[$0] }
+        let root = tops.count == 1 ? tops[0] : ITopic(title, children: tops)
         let synthesized = sources.count != 1
-        // A start step's last children are often end steps; mark stadium leaves as ends.
-        func ends(_ t: inout ITopic) {
-            for i in t.children.indices { ends(&t.children[i]) }
-            if t.children.isEmpty, t.nodeType == .start, t.ref != sources.first { t.nodeType = .end }
-        }
-        ends(&root)
         var ic = ICanvas(title: title, root: root)
         ic.synthesizedRoot = synthesized
         ic.type = type

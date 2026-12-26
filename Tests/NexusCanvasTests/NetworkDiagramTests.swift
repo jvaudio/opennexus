@@ -371,6 +371,48 @@ import Testing
         }
     }
 
+    /// A pasted chain longer than a document is opened with comes whole, in trees that are not too deep where
+    /// they land, joined as they were (OPN-459, D912).
+    @Test func aLongChainPastesWhole() throws {
+        // The topic it is pasted under is a step too (D914).
+        let n = LongestChain.limit - 1
+        let text = "flowchart TD\n" + (1..<n).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        for atPoint in [false, true] {
+            let h = CanvasHarness(model: .blank(type: .flowchart, title: "Branch"), width: 1200, height: 800)
+            h.controller.pasteboard = MemoryPasteboard()
+            h.controller.pasteboard.setString(text, forType: .string)
+            if atPoint { h.controller.paste(at: CGPoint(x: 400, y: 300)) } else { h.controller.paste() }
+            let c = h.canvas
+            let steps = c.nodes.keys.filter { $0 != c.root }
+            let parents = c.parentMap()
+            #expect(steps.count == n)
+            let underAStep = steps.filter { id in parents[id] != nil && parents[id] != c.root }
+            #expect(underAStep.count + c.relationships.count == n - 1)
+            let tallest = c.tops.map { c.height(of: $0) }.max() ?? 0
+            #expect(tallest < Canvas.maxDepth)
+            var opened = c
+            let repairs = opened.repair()
+            #expect(repairs.isEmpty)
+        }
+    }
+
+    /// A paste that would make a chain over the limit is refused in the words an import has (D914), and
+    /// changes nothing.
+    @Test func aChainTooLongIsNotPasted() {
+        let text = "flowchart TD\n" + (1...LongestChain.limit).map { "a\($0) --> a\($0 + 1)\n" }.joined()
+        for atPoint in [false, true] {
+            let h = CanvasHarness(model: .blank(type: .flowchart, title: "Branch"), width: 1200, height: 800)
+            h.controller.pasteboard = MemoryPasteboard()
+            h.controller.pasteboard.setString(text, forType: .string)
+            let before = h.canvas
+            if atPoint { h.controller.paste(at: CGPoint(x: 400, y: 300)) } else { h.controller.paste() }
+            #expect(h.canvas == before)
+            #expect(
+                h.controller.toast?.text
+                    == "Clipboard: it has a chain of more than \(LongestChain.limit) topics, each joined to the next")
+        }
+    }
+
     /// While a name is being edited the slash menu leaves out what wraps or sits beside a topic: it
     /// can't be made there (D883). In Select mode it is all there.
     @Test func boundariesAreNotOfferedWhileEditing() throws {

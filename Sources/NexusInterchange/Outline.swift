@@ -593,16 +593,32 @@ public enum OPMLFormat {
         guard root.localName == "opml", let body = root.kid("body") else {
             throw ImportError.invalid(name, "no OPML body")
         }
+        /// A topic without those under it.
         func topic(_ e: XMLElement) -> ITopic {
             var t = ITopic(e.attr("text") ?? e.attr("title") ?? "")
             t.note = e.attr("_note")
             t.link = e.attr("url") ?? e.attr("htmlUrl") ?? e.attr("xmlUrl")
             if let s = e.attr("_status") { t.todo = s == "checked" }
             readExtensions(e, into: &t, report: &report)
-            t.children = e.kids("outline").map(topic)
             return t
         }
-        let tops = body.kids("outline").map(topic)
+        // A list and not a function that calls itself: 100 levels of it ran out of a 512 KB stack in debug, which is
+        // what the iPad's import has (OPN-459).
+        var read: [(topic: ITopic, parent: Int)] = []
+        var left = body.kids("outline").reversed().map { ($0, -1) }
+        while let (e, parent) = left.popLast() {
+            let at = read.count
+            read.append((topic(e), parent))
+            left += e.kids("outline").reversed().map { ($0, at) }
+        }
+        // From the last back, so that a topic's own are whole before it goes under its parent.
+        var under: [Int: [ITopic]] = [:]
+        for (i, one) in read.enumerated().reversed() {
+            var t = one.topic
+            t.children = (under.removeValue(forKey: i) ?? []).reversed()
+            under[one.parent, default: []].append(t)
+        }
+        let tops = Array((under[-1] ?? []).reversed())
         let title = root.kid("head")?.kid("title")?.stringValue?.trimmed ?? ""
         var r: ITopic
         if tops.count == 1 {
