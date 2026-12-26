@@ -474,8 +474,8 @@ public final class TouchDocument: UIDocument {
 
     /// `UIDocument` reverts to the file when another writer replaces it (a synced folder's
     /// copy), which would drop undo and the edits not yet saved; an open document merges the
-    /// change instead, as `presentedItemDidChange` does (D114, D409). `mergeFromDisk` makes
-    /// its own coordinated read.
+    /// change instead, as `presentedItemDidChange` does (D114, D409). `mergeFromDisk` reads
+    /// the file itself.
     public nonisolated override func revert(toContentsOf url: URL, completionHandler: ((Bool) -> Void)? = nil) {
         nonisolated(unsafe) let (me, done) = (self, completionHandler)
         DispatchQueue.main.async {
@@ -509,16 +509,11 @@ public final class TouchDocument: UIDocument {
     /// The saves that were asked for meanwhile.
     private var afterMerge: [@MainActor () -> Void] = []
 
-    /// What the document's own file holds now.
+    /// What the document's own file holds now. Never waits for a save (`SessionFile.look`).
     private func fileOnDisk() -> SessionFile.OnDisk {
-        look = nil
-        var found = SessionFile.OnDisk.unreadable
-        var error: NSError?
-        NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: fileURL, options: [], error: &error) { u in
-            look = SessionFile.KnownFile(at: u)
-            found = SessionFile.onDisk(at: u)
-        }
-        return found
+        let found = SessionFile.look(store, at: fileURL) { [weak self] in self?.mergeFromDisk() }
+        look = found.look
+        return found.file
     }
 
     /// The file as it was just before it was last looked into.

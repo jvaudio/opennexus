@@ -39,6 +39,13 @@ extension CanvasController {
         builder.measurer.clearCache()
     }
 
+    /// Says something that names some of the document's content. Not over a locked document: what's said may have
+    /// waited, and the document locked meanwhile.
+    public func showContentToast(_ text: String) {
+        guard !store.isLocked else { return }
+        showToast(text)
+    }
+
     // MARK: Commands from outside (Shortcuts, Siri)
 
     /// Why a command from outside the app doesn't run now: the consent sheet asks about the map as the

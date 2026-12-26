@@ -1385,9 +1385,10 @@ open class FileBaseDocument: NSDocument {
     /// that the save has both. Not during a save, whose own check finds it.
     public func takeUnreported() {
         guard let fileURL, saveCheck.isIdle, takesUnreported, store.ai.fileDoubt != .sealed else { return }
-        if SessionFile.isChanged(store, at: fileURL, saveCheck) == true { return mergeFromDisk() }
+        // When it can't be told, it's read too.
+        guard SessionFile.isChanged(store, at: fileURL, saveCheck) == false else { return mergeFromDisk() }
         // Its date is another only because AppKit wasn't told.
-        if SessionFile.isChanged(store, at: fileURL, saveCheck) == false { noteFileDate() }
+        noteFileDate()
     }
     /// Off while a document that's locking saves: what it holds is sealed by then, and a change found now is for
     /// the unlock.
@@ -1493,6 +1494,7 @@ open class FileBaseDocument: NSDocument {
     }
 
     // MARK: Changes made elsewhere (OPN-514)
+    // Nothing here waits on the main thread for the file: not for AppKit's own save, which goes on there.
 
     /// Asks for the password that the file was given elsewhere, and says whether it could. The app does.
     open func askForFilePassword() -> Bool { false }
@@ -1501,17 +1503,13 @@ open class FileBaseDocument: NSDocument {
     /// The file as it was just before it was last looked into.
     private var look: SessionFile.KnownFile?
 
-    /// What the document's own file holds now.
+    /// What the document's own file holds now. Never waits for a save (`SessionFile.look`).
     public func fileOnDisk() -> SessionFile.OnDisk {
         look = nil
         guard let url = fileURL else { return .missing }
-        var found = SessionFile.OnDisk.unreadable
-        var error: NSError?
-        NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: url, options: [], error: &error) { u in
-            look = SessionFile.KnownFile(at: u)
-            found = SessionFile.onDisk(at: u)
-        }
-        return found
+        let found = SessionFile.look(store, at: url) { [weak self] in self?.mergeFromDisk() }
+        look = found.look
+        return found.file
     }
 
     /// The file changed, or may have: what it holds is merged with the window's edits, and its AI lock taken.

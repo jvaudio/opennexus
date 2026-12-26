@@ -258,6 +258,17 @@ final class StandInNoteRecorder: NoteRecorder {
         #expect(!measured().contains("Pricing"))
     }
 
+    /// What was still to be said of a merge names topics: a lock in between, and it isn't said.
+    @Test func whatNamesTopicsIsntSaidOverALock() {
+        let h = CanvasHarness(model: launchPlanDocument())
+        h.controller.showContentToast("Kept your version of Pricing")
+        #expect(h.controller.toast?.text == "Kept your version of Pricing")
+        h.store.seal(showing: AILockTests.placeholder(h.canvas.root))
+        #expect(h.controller.toast == nil)
+        h.controller.showContentToast("Kept your version of Pricing")
+        #expect(h.controller.toast == nil)
+    }
+
     // MARK: Commands from outside (OPN-506)
 
     /// While the consent sheet asks, or the document is locked, Run Command does nothing and says why; it

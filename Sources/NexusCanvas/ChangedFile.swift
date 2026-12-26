@@ -36,8 +36,39 @@ extension SessionFile {
     public enum OnDisk: Sendable {
         case missing
         case unreadable
+        /// It's in iCloud only, and on its way here.
+        case away
         case document(DocumentModel)
         case sealed([String: Data])
+    }
+
+    /// The file as a document looks at it on the main thread, and how it was just before it was read. Not through
+    /// `NSFileCoordinator`, which waits for whoever writes the file: a save of the document's own, or another writer
+    /// that waits for the document to let go of it, and both of those need the main thread. So a file may be read
+    /// half written. Then it can't be read, or holds a part of the change, and in both cases it's another file than
+    /// the one that was looked at once it's whole: the next word of it, or the next save, reads it again.
+    /// Nor does it wait for iCloud: what isn't here is fetched, and `again` is called once it is.
+    public static func look(_ store: DocumentStore, at url: URL, again: @escaping @MainActor () -> Void) -> (
+        file: OnDisk, look: KnownFile?
+    ) {
+        if CloudDownload.isAway(url) {
+            fetch(store, url, again)
+            return (.away, nil)
+        }
+        let look = KnownFile(at: url)
+        return (onDisk(at: url), look)
+    }
+
+    private static func fetch(_ store: DocumentStore, _ url: URL, _ again: @escaping @MainActor () -> Void) {
+        guard !store.isFetching else { return }
+        store.isFetching = true
+        Task {
+            let isHere = (try? await CloudDownload.download(url)) != nil
+            store.isFetching = false
+            if isHere { return again() }
+            // It can't be had now, as when it can't be read: the person may save over it, with the lock (D927).
+            if store.ai.fileDoubt == .changed, !store.ai.sealed { store.doubtFile(.unread) }
+        }
     }
 
     public static func onDisk(at url: URL) -> OnDisk {
@@ -131,6 +162,8 @@ extension SessionFile {
         switch opened(store, file) {
         case .document(let doc): return doc
         case .sealed: store.doubtFile(.sealed)
+        // It's read once it's here, and nothing is saved until then.
+        case .away: if store.ai.fileDoubt != .sealed { store.doubtFile(.changed) }
         // What it held when it was last seen may still come back.
         case .unreadable: if store.ai.fileDoubt != .sealed { store.doubtFile(.unread) }
         case .missing:
@@ -165,7 +198,8 @@ extension SessionFile {
     ) -> [String: Data]? {
         switch file {
         case .missing, .unreadable: return nil
-        case .document:
+        case .document, .away:
+            if case .away = file, store.ai.fileDoubt == .sealed { return nil }
             store.doubtFile(.changed)
             return nil
         case .sealed(let files):
@@ -251,10 +285,21 @@ extension SessionFile {
         }
     }
 
+    /// How the document's file was when it was last read or saved here, for the one that's at `url` now. A document
+    /// that was renamed or moved took its file along, so it's known there too; with a file at the place from
+    /// before as well, it isn't certain which is which (OPN-538).
+    static func known(_ store: DocumentStore, at url: URL) -> KnownFile? {
+        guard let known = store.knownFile else { return nil }
+        if isSamePlace(known.url, url) { return known }
+        guard isMissing(known.url), !isMissing(url) else { return nil }
+        store.knownFile?.url = url
+        return store.knownFile
+    }
+
     /// The document's file at `url` isn't the one that was last read or saved here, nor what `check` says was just
     /// written. Nil when that can't be told, as none is known there.
     static func isChanged(_ store: DocumentStore, at url: URL, _ check: SaveCheck) -> Bool? {
-        guard let known = store.knownFile, isSamePlace(known.url, url) else { return nil }
+        guard let known = known(store, at: url) else { return nil }
         guard let now = FileStamp(at: url) else { return false }
         return now != known.stamp && !check.isOwn(now)
     }
@@ -340,7 +385,7 @@ extension SessionFile {
         let underWay = store.savingAs.values.compactMap { $0 }
         let held = [sealed.flatMap { PackageCrypto.info($0) }, store.sealedBefore?.info].compactMap { $0 }
         // A file that can't be read is saved over (D927), if it's the one that was looked at.
-        let last = store.knownFile.flatMap { isSamePlace($0.url, url) ? $0.stamp : nil }
+        let last = known(store, at: url)?.stamp
         return FileCheck(
             url: url, known: keys + store.fileInfos + underWay + held, start: last ?? FileStamp(at: url))
     }

@@ -220,14 +220,14 @@ final class NexusDocument: FileBaseDocument {
         // Sync's merges (M45) say so, and point at the clashes they kept this Mac's side of.
         // One toast replaces another, so the later one names this Mac's clashes too.
         if SyncCenter.shared.fromSync(url) {
-            controller?.showToast(
+            controller?.showContentToast(
                 conflicts.isEmpty
                     ? Loc.t("Updated from sync · ⌘Z undoes")
                     : Loc.f("Updated from sync · kept your version of %@", kept))
             Task {
                 guard let p = await SyncCenter.shared.pendingConflict(for: url), !p.clashes.isEmpty else { return }
                 let count = Loc.n("%lld conflict", "%lld conflicts", p.clashes.count)
-                controller?.showToast(
+                controller?.showContentToast(
                     conflicts.isEmpty
                         ? Loc.f("Updated from sync · %@ kept your version: File › Resolve Conflicts…", count)
                         : Loc.f(
@@ -236,7 +236,7 @@ final class NexusDocument: FileBaseDocument {
             }
             return
         }
-        controller?.showToast(
+        controller?.showContentToast(
             conflicts.isEmpty
                 ? Loc.t("Updated from disk · ⌘Z undoes") : Loc.f("Updated from disk · kept your version of %@", kept))
     }
