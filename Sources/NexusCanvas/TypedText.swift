@@ -18,7 +18,7 @@ public enum TypedText {
 }
 
 /// How long a document has gone unused, for the idle lock (Settings › Files). An edit is use, and
-/// so is typing that isn't an edit yet (D882).
+/// so is typing that isn't an edit yet (D882), and a recording that is running.
 public struct IdleClock {
     public private(set) var lastUse: Date
     private var revision = -1
@@ -26,10 +26,10 @@ public struct IdleClock {
 
     public init(now: Date = Date()) { lastUse = now }
 
-    /// The document as it is now. `typed`: its windows' `typedCount`s together. True when it was
-    /// edited since the last look.
+    /// The document as it is now. `typed`: its windows' `typedCount`s together; `recording`: one of
+    /// them listens for Record to Map. True when it was edited since the last look.
     @discardableResult
-    public mutating func look(revision: Int, typed: Int, now: Date = Date()) -> Bool {
+    public mutating func look(revision: Int, typed: Int, recording: Bool = false, now: Date = Date()) -> Bool {
         let edited = revision != self.revision
         if edited || typed != self.typed { lastUse = now }
         self.revision = revision

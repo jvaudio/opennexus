@@ -170,6 +170,16 @@ public final class CanvasController {
     @ObservationIgnored public var isolateZone: String?
     /// An AI+ sheet (translate, mask, sticker, record, remove background).
     public internal(set) var aiSheet: AISheet?
+    /// Record to Map, while it listens. Here and not in its sheet, so that the document's lock can stop it.
+    public internal(set) var recording: RecordingSession?
+    /// Why the last recording couldn't start.
+    public internal(set) var recordingError: String?
+    /// The document was locked during a recording, until the person has read so.
+    public internal(set) var recordingStopped = false
+    /// The system's models behind the AI sheets and Image to Map.
+    @ObservationIgnored var mediaAI = MediaAI()
+    /// How often the document was sealed: what was asked for before doesn't arrive after.
+    @ObservationIgnored private(set) var aiSeals = 0
     // Files, import and export (M7).
     public internal(set) var exportState: ExportState?
     public internal(set) var mapShot: MapShotState? {
@@ -944,4 +954,7 @@ public final class CanvasController {
             if self?.toast?.serial == serial { self?.toast = nil }
         }
     }
+
+    /// What AI says in a toast. `progress`: how far a request is. `seals`: `aiSeals` when it was asked.
+    func sayAI(_ text: String, progress: Bool = false, since seals: Int? = nil) { showToast(text) }
 }

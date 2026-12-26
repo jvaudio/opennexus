@@ -2,7 +2,9 @@ import CoreGraphics
 import Foundation
 import NexusAI
 import NexusCore
+import NexusInterchange
 import NexusScene
+import Observation
 
 /// The AI+ sheets (artboard 52).
 public enum AISheet: Equatable, Sendable {
@@ -13,6 +15,46 @@ public enum AISheet: Equatable, Sendable {
     case removeBackground(NodeID)
 }
 
+/// The system's own models behind the AI sheets and Image to Map, so that tests can stand in for each.
+@MainActor
+struct MediaAI {
+    typealias ReadImage = @MainActor (
+        _ data: Data, _ name: String, _ refine: Bool, _ progress: (@Sendable (Int, Int) -> Void)?,
+        _ grouping: (@Sendable () -> Void)?
+    ) async throws -> Imported
+
+    var recorder: @MainActor () -> any MapRecording = { MapRecorder() }
+    var translate: @MainActor ([String], Locale.Language, Locale.Language) async throws -> [String: String] = {
+        try await MapTranslator.translate($0, from: $1, to: $2)
+    }
+    var cutOut: @MainActor (Data) async throws -> Data = { try await SubjectLift.removeBackground($0) }
+    var readImage: ReadImage = {
+        try await ImageToMap.importImage($0, name: $1, refine: $2, progress: $3, grouping: $4)
+    }
+}
+
+/// Record to Map while it listens: the microphone, and what was heard so far.
+@MainActor
+@Observable
+public final class RecordingSession {
+    @ObservationIgnored let recorder: any MapRecording
+    var text = ""
+    var paused = false
+    /// The last words are being written down.
+    var stopping = false
+
+    init(recorder: any MapRecording) { self.recorder = recorder }
+
+    func togglePause() {
+        if !paused {
+            recorder.pause()
+            paused = true
+        } else if (try? recorder.resume()) != nil {
+            paused = false
+        }
+    }
+}
+
 extension CanvasController {
     public func openAISheet(_ s: AISheet) {
         if mode == .edit { commitEdit() }
@@ -21,10 +63,14 @@ extension CanvasController {
         // These use Apple's frameworks, whatever provider is chosen.
         default: guard aiCanRun(onDevice: true) else { return }
         }
+        recordingError = nil
         aiSheet = s
     }
 
     public func closeAISheet() { aiSheet = nil }
+
+    /// Closes `sheet`, when its work is done, if it's still the one that's open.
+    func closeAISheet(_ sheet: AISheet) { if aiSheet == sheet { closeAISheet() } }
 
     // MARK: Translate map
 
@@ -35,19 +81,21 @@ extension CanvasController {
     public func translateMap(to target: Locale.Language, options: MapTranslator.Options) async {
         let c = canvas
         let source = mapLanguage
+        let seals = aiSeals
         do {
-            let table = try await MapTranslator.translate(MapTranslator.strings(c, options), from: source, to: target)
+            let table = try await mediaAI.translate(MapTranslator.strings(c, options), source, target)
+            // Sealed by its password meanwhile: nothing made from it comes (D730).
+            guard aiSeals == seals else { return }
             let name = Locale.current.localizedString(forLanguageCode: target.languageCode?.identifier ?? "") ?? ""
             let copy = MapTranslator.translatedCopy(
                 c, options, translations: table, id: store.model.makeCanvasID(), language: name)
             guard addCanvas(copy) else { return }
-            showToast(Loc.f("Translated to %@ · new canvas", name))
+            sayAI(Loc.f("Translated to %@ · new canvas", name))
         } catch {
-            showToast(
+            sayAI(
                 Loc.t(
                     "Translation needs the language pair installed: System Settings › General › Language & Region › Translation Languages."
-                )
-            )
+                ), since: seals)
         }
     }
 
@@ -78,18 +126,20 @@ extension CanvasController {
     public func makeMaskedCopy(_ hits: [Masker.Hit]) {
         let copy = Masker.maskedCopy(canvas, hits: hits, id: store.model.makeCanvasID(), options: maskOptions)
         guard addCanvas(copy) else { return }
-        showToast(Loc.n("Masked %lld item · new canvas", "Masked %lld items · new canvas", hits.count))
+        sayAI(Loc.n("Masked %lld item · new canvas", "Masked %lld items · new canvas", hits.count))
     }
 
     // MARK: Remove background (Vision)
 
     public func removeBackground(_ id: NodeID, replace: Bool) async {
         guard let asset = canvas.nodes[id]?.image?.asset, let data = store.model.assets[asset] else {
-            showToast(Loc.t("This topic has no image"))
+            sayAI(Loc.t("This topic has no image"))
             return
         }
+        let seals = aiSeals
         do {
-            let png = try await SubjectLift.removeBackground(data)
+            let png = try await mediaAI.cutOut(data)
+            guard aiSeals == seals else { return }
             let name = storeAsset(png, ext: "png")
             perform(replace ? Loc.t("Remove Background") : Loc.t("Add Cut-out")) { e in
                 e.update(id) { n in
@@ -101,7 +151,7 @@ extension CanvasController {
                 }
             }
         } catch {
-            showToast(error.localizedDescription)
+            sayAI(error.localizedDescription, since: seals)
         }
     }
 
@@ -109,12 +159,57 @@ extension CanvasController {
 
     /// The pick lands on the topic, with its background removed.
     public func applySticker(_ png: Data, to id: NodeID) async {
-        let cut = (try? await SubjectLift.removeBackground(png)) ?? png
+        let seals = aiSeals
+        let cut = (try? await mediaAI.cutOut(png)) ?? png
+        guard aiSeals == seals else { return }
         let name = storeAsset(cut, ext: "png")
         perform(Loc.t("Make Sticker")) { e in e.update(id) { $0.sticker = AssetRef(asset: name) } }
     }
 
     // MARK: Record to map (SpeechAnalyzer)
+
+    /// Whether the microphone is listened to for this window, which counts as use of the document
+    /// (`IdleClock`). Not while the recording is paused.
+    public var isRecording: Bool { recording.map { !$0.paused } ?? false }
+
+    /// The task ends when it listens, or can't.
+    @discardableResult
+    func startRecording() -> Task<Void, Never>? {
+        guard recording == nil else { return nil }
+        recordingError = nil
+        recordingStopped = false
+        let session = RecordingSession(recorder: mediaAI.recorder())
+        let recorder = session.recorder
+        recorder.onUpdate = { [weak session] in session?.text = $0 }
+        recording = session
+        return Task { @MainActor [weak self] in
+            var failure: (any Error)?
+            do { try await recorder.start() } catch { failure = error }
+            // Stopped, or the window closed, while it started: the microphone isn't left on.
+            guard let self, self.recording === session else { return recorder.cancel() }
+            guard let failure else { return }
+            self.cancelRecording()
+            self.recordingError = Loc.f("Couldn’t start recording: %@", failure.localizedDescription)
+        }
+    }
+
+    /// Stop: what was said goes into the map. Not if the document is sealed before the last words are
+    /// written down (`dropAIContent`).
+    func stopRecording() async {
+        guard let session = recording, !session.stopping else { return }
+        session.stopping = true
+        let transcript = await session.recorder.stop()
+        guard recording === session else { return }
+        recording = nil
+        closeAISheet(.record)
+        finishRecording(transcript)
+    }
+
+    /// The microphone is released and what was heard is dropped.
+    func cancelRecording() {
+        recording?.recorder.cancel()
+        recording = nil
+    }
 
     /// The transcript becomes the root's note (one undo); key points arrive as ghosts, by
     /// themselves, so what was said isn't sent off the device whatever provider is chosen (D737).

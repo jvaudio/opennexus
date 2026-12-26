@@ -8,8 +8,8 @@ import AppKit
 
 /// What an AI request says while the canvas, which has its own place for it, isn't what the person
 /// is looking at (the Outline, the Gantt): a refusal's toast, the notice that AI can't run, and ghost
-/// ideas, in words; and, wherever its chat is out of sight, that an answer has come. The toast and the notice are the canvas's own views; only what the canvas
-/// doesn't show now is shown here, so nothing is there twice.
+/// ideas, in words; and, wherever its chat is out of sight, that an answer has come. The toast and the notice are the canvas's own views; only what the
+/// canvas doesn't show now is shown here, so nothing is there twice.
 public struct AIMessagesView: View {
     /// What there is to show.
     enum Part: Hashable, Sendable {
@@ -54,6 +54,7 @@ public struct AIMessagesView: View {
             if parts.contains(.notice) { AINoticeView(controller: controller) }
             if parts.contains(.ideas) { AIIdeasCard(controller: controller) }
             AIAnswerCard(controller: controller)
+            RecordingStoppedCard(controller: controller)
         }
         .environment(\.colorScheme, controller.theme.isDark ? .dark : .light)
     }
@@ -99,6 +100,25 @@ struct AIAnswerCard: View {
                 Button(Loc.t("Show Answer")) { controller.showAIAnswer() }
                     .buttonStyle(AIButtonStyle(fill: .black))
                 Button(Loc.t("OK")) { controller.aiAnswerWaits = nil }.buttonStyle(AIButtonStyle())
+            }
+            .padding(12)
+            .chromeMaterial(in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.separator))
+            .shadow(color: .black.opacity(0.15), radius: 14, y: 6)
+        }
+    }
+}
+
+/// The document was locked while Record to Map listened. A card and not a toast: whoever locked it, or
+/// the idle time, the person may be away when it happens.
+struct RecordingStoppedCard: View {
+    var controller: CanvasController
+
+    var body: some View {
+        if controller.recordingStopped {
+            HStack(spacing: 12) {
+                Text(Loc.t("The recording was stopped because the document was locked.")).font(.chrome(14))
+                Button(Loc.t("OK")) { controller.recordingStopped = false }.buttonStyle(AIButtonStyle(fill: .black))
             }
             .padding(12)
             .chromeMaterial(in: RoundedRectangle(cornerRadius: 12))

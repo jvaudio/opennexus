@@ -294,6 +294,27 @@ final class RoutedCanvas {
         }
         #expect(r.c.handleKey(KeyChord([.command], .character("z")), characters: "z") == .handled)
         for chord in ["cmd+q", "cmd+w", "cmd+h", "cmd+m"] { #expect(!r.h.pressEquivalent(chord), "\(chord)") }
+        let before = r.h.canvas
+        // The whole chord counts, and it's the same with the focus outside the sheet.
+        for outside in [false, true] {
+            if outside { r.h.window.makeFirstResponder(r.h.host.canvasView) }
+            #expect(r.sheet.holdsFocus == !outside)
+            for chord in ["shift+cmd+m", "ctrl+cmd+m", "shift+cmd+h", "opt+cmd+w", "ctrl+1", "ctrl+opt+1"] {
+                #expect(r.h.pressEquivalent(chord), "\(chord), outside: \(outside)")
+            }
+            for chord in ["cmd+q", "cmd+w", "cmd+h", "cmd+m"] {
+                #expect(!r.h.pressEquivalent(chord), "\(chord), outside: \(outside)")
+            }
+        }
+        for chord in ["opt+space", "tab", "delete"] { #expect(r.h.pressEquivalent(chord), "\(chord), outside") }
+        for key in "qwhm,`" {
+            #expect(r.c.handleKey(KeyChord([.command], .character(key)), characters: nil) == .ignored, "\(key)")
+            for more: Modifiers in [.shift, .control, .option] {
+                let chord = KeyChord([.command, more], .character(key))
+                #expect(r.c.handleKey(chord, characters: nil) == .handled, "\(chord)")
+            }
+        }
+        #expect(r.h.canvas == before)
         #expect(r.c.aiConsent != nil && r.settings.consent(for: "openai") == nil)
     }
 

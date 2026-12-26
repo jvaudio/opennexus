@@ -310,6 +310,29 @@ import Testing
         #expect(!use.isIdle(minutes: 5, now: at(11)) && !use.isIdle(minutes: 0, now: at(99)))
     }
 
+    /// So does Record to Map while it listens; paused, it doesn't.
+    @Test func recordingCountsAsUse() async {
+        let start = Date(timeIntervalSince1970: 1_798_000_000)
+        func at(_ minutes: Double) -> Date { start.addingTimeInterval(minutes * 60) }
+        var use = IdleClock(now: start)
+        func look(_ minutes: Double) {
+            use.look(
+                revision: h.store.revision, typed: h.controller.typedCount, recording: h.controller.isRecording,
+                now: at(minutes))
+        }
+        look(0)
+        h.controller.mediaAI.recorder = { StandInRecorder() }
+        await h.controller.startRecording()?.value
+        look(9)
+        #expect(!use.isIdle(minutes: 5, now: at(10)), "listening for ten minutes")
+        h.controller.recording?.togglePause()
+        look(14)
+        #expect(use.isIdle(minutes: 5, now: at(15)), "paused six minutes ago")
+        h.controller.recording?.togglePause()
+        look(16)
+        #expect(!use.isIdle(minutes: 5, now: at(17)), "listening again")
+    }
+
     // MARK: The note's and the legend's popovers
 
     @Test func aNoteIsSavedWithItsPopoverStillOpen() {
