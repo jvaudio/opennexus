@@ -141,8 +141,13 @@ extension Scene {
             let curve = RelationshipGeometry.reach(r.relationship, from: a, to: b, t: t)?.line
             return strips.touch((curve ?? a.union(b).insetBy(dx: -8, dy: -8)).insetBy(dx: -room.x, dy: -room.y))
         }
-        // A cap and half a line reach no further from the line than this.
-        let past = 12 + 4 * r.relationship.width
+        // A cap and half a line reach no further from the line than this, and nor does a label the router
+        // kept no place for: one being typed on a line that had none.
+        var past = (x: 12 + 4 * r.relationship.width, y: 12 + 4 * r.relationship.width)
+        if route.label == nil, !r.relationship.label.isEmpty {
+            let room = Self.room(r)
+            past = (Double(room.x), Double(room.y))
+        }
         if let label = route.label {
             let (x, y) = (Double(label.x), Double(label.y))
             let w = Double(Self.mostLabelWidth(r)) / 2 + Double(Self.flagWidth)
@@ -157,8 +162,8 @@ extension Scene {
                 let (x0, y0) = (p[i - 1].x.native, p[i - 1].y.native)
                 let (x1, y1) = (p[i].x.native, p[i].y.native)
                 if strips.touch(
-                    (x0 < x1 ? x0 : x1) - past, (y0 < y1 ? y0 : y1) - past, (x0 < x1 ? x1 : x0) + past,
-                    (y0 < y1 ? y1 : y0) + past)
+                    (x0 < x1 ? x0 : x1) - past.x, (y0 < y1 ? y0 : y1) - past.y, (x0 < x1 ? x1 : x0) + past.x,
+                    (y0 < y1 ? y1 : y0) + past.y)
                 {
                     return true
                 }
@@ -202,12 +207,12 @@ extension Scene {
             }
         }
         let at = g.label ?? g.point(at: Self.labelAt(r.relationship))
-        // The router's place for a label is where it is drawn.
+        // The router's place for a label is where it is drawn; any other may be moved off topics.
         let label = CGRect(origin: at, size: .zero).insetBy(
-            dx: -room.x, dy: g.route == nil ? -room.y : -Self.labelHeight / 2)
+            dx: -room.x, dy: g.route == nil || g.label == nil ? -room.y : -Self.labelHeight / 2)
         if !r.relationship.label.isEmpty, nearby.contains(where: { strips[$0].rect.intersects(label) }) {
             let size = Self.labelSize(r.relationship)
-            var chip = labelRect(of: r, g, size: size, frames: g.route == nil ? beside(label) : [])
+            var chip = labelRect(of: r, g, size: size, frames: g.route == nil || g.label == nil ? beside(label) : [])
             if r.flagged { chip.size.width += Self.flagWidth }
             let radius: CGFloat = r.flagged ? 5 : r.relationship.labelStyle == "boxed" ? 4 : 11
             for i in nearby where chip.intersects(strips[i].rect) {
@@ -242,8 +247,18 @@ extension Scene {
     /// the first such place from the left, `x` being the furthest left.
     static func leastCovered(_ x: CGFloat, width: CGFloat, in strip: CGRect, by labels: [CGRect]) -> CGFloat {
         let last = max(x, strip.maxX - width)
+        let sorted = labels.sorted { $0.minX < $1.minX }
         func covered(_ x: CGFloat) -> CGFloat {
-            labels.reduce(0) { $0 + max(0, min($1.maxX, x + width) - max($1.minX, x)) }
+            // What two labels cover counts once.
+            var (sum, reached) = (CGFloat(0), x)
+            for r in sorted {
+                let (start, end) = (max(r.minX, reached), min(r.maxX, x + width))
+                if end > start {
+                    sum += end - start
+                    reached = end
+                }
+            }
+            return sum
         }
         // How much is covered changes evenly between places where an end meets a label's.
         let ends = labels.flatMap { [$0.minX - width, $0.maxX, $0.minX, $0.maxX - width] }

@@ -116,8 +116,12 @@ extension RankPlanner {
         @exclusivity(unchecked) var places, starts, cost, last: Ints
         /// By rank passed and place: the place in the rank before it.
         @exclusivity(unchecked) var from: Ints
-        @exclusivity(unchecked) var spare, spareToo, item, was: Ints
+        @exclusivity(unchecked) var spare, spareToo, item: Ints
+        /// By rank passed: where the line was.
+        @exclusivity(unchecked) var was: Ints
         @exclusivity(unchecked) var room = 0
+        @exclusivity(unchecked) var ranks = 0
+        @exclusivity(unchecked) var table = 0
 
         init(_ count: Int, _ scratch: RankScratch) {
             hit = scratch.take(count)
@@ -126,23 +130,42 @@ extension RankPlanner {
             (from, spare, spareToo, item, was) = (hit, hit, hit, hit, hit)
         }
 
+        /// Room for `count` places to look at, for a line that passes `ranks` ranks.
         func makeRoom(_ count: Int, _ ranks: Int, _ scratch: RankScratch) {
-            guard count * ranks > room else { return }
-            room = 2 * count * ranks
-            places = scratch.take(room)
-            starts = scratch.take(room)
-            cost = scratch.take(room)
-            last = scratch.take(room)
-            from = scratch.take(room)
-            spare = scratch.take(room)
-            spareToo = scratch.take(room)
-            item = scratch.take(room)
-            was = scratch.take(room)
+            if count > room {
+                room = 2 * count
+                places = scratch.take(room)
+                starts = scratch.take(room)
+                cost = scratch.take(room)
+                last = scratch.take(room)
+                spare = scratch.take(room)
+                spareToo = scratch.take(room)
+                item = scratch.take(room)
+            }
+            if ranks > self.ranks {
+                self.ranks = 2 * ranks
+                was = scratch.take(self.ranks)
+            }
+        }
+
+        /// Room for `from`, if that isn't more than there may be.
+        func makeTable(_ count: Int, _ ranks: Int, _ scratch: RankScratch) -> Bool {
+            let size = count * ranks
+            if size > RankPlanner.mostPlaces { return false }
+            if size > table {
+                table = min(2 * size, RankPlanner.mostPlaces)
+                from = scratch.take(table)
+            }
+            return true
         }
     }
 
     /// The most ranks times boxes looked at for a line that goes through a box whatever it does.
     static let mostLookedAt = 16
+
+    /// The most ranks times places kept for one line's way round. A line with more to choose from is left as
+    /// it is.
+    static let mostPlaces = 4_000_000
 
     /// Path `l` keeps off the boxes of boundaries it isn't in, if it can.
     func keepOff(_ boxes: RankRouter.Boundaries, _ d: Detours, _ l: Int) {
@@ -153,7 +176,7 @@ extension RankPlanner {
         // Going round some may lead through others: those are gone round too, next time.
         var tries = 0
         while found.times > found.sure && tries < 3 {
-            goRound(boxes, d, found.boxes, l)
+            guard goRound(boxes, d, found.boxes, l) else { return }
             let now = inTheWay(boxes, l, into: d.hit)
             if now.times >= found.times {
                 var k = 1
@@ -182,8 +205,9 @@ extension RankPlanner {
     }
 
     /// New places for path `l` in the ranks it passes, looking beside the `hits` boxes in its way:
-    /// through as few boxes as can be, then as short and as straight. The old ones are kept in `was`.
-    func goRound(_ boxes: RankRouter.Boundaries, _ d: Detours, _ hits: Int, _ l: Int) {
+    /// through as few boxes as can be, then as short and as straight. The old ones are kept in `was`. False
+    /// if there are too many places to choose from, and the path is as it was.
+    func goRound(_ boxes: RankRouter.Boundaries, _ d: Detours, _ hits: Int, _ l: Int) -> Bool {
         let margin = RankRouter.boxMargin
         let passed = steps[l] - 1
         let (k0, w) = (first[l], way[l])
@@ -191,7 +215,7 @@ extension RankPlanner {
         let r0 = w == 1 ? channel[l] : channel[l] - 1
         let seeds = 2 + 2 * hits
         d.makeRoom(seeds * (2 * passed + 1) + 1, passed + 1, scratch)
-        let (places, starts, cost, last, from) = (d.places, d.starts, d.cost, d.last, d.from)
+        let (places, starts, cost, last) = (d.places, d.starts, d.cost, d.last)
         var (least, most) = (start < end ? start : end, start < end ? end : start)
         var i = 0
         while i < hits {
@@ -265,6 +289,9 @@ extension RankPlanner {
             }
             i += 1
         }
+
+        guard d.makeTable(count, passed + 1, scratch) else { return false }
+        let from = d.from
 
         // Rank by rank, the least it costs to be at each place. A run's length and the boxes it goes
         // through both only grow with where it ends, so one look each way finds the best start.
@@ -356,6 +383,7 @@ extension RankPlanner {
             place[k0 + k] = places[p]
             k -= 1
         }
+        return true
     }
 
     /// The straight stretch each gap needs at its ends for the boxes that reach into it, where a line

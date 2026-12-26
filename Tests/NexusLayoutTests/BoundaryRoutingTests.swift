@@ -202,6 +202,49 @@ import Testing
         }
     }
 
+    /// A line past a chain of `ranks` nodes, `size` giving each one's half width, with a boundary round the
+    /// middle one that reaches further out than the line would run.
+    static func pastAChain(_ ranks: Int, size: (Int) -> Int) -> RankPlanner {
+        let nodes = (0..<ranks).map { i in
+            let half = CGFloat(size(i))
+            return RankRouter.Node(id: NodeID("n\(i)"), rank: i, across: -half...half)
+        }
+        let planner = RankPlanner(
+            nodes: nodes, links: [RankRouter.Link(id: "l", from: "n0", to: NodeID("n\(ranks - 1)"))],
+            ends: [0, ranks - 1], options: RankRouter.Options(direction: .right, rankGap: 96))
+        let scratch = RankScratch()
+        var owner = Array(repeating: -1, count: ranks)
+        owner[ranks / 2] = 0
+        let far = 2 * (0..<ranks).map(size).max()! + 200
+        planner.boundaries = RankRouter.Boundaries(
+            count: 1, owner: scratch.copy(owner), parent: scratch.copy([-1]), first: scratch.copy([ranks / 2]),
+            last: scratch.copy([ranks / 2]), low: scratch.copy([-far]), high: scratch.copy([far]),
+            before: scratch.copy([28]), after: scratch.copy([28]), byLow: scratch.copy([0]), scratch: scratch)
+        planner.run()
+        return planner
+    }
+
+    /// The way round a boundary for a line past a thousand ranks is found in little memory: what is kept for
+    /// each rank is only the places the line could be at.
+    @Test func aLongWayRoundTakesLittleRoom() {
+        let planner = Self.pastAChain(1_000) { _ in 60 }
+        #expect(planner.count == 1 && planner.steps[0] == 999)
+        #expect(abs(planner.place[planner.first[0] + 500]) >= 320 + RankRouter.boxMargin, "it goes round")
+        print("numbers for a line past 1,000 ranks: \(planner.scratch.taken)")
+        #expect(planner.scratch.taken < 500_000)
+    }
+
+    /// Past still more ranks, each with other places to be at, there is a limit: the line stays where it would
+    /// be without the boundary.
+    @Test func aLineWithTooManyWaysRoundStays() {
+        let planner = Self.pastAChain(3_000) { 60 + $0 }
+        let places = (1...2_998).map { planner.place[planner.first[0] + $0] }
+        #expect(abs(places[1_499]) < 2 * 3_059 + 200, "it isn't taken round")
+        #expect(places.enumerated().allSatisfy { abs($1) >= 2 * (61 + $0) }, "it keeps off the nodes")
+        print("numbers for a line past 3,000 ranks: \(planner.scratch.taken)")
+        #expect(planner.scratch.taken < 3 * RankPlanner.mostPlaces)
+    }
+
     /// Routed graphs keep the routing gate with boundaries in them.
     @Test func linesStillKeepOffNodesAndEachOther() {
         for direction in [GraphLayout.Direction.right, .down] {
