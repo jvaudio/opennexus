@@ -178,7 +178,9 @@ public enum SessionFile {
     ) {
         // Its content is here again: in a live session it comes in as an edit.
         store.isLocked = false
-        defer { WaitingCaptures.current.landWaiting(in: store, at: fileURL ?? store.savedAt) }
+        defer {
+            WaitingCaptures.current.landWaiting(in: store, at: fileURL ?? store.savedAt ?? store.readingFrom)
+        }
         let old = store.fileSeal.sealingKey
         if let key {
             // Asked about the plain file this one takes the place of (D880).

@@ -144,6 +144,35 @@ final class CopiedDocument: SavingDocument {
         }
     }
 
+    // MARK: Captures that waited (OPN-507)
+
+    /// A map opened with its remembered password is read before AppKit says where it lies: the capture that
+    /// waited for it goes in all the same, unasked. A copy of its file, opened the same way, is asked about.
+    @Test(arguments: [false, true]) func aCaptureGoesIntoAMapOpenedWithItsRememberedPassword(
+        _ copied: Bool
+    ) async throws {
+        try await inFolder {
+            let key = PackageCrypto.derive(password: "Correct horse", info: PackageCrypto.newInfo(hint: nil))
+            let first = try original(key)
+            let url = try #require(first.fileURL)
+            first.close()
+            let waiting = WaitingCaptures(folder: root.appending(path: "Waiting"), secrets: MemorySecrets())
+            let closed = DocumentStore(unread: .blank())
+            let sealed = NexusPackage.flatten(try FileWrapper(url: url, options: .immediate))
+            let idea = [CaptureComposer.Item(text: "Call the notary")]
+            #expect(waiting.land(idea, in: closed, at: url, locked: sealed) == .waits)
+            let place = copied ? root.appending(path: "Launch plan copy.nexus") : url
+            if copied { try FileManager.default.copyItem(at: url, to: place) }
+            let doc = try WaitingCaptures.$current.withValue(waiting) {
+                try CopiedDocument(contentsOf: place, ofType: Self.type)
+            }
+            let texts = doc.store.model.orderedCanvases[0].nodes.values.map(\.text)
+            #expect(texts.contains("Call the notary") == !copied)
+            #expect(doc.store.askedCaptures.count == (copied ? 1 : 0) && doc.store.readingFrom == nil)
+            doc.close()
+        }
+    }
+
     // MARK: Duplicate
 
     /// File › Duplicate, through AppKit: the window opens with an id of its own and the original's

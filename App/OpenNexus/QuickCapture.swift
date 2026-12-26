@@ -77,6 +77,8 @@ final class QuickCapture: NSObject, NSMenuDelegate {
                     if let panel {
                         // It stays, and says why.
                         panel.landed(landing, text, in: target.title)
+                    } else if landing == .refused {
+                        QuickCapture.shared.giveBack(text, for: target.title)
                     } else {
                         Integrations.tell(landing, name, r, nil)
                     }
@@ -106,6 +108,13 @@ final class QuickCapture: NSObject, NSMenuDelegate {
         }
         panel = p
         p.makeKeyAndOrderFront(nil)
+    }
+
+    /// Text that couldn't be added to the map called `name`, and has no panel to go back to: one opens with
+    /// it, and says why. One that is open meanwhile gets it above what is typed there.
+    func giveBack(_ text: String, for name: String) {
+        if model == nil { show() }
+        model?.landed(.refused, text, in: name)
     }
 
     func close() {

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 
@@ -5,6 +6,10 @@ import os
 /// recorded, an attachment as Quick Look shows it. The system reads and writes those by their path, so
 /// they can't be sealed with the document's password meanwhile. Each is removed as soon as it's done
 /// with, and what a crash or a kill left is removed at the next launch.
+///
+/// Two copies of the app can run at once on a Mac (a release and a development build, which share their
+/// container), so each holds a lock on a file in its folder for as long as it runs: a folder whose lock is
+/// held isn't a leftover. The system lets go of it however the app ends.
 public struct PrivateFiles: Sendable {
     /// The app's.
     public static let shared = PrivateFiles(root: FileManager.default.temporaryDirectory)
@@ -13,10 +18,20 @@ public struct PrivateFiles: Sendable {
     private let folder: URL
     private let all: URL
     private let root: URL
+    #if os(macOS)
+    private let running = Running()
+    #endif
+
+    /// The app's own name, as the temporary folder is shared with others where the app isn't sandboxed.
+    static let name = "Private"
+    /// The locked file's. It's empty.
+    static let lockName = ".running"
+    /// How long something with no lock to tell by must have lain untouched to be taken for left.
+    static let untouched: TimeInterval = 10 * 60
 
     init(root: URL) {
         self.root = root
-        all = root.appending(path: "Private")
+        all = root.appending(path: Self.name)
         folder = all.appending(path: UUID().uuidString)
     }
 
@@ -27,6 +42,10 @@ public struct PrivateFiles: Sendable {
         var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
         #if os(iOS)
         attributes[.protectionKey] = FileProtectionType.completeUnlessOpen
+        #endif
+        #if os(macOS)
+        // Held before there's anything in the folder to lose.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: attributes)
         #endif
         try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true, attributes: attributes)
         let last = (name as NSString).lastPathComponent
@@ -55,21 +74,32 @@ public struct PrivateFiles: Sendable {
         return (try? FileManager.default.removeItem(at: place)) != nil
     }
 
-    /// At launch: what an earlier one left, also audio notes from before they had this place. Only what
-    /// has a name this app gives, and nothing by way of a link.
+    /// At launch: what an earlier one left, but not what another copy that runs now has. Also audio notes
+    /// from before they had this place: nothing says whether one of those is still being recorded, so only
+    /// those not modified in the last ten minutes. Only what has a name this app gives, and nothing by way of
+    /// a link.
     public func removeLeftovers() {
         let files = FileManager.default
         if Self.isFolder(all) {
             for old in (try? files.contentsOfDirectory(at: all, includingPropertiesForKeys: nil)) ?? []
             where Self.isOwn(old) && old.lastPathComponent != folder.lastPathComponent && Self.isFolder(old) {
+                #if os(macOS)
+                Running.withLeft(old, lock: old.appending(path: Self.lockName), wasLeft: Self.isUntouched(old)) {
+                    try? files.removeItem(at: old)
+                }
+                #else
+                // Only one copy of the app runs here.
                 try? files.removeItem(at: old)
+                #endif
             }
         }
         let note = "opennexus-note-"
         for old in (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         where old.pathExtension == "m4a" && old.lastPathComponent.hasPrefix(note) {
             let id = old.deletingPathExtension().lastPathComponent.dropFirst(note.count)
-            if UUID(uuidString: String(id)) != nil, Self.type(old) == .typeRegular { try? files.removeItem(at: old) }
+            guard UUID(uuidString: String(id)) != nil, Self.type(old) == .typeRegular, Self.isUntouched(old)
+            else { continue }
+            try? files.removeItem(at: old)
         }
     }
 
@@ -77,6 +107,14 @@ public struct PrivateFiles: Sendable {
     public func removeAll() {
         guard Self.isFolder(all), Self.isFolder(folder) else { return }
         try? FileManager.default.removeItem(at: folder)
+        #if os(macOS)
+        running.letGo()
+        #endif
+    }
+
+    private static func isUntouched(_ url: URL) -> Bool {
+        let modified = (try? FileManager.default.attributesOfItem(atPath: path(url)))?[.modificationDate] as? Date
+        return modified != nil
     }
 
     /// Whether it's called as the folders made here are.
@@ -93,3 +131,43 @@ public struct PrivateFiles: Sendable {
     }
     private static func isFolder(_ url: URL) -> Bool { type(url) == .typeDirectory }
 }
+
+#if os(macOS)
+/// A lock on an empty file, held as long as the file is open: until the app ends, however it does.
+private final class Running: Sendable {
+    private let file = OSAllocatedUnfairLock<Int32?>(initialState: nil)
+
+    deinit { letGo() }
+
+    /// Makes the file and holds its lock, in one step. Once; if it can't, the folder counts as left only
+    /// after a while (`PrivateFiles.untouched`).
+    func hold(_ url: URL) {
+        file.withLock { fd in
+            guard fd == nil else { return }
+            let new = Self.open(url, creating: true)
+            if new >= 0 { fd = new }
+        }
+    }
+
+    func letGo() {
+        file.withLock { fd in
+            if let fd { close(fd) }
+            fd = nil
+        }
+    }
+
+    /// Runs `body` if nothing that runs has `folder`, holding its lock meanwhile. With no lock file in it
+    /// (its maker was only about to make it, or couldn't), `wasLeft` decides.
+    static func withLeft(_ folder: URL, lock url: URL, wasLeft: Bool, _ body: () -> Void) {
+        body()
+    }
+
+    /// Opens and locks at once, without waiting, and without following a link. If it can't, the error's
+    /// number, negative.
+    private static func open(_ url: URL, creating: Bool) -> Int32 {
+        let flags = O_RDWR | O_EXLOCK | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC | (creating ? O_CREAT : 0)
+        let fd = Darwin.open(url.path(percentEncoded: false), flags, 0o600)
+        return fd >= 0 ? fd : -errno
+    }
+}
+#endif

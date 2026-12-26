@@ -369,15 +369,21 @@ final class Integrations: NSObject {
     }
 
     /// A capture that isn't in its map, from somewhere that can't say so itself (Share, Services, a panel
-    /// closed meanwhile): one that isn't kept either opens as a map of its own.
+    /// closed meanwhile). One that isn't kept either goes back to the person in Quick Capture, or, with a
+    /// picture, into a map of its own, which is said to have no password.
     static func tell(
         _ landing: CaptureLanding, _ name: String, _ capture: CaptureComposer.Result, _ image: Data?
     ) {
         guard let line = landing.line(name) else { return }
-        if landing == .refused, case .items(let items) = capture {
-            NewDocument.make(model: WaitingCaptures.newMap(items, image: image))
+        guard landing == .refused, case .items(let items) = capture else {
+            return CollabJoin.alert(Loc.t("Capture"), line)
         }
-        CollabJoin.alert(Loc.t("Capture"), line)
+        switch WaitingCaptures.home(of: items, image: image, for: name) {
+        case .field(let text): QuickCapture.shared.giveBack(text, for: name)
+        case .map(let map, let line):
+            NewDocument.make(model: map)
+            CollabJoin.alert(Loc.t("Capture"), line)
+        }
     }
 
     /// Why nothing from outside goes into the map at `url` now: a window on it shows the consent sheet.

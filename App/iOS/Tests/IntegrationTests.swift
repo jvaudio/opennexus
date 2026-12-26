@@ -46,6 +46,19 @@ extension HostedTests {
             #expect(WidgetSnapshot.read(from: group)?.inbox.contains(text) == true)
         }
 
+        /// Refused text with no sheet to go back to: Quick Capture opens with it and the reason, and no map
+        /// is made. One that is open keeps what is typed in it.
+        @Test func refusedTextGoesBackIntoQuickCapture() throws {
+            let scene = TouchScene()
+            Integrations.shared.giveBack("Call the notary", for: "Plan", in: scene)
+            let sheet = try #require(scene.capture)
+            #expect(sheet.text == "Call the notary" && sheet.problem == "This couldn’t be added to “Plan”.")
+            sheet.text = "Buy stamps"
+            Integrations.shared.giveBack("Call the notary", for: "Plan", in: scene)
+            #expect(scene.capture === sheet && sheet.text == "Call the notary\nBuy stamps")
+            #expect(scene.document == nil)
+        }
+
         /// A capture for a map that's locked, open in a window or closed: the map doesn't change, the
         /// capture is kept, and the person is told.
         @Test func aCaptureForALockedMapWaits() async throws {

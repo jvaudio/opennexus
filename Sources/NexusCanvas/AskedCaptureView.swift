@@ -3,7 +3,8 @@ import NexusScene
 import SwiftUI
 
 extension CanvasController {
-    /// The question about a waiting capture is up.
+    /// The question about a waiting capture is up: not over a locked map, nor over Present, whose end it
+    /// waits for.
     public var asksAboutCapture: Bool { !store.askedCaptures.isEmpty && !store.isLocked }
 
     /// It waits on: Return and Escape on the canvas behind the question.
@@ -19,7 +20,7 @@ extension CanvasController {
         case .keepWaiting: break
         case .add:
             guard store.acting(as: self, { asked.from.put(asked.waiting, in: store) }) else { return }
-            store.onNeedsSave?()
+            store.needsSave()
             showToast(WaitingCaptures.addedLine(1))
         case .takeBack:
             let text = asked.waiting.text
@@ -38,7 +39,7 @@ struct AskedCaptureView: View {
     var controller: CanvasController
 
     var body: some View {
-        if let asked = controller.store.askedCaptures.first, !controller.store.isLocked {
+        if controller.asksAboutCapture, let asked = controller.store.askedCaptures.first {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Does this belong in this map?").font(.chrome(18, weight: .semibold)).padding(18)
                 Divider()

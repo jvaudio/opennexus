@@ -45,11 +45,25 @@ final class Integrations {
                 // The sheet may have been closed by then, or be another one.
                 if let asked, scene?.capture === asked {
                     asked.landed(landing, text, in: target.title)
-                } else if let r = CaptureComposer.compose(text), case .items(let items) = r {
-                    self?.tell(landing, name, items, nil)
+                } else if landing == .refused {
+                    self?.giveBack(text, for: target.title, in: scene)
+                } else {
+                    self?.tell(landing, name, [], nil)
                 }
             }
         }
+        for lost in givenBack { giveBack(lost.text, for: lost.name, in: scene) }
+        givenBack = []
+    }
+
+    /// Text that no window was there to take back.
+    private var givenBack: [(text: String, name: String)] = []
+
+    /// Text that couldn't be added to the map called `name`, and has no sheet to go back to: Quick Capture
+    /// opens with it, and says why. One that is open meanwhile gets it above what is typed there.
+    func giveBack(_ text: String, for name: String, in scene: TouchScene?) {
+        guard let scene = scene ?? frontScene else { return givenBack.append((text, name)) }
+        scene.capture?.landed(.refused, text, in: name)
     }
 
     var frontScene: TouchScene? { scenes.last { $0.scene != nil }?.scene }
@@ -274,12 +288,19 @@ final class Integrations {
         scheduleWidgetRefresh()
     }
 
-    /// A capture that isn't in its map, from somewhere that can't say so itself (Share): one that isn't
-    /// kept either opens as a map of its own.
+    /// A capture that isn't in its map, from somewhere that can't say so itself (Share). One that isn't kept
+    /// either goes back to the person in Quick Capture, or, with a picture, into a map of its own, which is
+    /// said to have no password.
     private func tell(_ landing: CaptureLanding, _ name: String, _ items: [CaptureComposer.Item], _ image: Data?) {
         guard let line = landing.line(name) else { return }
-        if landing == .refused { frontScene?.newDocument(WaitingCaptures.newMap(items, image: image)) }
-        frontScene?.tell(line)
+        guard landing == .refused else {
+            frontScene?.tell(line)
+            return
+        }
+        switch WaitingCaptures.home(of: items, image: image, for: name) {
+        case .field(let text): giveBack(text, for: name, in: nil)
+        case .map(let map, let line): frontScene?.newDocument(map) { $0.controller.showToast(line) }
+        }
     }
 
     /// Why nothing from outside goes into the map at `url` now: a window on it shows the consent sheet.

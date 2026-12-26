@@ -23,6 +23,16 @@ public enum CaptureLanding: Equatable, Sendable {
     }
 }
 
+/// Where a capture goes that couldn't be added and isn't kept, so that it isn't lost.
+public enum CaptureHome: Equatable, Sendable {
+    /// Back to the person, as text for Quick Capture's field: it may be meant for an encrypted map, so it
+    /// isn't written anywhere.
+    case field(String)
+    /// A picture has no field to go back to: a map of its own, and what the person is told, which says that
+    /// it has no password.
+    case map(DocumentModel, String)
+}
+
 /// Captures for maps that are locked, until their password opens them (OPN-507). They're for an
 /// encrypted map, so they don't lie in the clear meanwhile: each is a file sealed with a key that is in
 /// this device's Keychain only.
@@ -63,12 +73,7 @@ public struct WaitingCaptures: Sendable {
         }
 
         /// All of what was captured, to read or to take back.
-        var text: String {
-            topics.map { t in
-                ([t.text] + t.children.map { "- " + $0 } + [t.note, t.link].compactMap { $0 }.filter { !$0.isEmpty })
-                    .joined(separator: "\n")
-            }.joined(separator: "\n\n")
-        }
+        var text: String { WaitingCaptures.text(items) }
     }
 
     private func key(making: Bool) -> SymmetricKey? {
@@ -172,9 +177,23 @@ public struct WaitingCaptures: Sendable {
         return keep(w) ? .waits : .refused
     }
 
-    /// A map of its own for a capture that went nowhere else, so it isn't lost.
+    /// All of what was captured but its picture, to read or to take back.
+    static func text(_ items: [CaptureComposer.Item]) -> String {
+        items.map { t in
+            ([t.text] + t.children.map { "- " + $0 } + [t.note, t.link].compactMap { $0 }.filter { !$0.isEmpty })
+                .joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+
+    /// Where a capture for the map called `name` goes that was refused.
     @MainActor
-    public static func newMap(_ items: [CaptureComposer.Item], image: Data? = nil) -> DocumentModel {
+    public static func home(of items: [CaptureComposer.Item], image: Data?, for name: String) -> CaptureHome {
+        .map(newMap(items, image: image), Loc.f("This couldn’t be added to “%@”.", name))
+    }
+
+    /// A map of its own for a capture that went nowhere else.
+    @MainActor
+    static func newMap(_ items: [CaptureComposer.Item], image: Data? = nil) -> DocumentModel {
         let title = Loc.t("Capture")
         let store = DocumentStore(model: DocumentModel(canvases: [Canvas(id: "c1", title: title, rootText: title)]))
         _ = add(items, image: image, to: store)
@@ -203,7 +222,7 @@ public struct WaitingCaptures: Sendable {
         store.askedCaptures = found.unsure.filter { !had.contains($0.id) }.map { AskedCapture(waiting: $0, from: self) }
         var lines: [String] = []
         if added > 0 {
-            store.onNeedsSave?()
+            store.needsSave()
             lines.append(Self.addedLine(added))
         }
         if found.unreadable {

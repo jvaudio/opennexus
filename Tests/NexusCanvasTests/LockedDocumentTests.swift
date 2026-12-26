@@ -1,6 +1,7 @@
 import Foundation
 import NexusInterchange
 import NexusKeys
+import SwiftUI
 import Testing
 
 @testable import NexusCanvas
@@ -33,11 +34,12 @@ final class StandInNoteRecorder: NoteRecorder {
 @Suite(.serialized) struct LockedDocumentTests {
     let root = FileManager.default.temporaryDirectory.appending(path: "locked-\(UUID().uuidString)")
 
-    /// Every file under `root`.
+    /// Every file under `root` but the locks of `PrivateFiles`, which are empty.
     func files() -> [URL] {
         let all = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])
         return (all?.allObjects as? [URL] ?? []).filter {
             (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+                && $0.lastPathComponent != PrivateFiles.lockName
         }
     }
 
@@ -85,11 +87,12 @@ final class StandInNoteRecorder: NoteRecorder {
     /// Killed while it recorded: the next launch removes the file, an older version's too, and nothing else.
     @Test func whatAKillLeftGoesAtTheNextLaunch() throws {
         defer { clean() }
-        let killed = PrivateFiles(root: root)
-        try StandInNoteRecorder.sound.write(to: try killed.url(named: "Note.m4a"))
+        // Its lock goes with it, as the system lets go of a killed app's.
+        try leave()
         let old = root.appending(path: "opennexus-note-\(UUID().uuidString).m4a")
         let other = root.appending(path: "Another app's.m4a")
         for url in [old, other] { try StandInNoteRecorder.sound.write(to: url) }
+        try touch(old, minutesAgo: 11)
         let next = PrivateFiles(root: root)
         let now = try next.url(named: "Note.m4a")
         try StandInNoteRecorder.sound.write(to: now)
@@ -98,6 +101,62 @@ final class StandInNoteRecorder: NoteRecorder {
         #expect(FileManager.default.fileExists(atPath: now.path(percentEncoded: false)))
         next.removeAll()
         #expect(files().map(\.lastPathComponent) == ["Another app's.m4a"])
+    }
+
+    /// A launch that recorded a note and ended without cleaning up.
+    func leave() throws {
+        let killed = PrivateFiles(root: root)
+        try StandInNoteRecorder.sound.write(to: try killed.url(named: "Note.m4a"))
+        withExtendedLifetime(killed) {}
+    }
+
+    func touch(_ url: URL, minutesAgo: Double) throws {
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-minutesAgo * 60)],
+            ofItemAtPath: url.path(percentEncoded: false))
+    }
+
+    /// Another copy of the app that runs keeps what it has, however old, when this one is launched; once it
+    /// has ended without cleaning up, that goes.
+    @Test func anotherRunningCopyKeepsItsFiles() throws {
+        defer { clean() }
+        var other: PrivateFiles? = PrivateFiles(root: root)
+        let note = try #require(try other?.url(named: "Note.m4a"))
+        try StandInNoteRecorder.sound.write(to: note)
+        let launch = note.deletingLastPathComponent().deletingLastPathComponent()
+        try touch(launch, minutesAgo: 60)
+        PrivateFiles(root: root).removeLeftovers()
+        #expect(FileManager.default.fileExists(atPath: note.path(percentEncoded: false)))
+        #expect(other != nil)
+        other = nil
+        PrivateFiles(root: root).removeLeftovers()
+        #expect(files().isEmpty)
+    }
+
+    /// Where nothing says whether it's in use, only what lay untouched for ten minutes is taken for left: a
+    /// folder with no lock yet, and an older version's note.
+    @Test func whatHasNoLockIsLeftAloneForAWhile() throws {
+        defer { clean() }
+        let manager = FileManager.default
+        let folder = root.appending(path: "\(PrivateFiles.name)/\(UUID().uuidString)")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let note = root.appending(path: "opennexus-note-\(UUID().uuidString).m4a")
+        try StandInNoteRecorder.sound.write(to: note)
+        func there(_ url: URL) -> Bool { manager.fileExists(atPath: url.path(percentEncoded: false)) }
+        for url in [folder, note] { try touch(url, minutesAgo: 9) }
+        PrivateFiles(root: root).removeLeftovers()
+        #expect(there(folder) && there(note))
+        for url in [folder, note] { try touch(url, minutesAgo: 11) }
+        PrivateFiles(root: root).removeLeftovers()
+        #expect(!there(folder) && !there(note))
+    }
+
+    /// The folder has the app's name, as others can use the same temporary folder.
+    @Test func thePrivateFolderIsNamedForTheApp() throws {
+        defer { clean() }
+        _ = try PrivateFiles(root: root).url(named: "Note.m4a")
+        let names = try FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))
+        #expect(names == ["com.opennexus.OpenNexus.private"])
     }
 
     /// Only this account can open the folder, and a name from a document can't lead out of it.
@@ -130,7 +189,7 @@ final class StandInNoteRecorder: NoteRecorder {
         #expect(h.store.isLocked)
         AILockTests.rename(c, "Typed")
         #expect(c.toast?.text == "Enter the document’s password to change this")
-        c.addCanvas(Canvas(id: "c9", title: "New", rootText: "New"))
+        c.addCanvas(NexusCore.Canvas(id: "c9", title: "New", rootText: "New"))
         c.applyRevision(document, from: Self.revision)
         _ = h.store.commitDocument("Merge", focus: "c1") { d in d.assets["a.png"] = Data("content".utf8) }
         #expect(h.store.model == locked && !h.undo.stack.canUndo)
@@ -366,6 +425,53 @@ final class StandInNoteRecorder: NoteRecorder {
         #expect(files().isEmpty == (answer != .keepWaiting))
     }
 
+    /// The question doesn't show over Present: it waits for the end.
+    @Test func theQuestionWaitsForPresentToEnd() throws {
+        defer { clean() }
+        let waiting = WaitingCaptures(folder: root, secrets: MemorySecrets())
+        let (document, key) = (launchPlanDocument(), Self.key())
+        try capture(waiting, for: document, key)
+        let store = opened(document, key, at: URL(fileURLWithPath: "/Maps/Copy.nexus"), waiting)
+        let c = CanvasController(store: store)
+        c.host = MemoryCanvasHost()
+        func height(_ c: CanvasController) -> CGFloat {
+            NSHostingView(rootView: AskedCaptureView(controller: c)).fittingSize.height
+        }
+        let none = height(CanvasController(store: DocumentStore(model: .blank())))
+        #expect(c.asksAboutCapture && height(c) > none)
+        c.startPresent()
+        #expect(!c.asksAboutCapture && height(c) == none && store.askedCaptures.count == 1)
+        c.endPresent()
+        #expect(c.asksAboutCapture && height(c) > none)
+    }
+
+    /// Refused text goes back to the person, for Quick Capture's field, and into no file. A picture has none
+    /// to go back to: it opens as a map of its own, which is said to have no password.
+    @Test func aRefusedCaptureGoesBackToThePerson() {
+        let field = WaitingCaptures.home(of: Self.ideas, image: nil, for: "Plan")
+        #expect(field == .field("Call the notary\n- Fee\nBefore May\nhttps://example.com"))
+        guard case .map(let map, let line) = WaitingCaptures.home(of: Self.ideas, image: Data("p".utf8), for: "Plan")
+        else {
+            Issue.record("a picture has no field")
+            return
+        }
+        #expect(map.assets.values.contains(Data("p".utf8)))
+        #expect(line == "This couldn’t be added to “Plan”. It’s in a new map of its own, which has no password.")
+    }
+
+    /// A change made before the document has a window is saved once it has one.
+    @Test func aChangeBeforeTheWindowIsSavedLater() {
+        let store = DocumentStore(model: .blank())
+        store.needsSave()
+        var saves = 0
+        store.onNeedsSave = { saves += 1 }
+        #expect(saves == 1)
+        store.onNeedsSave = { saves += 1 }
+        #expect(saves == 1)
+        store.needsSave()
+        #expect(saves == 2)
+    }
+
     /// Locked again under the question: it goes, and is asked again after the next unlock.
     @Test func theQuestionGoesAtALock() throws {
         defer { clean() }
@@ -529,7 +635,7 @@ final class StandInNoteRecorder: NoteRecorder {
             await gate.pass()
             return Data("cut".utf8)
         }
-        c.addCanvas(Canvas(id: "c2", title: "Two", rootText: "Two"))
+        c.addCanvas(NexusCore.Canvas(id: "c2", title: "Two", rootText: "Two"))
         c.switchCanvas(to: "c1")
         let work = Task { await c.applySticker(Data("sticker".utf8), to: root) }
         await gate.reached()
@@ -545,7 +651,7 @@ final class StandInNoteRecorder: NoteRecorder {
         let r = RoutedCanvas()
         let c = r.c
         AILockTests.answer(c)
-        c.addCanvas(Canvas(id: "c2", title: "Two", rootText: "Two"))
+        c.addCanvas(NexusCore.Canvas(id: "c2", title: "Two", rootText: "Two"))
         c.startPresent()
         await c.applySticker(Data("sticker".utf8), to: c.canvas.root)
         _ = r.h.store.commitDocument("Delete Canvas", focus: "c1") { d in

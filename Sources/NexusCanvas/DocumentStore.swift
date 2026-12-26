@@ -120,6 +120,9 @@ public final class DocumentStore {
     /// Where the document's file was when it was last opened or saved: an answer to `passwordGone` is
     /// about that file only (D880).
     @ObservationIgnored var savedAt: URL?
+    /// The file being read into it now: AppKit says where a document lies only once it has been read. Not
+    /// while it's read as a copy of the document there.
+    @ObservationIgnored var readingFrom: URL?
     /// Its id is settled in memory, and not in its file yet (D876).
     @ObservationIgnored var newID: NewID?
     /// The id it was found to have when it opened (`SessionFile.identify`), or was given since.
@@ -152,7 +155,18 @@ public final class DocumentStore {
     @ObservationIgnored var isNewCopy = false
     /// Something changed that isn't an undoable edit, and the person asked for it: the document is
     /// to be saved.
-    @ObservationIgnored public var onNeedsSave: (() -> Void)?
+    @ObservationIgnored public var onNeedsSave: (() -> Void)? {
+        didSet {
+            guard let onNeedsSave, needsSaveWaits else { return }
+            needsSaveWaits = false
+            onNeedsSave()
+        }
+    }
+    /// It changed so before it had a window to hear of it.
+    @ObservationIgnored private var needsSaveWaits = false
+    func needsSave() {
+        onNeedsSave?()
+    }
     /// Conflict copies merged into this document, until a save has written their merge
     /// (OPN-325). One per document, whichever window merges (OPN-338), and it lives as long as
     /// the store, so a save that ends after the window went away still counts (round 3, i2).
