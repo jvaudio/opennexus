@@ -245,6 +245,134 @@ struct BoundaryBands {
         }
     }
 
+    /// How many boundaries the lines pass through that neither end is in, by the order alone: one
+    /// stands between a line's ends across the flow in ranks the line runs beside it. In halves, one
+    /// for each end of a line, since a line over several ranks may pass before or after it.
+    private struct Crossings {
+        let bands: BoundaryBands
+        let rank: Ints
+        let edges: Neighbours
+        /// For each of `edges`, how many boundaries hold both its ends, and the innermost of them.
+        let shared: Ints
+        let meet: Ints
+        /// How many of the boundaries round each node go on into the rank after its own, and into the
+        /// one before.
+        let goOn: Ints
+        let goBack: Ints
+        /// By the gap before a rank: how many boundaries that span it have opened so far, and at
+        /// each node how many had in the gaps after its rank and before it.
+        let opened: Ints
+        let after: Ints
+        let before: Ints
+        /// Where each node and each boundary is in the order.
+        let place: Ints
+        let ranks: Int
+
+        init(_ bands: BoundaryBands, rank: Ints, ranks: Int, edges: Neighbours) {
+            let (count, scratch) = (bands.count, bands.scratch)
+            self.bands = bands
+            self.rank = rank
+            self.ranks = ranks
+            self.edges = edges
+            shared = scratch.take(edges.start[count])
+            meet = scratch.take(edges.start[count], -1)
+            goOn = scratch.take(count)
+            goBack = scratch.take(count)
+            opened = scratch.take(ranks + 1)
+            after = scratch.take(count)
+            before = scratch.take(count)
+            place = scratch.take(count + bands.bands)
+            let (owner, parent, first, last) = (bands.owner, bands.parent, bands.first, bands.last)
+            let depth = scratch.take(bands.bands)
+            var b = 0
+            while b < bands.bands {
+                depth[b] = parent[b] < 0 ? 1 : depth[parent[b]] + 1
+                b += 1
+            }
+            var v = 0
+            while v < count {
+                b = owner[v]
+                while b >= 0 {
+                    if last[b] > rank[v] { goOn[v] += 1 }
+                    if first[b] < rank[v] { goBack[v] += 1 }
+                    b = parent[b]
+                }
+                var k = edges.start[v]
+                while k < edges.start[v + 1] {
+                    // Up from the later one, which is the inner of two or beside it.
+                    var (x, y) = (owner[v], owner[edges.list[k]])
+                    while x != y { if x > y { x = parent[x] } else { y = parent[y] } }
+                    meet[k] = x
+                    shared[k] = x < 0 ? 0 : depth[x]
+                    k += 1
+                }
+                v += 1
+            }
+        }
+
+        func count(in order: Ints) -> Int {
+            let (count, all) = (bands.count, bands.bands)
+            let (owner, parent, first, last) = (bands.owner, bands.parent, bands.first, bands.last)
+            var r = 0
+            while r <= ranks {
+                opened[r] = 0
+                r += 1
+            }
+            var i = 0
+            while i < count + 2 * all {
+                let item = order[i]
+                if item < count {
+                    r = rank[item]
+                    before[item] = opened[r]
+                    after[item] = opened[r + 1]
+                    place[item] = i
+                } else if item < count + all {
+                    place[item] = i
+                    r = first[item - count] + 1
+                    while r <= last[item - count] {
+                        opened[r] += 1
+                        r += 1
+                    }
+                }
+                i += 1
+            }
+            var halves = 0
+            var v = 0
+            while v < count {
+                var k = edges.start[v]
+                while k < edges.start[v + 1] {
+                    let u = edges.list[k]
+                    if rank[v] == rank[u] + 1 {
+                        // The ones opened between the two, less those the later of them is still in.
+                        halves +=
+                            place[u] < place[v]
+                            ? 2 * (before[v] - after[u] - goBack[v] + shared[k])
+                            : 2 * (after[u] - before[v] - goOn[u] + shared[k])
+                    } else {
+                        let (low, high, inner) = place[u] < place[v] ? (u, v, owner[v]) : (v, u, owner[u])
+                        var b = 0
+                        while b < all {
+                            if place[count + b] > place[low] && place[count + b] < place[high] {
+                                if first[b] <= rank[u] && last[b] > rank[u] { halves += 1 }
+                                if first[b] < rank[v] && last[b] >= rank[v] { halves += 1 }
+                            }
+                            b += 1
+                        }
+                        b = inner
+                        while b != meet[k] {
+                            if first[b] <= rank[u] && last[b] > rank[u] { halves -= 1 }
+                            if first[b] < rank[v] && last[b] >= rank[v] { halves -= 1 }
+                            b = parent[b]
+                        }
+                    }
+                    k += 1
+                }
+                v += 1
+            }
+            return halves
+        }
+    }
+
     /// Moves nodes apart where one stands in a boundary it isn't in, or two boundaries meet, each as
     /// near as can be to where it was and to its neighbours. `cross`: the nodes' middles; `clear`: what
     /// each keeps clear before and after it; `isRouted`: whether lines are routed after this.
@@ -393,26 +521,63 @@ struct BoundaryBands {
             return length
         }
 
+        let crossings = Crossings(self, rank: rank, ranks: ranks, edges: ahead)
         wanted.update(from: cross, count: count)
+        let asIs = crossings.count(in: order)
         let least = settle()
         let best = scratch.numbers(count)
         best.update(from: cross, count: count)
         // What is next to what came from places that didn't have to keep apart: try the order the
-        // neighbours ask for now. Lines that aren't routed may bow out of the way they go, so a little
-        // shorter isn't surely better for those.
-        var enough = isRouted ? least : least * 0.75
+        // neighbours ask for now. One with fewer lines through boundaries is better, then one with
+        // shorter lines, and none with more is taken. Lines that aren't routed may bow out of the way
+        // they go, so for those one line fewer, or a little shorter, isn't surely better.
+        var fewest = asIs
+        var shortest = isRouted ? least : least * 0.75
         var tried = 0
         while tried < Self.orders {
             lean(1)
             order = inOrder(wanted)
+            let through = crossings.count(in: order)
             let length = settle()
-            if length < enough {
-                enough = length
+            if through < fewest && (isRouted || fewest < asIs || through + 2 < asIs)
+                || through == fewest && length < shortest
+            {
+                fewest = through
+                shortest = length
                 best.update(from: cross, count: count)
             }
             tried += 1
         }
         cross.update(from: best, count: count)
+    }
+
+    /// The boundaries as the router takes them, once nodes are where they will be across the flow.
+    func forRouter(_ cross: Doubles, _ size: Doubles) -> RankRouter.Boundaries {
+        measure(cross, size)
+        let (low, high) = (scratch.take(bands), scratch.take(bands))
+        let (before, after) = (scratch.take(bands), scratch.take(bands))
+        var b = 0
+        while b < bands {
+            low[b] = Int(((self.low[b] - self.before[b]) * 2).rounded(.down))
+            high[b] = Int(((self.high[b] + self.after[b]) * 2).rounded(.up))
+            before[b] = Int((rankBefore[b] * 2).rounded(.up))
+            after[b] = Int((rankAfter[b] * 2).rounded(.up))
+            b += 1
+        }
+        let byLow = scratch.take(bands)
+        b = 0
+        while b < bands {
+            var i = b
+            while i > 0 && low[byLow[i - 1]] > low[b] {
+                byLow[i] = byLow[i - 1]
+                i -= 1
+            }
+            byLow[i] = b
+            b += 1
+        }
+        return RankRouter.Boundaries(
+            count: bands, owner: owner, parent: parent, first: first, last: last, low: low, high: high,
+            before: before, after: after, byLow: byLow, scratch: scratch)
     }
 
     /// Where each rank has to start along the flow, given where the ones before it end: a boundary that
@@ -459,10 +624,11 @@ struct BoundaryBands {
             return start
         }
 
-        /// Whether one of rank `r`'s nodes is beside `b`'s ranks, in its way along the flow.
+        /// Whether one of rank `r`'s nodes is beside `b`'s ranks, in its way along the flow. One that
+        /// only touches the line its box's side is on is: a rounding error more and it is inside.
         private func isFaced(_ b: Int, by r: Int) -> Bool {
-            let low = bands.low[b] - bands.before[b]
-            let high = bands.high[b] + bands.after[b]
+            let low = bands.low[b] - bands.before[b] - 0.5
+            let high = bands.high[b] + bands.after[b] + 0.5
             var i = layerStart[r]
             while i < layerStart[r + 1] {
                 let v = layer[i]
@@ -473,8 +639,8 @@ struct BoundaryBands {
         }
 
         private func faces(_ b: Int, _ o: Int) -> Bool {
-            bands.high[o] + bands.after[o] > bands.low[b] - bands.before[b]
-                && bands.low[o] - bands.before[o] < bands.high[b] + bands.after[b]
+            bands.high[o] + bands.after[o] + 0.5 > bands.low[b] - bands.before[b]
+                && bands.low[o] - bands.before[o] < bands.high[b] + bands.after[b] + 0.5
         }
     }
 

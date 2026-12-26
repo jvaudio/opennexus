@@ -14314,7 +14314,7 @@
       "extractionState" : "migrated"
     },
     "That isn’t a recovery key: check it for typos." : {
-      "comment" : "UI text (SyncViews.swift)",
+      "comment" : "UI text (Sync.swift)",
       "extractionState" : "migrated"
     },
     "That isn’t an OpenNexus invite link." : {
@@ -15755,6 +15755,54 @@
     },
     "简体中文" : {
       "comment" : "Settings option",
+      "extractionState" : "migrated"
+    },
+    "Close Anyway" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Close without keeping all AI chats?" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Don’t Quit" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Keep Open" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Quit Anyway" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Quit without keeping all AI chats?" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Some chats couldn’t be kept on this Mac. They’ll be lost when OpenNexus quits." : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Some chats couldn’t be kept on this Mac. They’ll be lost when this document closes." : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "The Keychain can’t be read. Try again once it’s unlocked." : {
+      "comment" : "UI text (Sharing.swift)",
+      "extractionState" : "migrated"
+    },
+    "Couldn’t keep this document’s AI chats on this Mac · the next save tries again" : {
+      "comment" : "UI text (CollabFile.swift)",
+      "extractionState" : "migrated"
+    },
+    "Only the secret access key was saved, not the library’s other settings. Save again once the Keychain is unlocked." : {
+      "comment" : "UI text (Sync.swift)",
+      "extractionState" : "migrated"
+    },
+    "This library’s key in the Keychain is damaged. Enter its recovery key to replace it." : {
+      "comment" : "UI text (Sync.swift)",
       "extractionState" : "migrated"
     }
   },
