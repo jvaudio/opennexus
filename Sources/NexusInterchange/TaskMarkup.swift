@@ -168,12 +168,7 @@ public enum TaskMarkup {
 extension ITopic {
     /// Changes the topic with this ref, here or below; false when there's none.
     mutating func update(ref: String, _ body: (inout ITopic) -> Void) -> Bool {
-        if self.ref == ref {
-            body(&self)
-            return true
-        }
-        for i in children.indices where children[i].update(ref: ref, body) { return true }
-        return false
+        change(where: { $0.ref == ref }, body)
     }
 }
 

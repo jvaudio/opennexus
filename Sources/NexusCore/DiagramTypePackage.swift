@@ -677,7 +677,7 @@ public final class DiagramTypePackage: Sendable {
 
     static func json(_ data: Data, path: String) throws -> JSONValue {
         do {
-            return try JSONDecoder().decode(JSONValue.self, from: data)
+            return try JSONValue.parse(data)
         } catch {
             throw ModelDecodingError(path: path, "isn’t JSON")
         }

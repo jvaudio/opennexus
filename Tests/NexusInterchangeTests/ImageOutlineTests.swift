@@ -51,6 +51,30 @@ func box(_ text: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> 
         #expect(o.units.map(\.depth) == [0, 1, 2, 2, 1, 2, 3, 2])
     }
 
+    /// Lines each further in than the last, as many as a chain may be long, on a 512 KB stack: 60 ran out of one
+    /// (OPN-482).
+    static func deep() throws {
+        let n = LongestChain.limit
+        let result = SmallStack.run { () -> [Int] in
+            let boxes: [TextBox] = (0..<n).map { i in
+                let (x, y): (Double, Double) = (Double(i) * 20, Double(i) * 40)
+                return box("Line \(i)", x, y, 60, 16)
+            }
+            let (width, height): (Double, Double) = (Double(n) * 20 + 100, Double(n) * 40)
+            let image = RecognisedImage(width: width, height: height, boxes: boxes)
+            return ImageOutline.build(image, title: "x").units.map(\.depth)
+        }
+        #expect(try #require(result, "never ended").get() == Array(0..<n))
+    }
+
+    @Test func aDeepList() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { try ImageOutlineTests.deep() }
+        #else
+        try Self.deep()
+        #endif
+    }
+
     @Test func numberedAndCheckboxes() {
         let image = RecognisedImage(
             width: 600, height: 300,
