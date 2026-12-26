@@ -1,6 +1,7 @@
 import AppKit
 import NexusAI
 import NexusKeys
+import SwiftUI
 import Testing
 
 @testable import NexusCanvas
@@ -247,6 +248,84 @@ final class RoutedCanvas {
         await r.finish()
         #expect(r.settings.consent(for: "openai") != nil && r.settings.consent(for: "deepseek") == nil)
         #expect(r.c.aiConsent?.name == "DeepSeek" && r.transport.requests.isEmpty)
+    }
+
+    /// The provider chosen under the sheet is a server whose listing hasn't been read: it is read
+    /// before the request is routed, as for a first request (D753), so an ordinary local model
+    /// isn't asked about as a cloud model. Ideas and questions alike. (Choosing it asks for its
+    /// listing too: here that answer is forgotten, as if it hadn't come by the time of Send.)
+    @Test(arguments: [true, false]) func aServerChosenUnderTheSheetIsListedFirst(_ ghosts: Bool) async {
+        let r = RoutedCanvas(responses: [Self.tags, Self.tags, .init(text: DocumentAITests.reply)])
+        r.setUp("ollama", model: "plain:latest")
+        if ghosts { r.c.requestGhosts() } else { await r.ask() }
+        #expect(r.c.aiConsent?.name == "OpenAI")
+        #expect(r.settings.choose("ollama"))
+        r.h.store.ai.updateChoice()
+        await r.h.store.ai.router.readListing()
+        r.prefs.cloudListings["ollama"].forget()
+        r.c.agreeToSend()
+        await r.finish()
+        #expect(r.c.aiConsent == nil)
+        #expect(r.transport.requests.map { $0.url.path() } == ["/api/tags", "/api/tags", "/v1/chat/completions"])
+        if !ghosts { #expect(r.answers.last?.via == AIVia(name: "Ollama", place: .server)) }
+    }
+
+    /// The same with a listing that can't be read: the model counts as a cloud model and is asked
+    /// about, once; the request doesn't go round asking for the listing.
+    @Test func aServerThatCantBeListedUnderTheSheetIsAskedAbout() async {
+        let bad = Array(repeating: RecordedTransport.Response(status: 500, text: ""), count: 8)
+        let r = RoutedCanvas(responses: bad)
+        r.setUp("ollama", model: "plain:latest")
+        await r.ask()
+        #expect(r.settings.choose("ollama"))
+        r.c.agreeToSend()
+        await r.finish()
+        #expect(r.c.aiConsent?.name == "Ollama" && r.c.chats.isEmpty)
+        #expect(r.transport.requests.count <= 4 && r.transport.requests.allSatisfy { $0.url.path() == "/api/tags" })
+        r.c.agreeToSend()
+        await r.finish()
+        #expect(r.c.aiConsent == nil && r.hosts.last == "localhost")
+        #expect(r.transport.requests.last?.url.path() == "/v1/chat/completions")
+    }
+
+    /// The canvas the question was asked on isn't the one shown any more (it was removed by someone
+    /// else): neither button, nor another question, puts it in the chat of the canvas shown now.
+    @Test(arguments: ["cancel", "send", "ask"]) func aQuestionStaysOffAnotherCanvas(_ then: String) async {
+        let r = RoutedCanvas()
+        await r.ask()
+        #expect(r.c.aiConsent != nil)
+        let other = Canvas(id: r.h.store.model.makeCanvasID(), title: "Other", rootText: "Other")
+        #expect(r.c.addCanvas(other) && r.c.canvasID == other.id)
+        switch then {
+        case "cancel": r.c.declineToSend()
+        case "send": r.c.agreeToSend()
+        default: r.c.ask("Another", action: .summarize)
+        }
+        await r.finish()
+        #expect(r.h.store.model.chats.isEmpty && r.transport.requests.isEmpty)
+        #expect((r.c.toast?.text == ProviderError.noConsent.errorDescription) == (then == "cancel"))
+        if then == "ask" {
+            r.c.declineToSend()
+            #expect(r.h.store.model.chats.flatMap(\.messages).map(\.text) == ["Another", Self.refusal])
+        }
+    }
+
+    /// The sheet shows the host the consent is recorded for, which a base URL of the person's own
+    /// changes and the provider's name doesn't.
+    @Test func theSheetShowsTheHost() throws {
+        let r = RoutedCanvas()
+        func picture(_ host: String) throws -> Data {
+            let ask = AIConsentAsk(provider: "openai", name: "OpenAI", host: host)
+            let view = NSHostingView(rootView: AIConsentView(controller: r.c, ask: ask, prefs: r.prefs))
+            view.frame = NSRect(x: 0, y: 0, width: 460, height: 420)
+            let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            return try #require(rep.representation(using: .png, properties: [:]))
+        }
+        let own = AIConsentAsk(provider: "openai", name: "OpenAI", host: "ai.example.com")
+        #expect(own.destination == "Requests go to ai.example.com.")
+        #expect(try picture("api.openai.com") == picture("api.openai.com"))
+        #expect(try picture("api.openai.com") != picture("ai.example.com"))
     }
 
     /// Locked while the sheet is up: Send doesn't send it.
@@ -730,6 +809,20 @@ final class RoutedCanvas {
         #expect(r.transport.requests.isEmpty)
     }
 
+    /// Recording uses Apple's speech recognition, not its model: the sheet opens without Apple
+    /// Intelligence, and the transcript goes in the root's note, with no key points and nothing sent.
+    @Test(arguments: [true, false]) func recordingNeedsNoModel(_ cloud: Bool) async {
+        let r = RoutedCanvas(cloud ? "openai" : nil, apple: .off)
+        r.c.openAISheet(.record)
+        #expect(r.c.aiSheet == .record && r.c.aiNotice == nil && !r.c.keyPointsCanRun)
+        r.c.closeAISheet()
+        r.c.finishRecording("Ship the beta in November")
+        await r.finish()
+        #expect(r.h.canvas.nodes[r.h.canvas.root]?.note?.text.hasSuffix("Ship the beta in November") == true)
+        #expect(r.c.ghosts == nil && r.c.aiNotice == nil && r.transport.requests.isEmpty)
+        #expect(RoutedCanvas().c.keyPointsCanRun)
+    }
+
     /// The model turns out to run in the cloud after the request was routed: the guard refuses
     /// it, and nothing is said, as nobody asked and the document isn't locked.
     @Test func ideasByThemselvesAreRefusedSilently() async {
@@ -807,6 +900,33 @@ final class RoutedCanvas {
         r.setUp("openai")
         let cloud = try #require(r.settings.config("openai"))
         #expect(!r.settings.choiceDetail(cloud).contains("couldn’t check"))
+    }
+
+    /// Another provider chosen while a server's listing is being read: the failure is the server's,
+    /// and its row says so; the new provider's says nothing.
+    @Test func aListingIsRecordedForTheProviderItWasReadFrom() async {
+        let bad = Array(repeating: RecordedTransport.Response(status: 500, text: ""), count: 8)
+        let r = RoutedCanvas("ollama", model: "plain:latest", responses: bad)
+        r.setUp("openai")
+        r.c.ask("Summarize", action: .summarize)
+        #expect(r.c.chats.isEmpty, "waiting for the listing")
+        #expect(r.settings.choose("openai"))
+        r.h.store.ai.updateChoice()
+        await r.finish()
+        #expect(r.settings.listingFailed == ["ollama"])
+    }
+
+    /// The provider is changed to Apple's model, which is off, while one that's ready answers: once
+    /// it has, the toolbar's chip says what the next request finds, not what the last one did.
+    @Test(arguments: [true, false]) func theChipFollowsAChoiceMadeDuringARequest(_ ghosts: Bool) async {
+        let r = RoutedCanvas(apple: .off)
+        #expect(r.settings.recordConsent(for: "openai"))
+        if ghosts { r.c.requestGhosts() } else { r.c.ask("Summarize", action: .summarize) }
+        #expect(r.c.aiAvailability == .working)
+        #expect(r.settings.choose(.apple))
+        r.c.applyPreferences()
+        await r.finish()
+        #expect(r.transport.requests.count == 1 && r.c.aiAvailability == .off)
     }
 
     // MARK: The privacy summary (D739)

@@ -507,6 +507,10 @@ struct AIConsentView: View {
             Text(AIConsentText.body(ask.name, masking: masking, on: .current))
                 .font(.chrome(13.5))
                 .fixedSize(horizontal: false, vertical: true)
+            // What the consent is recorded for: a base URL of one's own keeps the provider's name.
+            Text(ask.destination)
+                .font(.chrome(13, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(Loc.t("Data masking")).font(.chrome(13, weight: .semibold))
                 Toggle(Loc.t("Email addresses"), isOn: mask("privacy.maskEmails"))
@@ -915,8 +919,13 @@ struct RecordSheet: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.88)))
             }
             if let error { Text(error).font(.chrome(12)).foregroundStyle(.red) }
-            Text("Live transcript; key points become ghosts and the full transcript goes into the root’s note.")
-                .font(.chrome(12)).foregroundStyle(.chromeSecondary)
+            Text(
+                controller.keyPointsCanRun
+                    ? Loc.t(
+                        "Live transcript; key points become ghosts and the full transcript goes into the root’s note.")
+                    : Loc.t("Live transcript; it goes into the root’s note. Key points need Apple Intelligence.")
+            )
+            .font(.chrome(12)).foregroundStyle(.chromeSecondary)
             HStack {
                 Spacer()
                 if !running {

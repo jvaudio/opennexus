@@ -122,34 +122,42 @@ public enum Masker {
         }
         var o = options
         o.kinds.formUnion([.emails, .keys, .phones])
-        let found = ranges(s, o).sorted { $0.location < $1.location }
+        let found = ranges(s, o).sorted { $0.range.location < $1.range.location }
         let whole = s as NSString
         var at = NSRange(s.startIndex..<end, in: s).length
         while at > 0 {
-            if let over = found.first(where: { $0.location < at && NSMaxRange($0) > at }) {
-                at = over.location
+            if let over = found.first(where: { $0.range.location < at && NSMaxRange($0.range) > at }) {
+                at = over.range.location
                 continue
             }
             let kept = ranges(whole.substring(to: at), o)
             guard
-                let lost = found.first(where: { r in
-                    NSMaxRange(r) <= at && !kept.contains { NSIntersectionRange($0, r).length == r.length }
+                let lost = found.first(where: { f in
+                    NSMaxRange(f.range) <= at
+                        && !kept.contains {
+                            $0.by == f.by && NSIntersectionRange($0.range, f.range).length == f.range.length
+                        }
                 })
             else { break }
-            at = lost.location
+            at = lost.range.location
         }
         return whole.substring(to: at)
     }
 
-    /// Everything `options` finds in `s`, also what another kind took first (`scan`).
-    private static func ranges(_ s: String, _ options: Options) -> [NSRange] {
+    /// Everything `options` finds in `s`, also what another kind took first (`scan`), and what
+    /// found it: a pattern's place in the list, or nil for `scan`. A key's match over a match of
+    /// the person's own pattern isn't as good, as a key keeps its type prefix unless theirs hides it.
+    private static func ranges(_ s: String, _ options: Options) -> [(by: Int?, range: NSRange)] {
         let all =
             patterns.filter { options.kinds.contains($0.0) }.map(\.1)
             + (options.kinds.contains(.custom) ? options.custom.filter { !$0.isEmpty } : [])
         let whole = NSRange(location: 0, length: (s as NSString).length)
-        let matched = all.compactMap { try? NSRegularExpression(pattern: $0) }
-            .flatMap { $0.matches(in: s, range: whole).map(\.range) }.filter { $0.length > 0 }
-        return matched + scan(s, node: "n", field: "text", options: options).map(\.range)
+        var out: [(by: Int?, range: NSRange)] = []
+        for (i, pattern) in all.enumerated() {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
+            out += re.matches(in: s, range: whole).filter { $0.range.length > 0 }.map { (i, $0.range) }
+        }
+        return out + scan(s, node: "n", field: "text", options: options).map { (nil, $0.range) }
     }
 
     static func scan(_ s: String, node: NodeID, field: String, options: Options = Options()) -> [Hit] {
