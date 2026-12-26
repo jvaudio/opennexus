@@ -97,7 +97,7 @@ extension SceneBuilder {
     /// `owners`: each row's box (`Canvas.compartmentOwners`), when the caller has them.
     package func techLayout(
         _ canvas: Canvas, sizes: [NodeID: CGSize], order: [NodeID], parents: [NodeID: NodeID], env: StyleEnvironment,
-        types: [NodeID: NodeType] = [:], owners: [NodeID: NodeID]? = nil
+        types: [NodeID: NodeType] = [:], owners: [NodeID: NodeID]? = nil, boundaries: [BoundaryBox]? = nil
     ) -> TechLayout {
         var out = TechLayout()
         let type = canvas.type
@@ -147,7 +147,7 @@ extension SceneBuilder {
         } else {
             let (boxes, g, links, sizes) = techInput(
                 canvas, sizes: sizes, included: included, parents: parents, env: env, types: types,
-                owners: owners)
+                owners: owners, boundaries: boundaries)
             if traits.relationships.router != nil { out.owners = boxes.owners }
             let r = GraphLayout.layout(nodes: g.sizes, order: g.order, edges: g.edges, links: links, options: g.options)
             out.frames = r.frames
@@ -167,8 +167,15 @@ extension SceneBuilder {
         // The title sits above the diagram's top-left corner, lines round its outside included.
         if titleRoot, let s = sizes[canvas.root] {
             let b = CGRect.enclosing(out.frames.values.map(\.rect) + out.routes.values.map(\.bounds))
-            // Clear of what loops over the top row reach, too.
-            let origin = b.isNull ? CGPoint.zero : CGPoint(x: b.minX, y: min(b.minY - 56, loopTop - 12))
+            // Clear of what loops over the top row reach, too, and of a boundary under it, whose edge
+            // is further out the more boundaries it is round.
+            var bottom = min(b.minY - 56, loopTop - 12)
+            for box in boundaries ?? [] {
+                let topics = CGRect.enclosing(box.topics.lazy.compactMap { out.frames[$0]?.rect })
+                guard !topics.isNull, topics.minX - box.pad < b.minX + s.width else { continue }
+                if topics.minY - box.top < bottom { bottom = topics.minY - box.top - 12 }
+            }
+            let origin = b.isNull ? CGPoint.zero : CGPoint(x: b.minX, y: bottom)
             out.frames[canvas.root] = NodeFrame(
                 center: CGPoint(x: origin.x + s.width / 2, y: origin.y - s.height / 2), size: s, side: .right,
                 depth: 0)
@@ -181,7 +188,8 @@ extension SceneBuilder {
     /// boxes and topics alike. `included`: the topics in the diagram, in tree order.
     package func techInput(
         _ canvas: Canvas, sizes: [NodeID: CGSize], included: [NodeID], parents: [NodeID: NodeID],
-        env: StyleEnvironment, types: [NodeID: NodeType], owners: [NodeID: NodeID]? = nil
+        env: StyleEnvironment, types: [NodeID: NodeType], owners: [NodeID: NodeID]? = nil,
+        boundaries: [BoundaryBox]? = nil
     ) -> (boxes: CompartmentBoxes, graph: TechGraph, links: [RankRouter.Link], sizes: [NodeID: CGSize]) {
         let traits = DiagramDescriptor[canvas.type]
         // A type with compartments lays out one box per top-level topic, its members inside.
@@ -191,13 +199,49 @@ extension SceneBuilder {
         let boxed = !traits.compartments.isEmpty
         let graph = boxed ? included.filter { boxes.owners[$0] == nil } : included
         let sizes = boxed ? sizes.merging(boxes.sizes) { _, box in box } : sizes
-        var g = Self.techGraph(canvas, sizes: sizes, order: graph, owners: boxes.owners, parents: parents)
+        var g = Self.techGraph(
+            canvas, sizes: sizes, order: graph, owners: boxes.owners, parents: parents, boundaries: boundaries)
         guard traits.relationships.router != nil else { return (boxes, g, [], sizes) }
         let links = routeLinks(
             canvas, boxes: boxes, sizes: sizes, order: graph, parents: parents, types: types, env: env)
         g.options.feedback = traits.relationships.feedback == "loop" ? .loop : .direct
         makeRoomForLoops(canvas, owners: boxes.owners, types: types, in: &g)
         return (boxes, g, links, sizes)
+    }
+
+    /// A boundary's topics in tree order, whole branches with what is folded away left out, and how many
+    /// boundaries are inside it, which it is drawn that much further out for.
+    package struct BoundaryBox {
+        package var boundary: Boundary
+        package var topics: [NodeID]
+        package var level = 0
+
+        /// How far its box is outside its topics, and above them with its title.
+        package var pad: CGFloat { SceneBuilder.boundaryPad + CGFloat(level) * 12 }
+        package var top: CGFloat { pad + (boundary.hasTitleBand ? SceneBuilder.boundaryTitle : 0) }
+    }
+
+    /// The boundaries with a topic on the canvas, in its order.
+    package static func boundaryBoxes(_ canvas: Canvas, isShown: (NodeID) -> Bool) -> [BoundaryBox] {
+        var out: [BoundaryBox] = []
+        var sets: [Set<NodeID>] = []
+        for b in canvas.boundaries {
+            var inside = Set<NodeID>()
+            var topics: [NodeID] = []
+            for n in b.nodes {
+                for id in canvas.subtree(n, includeFolded: false) where inside.insert(id).inserted { topics.append(id) }
+            }
+            guard topics.contains(where: isShown) else { continue }
+            out.append(BoundaryBox(boundary: b, topics: topics))
+            sets.append(inside)
+        }
+        for i in out.indices {
+            out[i].level = sets.indices.count {
+                out[$0].boundary.id != out[i].boundary.id && sets[$0].count < sets[i].count
+                    && sets[$0].isSubset(of: sets[i])
+            }
+        }
+        return out
     }
 
     /// A technical canvas as `GraphLayout` takes it: what is laid out, and the edges that rank
@@ -214,7 +258,7 @@ extension SceneBuilder {
     /// each member's box.
     package static func techGraph(
         _ canvas: Canvas, sizes: [NodeID: CGSize], order: [NodeID], owners: [NodeID: NodeID],
-        parents: [NodeID: NodeID]
+        parents: [NodeID: NodeID], boundaries: [BoundaryBox]? = nil
     ) -> TechGraph {
         let traits = DiagramDescriptor[canvas.type]
         let inGraph = Set(order)
@@ -238,6 +282,15 @@ extension SceneBuilder {
         g.options.nodeGap = CGFloat(spacing.nodeGap)
         for (i, b) in canvas.boundaries.enumerated() {
             for n in b.nodes where inGraph.contains(n) { g.options.groups[n] = i }
+        }
+        let down = g.options.direction == .down
+        for b in boundaries ?? Self.boundaryBoxes(canvas, isShown: { sizes[$0] != nil }) {
+            // Its title is over it: before its topics across a flow to the right, and before their
+            // first rank in one that runs down.
+            g.options.boundaries.append(
+                GraphLayout.Boundary(
+                    nodes: b.topics.filter(inGraph.contains), across: (down ? b.pad : b.top, b.pad),
+                    along: (down ? b.top : b.pad, b.pad)))
         }
         if traits.lanes != nil {
             let lanes = canvas.diagram.lanes

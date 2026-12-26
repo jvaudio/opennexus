@@ -55,3 +55,20 @@ func whenReplica(_ session: CollabSession, _ check: @escaping @MainActor () -> B
     session.client.onEvent = before
     #expect(ok, "timed out waiting for the room")
 }
+
+/// Waits, without polling, until `store`'s document is out of its live session. The store tells its AI the
+/// moment that happens (`DocumentStore.collab`), whoever ended it. The room's events don't say it for a host
+/// who ends the session: their client's last one is that it left, and the session lets go of the store after it.
+@MainActor
+func whenOut(_ store: DocumentStore) async {
+    if store.collab == nil { return }
+    let before = store.ai.onPublish
+    let ok = await signalled { once in
+        store.ai.onPublish = { value in
+            before?(value)
+            if store.collab == nil { once.fire(true) }
+        }
+    }
+    store.ai.onPublish = before
+    #expect(ok, "timed out waiting for the session to be over")
+}

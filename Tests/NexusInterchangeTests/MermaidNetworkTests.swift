@@ -262,6 +262,14 @@ import Testing
         #expect(broken.lines == ["Network diagram statement ×2"])
     }
 
+    /// A statement that can't be read gives no device its kind, wherever in it the reading stopped.
+    @Test(arguments: ["A:::openNexus-router &", "A:::openNexus-router --- B &", "A:::openNexus-router -> B"])
+    func anUnreadStatementGivesNoKind(_ broken: String) throws {
+        let (c, report) = try load("\(Self.sample)\n    \(broken); A[\"Plain\"]\n")
+        #expect(Net(c).devices == ["Plain (device)"])
+        #expect(report.lines == ["Network diagram statement"])
+    }
+
     /// The other characters Mermaid takes in a name, and the ones that end it (OPN-397).
     @Test func importsHandWrittenNames() throws {
         let (c, report) = try load(
@@ -427,6 +435,6 @@ import Testing
         }
         // The texts are the ones Mermaid's parsers accepted. When the export changes on purpose, run
         // the new ones through them as the plan says, then change the hash.
-        #expect(MermaidNamesTests.hash(texts.joined()) == "8f446286a519b317")
+        #expect(MermaidNamesTests.hash(texts.joined()) == "83fc390cc7397676")
     }
 }

@@ -133,6 +133,10 @@
       "comment" : "Text with values filled in (AIRoute.swift)",
       "extractionState" : "migrated"
     },
+    "Requests go to %@." : {
+      "comment" : "Text with values filled in (CanvasController+AI.swift)",
+      "extractionState" : "migrated"
+    },
     "Requests go to %@, masked as set in Privacy & Data. OpenNexus asks you before the first one." : {
       "comment" : "Text with values filled in (ProviderChoice.swift)",
       "extractionState" : "migrated"
@@ -387,6 +391,14 @@
     },
     "Head office joined to each branch" : {
       "comment" : "Starter summary (Home's template shelf, starter picker)",
+      "extractionState" : "migrated"
+    },
+    "Flowchart statement" : {
+      "comment" : "UI text (MermaidFlow.swift)",
+      "extractionState" : "migrated"
+    },
+    "Flowchart statement: %@" : {
+      "comment" : "UI text (MermaidFlow.swift): the statement, cut short",
       "extractionState" : "migrated"
     },
     "Home and small office network" : {
@@ -9451,6 +9463,10 @@
     },
     "Live sessions use the network, which is off. Turn on “Use the network” and “Live co-editing” in Settings › Privacy & Data." : {
       "comment" : "UI text (Collab.swift)",
+      "extractionState" : "migrated"
+    },
+    "Live transcript; it goes into the root’s note. Key points need Apple Intelligence." : {
+      "comment" : "UI text (AIViews.swift)",
       "extractionState" : "migrated"
     },
     "Live transcript; key points as ghosts" : {

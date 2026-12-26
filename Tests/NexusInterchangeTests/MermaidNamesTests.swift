@@ -120,8 +120,8 @@ import Testing
         #expect(report.notConverted == 0)
     }
 
-    /// Columns keep their type, name and keys when Mermaid reads the words as they are, and in
-    /// backticks when it doesn't: names that are its keys, and other punctuation.
+    /// Columns keep their type, name and keys when Mermaid reads the words as they are, and at the
+    /// start of their comment when it doesn't: names that are its keys, and other punctuation.
     @Test func columnsKeepTheirKeysAndTypes() throws {
         let columns = [
             "int numéro PK", "int user.id PK", "decimal(10,2) total", "string? name", "List~int~ ids FK", "int pk PK",
@@ -140,10 +140,10 @@ import Testing
                         decimal(10,2) total
                         string? name
                         List~int~ ids FK
-                        int `pk` PK
-                        id `PK`
-                        `List#60;int>` items UK
-                        int `2nd` PK, FK "which `one` #126; 50#37;"
+                        int _pk PK "#96;int pk#96;"
+                        id _PK "#96;id PK#96;"
+                        List_int_ items UK "#96;List#60;int> items#96;"
+                        int _2nd PK, FK "#96;int 2nd#96; which `one` #126; 50#37;"
                     }
 
                 """)
@@ -418,7 +418,7 @@ import Testing
     /// the new texts through them as the plan says ("How it was checked"), then change the hash.
     func check(_ type: String, _ texts: [String]) {
         let accepted = [
-            "classDiagram": "9287a7f0ee8ebdcf", "erDiagram": "aef7ddd0da031be2", "stateDiagram": "f231f547f410eb49",
+            "classDiagram": "b6263d9fdf60af3e", "erDiagram": "fad69378d3bfa955", "stateDiagram": "f231f547f410eb49",
         ]
         #expect(Self.hash(texts.joined()) == accepted[type])
     }

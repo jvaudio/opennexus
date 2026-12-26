@@ -80,28 +80,34 @@ extension CanvasController {
     /// - a request that would be refused only for want of consent waits for the consent sheet
     ///   (OPN-171), with nothing sent, kept or added to the chat meanwhile.
     /// `again` then makes it from the start, so what it holds, where it goes and every check are
-    /// as they are at that moment. `refused` runs, with why, if the person doesn't agree, or if
-    /// `topic` or its canvas isn't there any more to ask about.
+    /// as they are at that moment. It's given the attempt it makes, whose `listed` is the provider
+    /// just asked for its listing: that one isn't asked twice for a request, even if it didn't
+    /// answer, but another one chosen meanwhile is. `refused` runs, with why, if the person doesn't
+    /// agree, or if `topic` or its canvas isn't there any more to ask about.
     private func holdsAI(
-        for topic: NodeID, listed: Bool, refused: @escaping @MainActor (CanvasController, String) -> Void,
-        again: @escaping @MainActor (CanvasController) -> Void
+        for topic: NodeID, _ attempt: AIAttempt, refused: @escaping @MainActor (CanvasController, String) -> Void,
+        again: @escaping @MainActor (CanvasController, AIAttempt) -> Void
     ) -> Bool {
         guard let router = aiRouter else { return false }
-        let held = AIHeldRequest(canvas: canvasID, topic: topic, again: again, refused: refused)
-        if !listed, router.needsListing {
+        let next = AIAttempt(retried: true, listed: attempt.listed)
+        let held = AIHeldRequest(canvas: canvasID, topic: topic, again: { again($0, next) }, refused: refused)
+        let asked = router.provider
+        let choice = AIAttempt.Choice(provider: asked?.id, config: store.ai.chosenConfig)
+        if router.needsListing, attempt.listed != choice {
             aiTask?.cancel()
             aiAvailability = .working
             let sealed = store.ai.sealed
+            let settings = store.ai.settings
             aiTask = Task { @MainActor [weak self] in
-                await router.readListing()
+                await asked?.readListing()
                 guard let self else { return }
-                self.store.ai.listingWasRead()
+                self.store.ai.listingWasRead(asked, in: settings)
                 guard !Task.isCancelled else { return }
                 self.aiAvailability = self.ai.availability
                 // Not for a document sealed meanwhile: what was asked was about what it held.
                 guard !self.store.ai.sealed || sealed else { return }
                 if let why = self.stale(held) { return self.refuse(held, why) }
-                again(self)
+                again(self, AIAttempt(retried: true, listed: choice))
             }
             return true
         }
@@ -205,14 +211,14 @@ extension CanvasController {
     /// leave the device, and when the on-device model can't run they stay silent (D737).
     func beginGhosts(
         _ action: AIAction, prompt: String = "", label: String? = nil, anchor: NodeID, origin: AIOrigin = .asked,
-        listed: Bool = false
+        attempt: AIAttempt = AIAttempt()
     ) {
         if origin == .asked {
-            guard aiCanRun(), !listed || canvas.nodes[anchor] != nil else { return }
-            let held = holdsAI(for: anchor, listed: listed) {
+            guard aiCanRun(), !attempt.retried || canvas.nodes[anchor] != nil else { return }
+            let held = holdsAI(for: anchor, attempt) {
                 $0.sayAI($1)
             } again: {
-                $0.beginGhosts(action, prompt: prompt, label: label, anchor: anchor, listed: true)
+                $0.beginGhosts(action, prompt: prompt, label: label, anchor: anchor, attempt: $1)
             }
             guard !held else { return }
             tellPassedOver()
@@ -261,13 +267,17 @@ extension CanvasController {
                     self?.sayAI(HostDevice.current.says(KeyRedaction.line(for: error)))
                 }
             }
-            self?.aiAvailability = engine.availability
+            self?.requestEnded()
             self?.refreshView()
         }
     }
 
+    /// A request ended: the chip says what the next one finds, which isn't the engine that
+    /// answered if another provider was chosen meanwhile.
+    private func requestEnded() { aiAvailability = ai.availability }
+
     /// What the model can do for a request nobody asked for.
-    private var ownAIAvailability: AIAvailability {
+    var ownAIAvailability: AIAvailability {
         store.ai.updateChoice()
         return aiRouter?.availability(for: .byItself) ?? ai.availability
     }
@@ -644,18 +654,18 @@ extension CanvasController {
         aiPanelVisible = true
     }
 
-    private func beginAsk(_ question: String, action: AIAction?, selected: NodeID, listed: Bool = false) {
-        guard aiCanRun(), !listed || canvas.nodes[selected] != nil else { return }
+    private func beginAsk(_ question: String, action: AIAction?, selected: NodeID, attempt: AIAttempt = AIAttempt()) {
+        guard aiCanRun(), !attempt.retried || canvas.nodes[selected] != nil else { return }
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty || action != nil else { return }
         let asked = canvasID
-        let held = holdsAI(for: selected, listed: listed) {
+        let held = holdsAI(for: selected, attempt) {
             // The question isn't lost: it stays with the canvas it was asked on, whose chat says why it
             // has no answer.
             guard let chat = $0.addQuestion(q, on: asked) else { return }
             $0.sayUnanswered($1, in: chat.id)
         } again: {
-            $0.beginAsk(question, action: action, selected: selected, listed: true)
+            $0.beginAsk(question, action: action, selected: selected, attempt: $1)
         }
         guard !held else { return }
         tellPassedOver()
@@ -681,7 +691,7 @@ extension CanvasController {
                 self?.aiBusy = nil
                 self?.aiGoing = nil
                 self?.aiStreaming = nil
-                self?.aiAvailability = engine.availability
+                self?.requestEnded()
             }
             do {
                 if textOnly {
@@ -754,6 +764,25 @@ public struct AIConsentAsk: Equatable, Sendable {
     public var provider: ProviderID
     public var name: String
     public var host: String
+
+    /// The sheet's line with the host, beside the text whose version consent names
+    /// (`AIConsentText`): the host is kept in the consent itself, and another one asks again.
+    var destination: String { Loc.f("Requests go to %@.", host) }
+}
+
+/// Which try at a request this is: it's made again from the start after a listing was read or the
+/// consent sheet was agreed to.
+struct AIAttempt {
+    /// A provider as it was chosen. Another model, or another address, is another choice.
+    struct Choice: Equatable {
+        var provider: ProviderID?
+        var config: ProviderConfig?
+    }
+
+    /// It waited, so what it's about may be gone.
+    var retried = false
+    /// The choice whose listing was last asked for on its behalf.
+    var listed: Choice?
 }
 
 /// A request waiting for the consent sheet.

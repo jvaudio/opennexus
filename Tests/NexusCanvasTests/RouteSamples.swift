@@ -71,6 +71,41 @@ enum RouteSamples {
         return build("Large", type, (0..<boxes).map { ("Class \($0)", members) }, links)
     }
 
+    /// 1,000 containers with 1,200 labelled relationships and 40 boundaries: ten systems of 60, with
+    /// three groups of 15 in each, and 400 containers in none. Most relationships stay in their
+    /// group. Seeded.
+    static func largeWithBoundaries(_ type: DiagramType = "c4Diagram", kind: String = "relationship") -> Canvas {
+        var state: UInt64 = 400
+        func random(_ n: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(n))
+        }
+        let name = { (i: Int) in "Container \(i)" }
+        var links: [(String, String, String, String)] = []
+        for i in 1..<1_000 {
+            // The first of its 15, or any: most hang from one of their own group.
+            let own = i - i % 15
+            let from = i > own && random(8) > 0 ? own + random(i - own) : random(i)
+            links.append((name(from), name(i), kind, "uses \(i)"))
+        }
+        while links.count < 1_200 {
+            let (a, b) = (random(1_000), random(1_000))
+            if a != b { links.append((name(a), name(b), kind, "calls \(links.count)")) }
+        }
+        return build("Large", type, (0..<1_000).map { (name($0), []) }, links) { e, ids in
+            for system in 0..<10 {
+                let first = system * 60
+                func surround(_ range: Range<Int>, _ title: String) {
+                    _ = try! e.addBoundary(around: range.map { ids[name($0)]! }, title: title)
+                }
+                surround(first..<(first + 60), "System \(system)")
+                for group in 0..<3 {
+                    surround((first + group * 15)..<(first + (group + 1) * 15), "Group \(system).\(group)")
+                }
+            }
+        }
+    }
+
     static func classDiagram() -> Canvas {
         build(
             "Lending library", classType,
@@ -148,6 +183,39 @@ enum RouteSamples {
                 ("API", "Mainframe", "twoWay", "Accounts"), ("Mail system", "Customer", "relationship", "Mails"),
                 ("API", "API", "relationship", "retries"),
             ])
+    }
+
+    /// The same with a system boundary inside an enterprise's, and the customer in neither (OPN-400).
+    static func c4Boundaries() -> Canvas {
+        var c = c4()
+        var undo = UndoStack()
+        try! c.edit("Boundaries", undo: &undo) { e in
+            func surround(_ names: [String], _ title: String, _ meaning: String) throws {
+                let ids = names.map { name in e.canvas.nodes.first { $0.value.text == name }!.key }
+                let b = try e.addBoundary(around: ids, title: title)
+                e.updateBoundary(b) { $0.meaning = meaning }
+            }
+            try surround(["Web app", "API", "Database", "Mail system", "Mainframe"], "Big Bank", "enterprise")
+            try surround(["Web app", "API", "Database"], "Internet banking", "system")
+        }
+        return c
+    }
+
+    /// A hub linked to a laptop in no zone and to a router, listed after it, whose zone holds two
+    /// more devices (OPN-415).
+    static func zonedNetwork() -> Canvas {
+        build(
+            "Office", "networkDiagram",
+            [("Hub", []), ("Laptop", []), ("Router", []), ("Web server", []), ("Mail server", [])],
+            [
+                ("Hub", "Laptop", "link", ""), ("Hub", "Router", "link", ""), ("Router", "Web server", "link", ""),
+                ("Router", "Mail server", "link", ""),
+            ]
+        ) { e, ids in
+            let inside = ["Router", "Web server", "Mail server"].map { ids[$0]! }
+            let zone = try! e.addBoundary(around: inside, title: "DMZ")
+            e.updateBoundary(zone) { $0.meaning = "zone" }
+        }
     }
 
     static func stateDiagram() -> Canvas {

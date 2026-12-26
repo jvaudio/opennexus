@@ -613,6 +613,29 @@ import Testing
                 """)
     }
 
+    /// The same diagram as PlantUML (OPN-404): each service by its own name, joined to no title, in every
+    /// boundary, ended on or not. Not run through PlantUML: see the plan.
+    @Test func plantUMLKeepsBoundariesAndTheTitleApart() throws {
+        #expect(
+            PlantUMLFormat.export(try architecture()) == """
+                @startuml
+                title Shop: v2
+                rectangle "VPC" as boundary_b1 {
+                  component "API" as n3
+                  rectangle "Private subnet" as boundary_b2 {
+                    component "Orders" as n4
+                  }
+                }
+                rectangle " " as boundary_b3 {
+                  component "Web" as n2
+                }
+                n3 --> n4
+                n2 ..> n3 : calls
+                @enduml
+
+                """)
+    }
+
     @Test func drawIOKeepsBoundariesAndTheTitleApart() throws {
         let c = try architecture()
         let text = DrawIOFormat.export(c)
