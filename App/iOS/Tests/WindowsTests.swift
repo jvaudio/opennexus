@@ -606,6 +606,41 @@ extension HostedTests {
             await document.close()
         }
 
+        /// The file was changed elsewhere, is in iCloud only, and can't be downloaded: closing the map asks, as its
+        /// edits would be lost. Once the file is here, the save has both.
+        @Test func aMapWhoseFileCantBeDownloadedAsksBeforeItCloses() async throws {
+            struct Offline: Error {}
+            let url = try map("cloud")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let store = m.document.store
+            store.commitDocument("Edit", focus: "c1") {
+                $0.canvases["c9"] = NexusCore.Canvas(id: "c9", title: "Edited here", rootText: "Edited here")
+                $0.canvasOrder.append("c9")
+            }
+            var theirs = try NexusPackage.read(from: url)
+            theirs.canvases["c1"]?.title = "Changed elsewhere"
+            theirs.aiLocalOnly = true
+            try FileManager.default.removeItem(at: url)
+            try NexusPackage.write(theirs, to: url)
+            store.isInCloudOnly = { _ in true }
+            store.download = { _ in throw Offline() }
+            m.document.mergeFromDisk()
+            m.document.updateChangeCount(.done)
+            #expect(await !save(m) && !store.ai.allowsCloud)
+            m.askToClose()
+            #expect(m.needsFilePassword && scene.document === m)
+            #expect(store.saveRefusal?.contains("iCloud") == true)
+            m.needsFilePassword = false
+            store.isInCloudOnly = { _ in false }
+            #expect(await save(m))
+            let saved = try NexusPackage.read(from: url)
+            #expect(saved.aiLocalOnly && saved.canvases["c9"] != nil)
+            #expect(saved.canvases["c1"]?.title == "Changed elsewhere")
+            await m.document.close()
+        }
+
         /// The held map's file is gone for good: a canvas can still be saved as a document of its own, with the AI
         /// lock, and what's said names that way out.
         @Test func aHeldMapWhoseFileIsGoneCanBeExported() async throws {

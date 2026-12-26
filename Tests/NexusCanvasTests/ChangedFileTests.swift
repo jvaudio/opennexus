@@ -944,6 +944,85 @@ final class PlanDocument: FileBaseDocument {
         }
     }
 
+    /// The file is written while it's read: what was read has another device's canvas, and not yet its AI lock. It's
+    /// not taken as it is. The document counts as locked, and has all of it once the file is whole.
+    @Test func aFileThatIsBeingWrittenIsReadOnceItsWhole() async throws {
+        try await inFolder {
+            try write(Self.plan(), nil)
+            let doc = PlanDocument()
+            try doc.open(url)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            let seen = watch(doc.store)
+            var theirs = Self.plan()
+            theirs.canvases["c1"]?.title = "Changed elsewhere"
+            try write(theirs, nil)
+            theirs.aiLocalOnly = true
+            let whole = NexusPackage.files(for: theirs)
+            let manifest = url.appending(path: "manifest.json")
+            doc.store.onRead = { [weak doc] in
+                doc?.store.onRead = nil
+                try? whole["manifest.json"]?.write(to: manifest)
+            }
+            doc.mergeFromDisk()
+            #expect(title(doc.store.model) == "Plan" && !doc.store.ai.allowsCloud)
+            let end = ContinuousClock.now + .seconds(30)
+            while doc.store.ai.fileDoubt != nil || title(doc.store.model) == "Plan", ContinuousClock.now < end {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(title(doc.store.model) == "Changed elsewhere" && doc.store.model.aiLocalOnly)
+            #expect(!seen.values.contains(false) && doc.store.ai.fileDoubt == nil, "\(seen.values)")
+        }
+    }
+
+    struct Offline: Error {}
+
+    /// The file was changed elsewhere, is in iCloud only, and can't be downloaded. A save the person asks for isn't
+    /// dropped without a word, whichever attempt it is: they're told why, and where what's here can go. AppKit's
+    /// own autosave stops quietly. Once the file is here, the change is taken in and saved with.
+    @Test(arguments: [true, false]) func aFileThatCantBeDownloadedHoldsTheDocument(_ comesBack: Bool) async throws {
+        try await inFolder {
+            try write(Self.plan(), nil)
+            let doc = PlanDocument()
+            try doc.open(url)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            doc.title("Edited here")
+            var theirs = Self.plan()
+            theirs.canvases["c2"] = Canvas(id: "c2", title: "Risks", rootText: "Risks")
+            theirs.canvasOrder.append("c2")
+            theirs.aiLocalOnly = true
+            try write(theirs, nil)
+            let there = try files()
+            doc.store.isInCloudOnly = { _ in true }
+            doc.store.download = { _ in throw Offline() }
+            for n in 1...3 {
+                let error: (any Error)? = await withCheckedContinuation { done in
+                    PlanDocument.watched {
+                        doc.autosave(withImplicitCancellability: false) { done.resume(returning: $0) }
+                    }
+                }
+                #expect(error?.localizedDescription.contains("iCloud") == true && doc.asked == n)
+                #expect(try files() == there && doc.isDocumentEdited && !doc.store.ai.allowsCloud)
+                // The attempt to download it has failed by now.
+                await turn()
+            }
+            #expect(doc.store.saveRefusal?.contains("Save As") == true && !doc.store.setAILocalOnly(false))
+            if comesBack {
+                doc.store.isInCloudOnly = { _ in false }
+                PlanDocument.watched { doc.takeUnreported() }
+                #expect(doc.store.ai.fileDoubt == nil && doc.store.model.aiLocalOnly)
+                try await doc.saved()
+                let saved = try inFile(nil)
+                #expect(saved.aiLocalOnly && title(saved) == "Edited here" && saved.canvases["c2"] != nil)
+            } else {
+                let another = root.appending(path: "Another.nexus")
+                try await doc.saved(another, .saveAsOperation)
+                let saved = try NexusPackage.read(from: another)
+                #expect(saved.aiLocalOnly && title(saved) == "Edited here")
+                #expect(try files() == there && doc.store.saveRefusal == nil && doc.store.model.aiLocalOnly)
+            }
+        }
+    }
+
     /// The document was renamed or moved, and the file changed at its new place, with no word of it: that's still
     /// told from the file that was known. Not so when nothing changed, or when it's not certain which file it is,
     /// and then the file is read.

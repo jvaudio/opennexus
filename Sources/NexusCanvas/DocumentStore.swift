@@ -122,7 +122,12 @@ public final class DocumentStore {
     /// The file as it was when the window last took what it holds, or saved it.
     @ObservationIgnored var knownFile: SessionFile.KnownFile?
     /// The file is on its way here from iCloud.
-    @ObservationIgnored var isFetching = false
+    @ObservationIgnored var isComing = false
+    /// Whether nothing of a file is on this device, and what asks the system for it; tests have their own.
+    @ObservationIgnored var isInCloudOnly: (URL) -> Bool = { CloudDownload.isAway($0) }
+    @ObservationIgnored var download: @MainActor (URL) async throws -> Void = { try await CloudDownload.download($0) }
+    /// Called once the file was read, and before anything is made of that (tests).
+    @ObservationIgnored var onRead: (() -> Void)?
     /// The same for what the saves under way write, by their number.
     @ObservationIgnored var savingAs: [Int: PackageCrypto.Info?] = [:]
     /// How what's kept on disk about this document outside its own file is written, with the

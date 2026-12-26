@@ -51,20 +51,22 @@ extension SessionFile {
     public static func look(_ store: DocumentStore, at url: URL, again: @escaping @MainActor () -> Void) -> (
         file: OnDisk, look: KnownFile?
     ) {
-        if CloudDownload.isAway(url) {
-            fetch(store, url, again)
+        if store.isInCloudOnly(url) {
+            bringHere(store, url, again)
             return (.away, nil)
         }
         let look = KnownFile(at: url)
-        return (onDisk(at: url), look)
+        let file = onDisk(at: url)
+        store.onRead?()
+        return (file, look)
     }
 
-    private static func fetch(_ store: DocumentStore, _ url: URL, _ again: @escaping @MainActor () -> Void) {
-        guard !store.isFetching else { return }
-        store.isFetching = true
+    private static func bringHere(_ store: DocumentStore, _ url: URL, _ again: @escaping @MainActor () -> Void) {
+        guard !store.isComing else { return }
+        store.isComing = true
         Task {
-            let isHere = (try? await CloudDownload.download(url)) != nil
-            store.isFetching = false
+            let isHere = (try? await store.download(url)) != nil
+            store.isComing = false
             if isHere { return again() }
             // It can't be had now, as when it can't be read: the person may save over it, with the lock (D927).
             if store.ai.fileDoubt == .changed, !store.ai.sealed { store.doubtFile(.unread) }
