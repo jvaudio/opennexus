@@ -140,6 +140,8 @@ public final class CanvasController {
     /// Shows the Format panel (the window owns it); Set Node Type… uses it.
     @ObservationIgnored public var onShowFormatPanel: (() -> Void)?
     public internal(set) var activeChat: String?
+    /// The chats an answer is still arriving in (OPN-410).
+    @ObservationIgnored var answers: [ArrivingAnswer] = []
     public internal(set) var aiBusy: String?
     /// An answer streaming into the panel.
     public internal(set) var aiStreaming: String?
@@ -448,6 +450,7 @@ public final class CanvasController {
         // An edit turned away because the document is read-only (OPN-297): the notice says
         // why; the toast, in the window whose edit it was, says it happened.
         store.observeReadOnly(self) { [weak self] _ in self?.showToast(Loc.t("Read only: your changes aren’t kept")) }
+        store.follow(self)
         observePreferences()
     }
 

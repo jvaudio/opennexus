@@ -24,6 +24,29 @@ public struct PromptBarState: Equatable, Sendable {
     public var text = ""
 }
 
+/// An answer on its way, and the chat it goes into: that may get another id meanwhile.
+@MainActor
+final class ArrivingAnswer {
+    var chat: String
+    init(chat: String) { self.chat = chat }
+}
+
+extension CanvasController: ChatFollower {
+    var chatsAnswering: Set<String> { Set(answers.map(\.chat)) }
+    var chatInView: String? { aiPanelVisible ? currentChat?.id : nil }
+
+    func chatsRenamed(_ ids: [String: String], inView: String?) {
+        // The panel may show the last chat without one having been chosen: it stays on that one.
+        if let id = inView ?? activeChat {
+            let now = ids[id] ?? id
+            if now != activeChat { activeChat = now }
+        }
+        for answer in answers { answer.chat = ids[answer.chat] ?? answer.chat }
+        // One that has arrived out of sight still leads to its chat.
+        if let id = aiAnswerWaits.flatMap({ ids[$0.chat] }) { aiAnswerWaits?.chat = id }
+    }
+}
+
 extension CanvasController {
     /// Ghost ids in the scene: `ghost:<index>`.
     public static func ghostID(_ i: Int) -> NodeID { Ghost.id(i) }
@@ -493,7 +516,9 @@ extension CanvasController {
 
     /// Whether some of the chats shown stay on this device while the rest go into the document (D896).
     var keepsChatsApart: Bool {
-        !store.heldChats.isEmpty && prefs.string("privacy.keepChats") == "document"
+        // The setting may change while the panel shows.
+        let _ = prefsRevision
+        return !store.heldChats.isEmpty && prefs.string("privacy.keepChats") == "document"
     }
 
     @discardableResult
@@ -506,14 +531,14 @@ extension CanvasController {
         chat.discussion = prefs.bool(AISettingsKeys.discussionDefault)
         chat.depth =
             MapContext.Depth(rawValue: prefs.string(AISettingsKeys.depth)) ?? .balanced
-        store.updateDocument { $0.chats.append(chat) }
+        SessionFile.editChats(store, prefs: prefs) { $0.append(chat) }
         if canvas == canvasID { activeChat = id }
         return id
     }
 
     func updateChat(_ id: String, _ body: (inout AIChat) -> Void) {
-        store.updateDocument { d in
-            if let i = d.chats.firstIndex(where: { $0.id == id }) { body(&d.chats[i]) }
+        SessionFile.editChats(store, prefs: prefs) { chats in
+            if let i = chats.firstIndex(where: { $0.id == id }) { body(&chats[i]) }
         }
     }
 
@@ -673,11 +698,15 @@ extension CanvasController {
         let routed = aiRouter?.routed(receipt: receipt)
         let engine = routed?.engine ?? ai
         aiGoing = routed?.destination
+        let answering = ArrivingAnswer(chat: chatID)
+        answers.append(answering)
         aiBusy = action?.title ?? Loc.t("Thinking")
         aiAvailability = .working
         aiTask?.cancel()
         aiTask = Task { @MainActor [weak self] in
             defer {
+                self?.answers.removeAll { $0 === answering }
+                if answering.chat != chatID { self?.store.answered(answering.chat) }
                 self?.aiBusy = nil
                 self?.aiGoing = nil
                 self?.aiStreaming = nil
@@ -690,30 +719,30 @@ extension CanvasController {
                         answer = part
                         self?.aiStreaming = answer
                     }
-                    self?.updateChat(chatID) {
+                    self?.updateChat(answering.chat) {
                         $0.messages.append(AIMessage(role: "assistant", text: answer, via: receipt.via))
                     }
-                    self?.answerCame(on: asked, in: chatID)
+                    self?.answerCame(on: asked, in: answering.chat)
                 } else {
                     let d = try await engine.draft(req)
                     guard let self else { return }
                     // For the canvas it was asked on, which may not be the one shown by now.
                     guard let about = self.store.canvas(asked) else { return }
                     let plan = d.plan(in: about, anchor: anchor)
-                    self.updateChat(chatID) {
+                    self.updateChat(answering.chat) {
                         $0.messages.append(
                             AIMessage(
                                 role: "assistant", text: d.answer, plan: plan.isEmpty || req.discussion ? nil : plan,
                                 via: receipt.via))
                     }
-                    self.answerCame(on: asked, in: chatID)
+                    self.answerCame(on: asked, in: answering.chat)
                 }
             } catch {
                 if !(error is CancellationError), !Task.isCancelled {
                     // Saved in the document (`ai/chats.json`): never a key (review F5).
                     let why = HostDevice.current.says(KeyRedaction.line(for: error))
                     // With a badge only if the guard let the request through before it failed.
-                    self?.sayUnanswered(why, in: chatID, via: receipt.via)
+                    self?.sayUnanswered(why, in: answering.chat, via: receipt.via)
                 }
             }
         }

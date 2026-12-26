@@ -44,6 +44,14 @@ public final class TouchDocumentModel {
     public var renameText = ""
     public var confirmingDelete: CanvasID?
     public var needsPassword = false
+    /// Closing it loses chats that couldn't be kept on this device, so the person is asked.
+    public var losingChats = false
+    @ObservationIgnored private var closeWaits = false
+    /// Hears the answer when the window asks to show another document in its place (`mayGo`).
+    @ObservationIgnored private var leaving: ((Bool) -> Void)?
+    /// That question, from the save before it to its answer: whoever asks meanwhile waits for the same one.
+    @ObservationIgnored private var asking: Task<Bool, Never>?
+    @ObservationIgnored private var hasClosed = false
     public var settingsPane: SettingsRequest?
     public var choosingStarter = false
     /// The document camera is open (Scan Document…).
@@ -241,6 +249,79 @@ public final class TouchDocumentModel {
         }
     }
 
+    /// The person closes the document. If chats of it may not be kept anywhere, it's saved first, and when that
+    /// doesn't keep them either it stays open and asks (`losingChats`).
+    public func askToClose() {
+        keepTyping()
+        guard chatsMayBeLost else { return close() }
+        guard !closeWaits else { return }
+        closeWaits = true
+        document.autosave { _ in
+            Task { @MainActor in
+                self.closeWaits = false
+                if SessionFile.losesChats(self.document.store, prefs: self.controller.prefs) {
+                    self.losingChats = true
+                } else {
+                    self.close()
+                }
+            }
+        }
+    }
+
+    private var chatsMayBeLost: Bool {
+        // Until the save, it isn't known whether a chat that's new can be kept.
+        let isNew = document.hasUnsavedChanges && document.store.model.chats.contains { !$0.messages.isEmpty }
+        return isNew || SessionFile.mayLoseChats(document.store)
+    }
+
+    /// Whether another document may take this one's place in the window: asked as closing it is (D906). It
+    /// isn't closed here. While the person is being asked already, that answer holds for this too.
+    func mayGo() async -> Bool {
+        if let asking { return await asking.value }
+        // The close button may have asked first.
+        let isClosing = closeWaits || losingChats
+        if !isClosing {
+            keepTyping()
+            guard chatsMayBeLost else { return true }
+        }
+        let task = Task { await isClosing ? self.answer(asks: false) : self.saveAndAsk() }
+        asking = task
+        defer { asking = nil }
+        return await task.value
+    }
+
+    private func saveAndAsk() async -> Bool {
+        closeWaits = true
+        await withCheckedContinuation { (saved: CheckedContinuation<Void, Never>) in
+            document.autosave { _ in saved.resume() }
+        }
+        closeWaits = false
+        guard SessionFile.losesChats(document.store, prefs: controller.prefs) else { return true }
+        return await answer(asks: true)
+    }
+
+    /// What the person says, once they're asked; true when it closes without a question.
+    private func answer(asks: Bool) async -> Bool {
+        // Closed before this had its turn.
+        if hasClosed { return true }
+        // Nor is anyone being asked any more: the document was kept open.
+        if !asks, !closeWaits, !losingChats { return false }
+        return await withCheckedContinuation { answer in
+            leaving = { answer.resume(returning: $0) }
+            if asks { losingChats = true }
+        }
+    }
+
+    /// The person's answer to `losingChats`. For another document, the window goes on from here.
+    func answerLosing(goes: Bool) {
+        guard let leaving else {
+            if goes { close() }
+            return
+        }
+        self.leaving = nil
+        leaving(goes)
+    }
+
     /// Ends the document's session on this iPad: a last snapshot, the look remembered, the
     /// session kept for the next open. What was being typed is kept too. `saved` is called once
     /// the document has closed.
@@ -252,6 +333,9 @@ public final class TouchDocumentModel {
         controller.rememberLook()
         // A closed document's AI lock reads as locked from now on (OPN-315).
         document.store.ai.close()
+        hasClosed = true
+        // Closed while the person was being asked (the window has gone): nothing is left to keep open.
+        if leaving != nil { answerLosing(goes: true) }
         // The session waits on disk for the next opening; it hears that the last save went
         // through once the document has closed (the iPad has no other word of it).
         var found: String?

@@ -152,6 +152,25 @@ extension HostedTests {
             #expect(Set(saved.canvases["c1"]!.nodes.values.map(\.text)).isSuperset(of: both))
         }
 
+        /// An open map gets a password: the widgets' picture of it goes at once (OPN-380). The rest of what
+        /// goes is tested on the Mac (`SealedTracesTests`).
+        @Test func aPasswordRemovesTheWidgetsPicture() async throws {
+            let group = try #require(AppGroup.container, "the App Group's container")
+            let url = FileManager.default.temporaryDirectory.appending(path: "sealed-\(UUID().uuidString).nexus")
+            let doc = try await TouchDocument.create(
+                at: url, model: nodeStyleSampleDocument(theme: "classic", style: "soft"))
+            Integrations.shared.documentOpened(TouchDocumentModel(document: doc))
+            let widgets = WidgetSnapshot.directory(in: group)
+            try FileManager.default.createDirectory(at: widgets, withIntermediateDirectories: true)
+            let picture = widgets.appending(path: "\(Integrations.token(url)).png")
+            try Data("picture".utf8).write(to: picture)
+            let info = PackageCrypto.Info(salt: PackageCrypto.newInfo(hint: nil).salt, iterations: 1000)
+            doc.store.fileSeal = .key(PackageCrypto.derive(password: "Correct horse", info: info))
+            doc.store.onSealChange?()
+            #expect(!FileManager.default.fileExists(atPath: picture.path))
+            await doc.close()
+        }
+
         @Test func spotlightGetsAnItemPerTopic() {
             let doc = nodeStyleSampleDocument(theme: "classic", style: "soft")
             let url = URL(fileURLWithPath: "/tmp/Launch plan.nexus")
