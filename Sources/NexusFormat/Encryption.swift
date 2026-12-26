@@ -99,6 +99,11 @@ public enum PackageCrypto {
 
     public static func isEncrypted(_ files: [String: Data]) -> Bool { files[payload] != nil }
 
+    /// Whether the package at `url` is encrypted, told without reading what it holds.
+    public static func isEncrypted(at url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.appending(path: payload).path(percentEncoded: false))
+    }
+
     /// The encryption parameters (and hint) from an encrypted package's manifest.
     public static func info(_ files: [String: Data]) -> Info? {
         guard let m = files["manifest.json"], let o = try? CanonicalJSON.parse(m).objectValue,

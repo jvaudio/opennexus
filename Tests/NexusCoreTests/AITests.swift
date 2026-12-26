@@ -106,6 +106,27 @@ private func id(_ c: Canvas, _ text: String) -> NodeID { c.nodes.first { $0.valu
         #expect(AIChat.merging([other], into: [chat("chat1", via)]).count == 2)
     }
 
+    /// The same in an open window whose file has its chat with another badge, or none: one chat. The file's badge
+    /// holds, so every device settles on it, and the window's stays where the file has none. In what's kept on
+    /// this device the window's holds, and a plan applied before stays applied with it.
+    @Test func aBadgeDoesntMakeTwoOfAnOpenChat() {
+        let (cloud, device) = (AIVia(name: "OpenAI", place: .cloud), AIVia(name: "Apple on-device", place: .device))
+        func chat(_ via: AIVia?, applied: Bool = false) -> AIChat {
+            var c = AIChat(id: "chat1", title: "Plan")
+            var answer = AIMessage(role: "assistant", text: "So.", via: via)
+            answer.applied = applied
+            c.messages = [AIMessage(role: "user", text: "Why?"), answer]
+            return c
+        }
+        let cases: [(AIVia?, AIVia?, AIVia)] = [(cloud, device, device), (cloud, nil, cloud), (nil, device, device)]
+        for (window, file, holds) in cases {
+            let (chats, ids) = AIChat.merging(window: [chat(window)], file: [chat(file)], canvases: [])
+            #expect(chats == [chat(holds)] && ids.isEmpty)
+        }
+        #expect(AIChat.updating([chat(device, applied: true)], with: [chat(cloud)]) == [chat(cloud, applied: true)])
+        #expect(AIChat.updating([chat(device, applied: true)], with: [chat(nil)]) == [chat(device, applied: true)])
+    }
+
     @Test func draftResolvesNames() {
         let c = sampleCanvas()
         let pricing = id(c, "Pricing")
