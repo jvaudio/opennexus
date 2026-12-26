@@ -52,7 +52,7 @@ between them and can't read any of them.
 - **Rooms go away.** When the host ends the session, or when nobody has joined for
   `OPENNEXUS_ROOM_IDLE_DAYS`.
 - **Limits.** Message size, room size, members per room, rooms, and messages per second
-  from one connection.
+  from one connection. A message nested deeper than 8 levels is refused before it's read.
 
 ## Settings
 

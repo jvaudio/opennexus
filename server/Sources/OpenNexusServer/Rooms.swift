@@ -370,7 +370,7 @@ public actor RoomHub {
         for id in ids where id.count == 22 {
             let f = dir.appendingPathComponent(id, isDirectory: true)
             guard let rd = try? Data(contentsOf: f.appendingPathComponent("room.json")),
-                let record = try? MetaCoding.decoder.decode(Record.self, from: rd)
+                let record = try? ShallowJSON.decode(Record.self, from: rd, with: MetaCoding.decoder)
             else { continue }
             let room = Room(record: record)
             if let s = try? Data(contentsOf: f.appendingPathComponent("snapshot.onx")), s.count > 8 {
@@ -435,7 +435,7 @@ enum Frames {
     }
 
     static func parse(_ text: String) -> Parsed? {
-        guard let o = try? JSONDecoder().decode(Raw.self, from: Data(text.utf8)) else { return nil }
+        guard let o = try? ShallowJSON.decode(Raw.self, from: Data(text.utf8)) else { return nil }
         func count(_ f: Loose<Int>?) -> Int? {
             f?.value.flatMap { (0..<9_000_000_000_000_000).contains($0) ? $0 : nil }
         }
@@ -520,7 +520,7 @@ extension ShareAPI {
             return Self.fail(.unauthorized, "The upload token is missing or wrong.")
         }
         guard let body = try? await request.body.collect(upTo: 4096),
-            let o = try? JSONSerialization.jsonObject(with: Data(buffer: body)) as? [String: Any],
+            let o = try? ShallowJSON.object(Data(buffer: body)) as? [String: Any],
             let read = o["read"] as? String, let write = o["write"] as? String, let end = o["end"] as? String,
             [read, write, end].allSatisfy(Self.isDigest), Set([read, write, end]).count == 3
         else { return Self.fail(.badRequest, "A room needs the SHA-256 of its read, write and end secrets.") }
