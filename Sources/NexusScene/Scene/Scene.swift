@@ -335,6 +335,8 @@ public struct Scene {
     package var hasRouter = false
     /// It is laid out in ranks, where a boundary's title keeps clear of what is drawn over it (D913).
     package var slidesTitles = false
+    /// Where they are, worked out when first asked for.
+    package var titleStore = TitleStore()
     /// Each relationship's end that is a row folded away, by the topic still showing that it is
     /// folded into: the relationship is drawn to that one (D881).
     package var foldedRows: [NodeID: NodeID] = [:]

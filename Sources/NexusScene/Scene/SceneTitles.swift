@@ -10,7 +10,7 @@ import NexusTheme
 /// would be drawn over it there, it slides along the top to the nearest place where nothing is. Where
 /// there is none it is drawn over the lines, with the canvas's colour behind it, as a label's chip is:
 /// off labels and caps if it can be, else off labels. A label it can't stay off shows through it, whole
-/// (`labels`). Nothing here is stored: it follows from the scene.
+/// (`labels`). No document stores any of it: it follows from the scene, and is worked out once for each.
 public struct BoundaryTitle: Equatable, Sendable {
     /// What the title's text covers.
     public var rect: CGRect
@@ -29,7 +29,30 @@ public struct BoundaryTitle: Equatable, Sendable {
     package static let cornerRadius: CGFloat = 3
 }
 
+/// Where a scene's titles are, once something has asked. Every copy of a scene shares it, so drawing one
+/// again (a selection, a drag's frames, a zoom, an export) finds them placed. Building a scene starts a new
+/// one: that is what a change to the layout, a label or a title does.
+package final class TitleStore {
+    private var titles: [String: BoundaryTitle]?
+    /// How often they have been worked out: once at most.
+    package private(set) var placings = 0
+
+    fileprivate func titles(placing: () -> [String: BoundaryTitle]) -> [String: BoundaryTitle] {
+        if let titles { return titles }
+        placings += 1
+        let placed = placing()
+        titles = placed
+        return placed
+    }
+}
+
 extension Scene {
+    /// The place of every boundary's title that has one, by the boundary's id.
+    public func boundaryTitles() -> [String: BoundaryTitle] { titleStore.titles(placing: placeTitles) }
+
+    /// Forgets where the titles are: a scene changed after it was built must say so.
+    package mutating func placeTitlesAgain() { titleStore = TitleStore() }
+
     /// The strip a title can be in, along the top of its box, and what is drawn over it.
     private struct Strip {
         var id: String
@@ -38,10 +61,10 @@ extension Scene {
         var labels: [BoundaryTitle.Label] = []
     }
 
-    /// The place of every boundary's title that has one, by the boundary's id.
-    public func boundaryTitles() -> [String: BoundaryTitle] {
+    private func placeTitles() -> [String: BoundaryTitle] {
         var out: [String: BoundaryTitle] = [:]
         var strips: [Strip] = []
+        let boxes = Edges(boundaries.map(\.rect))
         for b in boundaries {
             let (text, technical) = b.title
             if text.isEmpty { continue }
@@ -54,19 +77,17 @@ extension Scene {
             guard slidesTitles else { continue }
             // Boundaries inside are drawn after the ones round them.
             let strip = CGRect(x: rect.minX, y: rect.minY, width: room, height: rect.height)
-            let inner = boundaries.filter { $0.level < b.level && $0.rect.intersects(strip) }
+            let inner = boxes.touching(strip).map { boundaries[$0] }.filter { $0.level < b.level }
             strips.append(Strip(id: b.boundary.id, rect: strip, over: inner.map { ($0.rect, true) }))
         }
         guard !strips.isEmpty else { return out }
         // From the highest down: what a piece of a line can touch is then a short run of them.
         strips.sort { ($0.rect.minY, $0.rect.minX, $0.id) < ($1.rect.minY, $1.rect.minX, $1.id) }
         let edges = Edges(strips.map(\.rect))
-        let frames = Edges(topicFrames)
+        var topics: TopicIndex?
         for r in relationships {
             guard let a = rect(of: r.relationship.from), let b = rect(of: r.relationship.to) else { continue }
-            if isNear(r, a, b, edges) {
-                addWhatCovers(&strips, r, a, b, r.route == nil ? frames.touching(reach(of: r, a, b)) : [])
-            }
+            if isNear(r, a, b, edges) { addWhatCovers(&strips, edges, r, a, b, &topics) }
         }
 
         for s in strips where !(s.over.isEmpty && s.labels.isEmpty) {
@@ -92,29 +113,39 @@ extension Scene {
         return out
     }
 
-    /// The box nothing of a line without a route is drawn outside, and no topic outside changes how it is
-    /// drawn: a curve bows out by at most 170, and its label moves off topics by at most 54 more.
-    private func reach(of r: SceneRelationship, _ a: CGRect, _ b: CGRect) -> CGRect {
-        a.union(b).insetBy(dx: -250 - Self.mostLabelWidth(r) / 2, dy: -250)
-    }
-
     /// No letter of a label's font is wider than its size, and measuring is what takes time.
     private static func mostLabelWidth(_ r: SceneRelationship) -> CGFloat {
         r.relationship.label.isEmpty ? 0 : 14 * CGFloat(r.relationship.label.utf16.count) + 18 + flagWidth
+    }
+
+    /// How far a line without a route reaches past its own path: its caps, and its label, which moves off
+    /// topics by at most 54.
+    private static func room(_ r: SceneRelationship) -> (x: CGFloat, y: CGFloat) {
+        let caps = 12 + 4 * CGFloat(r.relationship.width)
+        if r.relationship.label.isEmpty { return (caps, caps) }
+        return (max(caps, 56 + mostLabelWidth(r) / 2), max(caps, 56 + labelHeight / 2))
     }
 
     /// Whether `r` may draw something over one of the strips. Most lines on a large canvas are nowhere
     /// near one, and finding out how each is drawn takes far longer than this.
     private func isNear(_ r: SceneRelationship, _ a: CGRect, _ b: CGRect, _ strips: Edges) -> Bool {
         guard let route = r.route else {
-            let box = reach(of: r, a, b)
-            return strips.touch(Double(box.minX), Double(box.minY), Double(box.maxX), Double(box.maxY))
+            // A loop, or a line to the box round its own end: where it goes is quickly found out.
+            if r.loopBox != nil || a.contains(b) || b.contains(a) { return true }
+            let room = Self.room(r)
+            if r.relationship.line == "straight" {
+                return strips.touch(
+                    from: CGPoint(x: a.midX, y: a.midY), to: CGPoint(x: b.midX, y: b.midY), within: room)
+            }
+            let t = Self.labelAt(r.relationship)
+            let curve = RelationshipGeometry.reach(r.relationship, from: a, to: b, t: t)?.line
+            return strips.touch((curve ?? a.union(b).insetBy(dx: -8, dy: -8)).insetBy(dx: -room.x, dy: -room.y))
         }
         // A cap and half a line reach no further from the line than this.
         let past = 12 + 4 * r.relationship.width
         if let label = route.label {
             let (x, y) = (Double(label.x), Double(label.y))
-            let w = Double(Self.mostLabelWidth(r))
+            let w = Double(Self.mostLabelWidth(r)) / 2 + Double(Self.flagWidth)
             let h = Double(Self.labelHeight) / 2
             if strips.touch(x - w, y - h, x + w, y + h) { return true }
         }
@@ -138,18 +169,28 @@ extension Scene {
     }
 
     /// Adds what `r`, from `a` to `b`, draws over any of `strips`: its line, its caps and its label's
-    /// chip. `frames` are the topics near enough to matter to it.
+    /// chip.
     private func addWhatCovers(
-        _ strips: inout [Strip], _ r: SceneRelationship, _ a: CGRect, _ b: CGRect, _ frames: [CGRect]
+        _ strips: inout [Strip], _ edges: Edges, _ r: SceneRelationship, _ a: CGRect, _ b: CGRect,
+        _ topics: inout TopicIndex?
     ) {
-        let g = geometry(of: r, from: a, to: b, frames: frames)
+        /// The topics that touch `box`: only they matter to a curve or a label in it.
+        func beside(_ box: CGRect) -> [CGRect] {
+            let index = topics ?? TopicIndex(topicFrames)
+            topics = index
+            return index.touching(box)
+        }
+        // Only a curve bows away from topics.
+        let curve =
+            r.route == nil && r.loopBox == nil
+            ? RelationshipGeometry.reach(r.relationship, from: a, to: b, t: Self.labelAt(r.relationship))?.line : nil
+        let g = geometry(of: r, from: a, to: b, frames: curve.map(beside) ?? [])
         let width = CGFloat(r.relationship.width)
         let near = width / 2 + 2
         // The line's own box, with its caps and wherever its label may be, before any of it is measured.
         let path = g.path.boundingBoxOfPath
-        let label = Self.mostLabelWidth(r) / 2
-        let reach = path.insetBy(dx: -70 - 4 * width - label, dy: -70 - 4 * width)
-        let nearby = strips.indices.filter { strips[$0].rect.intersects(reach) }
+        let room = Self.room(r)
+        let nearby = edges.touching(path.insetBy(dx: -room.x, dy: -room.y))
         if nearby.isEmpty { return }
         var caps: [CGRect] = []
         for (kind, tip, angle) in [
@@ -160,8 +201,13 @@ extension Scene {
                 caps.append(cap.boundingBoxOfPath.insetBy(dx: -2, dy: -2))
             }
         }
-        if !r.relationship.label.isEmpty {
-            var chip = labelRect(of: r, g, size: Self.labelSize(r.relationship), frames: frames)
+        let at = g.label ?? g.point(at: Self.labelAt(r.relationship))
+        // The router's place for a label is where it is drawn.
+        let label = CGRect(origin: at, size: .zero).insetBy(
+            dx: -room.x, dy: g.route == nil ? -room.y : -Self.labelHeight / 2)
+        if !r.relationship.label.isEmpty, nearby.contains(where: { strips[$0].rect.intersects(label) }) {
+            let size = Self.labelSize(r.relationship)
+            var chip = labelRect(of: r, g, size: size, frames: g.route == nil ? beside(label) : [])
             if r.flagged { chip.size.width += Self.flagWidth }
             let radius: CGFloat = r.flagged ? 5 : r.relationship.labelStyle == "boxed" ? 4 : 11
             for i in nearby where chip.intersects(strips[i].rect) {
@@ -261,12 +307,10 @@ extension Scene {
 /// The sides of boxes, read through pointers: a large canvas asks about each piece of each line, and an
 /// unoptimised build calls a function for every step of an array.
 private final class Edges {
-    private let boxes: [CGRect]
     private let count: Int
     private let tops, bottoms, lefts, rights: UnsafeMutablePointer<Double>
 
     init(_ boxes: [CGRect]) {
-        self.boxes = boxes
         count = boxes.count
         tops = .allocate(capacity: count)
         bottoms = .allocate(capacity: count)
@@ -282,33 +326,116 @@ private final class Edges {
 
     deinit { for p in [tops, bottoms, lefts, rights] { p.deallocate() } }
 
-    /// The boxes that touch `box`.
-    func touching(_ box: CGRect) -> [CGRect] {
+    /// The boxes that touch `box`, by their place in the list.
+    func touching(_ box: CGRect) -> [Int] {
         let (tops, bottoms, lefts, rights) = (tops, bottoms, lefts, rights)
         let (x0, y0, x1, y1) = (Double(box.minX), Double(box.minY), Double(box.maxX), Double(box.maxY))
-        var out: [CGRect] = []
+        var out: [Int] = []
         var i = 0
         while i < count {
-            if tops[i] < y1 && bottoms[i] > y0 && lefts[i] < x1 && rights[i] > x0 { out.append(boxes[i]) }
+            if tops[i] < y1 && bottoms[i] > y0 && lefts[i] < x1 && rights[i] > x0 { out.append(i) }
             i += 1
         }
         return out
     }
 
-    /// Whether a box, given by its sides, touches one of these, which are all as high and in order from
-    /// the highest down.
-    func touch(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> Bool {
-        let (tops, bottoms, lefts, rights) = (tops, bottoms, lefts, rights)
+    // What follows is for strips, which are all as high and in order from the highest down.
+
+    /// The first strip that reaches below `y`.
+    private func first(below y: Double) -> Int {
+        let bottoms = bottoms
         var low = 0
         var high = count
         while low < high {
             let m = (low + high) / 2
-            if bottoms[m] > y0 { high = m } else { low = m + 1 }
+            if bottoms[m] > y { high = m } else { low = m + 1 }
         }
-        while low < count && tops[low] < y1 {
-            if lefts[low] < x1 && rights[low] > x0 { return true }
-            low += 1
+        return low
+    }
+
+    func touch(_ box: CGRect) -> Bool {
+        touch(Double(box.minX), Double(box.minY), Double(box.maxX), Double(box.maxY))
+    }
+
+    /// Whether a box, given by its sides, touches a strip.
+    func touch(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> Bool {
+        let (tops, lefts, rights) = (tops, lefts, rights)
+        var i = first(below: y0)
+        while i < count && tops[i] < y1 {
+            if lefts[i] < x1 && rights[i] > x0 { return true }
+            i += 1
         }
         return false
+    }
+
+    /// Whether a straight line comes within `room` of a strip, across and down.
+    func touch(from a: CGPoint, to b: CGPoint, within room: (x: CGFloat, y: CGFloat)) -> Bool {
+        let (tops, bottoms, lefts, rights) = (tops, bottoms, lefts, rights)
+        let isDown = a.y <= b.y
+        let (x0, y0) = (Double(isDown ? a.x : b.x), Double(isDown ? a.y : b.y))
+        let (x1, y1) = (Double(isDown ? b.x : a.x), Double(isDown ? b.y : a.y))
+        let (dx, dy) = (Double(room.x), Double(room.y))
+        let slope = y1 > y0 ? (x1 - x0) / (y1 - y0) : 0
+        var i = first(below: y0 - dy)
+        while i < count && tops[i] < y1 + dy {
+            // Where the line is while it is as high as the strip, `room` added.
+            let from = tops[i] - dy > y0 ? tops[i] - dy : y0
+            let to = bottoms[i] + dy < y1 ? bottoms[i] + dy : y1
+            var (p, q) = y1 > y0 ? (x0 + (from - y0) * slope, x0 + (to - y0) * slope) : (x0, x1)
+            if p > q { swap(&p, &q) }
+            if p - dx < rights[i] && q + dx > lefts[i] { return true }
+            i += 1
+        }
+        return false
+    }
+}
+
+/// The topics' boxes by where they are, so that what is beside a line or a label is found without going
+/// through every topic for each.
+private final class TopicIndex {
+    private let boxes: [CGRect]
+    private var cells: [[Int32]]
+    private let columns, rows: Int
+    private let origin: CGPoint
+    private let step: CGSize
+    /// The widest and highest topic: each is kept by its top left corner alone.
+    private let most: CGSize
+
+    init(_ boxes: [CGRect]) {
+        self.boxes = boxes
+        var (x0, y0, x1, y1) = (CGFloat.infinity, CGFloat.infinity, -CGFloat.infinity, -CGFloat.infinity)
+        var (w, h) = (CGFloat(0), CGFloat(0))
+        for b in boxes {
+            (x0, y0, x1, y1) = (min(x0, b.minX), min(y0, b.minY), max(x1, b.minX), max(y1, b.minY))
+            (w, h) = (max(w, b.width), max(h, b.height))
+        }
+        most = CGSize(width: w, height: h)
+        origin = boxes.isEmpty ? .zero : CGPoint(x: x0, y: y0)
+        // About one topic to a cell, however they are spread.
+        let side = max(1, min(256, Int(Double(boxes.count).squareRoot())))
+        columns = side
+        rows = side
+        step = CGSize(width: max(1, (x1 - x0) / CGFloat(side)), height: max(1, (y1 - y0) / CGFloat(side)))
+        cells = Array(repeating: [], count: side * side)
+        for (i, b) in boxes.enumerated() {
+            cells[row(b.minY) * columns + column(b.minX)].append(Int32(i))
+        }
+    }
+
+    private func column(_ x: CGFloat) -> Int { Self.cell(x - origin.x, step.width, columns) }
+    private func row(_ y: CGFloat) -> Int { Self.cell(y - origin.y, step.height, rows) }
+    private static func cell(_ d: CGFloat, _ step: CGFloat, _ count: Int) -> Int {
+        Int(max(0, min(CGFloat(count - 1), d / step)))
+    }
+
+    func touching(_ box: CGRect) -> [CGRect] {
+        var out: [CGRect] = []
+        let (left, right) = (column(box.minX - most.width), column(box.maxX))
+        for y in row(box.minY - most.height)...row(box.maxY) {
+            for x in left...right {
+                for i in cells[y * columns + x] where boxes[Int(i)].intersects(box) { out.append(boxes[Int(i)]) }
+            }
+        }
+        return out
     }
 }
