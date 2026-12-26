@@ -624,10 +624,11 @@ struct BoundaryBands {
             return start
         }
 
-        /// Whether one of rank `r`'s nodes is beside `b`'s ranks, in its way along the flow.
+        /// Whether one of rank `r`'s nodes is beside `b`'s ranks, in its way along the flow. One that
+        /// only touches the line its box's side is on is: a rounding error more and it is inside.
         private func isFaced(_ b: Int, by r: Int) -> Bool {
-            let low = bands.low[b] - bands.before[b]
-            let high = bands.high[b] + bands.after[b]
+            let low = bands.low[b] - bands.before[b] - 0.5
+            let high = bands.high[b] + bands.after[b] + 0.5
             var i = layerStart[r]
             while i < layerStart[r + 1] {
                 let v = layer[i]
@@ -638,8 +639,8 @@ struct BoundaryBands {
         }
 
         private func faces(_ b: Int, _ o: Int) -> Bool {
-            bands.high[o] + bands.after[o] > bands.low[b] - bands.before[b]
-                && bands.low[o] - bands.before[o] < bands.high[b] + bands.after[b]
+            bands.high[o] + bands.after[o] + 0.5 > bands.low[b] - bands.before[b]
+                && bands.low[o] - bands.before[o] < bands.high[b] + bands.after[b] + 0.5
         }
     }
 

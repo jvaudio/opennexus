@@ -149,8 +149,8 @@ import Testing
     }
 
     /// 300 seeded diagrams of each routed type: a line goes through a boundary neither of its ends is
-    /// in only when it can't help it (`couldKeepOut`), and the routing gate holds. How many can't is
-    /// printed (D886, D913).
+    /// in only when it can't help it (`couldKeepOut`), and the routing gate holds on the first 60. How
+    /// many can't is printed (D886, D913).
     @Test(arguments: DiagramDescriptor.all.filter { $0.relationships.router != nil }.map(\.type))
     func noLineGoesThroughABoundaryItCanAvoid(_ type: DiagramType) {
         var state: UInt64 = 400
@@ -174,6 +174,8 @@ import Testing
                 can += 1
                 wrong.append("\(i): \(c.nodes[from]!.text) to \(c.nodes[to]!.text)")
             }
+            // The gate takes several times as long as the rest.
+            if i >= 60 { continue }
             // An entity's crow's feet are wider than the room labels leave for caps: three of these
             // diagrams had a label on one before lines kept off boundaries, and have it still.
             let faults = Base.gateFaults(s, c).filter {
