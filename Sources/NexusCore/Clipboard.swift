@@ -155,12 +155,14 @@ extension CanvasEditor {
         let copies = tops.compactMap { map[$0] }
         let floats = floating.compactMap { map[$0] }
         if !floats.isEmpty { updateMeta { $0.floating += floats } }
-        update(parent) {
-            $0.folded = false
-            if let index, index <= $0.children.count {
-                $0.children.insert(contentsOf: copies, at: index)
-            } else {
-                $0.children.append(contentsOf: copies)
+        if !copies.isEmpty {
+            update(parent) {
+                $0.folded = false
+                if let index, index <= $0.children.count {
+                    $0.children.insert(contentsOf: copies, at: index)
+                } else {
+                    $0.children.append(contentsOf: copies)
+                }
             }
         }
         // A relationship comes along when every end does: a topic, boundary or summary of the

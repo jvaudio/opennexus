@@ -653,6 +653,8 @@ import Testing
     /// more trees, and not left out without a word.
     @Test func severalTopicsPastedAtTheLastLevel() throws {
         let (ic, _) = try #require(Interchange.parsePasted("A\nB"))
+        let whole = CanvasBuilder.fragment(ic, id: "c1", levels: .max)
+        #expect(whole.nodes[whole.root]?.children.count == 2)
         for depth in [Canvas.maxDepth - 2, Canvas.maxDepth - 1] {
             var c = Canvas(id: "c1", title: "", rootText: "Map")
             var undo = UndoStack()
@@ -681,8 +683,15 @@ import Testing
         var c = Canvas(id: "c1", title: "", rootText: "Map")
         var undo = UndoStack()
         let root = c.root
-        let ids: [NodeID] = try c.edit("Paste", undo: &undo) { try $0.paste(f, under: root) }
+        let host: NodeID = try c.edit("Add", undo: &undo) { e in
+            let host = try e.addChild(of: root, text: "Host")
+            _ = try e.addChild(of: host, text: "Under")
+            e.update(host) { $0.folded = true }
+            return host
+        }
+        let ids: [NodeID] = try c.edit("Paste", undo: &undo) { try $0.paste(f, under: host) }
         #expect(ids.count == 1 && c.floating == ids && c.nodes[ids[0]]?.text == "X")
+        #expect(c.nodes[host]?.folded == true, "nothing went under it")
         #expect(c.validate().isEmpty)
     }
 }

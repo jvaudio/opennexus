@@ -685,7 +685,7 @@ public enum CanvasBuilder {
     /// holds may be a level deeper here.
     public static func fragment(_ ic: ICanvas, id: CanvasID, levels: Int = Canvas.maxDepth) -> Canvas {
         var report = ImportReport(source: "Clipboard", format: "")
-        let held = min(max(levels, 1) + 1, Canvas.maxDepth)
+        let held = min(max(levels, 1), Canvas.maxDepth - 1) + 1
         let c = build(ic, id: id, levels: ic.synthesizedRoot ? held : levels, report: &report)
         var tops: [NodeID] = [c.root]
         if ic.synthesizedRoot { tops = c.nodes[c.root]?.children ?? [] }
