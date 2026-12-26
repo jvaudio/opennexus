@@ -265,7 +265,7 @@ extension CanvasController {
                     },
                     { Task { @MainActor in self?.sayAI(Loc.t("Grouping…"), progress: true, since: seals) } })
                 guard self?.aiSeals == seals else { return }
-                self?.addImageCanvas(im)
+                self?.landAI { $0.addImageCanvas(im) }
             } catch {
                 self?.sayAI(
                     Loc.f("Couldn’t import “%@”: %@", name, String(describing: error)), since: seals)

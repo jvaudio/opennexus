@@ -1679,6 +1679,8 @@ public final class CollabSession: CollabBinding {
     @discardableResult
     public func redo() -> Bool { apply(client.redo(), kind: .redone) }
 
+    public func forgetSteps() { client.clearHistory() }
+
     func apply(_ step: Replica.Step?, kind: DocumentStore.ChangeKind) -> Bool {
         guard let step, let store else { return false }
         if !step.changes.assets.isEmpty { store.updateDocument { $0.assets.merge(step.changes.assets) { a, _ in a } } }

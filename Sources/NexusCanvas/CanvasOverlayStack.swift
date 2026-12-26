@@ -80,6 +80,9 @@ public struct CanvasOverlayStack: View {
             .padding(.horizontal, edge)
         }
         .environment(\.colorScheme, controller.theme.isDark ? .dark : .light)
+        // Under the consent sheet no panel's button acts, nor its shortcut: the system looks for one
+        // before the sheet hears of the key. (On the Mac: `AIConsentHost.takesBeforeOthers`.)
+        .disabled(controller.aiConsent != nil && controller.present == nil)
     }
 
     /// Files, sharing, sync and collaboration (M7, M44–M46): centred, one at a time.

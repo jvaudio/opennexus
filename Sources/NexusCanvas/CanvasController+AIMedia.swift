@@ -92,10 +92,12 @@ extension CanvasController {
             // Sealed by its password meanwhile: nothing made from it comes (D730).
             guard aiSeals == seals else { return }
             let name = Locale.current.localizedString(forLanguageCode: target.languageCode?.identifier ?? "") ?? ""
-            let copy = MapTranslator.translatedCopy(
-                c, options, translations: table, id: store.model.makeCanvasID(), language: name)
-            guard addCanvas(copy) else { return }
-            sayAI(Loc.f("Translated to %@ · new canvas", name))
+            landAI { me in
+                let copy = MapTranslator.translatedCopy(
+                    c, options, translations: table, id: me.store.model.makeCanvasID(), language: name)
+                guard me.addCanvas(copy) else { return }
+                me.sayAI(Loc.f("Translated to %@ · new canvas", name))
+            }
         } catch {
             sayAI(
                 Loc.t(
@@ -145,13 +147,15 @@ extension CanvasController {
         do {
             let png = try await mediaAI.cutOut(data)
             guard aiSeals == seals else { return }
-            let name = storeAsset(png, ext: "png")
-            perform(replace ? Loc.t("Remove Background") : Loc.t("Add Cut-out")) { e in
-                e.update(id) { n in
-                    if replace {
-                        n.image?.asset = name
-                    } else {
-                        n.attachments.append(AssetRef(asset: name, name: "Cut-out.png"))
+            landAI { me in
+                let name = me.storeAsset(png, ext: "png")
+                me.perform(replace ? Loc.t("Remove Background") : Loc.t("Add Cut-out")) { e in
+                    e.update(id) { n in
+                        if replace {
+                            n.image?.asset = name
+                        } else {
+                            n.attachments.append(AssetRef(asset: name, name: "Cut-out.png"))
+                        }
                     }
                 }
             }
@@ -167,15 +171,17 @@ extension CanvasController {
         let seals = aiSeals
         let cut = (try? await mediaAI.cutOut(png)) ?? png
         guard aiSeals == seals else { return }
-        let name = storeAsset(cut, ext: "png")
-        perform(Loc.t("Make Sticker")) { e in e.update(id) { $0.sticker = AssetRef(asset: name) } }
+        landAI { me in
+            let name = me.storeAsset(cut, ext: "png")
+            me.perform(Loc.t("Make Sticker")) { e in e.update(id) { $0.sticker = AssetRef(asset: name) } }
+        }
     }
 
     // MARK: Record to map (SpeechAnalyzer)
 
-    /// Whether the microphone is listened to for this window, which counts as use of the document
-    /// (`IdleClock`). Not while the recording is paused.
-    public var isRecording: Bool { recording.map { !$0.paused } ?? false }
+    /// Whether the microphone is open for this window and sound comes from it, which counts as use of the
+    /// document (`IdleClock`). Not while a language is downloaded for it, nor while it's paused.
+    public var isRecording: Bool { recording.map { !$0.paused && $0.recorder.isListening } ?? false }
 
     /// The task ends when it listens, or can't.
     @discardableResult
@@ -183,9 +189,17 @@ extension CanvasController {
         guard recording == nil else { return nil }
         recordingError = nil
         recordingStopped = false
+        recordingCutOff = false
         let session = RecordingSession(recorder: mediaAI.recorder())
         let recorder = session.recorder
         recorder.onUpdate = { [weak session] in session?.text = $0 }
+        recorder.onStopped = { [weak self, weak session] in
+            guard let self, let session, self.recording === session, !session.stopping else { return }
+            self.recordingEnding = Task { @MainActor [weak self] in
+                // Unless the document was locked meanwhile, or the sheet closed.
+                if await self?.endRecording() == true { self?.recordingCutOff = true }
+            }
+        }
         recording = session
         return Task { @MainActor [weak self] in
             var failure: (any Error)?
@@ -200,14 +214,18 @@ extension CanvasController {
 
     /// Stop: what was said goes into the map. Not if the document is sealed before the last words are
     /// written down (`dropAIContent`).
-    func stopRecording() async {
-        guard let session = recording, !session.stopping else { return }
+    func stopRecording() async { _ = await endRecording() }
+
+    /// The same. Whether what was said goes into the map.
+    private func endRecording() async -> Bool {
+        guard let session = recording, !session.stopping else { return false }
         session.stopping = true
         let transcript = await session.recorder.stop()
-        guard recording === session else { return }
+        guard recording === session else { return false }
         recording = nil
         closeAISheet(.record)
-        finishRecording(transcript)
+        landAI { $0.finishRecording(transcript) }
+        return true
     }
 
     /// The microphone is released and what was heard is dropped.

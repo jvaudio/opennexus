@@ -110,22 +110,31 @@ struct AIAnswerCard: View {
     }
 }
 
-/// The document was locked while Record to Map listened. A card and not a toast: whoever locked it, or
-/// the idle time, the person may be away when it happens.
+/// The document was locked while Record to Map listened, or the microphone stopped by itself. A card and
+/// not a toast: whoever locked it, or the idle time, the person may be away when it happens.
 struct RecordingStoppedCard: View {
     var controller: CanvasController
 
     var body: some View {
-        if controller.recordingStopped, controller.present == nil {
+        if let why, controller.present == nil {
             HStack(spacing: 12) {
-                Text(Loc.t("The recording was stopped because the document was locked.")).font(.chrome(14))
-                Button(Loc.t("OK")) { controller.recordingStopped = false }.buttonStyle(AIButtonStyle(fill: .black))
+                Text(why).font(.chrome(14))
+                Button(Loc.t("OK")) {
+                    controller.recordingStopped = false
+                    controller.recordingCutOff = false
+                }
+                .buttonStyle(AIButtonStyle(fill: .black))
             }
             .padding(12)
             .chromeMaterial(in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(.separator))
             .shadow(color: .black.opacity(0.15), radius: 14, y: 6)
         }
+    }
+
+    private var why: String? {
+        if controller.recordingStopped { return Loc.t("The recording was stopped because the document was locked.") }
+        return controller.recordingCutOff ? Loc.t("The recording ended because the microphone stopped.") : nil
     }
 }
 

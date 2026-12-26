@@ -8,6 +8,7 @@ import NexusCore
 import Speech
 import Translation
 import Vision
+import os
 
 // MARK: Remove background (Vision subject lift)
 
@@ -221,6 +222,8 @@ public final class MapRecorder: MapRecording {
     public private(set) var started: Date?
     /// Stopped or cancelled: `start` opens nothing after that.
     private var over = false
+    /// Cancelled: no word that still comes is written down.
+    private var dropped = false
 
     public convenience init() { self.init(microphone: EngineMicrophone(), speech: SystemSpeech()) }
 
@@ -245,6 +248,7 @@ public final class MapRecorder: MapRecording {
     }
 
     private func heard(_ text: String, isFinal: Bool) {
+        guard !dropped else { return }
         if isFinal {
             transcript += (transcript.isEmpty ? "" : " ") + text
             volatile = ""
@@ -268,6 +272,7 @@ public final class MapRecorder: MapRecording {
     }
 
     public func cancel() {
+        dropped = true
         release()
         speech.cancel()
         onUpdate = nil
@@ -291,14 +296,24 @@ final class EngineMicrophone: MapMicrophone {
     private let engine = AVAudioEngine()
     /// The microphone is being listened to.
     private var tapped = false
+    /// When sound last came, on the clock that counts from the device's start; the engine's thread says so.
+    private let lastSound = OSAllocatedUnfairLock<TimeInterval?>(initialState: nil)
+    /// Sound comes many times a second. Without any for this long, the microphone isn't delivering.
+    private static let silence: TimeInterval = 5
+    private var watches: [any NSObjectProtocol] = []
 
-    var isListening: Bool { tapped && engine.isRunning }
+    var isListening: Bool {
+        guard tapped, engine.isRunning, let last = lastSound.withLock({ $0 }) else { return false }
+        return ProcessInfo.processInfo.systemUptime - last < Self.silence
+    }
 
     func open(for format: AVAudioFormat?, into sound: AsyncStream<AnalyzerInput>.Continuation) throws {
         let input = engine.inputNode
         let hw = input.outputFormat(forBus: 0)
         let converter = format.flatMap { AVAudioConverter(from: hw, to: $0) }
+        let lastSound = lastSound
         input.installTap(onBus: 0, bufferSize: 4096, format: hw) { buffer, _ in
+            lastSound.withLock { $0 = ProcessInfo.processInfo.systemUptime }
             guard let converter, let format else {
                 sound.yield(AnalyzerInput(buffer: buffer))
                 return
@@ -321,8 +336,35 @@ final class EngineMicrophone: MapMicrophone {
             sound.yield(AnalyzerInput(buffer: out))
         }
         tapped = true
+        watch()
         engine.prepare()
         try engine.start()
+    }
+
+    /// The engine stops by itself when the sound hardware changes (headphones, another microphone), and on
+    /// the iPad and the iPhone when a call or another app takes the sound.
+    private func watch() {
+        let center = NotificationCenter.default
+        watches.append(
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.tapped, !self.engine.isRunning else { return }
+                    self.onStopped?()
+                }
+            })
+        #if os(iOS)
+        watches.append(
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) {
+                [weak self] note in
+                let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                guard type == AVAudioSession.InterruptionType.began.rawValue else { return }
+                MainActor.assumeIsolated {
+                    guard let self, self.tapped else { return }
+                    self.onStopped?()
+                }
+            })
+        #endif
     }
 
     func pause() { engine.pause() }
@@ -330,6 +372,8 @@ final class EngineMicrophone: MapMicrophone {
     func resume() throws { try engine.start() }
 
     func close() {
+        watches.forEach { NotificationCenter.default.removeObserver($0) }
+        watches = []
         if tapped {
             engine.inputNode.removeTap(onBus: 0)
             tapped = false

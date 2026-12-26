@@ -36,6 +36,8 @@ public final class AIConsentHost: AIConsentBaseView {
     private(set) var focusedAt: TimeInterval?
     #if os(macOS)
     private var card: NSHostingView<AIConsentCard>?
+    /// A key is on its way to what has the focus in the sheet (`takesBeforeOthers`).
+    private var delivering = false
     /// What had the focus when the sheet took it.
     private weak var before: NSResponder?
     #else
@@ -290,6 +292,9 @@ public final class AIConsentHost: AIConsentBaseView {
     public static func install(for controller: CanvasController, over content: NSView) -> AIConsentHost {
         let host = AIConsentHost(controller: controller)
         host.translatesAutoresizingMaskIntoConstraints = false
+        // A window offers a chord to its views from the lowest up, so the panels under the sheet would
+        // have it first: this one, under them all, has it before them.
+        content.addSubview(AIConsentKeys(host: host), positioned: .below, relativeTo: nil)
         content.addSubview(host, positioned: .above, relativeTo: nil)
         NSLayoutConstraint.activate([
             host.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -322,14 +327,31 @@ public final class AIConsentHost: AIConsentBaseView {
     /// Chords before the menu bar's own (Add Parent Topic, Undo, Priority), which would edit the map
     /// under the sheet, whatever has the focus.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard shown != nil, canShow, let chord = KeyChord(event: event), takesFirst(chord)
-        else { return super.performKeyEquivalent(with: event) }
-        return take(chord, at: event.timestamp, isRepeat: event.isARepeat) || super.performKeyEquivalent(with: event)
+        takesBeforeOthers(event) || super.performKeyEquivalent(with: event)
     }
 
-    /// Whether `chord` is the sheet's before a menu can have it. With the focus in the sheet, a key
-    /// without ⌘ or ⌃ goes on to `keyDown`, to the button that has the focus; with the focus elsewhere
-    /// only plain typing does.
+    /// A key while the sheet is up, before a panel under it (Find's Replace All, another sheet's ↩ and
+    /// Esc) or a menu can have it. True if it goes no further. What passes the sheet, and plain typing
+    /// with the focus elsewhere, does.
+    fileprivate func takesBeforeOthers(_ event: NSEvent) -> Bool {
+        guard shown != nil, canShow else { return false }
+        guard let chord = KeyChord(event: event) else {
+            // No key the app knows (⌘é): typed plainly it's text, otherwise it may be a shortcut.
+            return !event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+        }
+        if takesFirst(chord) { return take(chord, at: event.timestamp, isRepeat: event.isARepeat) }
+        guard holdsFocus else { return false }
+        // The sheet's own, for the button that has the focus: sent there now, as a panel's button would
+        // have it before `keyDown`.
+        guard !delivering else { return true }
+        delivering = true
+        defer { delivering = false }
+        window?.firstResponder?.keyDown(with: event)
+        return true
+    }
+
+    /// Whether `chord` is the sheet's whatever has the focus. With the focus in the sheet, a key without
+    /// ⌘ or ⌃ is for the button that has it; with the focus elsewhere, plain typing is for what has it.
     private func takesFirst(_ chord: KeyChord) -> Bool {
         if !chord.modifiers.isDisjoint(with: [.command, .control]) { return true }
         if holdsFocus { return false }
@@ -366,6 +388,23 @@ public final class AIConsentHost: AIConsentBaseView {
     }
     #endif
 }
+
+#if os(macOS)
+/// The consent sheet's place among those a window asks about a chord: before every other view.
+private final class AIConsentKeys: NSView {
+    private weak var host: AIConsentHost?
+
+    init(host: AIConsentHost) {
+        self.host = host
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { host?.takesBeforeOthers(event) ?? false }
+}
+#endif
 
 #if os(iOS)
 /// The consent sheet's place in a SwiftUI screen: an overlay on all of it.

@@ -197,6 +197,8 @@ public final class CanvasController {
     @ObservationIgnored private(set) var aiSeals = 0
     /// What AI had to say while Present was on: the last of it.
     @ObservationIgnored private var aiToastWaits: String?
+    /// What AI made while Present was on, to put into the document at the end.
+    @ObservationIgnored private var aiLandings: [@MainActor (CanvasController) -> Void] = []
     // Files, import and export (M7).
     public internal(set) var exportState: ExportState?
     public internal(set) var mapShot: MapShotState? {
@@ -625,8 +627,10 @@ public final class CanvasController {
             cancelRecording()
             recordingStopped = true
         }
+        recordingCutOff = false
         recordingError = nil
         aiToastWaits = nil
+        aiLandings = []
         dropHeldAI()
         aiTask?.cancel()
         aiTask = nil
@@ -992,6 +996,19 @@ public final class CanvasController {
         }
         showToast(text)
         toast?.source = progress ? .aiProgress : .ai
+    }
+
+    /// Puts what AI made into the document with `land`: now, or once Present ends, as it would change the
+    /// slides, the canvas they're of, or open a report over them. Not if the document is sealed first.
+    func landAI(_ land: @escaping @MainActor (CanvasController) -> Void) {
+        if present == nil { land(self) } else { aiLandings.append(land) }
+    }
+
+    /// Present is over, and the canvas is back as it was.
+    func landWaitingAI() {
+        let waiting = aiLandings
+        aiLandings = []
+        for land in waiting { landAI(land) }
     }
 
     /// Nothing of AI's shows over Present, which other people may be watching: its views look at

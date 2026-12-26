@@ -769,6 +769,7 @@ extension CanvasController {
         present = nil
         onPresent?(false)
         refreshView(frame: Array(canvas.nodes.keys))
+        landWaitingAI()
     }
 
     /// Esc (M42): Present ends on the current slide's topic, selected and framed.
@@ -782,6 +783,7 @@ extension CanvasController {
         selection = Selection(canvas.nodes[topic] != nil ? topic : canvas.root)
         selectedElement = nil
         refreshView(frame: slide.map { $0.focus.isEmpty ? Array(canvas.nodes.keys) : $0.focus })
+        landWaitingAI()
     }
 
     /// Present from Selected Topic (⌥⌘P): the deck starts at the selection's slide.
