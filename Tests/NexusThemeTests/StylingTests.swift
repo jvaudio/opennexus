@@ -266,6 +266,57 @@ import Testing
         #expect(back.extra["future"] == 1)
     }
 
+    /// Lists and objects as deep as a document is read, where a theme, a palette or a style goes, on the stack a
+    /// thread has that isn't the main one. Returns how many of each were read.
+    static func deepLibraries() -> [[Int]] {
+        final class Box: @unchecked Sendable { var counts: [[Int]] = [] }
+        let box = Box()
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            for isList in [true, false] {
+                var deep: JSONValue = 1
+                for _ in 0..<505 { deep = isList ? .array([deep]) : .object(["a": deep]) }
+                let good = StyleLibrary.encode(Theme.paper)
+                var odd = good.objectValue ?? [:]
+                odd["future"] = deep
+                var broken = odd
+                broken["name"] = deep
+                let style: JSONValue = ["id": "q", "style": ["future": deep]]
+                let values: [JSONValue] = [
+                    ["themes": deep, "palettes": deep, "quickStyles": deep], ["themes": .array([good, .object(odd)])],
+                    ["themes": .array([.object(broken)])],
+                    ["palettes": .array([deep]), "quickStyles": .array([style])],
+                ]
+                for v in values {
+                    let lib = StyleLibrary(json: v)
+                    box.counts.append([lib.themes.count, lib.palettes.count, lib.quickStyles.count])
+                }
+            }
+            done.signal()
+        }
+        thread.stackSize = 512 << 10
+        thread.start()
+        done.wait()
+        return box.counts
+    }
+
+    /// A document's styles are looked for each time it is drawn, on the main thread: one whose `themes` is hundreds of
+    /// lists deep crashed the iPad on every opening. What isn't a theme is left out, and what a theme has beside
+    /// what is known doesn't matter, however deep.
+    @Test func aDeepThemeIsLeftOut() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) {
+            #expect(StyleModelTests.deepLibraries() == StyleModelTests.expectedOfDeep)
+        }
+        #else
+        #expect(Self.deepLibraries() == Self.expectedOfDeep)
+        #endif
+    }
+
+    static let expectedOfDeep = [
+        [0, 0, 0], [2, 0, 0], [0, 0, 0], [0, 0, 1], [0, 0, 0], [2, 0, 0], [0, 0, 0], [0, 0, 1],
+    ]
+
     @Test func canvasStyleMapFieldsRoundTrip() throws {
         var cs = CanvasStyle(theme: "solarized", nodeStyle: "capsule", colorTheme: "gradient", palette: "ocean")
         cs.coloredBranch = false

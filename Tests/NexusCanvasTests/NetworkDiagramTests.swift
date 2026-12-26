@@ -532,7 +532,7 @@ import Testing
                 #expect(h.store.model == before)
                 #expect(h.controller.mergeState?.sources.map(\.name) == ["Short.nexus", "Steps.nexus"])
                 let why = "it has a chain of more than \(LongestChain.limit) topics, each joined to the next"
-                #expect(h.controller.toast?.text == "Steps.nexus: \(why)")
+                #expect(h.controller.toast?.text == "Steps.nexus: \(why). Nothing was merged.")
             } else {
                 #expect(h.controller.mergeState == nil)
                 #expect(h.canvas.nodes.count == before.canvases["c1"]!.nodes.count + 1 + n)

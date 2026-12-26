@@ -271,6 +271,124 @@ import Testing
         }
     }
 
+    // MARK: Encodings (D928)
+
+    /// A file that says it is in `encoding`: `<a>`, then these bytes, then `</a>`.
+    static func file(_ encoding: String, _ bytes: [UInt8], before: String = "") -> Data {
+        Data("<?xml version=\"1.0\" encoding=\"\(encoding)\"?>\(before)<a>".utf8) + Data(bytes) + Data("</a>".utf8)
+    }
+
+    /// Names of encodings that write ASCII's characters as ASCII does, and a text in each.
+    static let names: [(name: String, bytes: [UInt8], text: String)] = [
+        ("ISO_8859-1", [0xE9], "é"), ("iso8859-1", [0xE9], "é"), ("cp932", [0x93, 0xFA, 0x96, 0x7B], "日本"),
+        ("MS932", [0x93, 0xFA, 0x96, 0x7B], "日本"), ("cp949", [0xC7, 0xD1], "한"), ("CP936", [0xD6, 0xD0], "中"),
+        ("CP950", [0xA4, 0xA4], "中"), ("EUCJP", [0xC6, 0xFC, 0xCB, 0xDC], "日本"), ("CP437", [0x82], "é"),
+        ("CP850", [0x82], "é"), ("CP852", [0x82], "é"), ("CP866", [0x8F], "П"),
+    ]
+
+    /// Each is read under the name it is given, and a file in it with an entity of its own is refused still (D923).
+    @Test(arguments: names.map(\.name)) func anEncodingIsReadUnderAnyName(_ name: String) throws {
+        let (_, bytes, text) = try #require(Self.names.first { $0.name == name })
+        let data = Self.file(name, bytes)
+        // Which names there are is the system's to say. One it doesn't know isn't refused for its encoding.
+        guard XMLParser(data: data).parse() else {
+            print("ENCODING NOT KNOWN HERE \(name)")
+            #expect(throws: ImportError.invalid("f", "not well-formed XML")) { try XML.parse(data, name: "f") }
+            return
+        }
+        #expect(try XML.parse(data, name: "f").stringValue == text)
+        let own = Self.file(name, bytes + Array("&co;".utf8), before: "<!DOCTYPE a [<!ENTITY co \"Acme\">]>")
+        #expect(throws: ImportError.invalid("f", "it uses “&co;”, a text of its own, which isn’t read")) {
+            try XML.parse(own, name: "f")
+        }
+    }
+
+    /// UCS-2 is read as UTF-16, whichever way its bytes go and with or without a mark.
+    @Test(arguments: ["UCS-2", "ISO-10646-UCS-2"]) func ucs2IsReadAsUTF16(_ name: String) throws {
+        func wide(_ s: String, bigEndian: Bool, mark: Bool) -> Data {
+            Data(
+                ((mark ? [0xFEFF] : []) + Array(s.utf16)).flatMap { u in
+                    let (high, low) = (UInt8(u >> 8), UInt8(u & 255))
+                    return bigEndian ? [high, low] : [low, high]
+                })
+        }
+        let start = "<?xml version=\"1.0\" encoding=\"\(name)\"?>"
+        for bigEndian in [false, true] {
+            for mark in [false, true] {
+                let data = wide("\(start)<a t=\"é\">日本</a>", bigEndian: bigEndian, mark: mark)
+                let root = try XML.parse(data, name: "f")
+                #expect(root.stringValue == "日本" && root.attribute(forName: "t")?.stringValue == "é")
+                let own = wide(
+                    "\(start)<!DOCTYPE a [<!ENTITY co \"Acme\">]><a>&co;</a>", bigEndian: bigEndian, mark: mark)
+                #expect(throws: ImportError.invalid("f", "it uses “&co;”, a text of its own, which isn’t read")) {
+                    try XML.parse(own, name: "f")
+                }
+            }
+        }
+    }
+
+    /// Some apps end a file with a zero. Nothing hides behind it; a zero anywhere else isn't XML.
+    @Test func zerosAtTheEndAreAllowed() throws {
+        let wide = Data([0xFF, 0xFE] + "<a>é</a>".utf16.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] })
+        for data in [Data("<a>é</a>".utf8), Data("<a>é</a>\n".utf8), Self.file("ISO-8859-1", [0xE9]), wide] {
+            for zeros in [1, 2, 3] {
+                #expect(try XML.parse(data + Data(count: zeros), name: "f").stringValue == "é", "\(zeros)")
+            }
+        }
+        let own = Data("<!DOCTYPE a [<!ENTITY co \"Acme\">]><a>&co;</a>".utf8) + Data([0])
+        #expect(throws: ImportError.invalid("f", "it uses “&co;”, a text of its own, which isn’t read")) {
+            try XML.parse(own, name: "f")
+        }
+        #expect(MiniXML.parse(Data("<a>x".utf8) + Data([0]) + Data("</a>".utf8)) == nil)
+    }
+
+    /// The four in which an entity's bytes needn't be its characters' are refused, under any name, in the words for it.
+    @Test func onlyTheFourThatHideAnEntityAreRefused() {
+        let japanese: [UInt8] = [0x1B, 0x24, 0x42, 0x24, 0x22, 0x1B, 0x28, 0x42]
+        let korean: [UInt8] = [0x1B, 0x24, 0x29, 0x43, 0x0E, 0x30, 0x21, 0x0F]
+        // In EBCDIC from its declaration's end on: `<a>x</a>`.
+        let ebcdic = Data([0x4C, 0x81, 0x6E, 0xA7, 0x4C, 0x61, 0x81, 0x6E])
+        let files = [
+            Self.file("UTF-7", Array("+AOk-".utf8)), Self.file("utf-7", Array("x".utf8)),
+            Self.file("ISO-2022-JP", japanese), Self.file("iso-2022-jp", Array("x".utf8)),
+            Self.file("csISO2022JP", japanese), Self.file("ISO-2022-KR", korean),
+            Data("<?xml version=\"1.0\" encoding=\"IBM037\"?>".utf8) + ebcdic,
+            Data("<a>x</a>".utf8.flatMap { [0, 0, 0, $0] }), Data("<a>x</a>".utf8.flatMap { [$0, 0, 0, 0] }),
+        ]
+        for (i, data) in files.enumerated() {
+            // Where the system's parser doesn't read it at all, it isn't well-formed.
+            let isKnown = XMLParser(data: data).parse()
+            let why = isKnown ? "its text is in an encoding that isn’t read" : "not well-formed XML"
+            #expect(throws: ImportError.invalid("f", why), "\(i)") { try XML.parse(data, name: "f") }
+        }
+    }
+
+    /// In Shift JIS and its like a bracket's byte can be the second half of a character (`ゾ` is 83 5D), which isn't
+    /// the end of the document type's list, nor of a CDATA section, so it doesn't hide an entity behind it.
+    @Test(arguments: ["Shift_JIS", "cp932"]) func halfACharacterDoesntHideAnEntity(_ name: String) throws {
+        let zo: [UInt8] = [0x83, 0x5D]
+        let start = Data("<?xml version=\"1.0\" encoding=\"\(name)\"?><!DOCTYPE a [".utf8)
+        let entity = "<!ENTITY co \"Acme\">]>"
+        let hidden = [
+            start + Data("<!ATTLIST ".utf8) + Data(zo)
+                + Data("><!ENTITY x \"<![CDATA[\">\(entity)<a>A &co; B</a>".utf8),
+            start + Data("\(entity)<a><![CDATA[".utf8) + Data(zo) + Data("]><!--]]>A &co; B</a>".utf8),
+        ]
+        for data in hidden {
+            let isKnown = XMLParser(data: data).parse()
+            let why = isKnown ? "it uses “&co;”, a text of its own, which isn’t read" : nil
+            do {
+                let root = try XML.parse(data, name: "f")
+                Issue.record("read as \(root.xmlString)")
+            } catch {
+                if let why { #expect(error as? ImportError == .invalid("f", why)) }
+            }
+        }
+        // The same characters where nothing is hidden.
+        let plain = start + Data("\(entity)<a>".utf8) + Data(zo) + Data("<![CDATA[]]>]</a>".utf8)
+        if XMLParser(data: plain).parse() { #expect(try XML.parse(plain, name: "f").stringValue == "ゾ]") }
+    }
+
     @Test func rejectsWhatFoundationRejects() {
         for bad in ["<a><b></a>", "", "not xml", "<a x=\"1\" x=\"2\"/>"] {
             let data = Data(bad.utf8)

@@ -381,6 +381,29 @@ enum Convergence {
         #expect(pc.isEmpty && pd.isEmpty)
     }
 
+    /// `JSONDecoder` crashes on a text that ends as its 513th level opens. Whoever can write to the bucket of a library
+    /// that isn't encrypted can put one there, for any of its records.
+    static func recordsThatOnlyOpen() async {
+        for open in ["[", "{\"a\":"] {
+            for n in [512, 513, 514, 100_000] {
+                let data = Data(String(repeating: open, count: n).utf8)
+                #expect(throws: SyncError.damaged("head"), "\(n)") { try Coding.decode(HeadRecord.self, data, "head") }
+                let bucket = MemoryBucket()
+                _ = try? await bucket.put("library.json", data, condition: .ifNoneMatch)
+                let mac = Replica("A", bucket, crypto: .unencrypted)
+                await #expect(throws: SyncError.damaged("library.json"), "\(n)") { try await mac.sync() }
+            }
+        }
+    }
+
+    @Test func aRecordThatOnlyOpensIsDamaged() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { await NexusSyncTests.recordsThatOnlyOpen() }
+        #else
+        await Self.recordsThatOnlyOpen()
+        #endif
+    }
+
     @Test func recoveryKeysRoundTripAndCatchTypos() throws {
         for _ in 0..<20 {
             let k = Sealed.newKey()
