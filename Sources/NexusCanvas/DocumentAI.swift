@@ -60,6 +60,8 @@ public final class DocumentAI {
     public private(set) var sessionLock: SessionAILock?
     /// Why it isn't known whether the document's session, which this copy isn't in, is locked.
     public private(set) var doubt: SessionDoubt?
+    /// Why it isn't known what the document's own file holds now.
+    public private(set) var fileDoubt: FileDoubt?
     /// Why the lock kept for the next read is there (`keepLockForReading`).
     @ObservationIgnored private(set) var keptReason: AILockReason?
     /// The document is in a live session.

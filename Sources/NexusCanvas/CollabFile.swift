@@ -1125,6 +1125,8 @@ open class FileBaseDocument: NSDocument {
     /// An encrypted package waiting for its password (the window shows the unlock prompt): what every
     /// save writes until then.
     public nonisolated(unsafe) var lockedFiles: [String: Data]?
+    /// How that compares with the file.
+    public nonisolated(unsafe) var held = HeldContent.unsaved
 
     open override func save(
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
@@ -1239,6 +1241,38 @@ open class FileBaseDocument: NSDocument {
                 throw error
             }
         }
+    }
+
+    /// What the document's own file holds now.
+    public func fileOnDisk() -> SessionFile.OnDisk {
+        fileURL.flatMap { SessionFile.changedFile(store, at: $0) }.map(SessionFile.OnDisk.document) ?? .missing
+    }
+
+    /// The file changed: what it holds is merged with the window's edits.
+    @discardableResult
+    public func takeFile(_ file: SessionFile.OnDisk, focus: CanvasID) -> SessionFile.DiskChange? {
+        guard lockedFiles == nil, let base = fileBase.model, case .document(let disk) = file else { return nil }
+        let change = SessionFile.diskChanged(store, disk, base: base, focus: focus)
+        if change != .nothing { fileBase.read(disk) }
+        return change
+    }
+
+    /// Opens a locked document with its password.
+    public func openLocked(password: String, rejoin controller: CanvasController? = nil, focus: CanvasID) throws
+        -> (PackageCrypto.Info, SessionFile.DiskChange?)?
+    {
+        guard let files = lockedFiles, let info = PackageCrypto.info(files) else { return nil }
+        let key = PackageCrypto.derive(password: password, info: info)
+        let doc = try NexusPackage.read(files: try PackageCrypto.decrypt(files, with: key))
+        lockedFiles = nil
+        fileBase.read(doc)
+        SessionFile.unlocked(store, doc, key: key, rejoin: controller, fileURL: fileURL)
+        return (info, nil)
+    }
+
+    /// Opens the file, which was given another password while the document was open, with that password.
+    public func openFile(password: String, focus: CanvasID) throws -> (PackageCrypto.Info?, SessionFile.DiskChange?) {
+        (nil, nil)
     }
 
     /// Never written off the main thread: the base's bookkeeping in `write` needs the main actor.

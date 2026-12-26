@@ -44,6 +44,8 @@ public final class TouchDocumentModel {
     public var renameText = ""
     public var confirmingDelete: CanvasID?
     public var needsPassword = false
+    /// The document's file was given another password elsewhere while it's open here (OPN-514).
+    public var needsFilePassword = false
     /// Closing it loses chats that couldn't be kept on this device, so the person is asked.
     public var losingChats = false
     @ObservationIgnored private var closeWaits = false
@@ -745,6 +747,9 @@ public final class TouchDocumentModel {
                 suggested: "\(base).pptx")
         }
     }
+
+    /// Open, where the password that the file has now is asked for.
+    public func unlockFile(_ password: String, remember: Bool) -> Bool { false }
 
     /// The password prompt's Open.
     public func unlock(_ password: String, remember: Bool) -> Bool {

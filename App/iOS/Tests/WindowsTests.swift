@@ -493,6 +493,81 @@ extension HostedTests {
             await m.document.close()
         }
 
+        /// The map in the file at `url`, as another device saves it with its AI lock turned on and this password.
+        func lockElsewhere(_ url: URL, _ key: PackageCrypto.Key) throws {
+            var doc = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            doc.canvases["c1"]?.title = "Changed elsewhere"
+            doc.aiLocalOnly = true
+            let files = try PackageCrypto.encrypt(NexusPackage.files(for: doc), with: key)
+            try FileManager.default.removeItem(at: url)
+            try NexusPackage.directoryWrapper(from: files).write(to: url, options: .atomic, originalContentsURL: nil)
+        }
+
+        func save(_ m: TouchDocumentModel) async -> Bool {
+            await withCheckedContinuation { done in
+                m.document.save(to: m.document.fileURL, for: .forOverwriting) { done.resume(returning: $0) }
+            }
+        }
+
+        /// OPN-514: the file gains the AI lock while the map waits for its password, whether word of that came
+        /// or not. A save puts no older file back meanwhile. Opened, the map is what the file holds, lock and
+        /// all, and was at no moment free to use the cloud.
+        @Test(arguments: [true, false]) func aLockGainedWhileLockedIsThereAtTheUnlock(_ told: Bool) async throws {
+            let url = try map("waiting")
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            let plain = try PackageCrypto.encrypt(NexusPackage.files(for: NexusPackage.read(from: url)), with: key)
+            try FileManager.default.removeItem(at: url)
+            try NexusPackage.directoryWrapper(from: plain).write(to: url, options: .atomic, originalContentsURL: nil)
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            #expect(m.document.store.isLocked && m.needsPassword)
+            try lockElsewhere(url, key)
+            if told { m.document.mergeFromDisk() }
+            #expect(await save(m))
+            var seen: [Bool?] = []
+            m.document.store.ai.onPublish = { seen.append($0) }
+            #expect(m.unlock("elsewhere", remember: false))
+            let store = m.document.store
+            #expect(!seen.contains(false) && store.model.aiLocalOnly && !store.ai.allowsCloud)
+            #expect(store.model.canvases["c1"]?.title == "Changed elsewhere" && store.saveRefusal == nil)
+            await m.document.close()
+        }
+
+        /// OPN-514: an open map's file is replaced by one with the AI lock and another password. No request may
+        /// leave the iPad and nothing is saved over the file until that password is entered, which is asked for
+        /// at once and again at closing. Then the lock is the map's, and what was edited here is saved.
+        @Test func aLockWithANewPasswordHoldsTheMap() async throws {
+            let url = try map("held")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            let store = m.document.store
+            m.controller.addCanvas(NexusCore.Canvas(id: "c9", title: "Edited here", rootText: "Edited here"))
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            try lockElsewhere(url, key)
+            let there = NexusPackage.flatten(try FileWrapper(url: url, options: [.immediate]))
+            m.document.mergeFromDisk()
+            #expect(!store.ai.allowsCloud && !store.setAILocalOnly(false) && store.passwordRefusal != nil)
+            await withCheckedContinuation { asked in DispatchQueue.main.async { asked.resume() } }
+            #expect(m.needsFilePassword)
+            #expect(await !save(m))
+            #expect(NexusPackage.flatten(try FileWrapper(url: url, options: [.immediate])) == there)
+            m.document.updateChangeCount(.done)
+            m.needsFilePassword = false
+            m.askToClose()
+            #expect(m.needsFilePassword && scene.document === m)
+            #expect(!m.unlockFile("wrong", remember: false) && !store.ai.allowsCloud)
+            #expect(m.unlockFile("elsewhere", remember: false))
+            #expect(store.model.aiLocalOnly && store.saveRefusal == nil && !m.needsFilePassword)
+            #expect(store.model.canvases["c9"] != nil)
+            #expect(await save(m))
+            let files = NexusPackage.flatten(try FileWrapper(url: url, options: [.immediate]))
+            let saved = try NexusPackage.read(files: PackageCrypto.decrypt(files, with: key))
+            #expect(saved.aiLocalOnly && saved.canvases["c9"] != nil)
+            await m.document.close()
+        }
+
         final class Microphone: MapRecording {
             var onUpdate: ((String) -> Void)?
             var onStopped: (() -> Void)?

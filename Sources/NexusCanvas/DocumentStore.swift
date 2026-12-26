@@ -584,6 +584,9 @@ public final class DocumentStore {
         ai.setDoubt(nil)
     }
 
+    /// Why nothing is saved over the document's own file now, or nil.
+    public var saveRefusal: String? { nil }
+
     /// What `CollabCenter.separate` changes of the AI lock.
     struct LockState {
         fileprivate var doubt: SessionDoubt?
