@@ -32,6 +32,13 @@ public enum AILock {
         return ai.isEmpty ? nil : .object(ai)
     }
 
+    /// What `ai` says besides the lock.
+    public static func rest(of ai: JSONValue?) -> [String: JSONValue] {
+        var ai = ai?.objectValue ?? [:]
+        ai[flag] = nil
+        return ai
+    }
+
     /// A file of a document, a JSON object, saying that the document is locked, or saying nothing of it.
     public static func setting(_ on: Bool, inFile file: JSONValue) -> JSONValue {
         guard case .object(var file) = file else { return file }

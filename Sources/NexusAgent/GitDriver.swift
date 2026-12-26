@@ -157,8 +157,19 @@ extension NexusCLI {
             }
             // One that's gone from a branch stays, as in any merge: nobody says whether it was cleared (D904).
             let both = AIChat.merging(try chats(theirs), into: try chats(mine))
-            let file: JSONValue = .object(["chats": .array(both.map(\.json))])
-            return (CanonicalJSON.data(AILock.setting(try isLocked(), inFile: file)), [])
+            // What else it says is merged key by key, but for the lock, which is the document's and no clash.
+            func rest(_ d: Data) throws -> JSONValue {
+                var file = try CanonicalJSON.parse(d).objectValue ?? [:]
+                file["chats"] = nil
+                file[AILock.key] = .object(AILock.rest(of: file[AILock.key]))
+                return .object(file)
+            }
+            var clashes: [String] = []
+            let more = mergeJSON(
+                try base.map(rest), try rest(mine), try rest(theirs), path: "chats", clashes: &clashes)
+            var file = more?.objectValue ?? [:]
+            file["chats"] = .array(both.map(\.json))
+            return (CanonicalJSON.data(AILock.setting(try isLocked(), inFile: .object(file))), clashes)
         }
         // manifest.json, theme.json: key by key.
         var clashes: [String] = []

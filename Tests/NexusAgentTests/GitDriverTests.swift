@@ -309,6 +309,40 @@ import Testing
         #expect(merged.data == (try Self.chatsFile(mine || theirs, read)), "as the app writes it")
     }
 
+    /// What else the chats file says stays, as in the manifest: a later version's keys, and why it's locked.
+    @Test func aPackagesChatsKeepTheRestOfTheirFile() throws {
+        func file(_ chat: String, _ more: [String: JSONValue], ai: [String: JSONValue]) throws -> Data {
+            var file = try #require(
+                try CanonicalJSON.parse(Self.chatsFile(false, [Self.chat(chat, "Asked")])).objectValue)
+            file.merge(more) { $1 }
+            file["ai"] = .object(ai)
+            return CanonicalJSON.data(.object(file))
+        }
+        func merge(_ base: Data?, _ mine: Data, _ theirs: Data) throws -> (JSONValue, [String]) {
+            let m = try NexusCLI.mergeFile("Launch.nexus/ai/chats.json", base: base, mine: mine, theirs: theirs)
+            return (try CanonicalJSON.parse(m.data), m.clashes)
+        }
+        let why: [String: JSONValue] = ["localOnly": .bool(true), "localOnlyReason": .string("Contract")]
+        let base = try file("a", ["later": .string("kept")], ai: why)
+        let mine = try file("b", ["later": .string("kept"), "ours": .number(1)], ai: why)
+        let theirs = try file("c", ["later": .string("kept"), "theirs": .number(2)], ai: why)
+        for base in [base, nil] {
+            let (json, clashes) = try merge(base, mine, theirs)
+            #expect(json["later"] == .string("kept") && json["ours"] == .number(1) && json["theirs"] == .number(2))
+            #expect(json["ai"] == .object(why) && clashes.isEmpty)
+        }
+        // The lock is the document's, and no clash, however each branch says it.
+        let off = try file("c", ["later": .string("kept")], ai: ["localOnly": .bool(false)])
+        let more = try file("b", ["later": .string("kept")], ai: why.merging(["later": .number(3)]) { $1 })
+        let (json, clashes) = try merge(base, more, off)
+        #expect(AILock.isOn(json["ai"]) && json["ai"]?["later"] == .number(3) && clashes.isEmpty)
+        // Both changed the same key: this branch's is kept, and it's said.
+        let one = try file("b", ["later": .string("one")], ai: why)
+        let two = try file("c", ["later": .string("two")], ai: why)
+        let (kept, said) = try merge(base, one, two)
+        #expect(kept["later"] == .string("one") && said == ["chats.later"])
+    }
+
     /// With Git itself: one branch turns the lock off, and the other goes on with a chat under it.
     @Test func gitMergesAPackagesChatsUnderTheirLock() throws {
         let repo = try Repo()

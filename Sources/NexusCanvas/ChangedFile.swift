@@ -301,7 +301,7 @@ extension SessionFile {
             /// What has a password is sealed: each save makes another beginning (the nonce) and end (the tag), and
             /// with the same ones and anything else between them it doesn't open.
             case ends
-            /// Images and recordings: by their date and their name (`hasMedia`).
+            /// Images and recordings: by their date, or what was written (`hasMedia`).
             case media
             /// The preview and the viewer's copy are made of the rest, and never read into the document.
             case made
@@ -355,19 +355,16 @@ extension SessionFile {
         }
 
         /// Whether the media at `url`, whose stamp this is, are the ones of `other`, which has the same names and
-        /// sizes: with the same date they are. With another, one is read, and is the same if it's still what its name
-        /// says: the app names them by their content (`CanvasController.storeAsset`, `CanvasBuilder.assetName`). Where
-        /// a name says nothing, as in a document another program made, it counts as another.
-        func hasMedia(of other: Self, at url: URL) -> Bool {
+        /// sizes: with the same date they are. With another, one is read, and is the same if it's what was `written`,
+        /// by its name in the document. The name alone doesn't tell: the app makes it from the content
+        /// (`CanvasController.storeAsset`), but another program may have changed that and kept the name. One that
+        /// isn't in `written` counts as another.
+        func hasMedia(of other: Self, at url: URL, written: [String: Data]) -> Bool {
             let url = url.resolvingSymlinksInPath()
             return files.allSatisfy { name, file in
                 guard Content(name) == .media, other.files[name] != file else { return true }
-                let place = Self.place(name, in: url)
-                let said = place.deletingPathExtension().lastPathComponent
-                guard said.count == 20, let data = try? Data(contentsOf: place, options: .mappedIfSafe) else {
-                    return false
-                }
-                return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().hasPrefix(said)
+                guard let mine = written[String(name.dropFirst("/assets/".count))] else { return false }
+                return (try? Data(contentsOf: Self.place(name, in: url), options: .mappedIfSafe)) == mine
             }
         }
     }
@@ -419,7 +416,10 @@ extension SessionFile {
         guard var file = KnownFile(at: url) else { return store.knownFile = nil }
         // Ours, also where the system gave it another date. Or it was changed already: what was written is what's
         // known, so the next save finds that out.
-        if !check.wrote(file.stamp, at: url), let last = check.last { file.stamp = last }
+        // The base has moved to what the save wrote by now. While the document is locked there's none, and its media
+        // are sealed.
+        let media = store.fileBase.model?.assets ?? [:]
+        if !check.wrote(file.stamp, at: url, media: media), let last = check.last { file.stamp = last }
         store.knownFile = file
         check.landed()
     }
@@ -718,11 +718,13 @@ public final class SaveCheck: @unchecked Sendable {
     var last: SessionFile.FileStamp? { lock.withLock { own.last?.stamp } }
 
     /// Whether the files at `url`, whose stamp that is, are what one of these saves wrote, whatever their dates.
-    func wrote(_ stamp: SessionFile.FileStamp, at url: URL) -> Bool {
+    /// `media`: the images and recordings it wrote.
+    func wrote(_ stamp: SessionFile.FileStamp, at url: URL, media: [String: Data]) -> Bool {
         let own = lock.withLock { self.own }
         if own.contains(where: { $0.stamp == stamp }) { return true }
         let alike = own.filter {
-            $0.digest != nil && $0.stamp.hasSizes(of: stamp) && stamp.hasMedia(of: $0.stamp, at: url)
+            $0.digest != nil && $0.stamp.hasSizes(of: stamp)
+                && stamp.hasMedia(of: $0.stamp, at: url, written: media)
         }
         guard !alike.isEmpty, let digest = stamp.digest(at: url) else { return false }
         return alike.contains { $0.digest == digest }

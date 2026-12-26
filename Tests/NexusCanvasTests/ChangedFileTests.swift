@@ -1550,17 +1550,23 @@ final class PlanDocument: FileBaseDocument {
         }
     }
 
+    enum Media: CaseIterable { case same, another, whatItsNameSays, unknown }
+
     /// An image or a recording got another date, or is another one as long, between a save's putting the file in place
-    /// and the word of its end. One that's named by its content, as the app names them, is told by that. Any other
+    /// and the word of its end. It's told by what the save wrote, not by its name: that may be of what it was before
+    /// another program changed it, and that is a change when it's put back. Where what was written isn't known it
     /// counts as changed, which stops one save at most.
-    @Test(arguments: [true, false], [true, false]) func mediaIsKnownByItsName(_ isNamed: Bool, _ isChanged: Bool)
+    @Test(arguments: [true, false], Media.allCases) func mediaIsKnownByWhatWasWritten(_ isNamed: Bool, _ now: Media)
         async throws
     {
         try await inFolder {
             let store = DocumentStore(model: Self.plan())
             let check = SaveCheck()
             let image = Data("mine".utf8)
-            let name = isNamed ? CanvasController.storeAsset(image, ext: "png", in: store) : "photo.png"
+            let named = CanvasController.storeAsset(Data("hers".utf8), ext: "png", in: store)
+            let name = isNamed ? named : "photo.png"
+            store.updateDocument { $0.assets = [name: image] }
+            if now != .unknown { store.fileBase.read(store.model) }
             let beside = root.appending(path: "Beside.nexus")
             try FileManager.default.createDirectory(
                 at: beside.appending(path: "assets"), withIntermediateDirectories: true)
@@ -1569,11 +1575,12 @@ final class PlanDocument: FileBaseDocument {
             check.wrote(at: beside)
             try FileManager.default.moveItem(at: beside, to: url)
             let inside = url.appending(path: "assets/\(name)")
-            if isChanged { try Data("hers".utf8).write(to: inside) }
+            if now == .another { try Data("ours".utf8).write(to: inside) }
+            if now == .whatItsNameSays { try Data("hers".utf8).write(to: inside) }
             try FileManager.default.setAttributes(
                 [.modificationDate: Date(timeIntervalSinceNow: 5)], ofItemAtPath: inside.path(percentEncoded: false))
             SessionFile.landed(store, at: url, check)
-            #expect(SessionFile.isChanged(store, at: url, check) == (isChanged || !isNamed))
+            #expect(SessionFile.isChanged(store, at: url, check) == (now != .same))
         }
     }
 
