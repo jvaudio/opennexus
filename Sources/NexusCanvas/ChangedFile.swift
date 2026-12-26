@@ -292,13 +292,49 @@ extension SessionFile {
             files.mapValues(\.size) == other.files.mapValues(\.size)
         }
 
-        /// What these files hold, at `url`. Nil when one can't be read.
+        /// How a file inside is told from another as long, without reading what may be large.
+        private enum Content {
+            /// By all of it: the manifest, the canvases, the theme, the chats; and a document that's one file.
+            case whole
+            /// What has a password is sealed: each save makes another beginning (the nonce) and end (the tag), and
+            /// with the same ones and anything else between them it doesn't open.
+            case ends
+            /// Images and recordings: by their date and their name (`hasMedia`).
+            case media
+            /// The preview and the viewer's copy are made of the rest, and never read into the document.
+            case made
+
+            init(_ name: String) {
+                self =
+                    if name == "/" + PackageCrypto.payload {
+                        .ends
+                    } else if name.hasPrefix("/assets/") {
+                        .media
+                    } else if name == "/" + NexusPackage.previewName || name.hasPrefix("/render/") {
+                        .made
+                    } else {
+                        .whole
+                    }
+            }
+        }
+
+        private static func place(_ name: String, in url: URL) -> URL {
+            name.isEmpty ? url : url.appending(path: String(name.dropFirst()))
+        }
+
+        /// What these files hold, at `url`, but for the media. Nil when one can't be read.
         func digest(at url: URL) -> Data? {
             let url = url.resolvingSymlinksInPath()
             var hash = SHA256()
             for name in files.keys.sorted() {
-                let file = name.isEmpty ? url : url.appending(path: String(name.dropFirst()))
-                guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+                let file = Self.place(name, in: url)
+                let data: Data?
+                switch Content(name) {
+                case .whole: data = try? Data(contentsOf: file, options: .mappedIfSafe)
+                case .ends: data = Self.ends(of: file)
+                case .media, .made: continue
+                }
+                guard let data else { return nil }
                 hash.update(data: Data("\(name)\n\(data.count)\n".utf8))
                 hash.update(data: data)
             }
@@ -306,6 +342,34 @@ extension SessionFile {
         }
     }
 
+
+        private static func ends(of file: URL, _ count: Int = 1024) -> Data? {
+            guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+            defer { try? handle.close() }
+            guard let start = try? handle.read(upToCount: count), let size = try? handle.seekToEnd() else { return nil }
+            guard size > UInt64(count) else { return start }
+            guard (try? handle.seek(toOffset: size - UInt64(count))) != nil,
+                let end = try? handle.read(upToCount: count)
+            else { return nil }
+            return start + end
+        }
+
+        /// Whether the media at `url`, whose stamp this is, are the ones of `other`, which has the same names and
+        /// sizes: with the same date they are. With another, one is read, and is the same if it's still what its name
+        /// says: the app names them by their content (`CanvasController.storeAsset`, `CanvasBuilder.assetName`). Where
+        /// a name says nothing, as in a document another program made, it counts as another.
+        func hasMedia(of other: Self, at url: URL) -> Bool {
+            let url = url.resolvingSymlinksInPath()
+            return files.allSatisfy { name, file in
+                guard Content(name) == .media, other.files[name] != file else { return true }
+                let place = Self.place(name, in: url)
+                let said = place.deletingPathExtension().lastPathComponent
+                guard said.count == 20, let data = try? Data(contentsOf: place, options: .mappedIfSafe) else {
+                    return false
+                }
+                return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().hasPrefix(said)
+            }
+        }
     /// A document's file as it was last read, or saved, by its window: with the same stamp later, it's that one
     /// still, and says nothing new.
     public struct KnownFile: Sendable {
@@ -654,7 +718,9 @@ public final class SaveCheck: @unchecked Sendable {
     func wrote(_ stamp: SessionFile.FileStamp, at url: URL) -> Bool {
         let own = lock.withLock { self.own }
         if own.contains(where: { $0.stamp == stamp }) { return true }
-        let alike = own.filter { $0.digest != nil && $0.stamp.hasSizes(of: stamp) }
+        let alike = own.filter {
+            $0.digest != nil && $0.stamp.hasSizes(of: stamp) && stamp.hasMedia(of: $0.stamp, at: url)
+        }
         guard !alike.isEmpty, let digest = stamp.digest(at: url) else { return false }
         return alike.contains { $0.digest == digest }
     }
