@@ -12,6 +12,13 @@ public protocol UndoRegistrar: AnyObject {
     /// Drops every undo and redo step on `store`: it became read-only (OPN-297), and undoing
     /// would take back what made it so and let a save write over the file.
     func forgetSteps(of store: DocumentStore)
+    /// Drops those, and whatever else can be undone where they're kept, such as what was typed in a
+    /// text field of the document's window: the document was locked (D921).
+    func forgetEverything(of store: DocumentStore)
+}
+
+extension UndoRegistrar {
+    public func forgetEverything(of store: DocumentStore) { forgetSteps(of: store) }
 }
 
 /// A live session bound to a document (M46): every local commit goes to it, so it can send
@@ -27,12 +34,15 @@ public protocol CollabBinding: AnyObject {
     var aiLock: SessionAILock { get }
     /// This copy is locked to on-device AI: the session is told, if it isn't locked yet.
     func copyIsLocked()
+    /// The document was locked by its password: the session's own undo and redo steps go (D921).
+    func forgetSteps()
 }
 
 extension CollabBinding {
     /// A session that says nothing of the lock counts as locked.
     public var aiLock: SessionAILock { .unknown }
     public func copyIsLocked() {}
+    public func forgetSteps() {}
 }
 
 /// A window that shows the document's chats: which it's in the middle of, and that it stays in them when
@@ -355,6 +365,8 @@ public final class DocumentStore {
     /// lacks is kept, and the document is marked edited so the next save writes it.
     public func replace(with model: DocumentModel) {
         var model = model
+        // Unlocked: what was put into the placeholder meanwhile isn't a step of the document's (D921).
+        if ai.sealed { forgetHistory() }
         fileHasLock = model.aiLocalOnly
         let kept = ai.read(fileFlag: model.aiLocalOnly)
         let lockKept = kept != model.aiLocalOnly
@@ -372,13 +384,21 @@ public final class DocumentStore {
 
     /// Shows `placeholder` in place of content that is sealed again (an encrypted document
     /// locked after its idle time): the AI lock reads as locked before the placeholder is in,
-    /// and its flag is never used. Heard by step observers as a whole replacement.
+    /// and its flag is never used. Heard by step observers as a whole replacement. The undo and redo
+    /// steps go first: each holds some of the content, and would put it over the placeholder (D921).
     public func seal(showing placeholder: DocumentModel) {
         ai.contentSealed()
+        forgetHistory()
         self.model = placeholder
         revision += 1
         notifyReplaced()
         step(nil)
+    }
+
+    /// No step taken so far can be undone or redone, here or in the live session.
+    private func forgetHistory() {
+        undoRegistrar?.forgetEverything(of: self)
+        collab?.forgetSteps()
     }
 
     /// The document is new, with no file: what the store holds is its content. Nothing once

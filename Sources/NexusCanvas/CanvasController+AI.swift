@@ -164,7 +164,7 @@ extension CanvasController {
     /// A request that waited isn't made: that's said, also where the chat it's kept in isn't in sight.
     func refuse(_ held: AIHeldRequest, _ why: String) {
         held.refused(self, why)
-        showToast(why)
+        sayAI(why)
     }
 
     /// The consent sheet asks about a request that can't be made any more: it comes down, and that is
@@ -202,7 +202,7 @@ extension CanvasController {
         }
         guard store.ai.toldOff != off else { return }
         store.ai.toldOff = off
-        showToast(AIRoute.passedOver(.providerOff, route.chosen))
+        sayAI(AIRoute.passedOver(.providerOff, route.chosen))
     }
 
     public func dismissAINotice() { aiNotice = nil }
@@ -239,7 +239,7 @@ extension CanvasController {
         if origin == .asked {
             guard aiCanRun(), !attempt.retried || canvas.nodes[anchor] != nil else { return }
             let held = holdsAI(for: anchor, attempt) {
-                $0.showToast($1)
+                $0.sayAI($1)
             } again: {
                 $0.beginGhosts(action, prompt: prompt, label: label, anchor: anchor, attempt: $1)
             }
@@ -279,7 +279,7 @@ extension CanvasController {
                 self?.ghosts?.loading = false
                 if self?.ghosts?.ideas.isEmpty == true {
                     self?.ghosts = nil
-                    self?.showToast(Loc.t("No new ideas for this topic"))
+                    self?.sayAI(Loc.t("No new ideas for this topic"))
                 }
             } catch {
                 self?.ghosts = nil
@@ -287,7 +287,7 @@ extension CanvasController {
                 let silent = origin == .byItself && (error as? ProviderError)?.staysOnDevice == true
                 if !(error is CancellationError), !Task.isCancelled, !silent {
                     // Never a key, even one a provider echoed (review F5).
-                    self?.showToast(HostDevice.current.says(KeyRedaction.line(for: error)))
+                    self?.sayAI(HostDevice.current.says(KeyRedaction.line(for: error)))
                 }
             }
             self?.requestEnded()
@@ -655,7 +655,7 @@ extension CanvasController {
     private func sayUnanswered(_ why: String, in chat: String, via: AIVia? = nil) {
         let line = Loc.f("Couldn’t answer: %@", why)
         updateChat(chat) { $0.messages.append(AIMessage(role: "assistant", text: line, via: via)) }
-        if !seesAIPanel { showToast(line) }
+        if !seesAIPanel { sayAI(line) }
     }
 
     /// An answer came to a question asked on `canvas`: said while its chat isn't in sight.

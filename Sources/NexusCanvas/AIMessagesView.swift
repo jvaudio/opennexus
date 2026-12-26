@@ -8,8 +8,9 @@ import AppKit
 
 /// What an AI request says while the canvas, which has its own place for it, isn't what the person
 /// is looking at (the Outline, the Gantt): a refusal's toast, the notice that AI can't run, and ghost
-/// ideas, in words; and, wherever its chat is out of sight, that an answer has come. The toast and the notice are the canvas's own views; only what the canvas
-/// doesn't show now is shown here, so nothing is there twice.
+/// ideas, in words; and, wherever its chat is out of sight, that an answer has come. None of it over
+/// Present: it waits for the end. The toast and the notice are the canvas's own views; only what the
+/// canvas doesn't show now is shown here, so nothing is there twice.
 public struct AIMessagesView: View {
     /// What there is to show.
     enum Part: Hashable, Sendable {
@@ -54,6 +55,7 @@ public struct AIMessagesView: View {
             if parts.contains(.notice) { AINoticeView(controller: controller) }
             if parts.contains(.ideas) { AIIdeasCard(controller: controller) }
             AIAnswerCard(controller: controller)
+            RecordingStoppedCard(controller: controller)
         }
         .environment(\.colorScheme, controller.theme.isDark ? .dark : .light)
     }
@@ -65,7 +67,7 @@ struct AIIdeasCard: View {
     var controller: CanvasController
 
     var body: some View {
-        if let g = controller.ghosts {
+        if let g = controller.ghosts, controller.present == nil {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(g.ideas.enumerated()), id: \.offset) { i, idea in
                     Button {
@@ -93,7 +95,7 @@ struct AIAnswerCard: View {
     var controller: CanvasController
 
     var body: some View {
-        if controller.aiAnswerWaits != nil {
+        if controller.aiAnswerWaits != nil, controller.present == nil {
             HStack(spacing: 12) {
                 Text(Loc.t("The answer is in the AI panel.")).font(.chrome(14))
                 Button(Loc.t("Show Answer")) { controller.showAIAnswer() }
@@ -105,6 +107,34 @@ struct AIAnswerCard: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(.separator))
             .shadow(color: .black.opacity(0.15), radius: 14, y: 6)
         }
+    }
+}
+
+/// The document was locked while Record to Map listened, or the microphone stopped by itself. A card and
+/// not a toast: whoever locked it, or the idle time, the person may be away when it happens.
+struct RecordingStoppedCard: View {
+    var controller: CanvasController
+
+    var body: some View {
+        if let why, controller.present == nil {
+            HStack(spacing: 12) {
+                Text(why).font(.chrome(14))
+                Button(Loc.t("OK")) {
+                    controller.recordingStopped = false
+                    controller.recordingCutOff = false
+                }
+                .buttonStyle(AIButtonStyle(fill: .black))
+            }
+            .padding(12)
+            .chromeMaterial(in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.separator))
+            .shadow(color: .black.opacity(0.15), radius: 14, y: 6)
+        }
+    }
+
+    private var why: String? {
+        if controller.recordingStopped { return Loc.t("The recording was stopped because the document was locked.") }
+        return controller.recordingCutOff ? Loc.t("The recording ended because the microphone stopped.") : nil
     }
 }
 
