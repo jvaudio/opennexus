@@ -469,12 +469,15 @@ public enum CanvasBuilder {
         }
         let ranges = rangeLevels(ic)
         /// The connections of the topics that start a tree of their own.
-        var continued: [(from: NodeID, to: NodeID, label: String, at: Int)] = []
+        var continued: [(from: NodeID, to: NodeID, label: String)] = []
+        /// Where among its siblings each topic is in the source.
+        var places: [NodeID: Int] = [:]
         /// Each topic and then what is under it, before the next: that is the order of their ids.
         func add(_ topics: [ITopic], under parent: NodeID) {
             var left = topics.enumerated().reversed().map { (topic: $1, parent: parent, depth: 1, at: $0) }
             while let (t, parent, depth, at) = left.popLast() {
                 let id = c.makeNodeID()
+                places[id] = at
                 // A summary's range stays under its parent, or it isn't drawn: the parent starts the tree then.
                 let range = t.ref.flatMap { ranges[$0] } ?? 0
                 let isTooDeep = depth >= max(levels, 1) || (range > 0 && range < levels && depth + range >= levels)
@@ -484,7 +487,7 @@ public enum CanvasBuilder {
                     c.nodes[id]!.position = CanvasPoint(x: 0, y: 260 + Double(c.floating.count) * 80)
                     c.nodes[id]!.edgeLabel = nil
                     c.floating.append(id)
-                    continued.append((parent, id, t.edgeLabel ?? "", at))
+                    continued.append((parent, id, t.edgeLabel ?? ""))
                 } else {
                     c.nodes[parent]!.children.append(id)
                 }
@@ -581,8 +584,14 @@ public enum CanvasBuilder {
                 id: "r\(c.relationships.count + 1)", from: .topic(l.from), to: .topic(l.to), label: l.label)
             r.adopt(c.style.elements.relationship, on: c.type)
             r.extra[Relationship.continuesKey] = true
-            r.extra[Relationship.continuesAtKey] = .number(Double(l.at))
             c.relationships.append(r)
+        }
+        for (from, branches) in Dictionary(grouping: continued, by: \.from) {
+            // Alone, or with others that all go on, a branch needs no place: they come in their order.
+            guard let stayed = c.nodes[from]?.children, !stayed.isEmpty else { continue }
+            for id in stayed + branches.map(\.to) {
+                c.nodes[id]?.extra[Node.placeKey] = places[id].map { .number(Double($0)) }
+            }
         }
         if !continued.isEmpty {
             report.approximate(

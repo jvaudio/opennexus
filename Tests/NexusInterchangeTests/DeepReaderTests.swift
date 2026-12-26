@@ -615,11 +615,38 @@ import Testing
         #expect(under(c) == ["a", "b", "c"] && c.floating.count == 2)
         #expect(under(c.rejoined) == ["a", "x", "b", "y", "c"])
         // The document it is saved in says where, and siblings that have gone since are no trouble.
-        var read = try Canvas(json: try CanonicalJSON.parse(CanonicalJSON.data(c.json)), path: "c")
+        let read = try Canvas(json: try CanonicalJSON.parse(CanonicalJSON.data(c.json)), path: "c")
         #expect(under(read.rejoined) == ["a", "x", "b", "y", "c"])
         let host = try #require(read.nodes.first { $0.value.text == "t3" }?.key)
-        read.nodes[host]?.children = []
-        #expect(under(read.rejoined) == ["x", "y"])
+        let left: [(gone: [String], order: [String])] = [
+            (["b"], ["a", "x", "y", "c"]), (["a"], ["x", "b", "y", "c"]), (["c"], ["a", "x", "b", "y"]),
+            (["a", "b", "c"], ["x", "y"]),
+        ]
+        for (gone, order) in left {
+            var c = read
+            var undo = UndoStack()
+            for text in gone {
+                let id = try #require(c.nodes.first { $0.value.text == text }?.key)
+                try c.edit("Delete", undo: &undo) { _ = try $0.delete([id]) }
+            }
+            #expect(under(c.rejoined) == order, "\(gone)")
+        }
+        // One added since stays where it was put, and a copy, whose topics have other ids, has the same order.
+        var c2 = read
+        var undo = UndoStack()
+        try c2.edit("Add", undo: &undo) { _ = try $0.addChild(of: host, text: "new") }
+        #expect(under(c2.rejoined) == ["a", "x", "b", "y", "c", "new"])
+        var other = Canvas(id: "c9", title: "", rootText: "Map")
+        let root = other.root
+        let f = read.fragment([read.root] + read.floating)
+        try other.edit("Paste", undo: &undo) { _ = try $0.paste(f, under: root) }
+        for r in other.relationships.filter(\.isContinuation) {
+            let to = try #require(r.to.topic)
+            other.nodes[root]?.children.removeAll { $0 == to }
+            other.nodes[to]?.kind = .floating
+            if !other.floating.contains(to) { other.floating.append(to) }
+        }
+        #expect(under(other.rejoined) == ["a", "x", "b", "y", "c"])
     }
 
     /// Several topics pasted under one near the last level are under it, as they were before a paste could go on in
