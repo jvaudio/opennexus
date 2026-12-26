@@ -1227,7 +1227,7 @@ open class FileBaseDocument: NSDocument {
     private var currentSave: FileBase.Save?
     private var currentOperation: NSDocument.SaveOperationType?
     /// Looks at the file once more just before a save is put in its place (OPN-527).
-    private let saveCheck = SaveCheck()
+    let saveCheck = SaveCheck()
     /// The last save that started writes the document's own file.
     private var currentIsOwn = false
 

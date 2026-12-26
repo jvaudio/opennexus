@@ -636,7 +636,11 @@ extension HostedTests {
             await scene.open(url)?.value
             let m = try #require(scene.document)
             let store = m.document.store
-            m.controller.addCanvas(NexusCore.Canvas(id: "c9", title: "Edited here", rootText: "Edited here"))
+            // With that id: `addCanvas` gives a canvas one of the document's own.
+            store.commitDocument("Edit", focus: "c1") {
+                $0.canvases["c9"] = NexusCore.Canvas(id: "c9", title: "Edited here", rootText: "Edited here")
+                $0.canvasOrder.append("c9")
+            }
             let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
             try lockElsewhere(url, key)
             let there = NexusPackage.flatten(try FileWrapper(url: url, options: [.immediate]))

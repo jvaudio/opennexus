@@ -15,6 +15,13 @@ final class PlanDocument: FileBaseDocument {
     /// Runs once the next save has made its contents, and before they're in the file's place.
     var duringSave: (() throws -> Void)?
 
+    /// How often the file's new password was asked for.
+    private(set) var asked = 0
+    override func askForFilePassword() -> Bool {
+        asked += 1
+        return false
+    }
+
     /// The tests say when the file is looked at again, as `NexusDocument` does in place of AppKit's revert.
     nonisolated override func presentedItemDidChange() {}
 
@@ -807,6 +814,149 @@ final class PlanDocument: FileBaseDocument {
         }
     }
 
+    /// Another device changed the file before a save here began, and the system hasn't told of it: the file isn't
+    /// the one that was last read, or last saved here. It isn't saved over either.
+    @Test(arguments: [true, false], [true, false]) func aChangeNobodyToldOfIsntSavedOver(
+        _ hasPassword: Bool, _ savedBefore: Bool
+    ) async throws {
+        try await inFolder {
+            let key = hasPassword ? Self.key("Correct horse") : nil
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            doc.title("Edited here")
+            if savedBefore { try await doc.saved() }
+            var theirs = Self.plan()
+            theirs.canvases["c1"]?.title = savedBefore ? "Edited here" : "Plan"
+            theirs.canvases["c2"] = Canvas(id: "c2", title: "Risks", rootText: "Risks")
+            theirs.canvasOrder.append("c2")
+            theirs.aiLocalOnly = true
+            try write(theirs, key)
+            doc.noteDate()
+            await #expect(throws: (any Error).self) { try await doc.saved() }
+            #expect(try inFile(key).aiLocalOnly && inFile(key).canvases["c2"] != nil)
+            #expect(!doc.store.ai.allowsCloud)
+            await turn()
+            #expect(doc.store.model.aiLocalOnly && doc.store.ai.fileDoubt == nil)
+            #expect(doc.store.model.canvases["c2"] != nil)
+            try await doc.saved()
+            #expect(try inFile(key).aiLocalOnly && title(inFile(key)) == "Edited here")
+            #expect(try inFile(key).canvases["c2"] != nil)
+        }
+    }
+
+    /// A volume that numbers its files anew, with nothing else changed, stops no save.
+    @Test func anotherNumberAloneIsntAChange() async throws {
+        try await inFolder {
+            let key = Self.key("Correct horse")
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            doc.title("Edited here")
+            doc.duringSave = {
+                for name in ["manifest.json", PackageCrypto.payload] {
+                    let (file, copy) = (self.url.appending(path: name), self.root.appending(path: "copy"))
+                    let path = file.path(percentEncoded: false)
+                    let date = try FileManager.default.attributesOfItem(atPath: path)[.modificationDate]
+                    try Data(contentsOf: file).write(to: copy)
+                    try FileManager.default.setAttributes(
+                        [.modificationDate: try #require(date)], ofItemAtPath: copy.path(percentEncoded: false))
+                    try FileManager.default.removeItem(at: file)
+                    try FileManager.default.moveItem(at: copy, to: file)
+                }
+            }
+            try await doc.saved()
+            #expect(try title(inFile(key)) == "Edited here" && doc.store.ai.allowsCloud)
+        }
+    }
+
+    /// A second save, asked for before the change that stopped the first is taken in, asks for no password: the
+    /// file has the one that's known.
+    @Test func aSaveBeforeTheChangeIsInAsksForNoPassword() async throws {
+        try await inFolder {
+            let key = Self.key("Correct horse")
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            doc.title("Edited here")
+            doc.duringSave = { try self.lockElsewhere(with: key) }
+            var ended: [(any Error)?] = []
+            for _ in 0..<2 {
+                doc.save(to: url, ofType: PlanDocument.type, for: .saveOperation) { ended.append($0) }
+            }
+            while ended.count < 2 { await turn() }
+            #expect(ended.allSatisfy { $0 != nil } && doc.asked == 0)
+            await turn()
+            #expect(doc.store.ai.fileDoubt == nil && doc.store.model.aiLocalOnly)
+        }
+    }
+
+    /// With the held window's file gone, Save As may take the place of another file, as the person chose. One with
+    /// a password nobody here knows may be the document's own, which was moved: that's said, and it stays.
+    @Test(arguments: [true, false]) func saveAsMayReplaceAnotherFile(_ mayBeItsOwn: Bool) async throws {
+        try await inFolder {
+            let (key, theirs) = (Self.key("Correct horse"), Self.key("Battery staple"))
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            doc.title("Edited here")
+            try lockElsewhere(with: theirs)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            let other = root.appending(path: "Other.nexus")
+            if mayBeItsOwn {
+                try FileManager.default.moveItem(at: url, to: other)
+            } else {
+                try FileManager.default.removeItem(at: url)
+                try NexusPackage.write(Self.plan(), to: other)
+            }
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            doc.noteDate()
+            let there = NexusPackage.flatten(try FileWrapper(url: other, options: [.immediate]))
+            var said: String?
+            do { try await doc.saved(other, .saveAsOperation) } catch { said = error.localizedDescription }
+            let now = NexusPackage.flatten(try FileWrapper(url: other, options: [.immediate]))
+            if mayBeItsOwn {
+                #expect(now == there && doc.store.ai.fileDoubt == .sealed && doc.asked == 0)
+                #expect(said?.contains("another name") == true)
+            } else {
+                let saved = try NexusPackage.read(files: PackageCrypto.decrypt(now, with: key))
+                #expect(title(saved) == "Edited here" && saved.aiLocalOnly && said == nil)
+                #expect(doc.store.ai.fileDoubt == nil)
+            }
+        }
+    }
+
+    /// A version with a password of its own was read into the window, which locked for it. The file is the one that
+    /// was last read: the unlock has the version, as the person chose, and not the file's content over it. If the
+    /// file changed while the window was locked, that is merged.
+    @Test(arguments: [true, false]) func whatWasReadStaysWhenTheFileDidntChange(_ changes: Bool) async throws {
+        try await inFolder {
+            let key = Self.key("Battery staple")
+            try write(Self.plan(), nil)
+            let doc = PlanDocument()
+            try doc.open(url)
+            _ = doc.takeFile(doc.fileOnDisk(), focus: "c1")
+            var version = Self.plan()
+            version.canvases["c2"] = Canvas(id: "c2", title: "In the version", rootText: "In the version")
+            version.canvasOrder.append("c2")
+            doc.lockedFiles = try PackageCrypto.encrypt(NexusPackage.files(for: version), with: key)
+            doc.held = .asRead
+            SessionFile.openedLocked(doc.store, inWindow: .blank())
+            if changes {
+                version.canvases["c1"]?.title = "Changed elsewhere"
+                version.aiLocalOnly = true
+                try write(version, nil)
+            }
+            let seen = watch(doc.store)
+            let change = try #require(try doc.openLocked(password: "Battery staple", focus: "c1")).1
+            #expect(doc.store.model.canvases["c2"] != nil && doc.store.ai.fileDoubt == nil)
+            #expect(title(doc.store.model) == (changes ? "Changed elsewhere" : "Plan"))
+            #expect(doc.store.model.aiLocalOnly == changes && seen.values.contains(false) == !changes)
+            if !changes { #expect(change == nil && doc.isDocumentEdited) }
+        }
+    }
+
     /// The same for the save of a window that has locked.
     @Test func aLockedWindowsSaveDoesntGoOverAChange() async throws {
         try await inFolder {
@@ -913,6 +1063,7 @@ final class PlanDocument: FileBaseDocument {
             SessionFile.passwordChanged(doc.store, to: third, fileURL: url)
             // The earlier one lands, and no word of its end came yet.
             try write(Self.plan(), second)
+            doc.saveCheck.wrote(at: url)
             doc.noteDate()
             try await doc.saved()
             #expect(try title(inFile(third)) == "Plan" && doc.store.saveRefusal == nil)
