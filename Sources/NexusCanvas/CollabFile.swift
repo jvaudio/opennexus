@@ -1100,6 +1100,8 @@ public final class DocumentSaves {
     /// The save ended, and `store` hears of it all. A session hears only at closing (`SessionFile.closed`).
     public func ended(_ save: Save, ok: Bool, store: DocumentStore, fileURL: URL, _ check: SaveCheck) {
         SessionFile.wrote(store, ok: ok, ticket: ended(save), fileURL: fileURL)
+        // Nothing lands for it, so what the saves before it wrote is let go here.
+        if !ok { check.landed() }
         guard let base = save.base else { return }
         store.fileBase.ended(base, ok: ok)
         if ok { SessionFile.landed(store, at: fileURL, check) }
@@ -1327,6 +1329,8 @@ open class FileBaseDocument: NSDocument {
             }
             self.fileBase.finished(save, ok: error == nil, store: self.store, url: url)
             if error == nil, inPlace { SessionFile.landed(self.store, at: url, self.saveCheck) }
+            // Nothing lands for a failed one, so what the saves before it wrote is let go here.
+            if error != nil { self.saveCheck.landed() }
             // Another file is the document's now.
             if error == nil, saveOperation == .saveAsOperation, !isOwn { self.store.savedInDoubt(asAnother: true) }
             if error == nil {
