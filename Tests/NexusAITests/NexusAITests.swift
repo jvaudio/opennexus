@@ -264,6 +264,24 @@ private enum FirstGhostBudget {
         #expect(Masker.cut("key sk_live_abcdefghijklmnop now", to: 14, options: o) == "key ")
     }
 
+    /// Hits that share text with one another, in every order the kinds can meet: each stretch of the
+    /// text belongs to the first that found it, wherever the later ones start.
+    @Test func overlappingHitsAreFoundOnce() {
+        let key = String(repeating: "a1", count: 20)
+        let o = Self.options([.emails, .keys, .phones], custom: ["mail \\S+", "x\\d", "\\w+ end"])
+        let s = "mail dana@example.com x1 +1 (415) 555-0134 \(key) end x2"
+        let hits = Masker.scan(s, node: "n", field: "text", options: o)
+        #expect(hits.map(\.text) == ["dana@example.com", key, "+1 (415) 555-0134", "x1", "x2"])
+    }
+
+    /// A provider's message is cut the same way: a piece of a key or an address isn't left at its end.
+    @Test func aProvidersMessageIsCutOutsideWhatWouldBeMasked() {
+        let before = String(repeating: "ab ", count: 50)
+        #expect(ProviderHTTP.short(before + "dana.ruiz@example.com and more") == before + "…")
+        #expect(ProviderHTTP.short(before + "plain words to the end of it") == before + "plain word…")
+        #expect(ProviderHTTP.short("short\nand more") == "short")
+    }
+
     /// A pattern of the person's own that reads past the cut: what it hides goes too.
     @Test func aPatternThatNeedsTheRestCounts() {
         let o = Self.options(custom: [#"T-\d+(?= secret)"#, #"Project \w+"#])

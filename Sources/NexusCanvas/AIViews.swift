@@ -69,6 +69,7 @@ struct AINoticeView: View {
                         notice.contains(",")
                             ? "," + notice.components(separatedBy: ",").dropFirst().joined(separator: ",") : ""))
                     .font(.chrome(14))
+                #if os(macOS)
                 HStack {
                     Button("Open System Settings") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") {
@@ -78,6 +79,11 @@ struct AINoticeView: View {
                     .buttonStyle(AIButtonStyle(fill: .black))
                     Button("Use a local model") { controller.onOpenAISettings?() }.buttonStyle(AIButtonStyle())
                 }
+                #else
+                // Neither the system's settings nor a local model can be reached from here, and there
+                // may be no key to press to send it away.
+                Button(Loc.t("OK")) { controller.dismissAINotice() }.buttonStyle(AIButtonStyle(fill: .black))
+                #endif
             }
             .padding(16)
             .fixedWidth(400, alignment: .leading)
@@ -497,6 +503,8 @@ struct AIConsentView: View {
     var ask: AIConsentAsk
     /// The settings the provider's guard reads.
     var prefs: Preferences
+    /// The Send button's: the host's own, which nothing else can call.
+    var send: @MainActor () -> Void
 
     var body: some View {
         let masking = MaskingSettings.options(bool: { prefs.bool($0) }, string: { prefs.string($0) })
@@ -522,7 +530,7 @@ struct AIConsentView: View {
             HStack {
                 Spacer()
                 Button(Loc.t("Cancel")) { controller.declineToSend() }
-                Button(AIConsentText.send(ask.name)) { controller.agreeToSend() }
+                Button(AIConsentText.send(ask.name)) { send() }
                     .buttonStyle(.borderedProminent)
                 Keycap(text: "⌘↩")
             }
