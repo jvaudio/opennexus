@@ -19,14 +19,21 @@ public typealias AIConsentBaseView = UIView
 ///
 /// It is the only thing that knows whether the person can see the sheet, so everything asks it:
 /// a request isn't held for a sheet no host can show (`canShow`), and nothing is agreed to unless
-/// the sheet for that very question is showing (`isShowing`). ⌘↩ agrees only as a key this view
-/// takes, which it does only while the focus is in the sheet; from anywhere else the first ⌘↩
-/// brings the focus here.
+/// the sheet for that very question is showing (`isShowing`). `agree` is private to it: only the
+/// sheet's Send button and a ⌘↩ meant for the sheet reach it. A ⌘↩ is meant for it when it is a
+/// press of its own, not a held key repeating, made while the focus had been in the sheet for
+/// `settle`, by the event's own time: one typed for the map as the sheet came up was made before
+/// that, however late it's handled. From anywhere else a press only brings the focus here.
 @MainActor
 public final class AIConsentHost: AIConsentBaseView {
     weak var controller: CanvasController?
     /// What the sheet on it asks; nil while there's none.
     private(set) var shown: AIConsentAsk?
+    /// How long the sheet must have had the focus before a ⌘↩ agrees.
+    static let settle: TimeInterval = 0.5
+    /// When this view took the focus with a sheet on it, on the clock events are stamped with (the
+    /// time since the device started); nil while it hasn't it.
+    private(set) var focusedAt: TimeInterval?
     #if os(macOS)
     private var card: NSHostingView<AIConsentCard>?
     /// What had the focus when the sheet took it.
@@ -98,12 +105,14 @@ public final class AIConsentHost: AIConsentBaseView {
         guard canShow, let controller, let prefs = controller.store.ai.followedPrefs else { return false }
         removeCard()
         shown = ask
-        put(AIConsentCard(controller: controller, ask: ask, prefs: prefs))
+        put(AIConsentCard(controller: controller, ask: ask, prefs: prefs) { [weak self] in self?.agree() })
         guard isShowing(ask) else {
             removeCard()
             return false
         }
         takeFocus()
+        // Also when it had the focus before there was a sheet.
+        focusedAt = holdsFocus ? ProcessInfo.processInfo.systemUptime : nil
         controller.onConsentPlace?()
         return true
     }
@@ -138,6 +147,7 @@ public final class AIConsentHost: AIConsentBaseView {
 
     private func removeCard() {
         shown = nil
+        focusedAt = nil
         #if os(macOS)
         card?.removeFromSuperview()
         layer?.backgroundColor = nil
@@ -161,6 +171,46 @@ public final class AIConsentHost: AIConsentBaseView {
         }
         #else
         if !isFirstResponder { _ = becomeFirstResponder() }
+        #endif
+    }
+
+    public override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        if shown != nil { focusedAt = ProcessInfo.processInfo.systemUptime }
+        return true
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        focusedAt = nil
+        return true
+    }
+
+    /// The Send button's, or a ⌘↩ meant for the sheet, and the only place a consent is recorded: for
+    /// the provider and the host the sheet named, under the text it showed, and only while that sheet
+    /// is on the screen; otherwise nothing happens. None is recorded for a request that isn't sent there:
+    /// one whose canvas or topic is gone isn't made at all, and one the document's lock keeps here, or
+    /// for which another provider was chosen meanwhile, starts again without it, as every request does
+    /// from the beginning, and that provider is asked about in turn.
+    private func agree() {
+        guard let controller, let ask = controller.aiConsent, isShowing(ask) else { return }
+        guard !controller.dropStaleConsent() else { return }
+        let held = controller.aiHeld
+        let sends = controller.wouldSend(ask)
+        controller.endConsent()
+        if sends, let settings = controller.store.ai.settings, settings.config(ask.provider)?.host == ask.host {
+            settings.recordConsent(for: ask.provider)
+        }
+        controller.onSceneChange?(true)
+        held?.again(controller)
+    }
+
+    /// Focus for this view itself, also from something in the sheet.
+    private func takeAnew() {
+        #if os(macOS)
+        if holdsFocus { window?.makeFirstResponder(self) } else { takeFocus() }
+        #else
+        takeFocus()
         #endif
     }
 
@@ -200,20 +250,39 @@ public final class AIConsentHost: AIConsentBaseView {
         #endif
     }
 
-    /// A key while the focus is in the sheet. ⌘↩ agrees; Esc cancels; ↩ alone does nothing, so the
-    /// ↩ that asked can't also agree; nothing else reaches the map. False for a key that isn't
-    /// the sheet's (another ⌘-chord).
-    @discardableResult
-    func take(_ chord: KeyChord) -> Bool {
+    /// A key pressed at `time`, by the event's own stamp, while the sheet is up. ⌘↩ agrees if it's
+    /// meant for the sheet (above), and otherwise does nothing but bring the focus here, a repeat not
+    /// even that; Esc cancels; ↩ alone does nothing, so the ↩ that asked can't also agree; nothing
+    /// else reaches the map, ⌘Z neither. False for a key that is the app's or the window's (`passes`).
+    /// Only the ways an event comes in call it, with what the event says of itself.
+    fileprivate func take(_ chord: KeyChord, at time: TimeInterval, isRepeat: Bool) -> Bool {
         guard let controller, shown != nil else { return false }
         switch (chord.key, chord.modifiers) {
         case (.escape, []): controller.declineToSend()
         case (.return, [.command]):
-            if holdsFocus { controller.agreeToSend() } else { takeFocus() }
-        default: return !chord.modifiers.contains(.command)
+            guard !isRepeat else { break }
+            if holdsFocus, let focusedAt {
+                if time - focusedAt >= Self.settle { agree() }
+            } else {
+                takeAnew()
+            }
+        default: return !Self.passes(chord)
         }
         return true
     }
+
+    /// Quit, close, hide, minimise, Settings and the next window: ⌘-chords that don't touch the map.
+    private static func passes(_ chord: KeyChord) -> Bool {
+        guard chord.modifiers.contains(.command), case .character(let c) = chord.key else { return false }
+        return "qwhm,`".contains(c)
+    }
+
+    #if DEBUG && os(iOS)
+    /// For the iPad's tests, which can't make a `UIPress`: what `pressesBegan` does with one.
+    func press(_ chord: KeyChord, at time: TimeInterval, isRepeat: Bool) -> Bool {
+        take(chord, at: time, isRepeat: isRepeat)
+    }
+    #endif
 
     #if os(macOS)
     /// The window's consent sheet, over `content`: installed after everything else in it.
@@ -241,17 +310,21 @@ public final class AIConsentHost: AIConsentBaseView {
     public override func keyDown(with event: NSEvent) {
         guard let chord = KeyChord(event: event) else { return }
         if chord.key == .tab, let card, card.acceptsFirstResponder, window?.firstResponder === self {
+            // Tab goes into the sheet, which has had the focus all along.
+            let since = focusedAt
             window?.makeFirstResponder(card)
+            focusedAt = since
             return
         }
-        if !take(chord) { super.keyDown(with: event) }
+        if !take(chord, at: event.timestamp, isRepeat: event.isARepeat) { super.keyDown(with: event) }
     }
 
-    /// ⌘↩ before the menu bar's own (Add Parent Topic), which would edit the map under the sheet.
+    /// ⌘-chords before the menu bar's own (Add Parent Topic, Undo), which would edit the map under the
+    /// sheet. Others get here too, before `keyDown`, and go on to it.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard shown != nil, canShow, let chord = KeyChord(event: event), chord == KeyChord([.command], .return)
+        guard shown != nil, canShow, let chord = KeyChord(event: event), chord.modifiers.contains(.command)
         else { return super.performKeyEquivalent(with: event) }
-        return take(chord)
+        return take(chord, at: event.timestamp, isRepeat: event.isARepeat) || super.performKeyEquivalent(with: event)
     }
 
     public override func cancelOperation(_ sender: Any?) { controller?.declineToSend() }
@@ -271,9 +344,10 @@ public final class AIConsentHost: AIConsentBaseView {
     public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { shown != nil }
 
     public override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        guard let key = presses.first?.key, let chord = KeyChord(key: key), take(chord) else {
-            return super.pressesBegan(presses, with: event)
-        }
+        // A held key begins one press only: it doesn't repeat here.
+        guard let press = presses.first, let key = press.key, let chord = KeyChord(key: key),
+            take(chord, at: press.timestamp, isRepeat: false)
+        else { return super.pressesBegan(presses, with: event) }
     }
 
     public override func didMoveToWindow() {
@@ -310,6 +384,8 @@ struct AIConsentCard: View {
     var controller: CanvasController
     var ask: AIConsentAsk
     var prefs: Preferences
+    /// The Send button's.
+    var send: @MainActor () -> Void
 
     var body: some View {
         ViewThatFits(in: .vertical) {
@@ -322,7 +398,7 @@ struct AIConsentCard: View {
         .shadow(color: .black.opacity(0.2), radius: 24, y: 10)
     }
 
-    var sheet: some View { AIConsentView(controller: controller, ask: ask, prefs: prefs).padding(22) }
+    var sheet: some View { AIConsentView(controller: controller, ask: ask, prefs: prefs, send: send).padding(22) }
 }
 
 extension CanvasController {
@@ -388,14 +464,14 @@ extension CanvasController {
     }
 
     /// A key that went to the map, the Outline or the Gantt while the sheet is up. It can't agree:
-    /// ⌘↩ gives the sheet the focus, Esc cancels, and nothing else reaches what's under it.
-    func handleConsentKey(_ chord: KeyChord) -> Bool {
+    /// A press of ⌘↩ gives the sheet the focus, Esc cancels, and nothing else reaches what's under it.
+    func handleConsentKey(_ chord: KeyChord, isRepeat: Bool) -> Bool {
         keepConsentInSight()
         guard let host = consentShowing else { return true }
         if (chord.key, chord.modifiers) == (.return, [.command]) {
-            host.takeFocus()
+            if !isRepeat { host.takeFocus() }
             return true
         }
-        return host.take(chord)
+        return host.take(chord, at: 0, isRepeat: isRepeat)
     }
 }

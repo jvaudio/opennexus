@@ -155,7 +155,8 @@ public enum Masker {
     static func scan(_ s: String, node: NodeID, field: String, options: Options = Options()) -> [Hit] {
         var hits: [Hit] = []
         let ns = s as NSString
-        var taken: [NSRange] = []
+        // What the hits so far cover: asked of every match, so it isn't compared with each of them.
+        var taken = IndexSet()
         let all =
             patterns.filter { options.kinds.contains($0.0) }
             + (options.kinds.contains(.custom) ? options.custom.filter { !$0.isEmpty }.map { (Kind.custom, $0) } : [])
@@ -165,8 +166,9 @@ public enum Masker {
             // A pattern that can match nothing (`x*`) mustn't put hits between characters.
             for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) where m.range.length > 0 {
                 if kind == .custom { customRanges.append(m.range) }
-                guard !taken.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) else { continue }
-                taken.append(m.range)
+                let covered = m.range.lowerBound..<m.range.upperBound
+                guard !taken.intersects(integersIn: covered) else { continue }
+                taken.insert(integersIn: covered)
                 hits.append(
                     Hit(kind: kind, node: node, field: field, range: m.range, text: ns.substring(with: m.range)))
             }
@@ -188,7 +190,7 @@ public enum Masker {
         ) { tag, r in
             if tag == .personalName {
                 let range = NSRange(r, in: s)
-                if !taken.contains(where: { NSIntersectionRange($0, range).length > 0 }) {
+                if !taken.intersects(integersIn: range.lowerBound..<range.upperBound) {
                     hits.append(Hit(kind: .names, node: node, field: field, range: range, text: String(s[r])))
                 }
             }

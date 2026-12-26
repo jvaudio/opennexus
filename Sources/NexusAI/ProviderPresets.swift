@@ -312,10 +312,15 @@ enum ProviderHTTP {
         (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
     }
 
-    /// A provider's message, short and on one line, for a toast.
+    /// A provider's message, short and on one line, for a toast or a chat. It may repeat the prompt, and
+    /// a chat is sent on as its earlier messages, masked then: so it isn't cut through an address or
+    /// another thing masking finds, of which a piece would no longer be found (`Masker.cut`). Patterns
+    /// of the person's own aren't known here.
     static func short(_ s: String) -> String {
         let line = s.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        return line.count > 160 ? String(line.prefix(160)) + "…" : line
+        // A repeated prompt can be long; what's far past the cut can't be cut by it.
+        return line.count > 160
+            ? Masker.cut(String(line.prefix(4000)), to: 160, options: Masker.Options()) + "…" : line
     }
 
     static func retryAfter(_ headers: [String: String]) -> Int? {

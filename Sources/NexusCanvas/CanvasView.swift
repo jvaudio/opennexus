@@ -822,7 +822,7 @@ public final class CanvasView: NSView, RegistryCommandTarget, ContextMenuTarget,
             super.keyDown(with: event)
             return
         }
-        switch controller.handleKey(chord, characters: event.characters) {
+        switch controller.handleKey(chord, characters: event.characters, isRepeat: event.isARepeat) {
         case .handled:
             refreshOverlays()
         case .beginTyping:

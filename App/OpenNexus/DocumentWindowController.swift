@@ -108,6 +108,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         ]
         NSLayoutConstraint.activate(modeConstraints[.canvas]!)
         window.contentView = content
+        // What AI says while the Outline or the Gantt is there instead of the canvas.
+        AIMessagesHost.install(for: controller, over: content)
         // Over the canvas, the Outline and the panel alike, so it's seen in every view (OPN-171).
         AIConsentHost.install(for: controller, over: content)
 

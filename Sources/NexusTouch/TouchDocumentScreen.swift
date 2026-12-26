@@ -77,6 +77,10 @@ public struct TouchDocumentScreen: View {
         }
         .sheet(isPresented: compactPanel) {
             CanvasTrailingPanel(controller: controller)
+                .overlay(alignment: .top) {
+                    AIMessagesView(controller: controller, place: .panelSheet).padding(.top, 20)
+                        .padding(.horizontal, 10)
+                }
                 .overlay { AIConsentLayer(controller: controller) }
                 .presentationDetents([.medium, .large])
         }
@@ -172,6 +176,10 @@ public struct TouchDocumentScreen: View {
                     canvas
                 }
                 if !compact { CanvasTrailingPanel(controller: controller) }
+            }
+            // What AI says where the canvas isn't there to say it.
+            .overlay(alignment: .top) {
+                AIMessagesView(controller: controller).padding(.top, 20).padding(.horizontal, 10)
             }
         }
     }

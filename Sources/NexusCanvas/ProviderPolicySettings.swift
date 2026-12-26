@@ -117,7 +117,7 @@ extension ProviderSettings {
 
     /// Records that the person agreed to send AI requests to provider `id`, at the host its
     /// address names now, under today's consent text (`ProviderConsent.textVersion`). Only the
-    /// consent sheet, which shows that text, calls it (`CanvasController.agreeToSend`; a test
+    /// consent sheet, which shows that text, calls it (`AIConsentHost.agree`; a test
     /// checks the sources). A provider on this device needs no consent unless its model is, or
     /// might be, a cloud model, and one without a valid address can't have one. Whether it was
     /// recorded.
