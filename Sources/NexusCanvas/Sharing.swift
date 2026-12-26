@@ -146,6 +146,8 @@ public protocol SecretStore: Sendable {
     func deleteSecret(_ account: String)
     /// Writes a secret, keeping the one there if the write fails; whether it was written.
     func storeSecret(_ data: Data, _ account: String) -> Bool
+    /// Writes a secret only where there's none yet, however many apps try at once; whether it was written.
+    func addSecret(_ data: Data, _ account: String) -> Bool
     /// Whether a secret is saved, without reading it.
     func hasSecret(_ account: String) -> Bool
 }
@@ -166,6 +168,10 @@ extension SecretStore {
     public func storeSecret(_ data: Data, _ account: String) -> Bool {
         setSecret(data, account)
         return secret(account) == data
+    }
+
+    public func addSecret(_ data: Data, _ account: String) -> Bool {
+        lookUp(account) == .missing && storeSecret(data, account)
     }
 
     public func hasSecret(_ account: String) -> Bool { secret(account) != nil }
@@ -198,6 +204,13 @@ public final class MemorySecrets: SecretStore, @unchecked Sendable {
     public func storeSecret(_ data: Data, _ account: String) -> Bool {
         lock.withLock {
             guard !failing else { return false }
+            items[account] = data
+            return true
+        }
+    }
+    public func addSecret(_ data: Data, _ account: String) -> Bool {
+        lock.withLock {
+            guard !failing, items[account] == nil else { return false }
             items[account] = data
             return true
         }

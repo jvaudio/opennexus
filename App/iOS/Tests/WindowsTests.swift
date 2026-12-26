@@ -958,6 +958,42 @@ extension HostedTests {
             #expect(ChatStore.load(documentID: id, seal: .plain).contains { $0.messages.first?.text == "Q?" })
         }
 
+        enum Leaving: CaseIterable {
+            case closing, another
+            /// Another document is opened while the close button's save is under way.
+            case both
+        }
+
+        /// The save that comes first as a map with a new chat is closed, or gives way to another, finds the file
+        /// with a password that isn't known: the edits are held. The map stays, and asks for that password.
+        @Test(arguments: Leaving.allCases) func closingAsksForThePasswordItsSaveFound(_ leaving: Leaving) async throws {
+            let chats = try UnkeptChats()
+            defer { chats.restore() }
+            let url = try map("late")
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            m.controller.useScriptedAI(ScriptedEngine())
+            await ask(m, "Q?")
+            m.document.store.commitDocument("Edit", focus: "c1") { $0.canvases["c1"]?.title = "Edited here" }
+            m.document.updateChangeCount(.done)
+            let key = PackageCrypto.derive(password: "elsewhere", info: PackageCrypto.newInfo(hint: nil))
+            try lockElsewhere(url, key)
+            try #require(!m.document.store.isHeld, "nobody has told of it yet")
+            if leaving != .another { m.askToClose() }
+            if leaving != .closing { #expect(await !m.mayGo()) }
+            for _ in 0..<400 where !m.needsFilePassword && !m.losingChats {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(m.needsFilePassword && !m.losingChats)
+            try #require(scene.document === m && !m.document.documentState.contains(.closed))
+            #expect(m.unlockFile("elsewhere", remember: false))
+            #expect(await save(m))
+            let files = NexusPackage.flatten(try FileWrapper(url: url, options: [.immediate]))
+            #expect(try NexusPackage.read(files: PackageCrypto.decrypt(files, with: key)).aiLocalOnly)
+            await m.document.close()
+        }
+
         /// Another document opens in the window of one whose chat can't be kept: it asks first, as closing does. Keep
         /// Open leaves the first where it is; Close Anyway shows the other. Once the chat can be kept, the
         /// other opens without a question.

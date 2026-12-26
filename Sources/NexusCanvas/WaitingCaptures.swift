@@ -82,8 +82,9 @@ public struct WaitingCaptures: Sendable {
         case .failed: return nil
         case .missing:
             guard making else { return nil }
-            let key = SymmetricKey(size: .bits256)
-            return secrets.storeSecret(key.withUnsafeBytes { Data($0) }, Self.account) ? key : nil
+            _ = secrets.addSecret(SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }, Self.account)
+            // Another copy of the app may have made one first: the one that's there opens what either keeps.
+            return self.key(making: false)
         }
     }
 

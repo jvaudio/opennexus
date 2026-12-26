@@ -415,6 +415,23 @@ final class StandInNoteRecorder: NoteRecorder {
         #expect(count(once) == 1 && files().isEmpty)
     }
 
+    /// Two running copies of the app that keep their first capture at once: both find no key, and one makes it
+    /// first. The other takes that one, so both captures can be opened later.
+    @Test func twoAppsKeepWithOneKey() throws {
+        defer { clean() }
+        let shared = MemorySecrets()
+        let other = WaitingCaptures(folder: root, secrets: shared)
+        let late = LateSecrets(shared)
+        let marks: Set<String> = ["plan"]
+        func waiting(_ text: String) -> WaitingCaptures.Waiting {
+            .init(path: "/Maps/Plan.nexus", marks: marks, topics: [.init(text: text, children: [])])
+        }
+        late.meanwhile = { #expect(other.keep(waiting("First"))) }
+        #expect(WaitingCaptures(folder: root, secrets: late).keep(waiting("Second")))
+        let found = other.find(path: "/Maps/Plan.nexus", marks: marks)
+        #expect(!found.unreadable && Set(found.sure.map(\.text)) == ["First", "Second"])
+    }
+
     enum Doubt: CaseIterable {
         /// A copy made in Finder: the same encryption in another place.
         case copy
@@ -766,5 +783,25 @@ extension SavePathTests {
         c.store.replace(with: mine)
         c.showResolve(for: pending, url: file)
         #expect(c.resolveState?.clashes.isEmpty == false, "still there to resolve")
+    }
+}
+
+/// A Keychain in which another app stores something right after this one found nothing there.
+private final class LateSecrets: SecretStore, @unchecked Sendable {
+    let shared: MemorySecrets
+    /// Runs once.
+    var meanwhile: (() -> Void)?
+    init(_ shared: MemorySecrets) { self.shared = shared }
+
+    func secret(_ account: String) -> Data? { shared.secret(account) }
+    func setSecret(_ data: Data, _ account: String) { shared.setSecret(data, account) }
+    func deleteSecret(_ account: String) { shared.deleteSecret(account) }
+    func addSecret(_ data: Data, _ account: String) -> Bool { shared.addSecret(data, account) }
+    func lookUp(_ account: String) -> SecretLookup {
+        let found = shared.lookUp(account)
+        let other = meanwhile
+        meanwhile = nil
+        other?()
+        return found
     }
 }

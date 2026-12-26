@@ -84,6 +84,11 @@ public struct KeychainSecrets: SecretStore {
         }
     }
 
+    /// The Keychain itself refuses a second item for the same account.
+    public func addSecret(_ data: Data, _ account: String) -> Bool {
+        SecItemAdd(item(data, account) as CFDictionary, nil) == errSecSuccess
+    }
+
     /// Asks whether the item exists, reading neither its data nor its attributes.
     public func hasSecret(_ account: String) -> Bool {
         var q = query(account)

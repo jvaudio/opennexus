@@ -272,7 +272,11 @@ public final class TouchDocumentModel {
         document.autosave { _ in
             Task { @MainActor in
                 self.closeWaits = false
-                if SessionFile.losesChats(self.document.store, prefs: self.controller.prefs) {
+                if self.editsAreHeld {
+                    // The save found that out: the document stays, for whoever waits for the answer too.
+                    self.needsFilePassword = true
+                    if self.leaving != nil { self.answerLosing(goes: false) }
+                } else if SessionFile.losesChats(self.document.store, prefs: self.controller.prefs) {
                     self.losingChats = true
                 } else {
                     self.close()
@@ -318,6 +322,10 @@ public final class TouchDocumentModel {
             document.autosave { _ in saved.resume() }
         }
         closeWaits = false
+        if editsAreHeld {
+            needsFilePassword = true
+            return false
+        }
         guard SessionFile.losesChats(document.store, prefs: controller.prefs) else { return true }
         return await answer(asks: true)
     }

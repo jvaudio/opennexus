@@ -1202,6 +1202,58 @@ final class PlanDocument: FileBaseDocument {
         }
     }
 
+    /// Another program put an earlier version of the file back, with its date, such as one that was saved here: it's
+    /// a change like any other, once the saves are over.
+    @Test(arguments: [true, false]) func anEarlierSaveThatIsPutBackIsAChange(_ hasPassword: Bool) async throws {
+        try await inFolder {
+            let key = hasPassword ? Self.key("Correct horse") : nil
+            try write(Self.plan(), key)
+            let doc = PlanDocument()
+            try doc.open(url, key)
+            doc.store.commitDocument("Edit", focus: "c1") {
+                $0.canvases["c2"] = Canvas(id: "c2", title: "Risks", rootText: "Risks")
+                $0.canvasOrder.append("c2")
+            }
+            try await doc.saved()
+            let earlier = root.appending(path: "Earlier.nexus")
+            try FileManager.default.copyItem(at: url, to: earlier)
+            doc.store.commitDocument("Edit", focus: "c1") { $0.canvases["c2"]?.title = "Risks, later" }
+            try await doc.saved()
+            try FileManager.default.removeItem(at: url)
+            try FileManager.default.moveItem(at: earlier, to: url)
+            doc.noteDate()
+            doc.title("Edited here")
+            await #expect(throws: (any Error).self) { try await doc.saved() }
+            #expect(try title(inFile(key)) == "Plan" && inFile(key).canvases["c2"]?.title == "Risks")
+            await turn()
+            #expect(doc.store.model.canvases["c2"]?.title == "Risks" && title(doc.store.model) == "Edited here")
+            try await doc.saved()
+            #expect(try title(inFile(key)) == "Edited here" && inFile(key).canvases["c2"]?.title == "Risks")
+        }
+    }
+
+    /// Between a save's putting the file in place and the word of its end, the file got another date: the system's
+    /// doing, if it holds what was written. With anything else in it, as long as before or not, it was changed.
+    @Test(arguments: [true, false]) func onlyWhatWasWrittenIsKnownAfterASave(_ isChanged: Bool) async throws {
+        try await inFolder {
+            let store = DocumentStore(model: Self.plan())
+            let check = SaveCheck()
+            let beside = root.appending(path: "Beside.nexus")
+            let inside = url.appending(path: "canvases/c1.json")
+            try FileManager.default.createDirectory(
+                at: beside.appending(path: "canvases"), withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: beside.appending(path: "manifest.json"))
+            try Data("mine".utf8).write(to: beside.appending(path: "canvases/c1.json"))
+            check.wrote(at: beside)
+            try FileManager.default.moveItem(at: beside, to: url)
+            if isChanged { try Data("hers".utf8).write(to: inside) }
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSinceNow: 5)], ofItemAtPath: inside.path(percentEncoded: false))
+            SessionFile.landed(store, at: url, check)
+            #expect(SessionFile.isChanged(store, at: url, check) == isChanged)
+        }
+    }
+
     /// A file that's only partly here, as while it's being synced, stops a save, and nothing is lost once it's
     /// whole: with its header missing, or with only a part of what's sealed.
     @Test(arguments: ["manifest.json", PackageCrypto.payload]) func aPartialFileRecovers(_ missing: String)

@@ -65,7 +65,7 @@ final class QuickCapture: NSObject, NSMenuDelegate {
         let recents = NSDocumentController.shared.recentDocumentURLs.filter { $0 != Inbox.url }
         let m = QuickCaptureModel(
             targets: CaptureTargets(recents: recents, preferLast: prefs.string("integrations.captureTarget") == "last"))
-        m.onSave = { text, target in
+        m.onSave = { [weak m] text, target in
             guard
                 let r = CaptureComposer.compose(
                     text, multiline: Preferences.shared.string("integrations.captureMultiline"))
@@ -91,8 +91,8 @@ final class QuickCapture: NSObject, NSMenuDelegate {
                 guard panel != nil else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak m] in
                     MainActor.assumeIsolated {
-                        // Not under someone who types the next idea.
-                        guard let m, QuickCapture.shared.model === m, m.text.isEmpty else { return }
+                        // Not under someone who types the next idea, or reads why the last one isn't in its map.
+                        guard let m, QuickCapture.shared.model === m, m.text.isEmpty, m.problem == nil else { return }
                         QuickCapture.shared.close()
                     }
                 }

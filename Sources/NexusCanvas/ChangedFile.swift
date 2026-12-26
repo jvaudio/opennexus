@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NexusCore
 import NexusFormat
@@ -290,6 +291,19 @@ extension SessionFile {
         func hasSizes(of other: Self) -> Bool {
             files.mapValues(\.size) == other.files.mapValues(\.size)
         }
+
+        /// What these files hold, at `url`. Nil when one can't be read.
+        func digest(at url: URL) -> Data? {
+            let url = url.resolvingSymlinksInPath()
+            var hash = SHA256()
+            for name in files.keys.sorted() {
+                let file = name.isEmpty ? url : url.appending(path: String(name.dropFirst()))
+                guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+                hash.update(data: Data("\(name)\n\(data.count)\n".utf8))
+                hash.update(data: data)
+            }
+            return Data(hash.finalize())
+        }
     }
 
     /// A document's file as it was last read, or saved, by its window: with the same stamp later, it's that one
@@ -338,8 +352,9 @@ extension SessionFile {
         guard var file = KnownFile(at: url) else { return store.knownFile = nil }
         // Ours, also where the system gave it another date. Or it was changed already: what was written is what's
         // known, so the next save finds that out.
-        if !check.wroteSizes(of: file.stamp), let last = check.last { file.stamp = last }
+        if !check.wrote(file.stamp, at: url), let last = check.last { file.stamp = last }
         store.knownFile = file
+        check.landed()
     }
 
     /// The unlock found the file to be the one that was known when the document locked, and what the window held
@@ -594,8 +609,14 @@ public final class SaveCheck: @unchecked Sendable {
     private let lock = NSLock()
     private var started = 0
     private var checks: [Int: SessionFile.FileCheck] = [:]
-    /// What the last saves wrote: it's in the file's place next, and is no change by another.
-    private var own: [SessionFile.FileStamp] = []
+    /// What the saves under way wrote: it's in the file's place next, and is no change by another. Once they're
+    /// over it's what's known of the file; an earlier one that's there later was put back by someone.
+    private var own: [Written] = []
+    private struct Written {
+        var stamp: SessionFile.FileStamp
+        /// What it holds, to tell the same with another date from a change as long.
+        var digest: Data?
+    }
     private var refusal: Refusal?
     private var reading: SessionFile.KnownFile?
 
@@ -617,7 +638,7 @@ public final class SaveCheck: @unchecked Sendable {
     /// Contents are about to take the file's place. Which save's they are isn't asked: none may go over what
     /// came since any of them began.
     public func run(original: URL? = nil) throws {
-        let (checks, own) = lock.withLock { (Array(self.checks.values), self.own) }
+        let (checks, own) = lock.withLock { (Array(self.checks.values), self.own.map(\.stamp)) }
         do {
             for check in checks { try check.run(original: original, own: own) }
         } catch {
@@ -627,15 +648,26 @@ public final class SaveCheck: @unchecked Sendable {
     }
 
     /// The last contents that were written.
-    var last: SessionFile.FileStamp? { lock.withLock { own.last } }
+    var last: SessionFile.FileStamp? { lock.withLock { own.last?.stamp } }
 
-    /// Whether files of those sizes are what one of the last saves wrote.
-    func wroteSizes(of stamp: SessionFile.FileStamp) -> Bool {
-        lock.withLock { own.contains { $0.hasSizes(of: stamp) } }
+    /// Whether the files at `url`, whose stamp that is, are what one of these saves wrote, whatever their dates.
+    func wrote(_ stamp: SessionFile.FileStamp, at url: URL) -> Bool {
+        let own = lock.withLock { self.own }
+        if own.contains(where: { $0.stamp == stamp }) { return true }
+        let alike = own.filter { $0.digest != nil && $0.stamp.hasSizes(of: stamp) }
+        guard !alike.isEmpty, let digest = stamp.digest(at: url) else { return false }
+        return alike.contains { $0.digest == digest }
     }
 
-    /// Whether that's what one of the last saves wrote.
-    func isOwn(_ stamp: SessionFile.FileStamp) -> Bool { lock.withLock { own.contains(stamp) } }
+    /// The document knows its file by what was written.
+    func landed() {
+        lock.withLock { if checks.isEmpty { own = [] } }
+    }
+
+    /// Whether that's what one of the saves under way wrote.
+    func isOwn(_ stamp: SessionFile.FileStamp) -> Bool {
+        lock.withLock { !checks.isEmpty && own.contains { $0.stamp == stamp } }
+    }
 
     /// No save is under way.
     var isIdle: Bool { lock.withLock { checks.isEmpty } }
@@ -657,7 +689,8 @@ public final class SaveCheck: @unchecked Sendable {
     /// Contents were written at `url`, beside the file.
     public func wrote(at url: URL) {
         guard let stamp = SessionFile.FileStamp(at: url) else { return }
-        lock.withLock { own = own.suffix(3) + [stamp] }
+        let written = Written(stamp: stamp, digest: stamp.digest(at: url))
+        lock.withLock { own = own.suffix(3) + [written] }
     }
 
     /// Why a save was stopped since this was last asked.

@@ -252,6 +252,7 @@ extension CanvasController {
         sayAI(Loc.t("Reading the text in the image…"), progress: true)
         let refine = prefs.bool(ImageToMap.refineKey)
         let (seals, read, asked) = (aiSeals, mediaAI.readImage, canvasID)
+        let before = store.canvas(asked)
         return Task { @MainActor [weak self] in
             do {
                 let im = try await read(
@@ -265,7 +266,7 @@ extension CanvasController {
                     },
                     { Task { @MainActor in self?.sayAI(Loc.t("Grouping…"), progress: true, since: seals) } })
                 guard self?.aiSeals == seals else { return }
-                self?.landAI(on: asked) { $0.addImageCanvas(im, on: asked) }
+                self?.landAI(on: asked) { $0.addImageCanvas(im, on: asked, asItWas: before) }
             } catch {
                 self?.sayAI(
                     Loc.f("Couldn’t import “%@”: %@", name, String(describing: error)), since: seals)
@@ -283,9 +284,12 @@ extension CanvasController {
     }
 
     /// Every page's canvas, after `asked`, or this one; the first fills that canvas while it is untouched.
-    func addImageCanvas(_ im: Imported, on asked: CanvasID? = nil) {
+    /// `asItWas`: that canvas when the image was asked for, as an edit since then counts too.
+    func addImageCanvas(_ im: Imported, on asked: CanvasID? = nil, asItWas: NexusCore.Canvas? = nil) {
         guard var first = im.canvases.first, let current = store.canvas(asked ?? canvasID) else { return }
-        let pristine = current.type == .mindmap && current.nodes.count == 1 && current.zones.isEmpty
+        let pristine =
+            current.type == .mindmap && current.nodes.count == 1 && current.zones.isEmpty
+            && asItWas.map { $0 == current } != false
         var target = current.id
         let added = commitDocument(Loc.t("Image to Map"), focus: canvasID) { d in
             var rest = im.canvases
