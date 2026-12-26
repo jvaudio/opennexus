@@ -93,10 +93,11 @@ public final class CanvasHostView: NSView {
         let collabNotice = NSHostingView(rootView: CollabNoticeView(controller: controller))
         let passwordGone = NSHostingView(rootView: PasswordGoneView(controller: controller))
         let keptText = NSHostingView(rootView: KeptTextView(controller: controller))
+        let askedCapture = NSHostingView(rootView: AskedCaptureView(controller: controller))
         let fileSheets: [NSView] = [
             exportSheet, printSheet, mergeSheet, passwordSheet, reportSheet, snapshotSheet, taskSheet, shareSheet,
             shareNotice, linksSheet, resolveSheet, historySheet, copiesNotice, collabSheet, joinSheet, collabNotice,
-            keptText, passwordGone,
+            keptText, askedCapture, passwordGone,
         ]
         // Onboarding (M8).
         let tourBar = NSHostingView(rootView: TourOverlay(controller: controller, part: .bar))
@@ -124,7 +125,7 @@ public final class CanvasHostView: NSView {
             (resolveSheet, Loc.t("Resolve Conflicts")), (historySheet, Loc.t("Sync History")),
             (copiesNotice, Loc.t("Merge Conflicting Copies")), (collabSheet, Loc.t("Collaborate")),
             (joinSheet, Loc.t("Join Session")), (collabNotice, Loc.t("Collaborate")),
-            (keptText, Loc.t("Your text was kept")),
+            (keptText, Loc.t("Your text was kept")), (askedCapture, Loc.t("Capture")),
             (passwordGone, Loc.t("Password")),
             (shotBar, Loc.t("Map Shot")), (shotHint, Loc.t("Map Shot hint")), (tourBar, Loc.t("Tutorial")),
             (tourPill, Loc.t("Tutorial paused")),
@@ -217,6 +218,7 @@ public final class CanvasHostView: NSView {
             if let h = v as? NSHostingView<JoinSheetView> { h.sizingOptions = [.intrinsicContentSize] }
             if let h = v as? NSHostingView<CollabNoticeView> { h.sizingOptions = [.intrinsicContentSize] }
             if let h = v as? NSHostingView<KeptTextView> { h.sizingOptions = [.intrinsicContentSize] }
+            if let h = v as? NSHostingView<AskedCaptureView> { h.sizingOptions = [.intrinsicContentSize] }
             if let h = v as? NSHostingView<PasswordGoneView> { h.sizingOptions = [.intrinsicContentSize] }
             NSLayoutConstraint.activate([
                 v.centerXAnchor.constraint(equalTo: centerXAnchor),

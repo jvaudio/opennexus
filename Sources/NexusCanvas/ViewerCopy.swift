@@ -17,6 +17,9 @@ public enum ViewerCopy {
     /// The last copy built, so an unchanged document (autosave, Save twice) isn't drawn again.
     private static var cache: (model: DocumentModel, bundle: JSONValue)?
 
+    /// A document locked: it may be the one the last copy was built of, before it had its password.
+    static func forget() { cache = nil }
+
     /// The bundle for `doc`, or nil when it's encrypted.
     public static func bundle(_ doc: DocumentModel) -> JSONValue? {
         guard !doc.encrypted else { return nil }

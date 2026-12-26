@@ -200,7 +200,18 @@ public final class CanvasController {
     /// What AI had to say while Present was on: the last of it.
     @ObservationIgnored private var aiToastWaits: String?
     /// What AI made while Present was on, to put into the document at the end.
-    @ObservationIgnored private var aiLandings: [@MainActor (CanvasController) -> Void] = []
+    @ObservationIgnored private var aiLandings: [AILanding] = []
+    /// What a recording's transcript waited for came too late: the document was locked first. Said once
+    /// it's unlocked, until the person has read so.
+    public internal(set) var recordingDropped = false
+    /// An audio note while it's recorded. Here and not in its popover, so that the document's lock can
+    /// stop it.
+    var audioNote: AudioNoteRecording?
+    /// The system's recorder of audio notes, and where it writes them; tests have their own.
+    @ObservationIgnored var noteRecorder: @MainActor (URL) -> (any NoteRecorder)? = { SystemNoteRecorder($0) }
+    @ObservationIgnored public internal(set) var privateFiles = PrivateFiles.shared
+    /// A revision of the document being fetched to be put in its place.
+    @ObservationIgnored var restoring: Task<Void, Never>?
     // Files, import and export (M7).
     public internal(set) var exportState: ExportState?
     public internal(set) var mapShot: MapShotState? {
@@ -479,8 +490,12 @@ public final class CanvasController {
         rebuildScene()
         store.addObserver(self) { [weak self] patch in self?.storeDidApply(patch) }
         // An edit turned away because the document is read-only (OPN-297): the notice says
-        // why; the toast, in the window whose edit it was, says it happened.
-        store.observeReadOnly(self) { [weak self] _ in self?.showToast(Loc.t("Read only: your changes aren’t kept")) }
+        // why; the toast, in the window whose edit it was, says it happened. A locked one has no notice, so
+        // the toast says why.
+        store.observeReadOnly(self) { [weak self] why in
+            guard let self else { return }
+            self.showToast(self.store.isLocked ? why : Loc.t("Read only: your changes aren’t kept"))
+        }
         store.follow(self)
         observePreferences()
     }
@@ -630,6 +645,11 @@ public final class CanvasController {
             cancelRecording()
             recordingStopped = true
         }
+        if audioNote != nil {
+            cancelAudioNote()
+            recordingStopped = true
+        }
+        if aiLandings.contains(where: \.isTranscript) { recordingDropped = true }
         recordingCutOff = false
         recordingError = nil
         aiToastWaits = nil
@@ -657,7 +677,10 @@ public final class CanvasController {
         // Someone else's edit in a live session (M46) never moves this person to its canvas.
         let remote = store.applyingRemote
         if patch.isEmpty { hideOrShowTexts() }
-        if store.replacingWhole, store.ai.sealed { dropAIContent() }
+        if store.replacingWhole, store.ai.sealed {
+            dropAIContent()
+            closeForLock()
+        }
         let ended = !committingOwnPatch && endEditingWithoutAPlace(patch)
         // Read whole (opening, Revert To Saved, a read-only document's change on disk): every
         // window redraws, whichever tab it shows; one whose tab is gone shows the first.
@@ -1002,17 +1025,48 @@ public final class CanvasController {
         toast?.source = progress ? .aiProgress : .ai
     }
 
-    /// Puts what AI made into the document with `land`: now, or once Present ends, as it would change the
-    /// slides, the canvas they're of, or open a report over them. Not if the document is sealed first.
-    func landAI(_ land: @escaping @MainActor (CanvasController) -> Void) {
-        if present == nil { land(self) } else { aiLandings.append(land) }
+    /// Something AI made, and the canvas it was asked for on.
+    private struct AILanding {
+        var canvas: CanvasID
+        var isTranscript: Bool
+        var land: @MainActor (CanvasController) -> Void
+    }
+
+    /// Puts what AI made for `asked`, the canvas it was asked for on, into the document with `land`: now,
+    /// or once Present ends, as it would change the slides, the canvas they're of, or open a report over
+    /// them. Not if the document is sealed first, nor if that canvas is gone, which is said. Another one
+    /// may be shown by then: `land` goes by `asked`, as topics of two canvases can have the same id.
+    func landAI(
+        on asked: CanvasID, isTranscript: Bool = false, _ land: @escaping @MainActor (CanvasController) -> Void
+    ) {
+        put(AILanding(canvas: asked, isTranscript: isTranscript, land: land))
+    }
+
+    private func put(_ l: AILanding) {
+        guard present == nil else { return aiLandings.append(l) }
+        guard store.canvas(l.canvas) != nil else {
+            return sayAI(Loc.t("The canvas is gone, so what was made for it wasn’t added."))
+        }
+        l.land(self)
     }
 
     /// Present is over, and the canvas is back as it was.
     func landWaitingAI() {
         let waiting = aiLandings
         aiLandings = []
-        for land in waiting { landAI(land) }
+        waiting.forEach(put)
+    }
+
+    /// `perform` on canvas `id`, whichever is shown. False when that canvas is gone, or the edit is
+    /// turned away.
+    @discardableResult
+    func perform(_ actionName: String, on id: CanvasID, _ body: (inout CanvasEditor) -> Void) -> Bool {
+        if id == canvasID { return perform(actionName, body) != nil }
+        guard let c = store.canvas(id) else { return false }
+        var e = CanvasEditor(c)
+        body(&e)
+        let patch = e.patch(actionName: actionName)
+        return patch.isEmpty || commitOwn(patch)
     }
 
     /// Nothing of AI's shows over Present, which other people may be watching: its views look at

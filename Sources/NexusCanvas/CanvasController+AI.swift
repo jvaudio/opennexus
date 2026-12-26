@@ -597,6 +597,10 @@ extension CanvasController {
                 return Loc.t(
                     "This copy couldn’t tell whether someone in its live session had turned this on, so it’s on. You can turn it off."
                 )
+            case .fileUnread?:
+                return Loc.t(
+                    "This document’s file couldn’t be read after it changed, so this copy couldn’t tell whether someone had turned this on. You can turn it off."
+                )
             case nil: break
             }
         }

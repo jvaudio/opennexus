@@ -71,12 +71,14 @@ jobs:
 
       - name: Test packages
         id: packages
+        timeout-minutes: 40
         # Everything but `TIMED` and `VISION`, in parallel. Once this passes, each step below runs
         # whatever the others did, so one run says everything that's wrong; any red step still
         # leaves the run red (D734).
         run: swift test --skip "$TIMED|$VISION"
 
       - name: Vision tests
+        timeout-minutes: 10
         # One at a time and in processes of their own: late in the parallel run Vision's accurate
         # recogniser can stop working for the rest of the process (OPN-296, OPN-331). It also
         # fails in fresh ones at times, so each process asks it once first. When that fails, its
@@ -86,6 +88,7 @@ jobs:
         run: scripts/test-vision.py "$VISION"
 
       - name: Timing tests
+        timeout-minutes: 20
         # The frame and load budgets (README §12, A4, D297), one test at a time once the
         # rest are done: under the parallel run the 5,000-topic zoom took 13.5 ms against 8.3
         # (D493). It reports: a budget missed is a warning on the run, because a laptop that's
@@ -135,6 +138,7 @@ jobs:
 
       - name: Build app
         id: app
+        timeout-minutes: 20
         if: ${{ !cancelled() && steps.packages.conclusion == 'success' }}
         run: |
           xcodebuild -project App/OpenNexus.xcodeproj -scheme OpenNexus -configuration Debug \

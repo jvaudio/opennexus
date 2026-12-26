@@ -64,7 +64,8 @@ extension DocumentWindowController {
             controller.exportState == nil, controller.shareState == nil, controller.shareNotice == nil,
             !controller.manageLinks, controller.resolveState == nil, controller.syncHistory == nil,
             controller.conflictCopies.isEmpty, controller.collabSheet == nil, controller.joinSheet == nil,
-            controller.collabNotice == nil, controller.store.passwordGone == nil, controller.keptTexts.isEmpty
+            controller.collabNotice == nil, controller.store.passwordGone == nil, controller.keptTexts.isEmpty,
+            !controller.asksAboutCapture
         {
             w.makeFirstResponder(host.canvasView)
         }
@@ -345,6 +346,7 @@ extension DocumentWindowController {
 
     func promptUnlock() {
         guard window != nil, document_.lockedFiles != nil else { return }
+        guard endSheets() else { return }
         if document_.prefs.bool("files.touchID") {
             document_.unlockWithTouchID { [weak self] ok in
                 guard let self else { return }
@@ -368,29 +370,36 @@ extension DocumentWindowController {
         alert.beginSheetModal(for: window)
     }
 
+    /// The document locked: a sheet of its window (saving a starter, an export, a question) can show its
+    /// content, and would keep the password's from coming up. False if the password is asked for already.
+    private func endSheets() -> Bool {
+        guard let window else { return false }
+        if let asking = unlockSheet, window.sheets.contains(asking) { return false }
+        for sheet in window.sheets {
+            if let panel = sheet as? NSSavePanel {
+                panel.cancel(nil)
+            } else {
+                window.endSheet(sheet, returnCode: .cancel)
+            }
+        }
+        return true
+    }
+
     func promptPassword() {
         guard let window, let files = document_.lockedFiles else { return }
         let hint = PackageCrypto.info(files)?.hint
         let alert = NSAlert()
         alert.messageText = Loc.f("“%@” is password-protected", document_.displayName ?? Loc.t("This document"))
         alert.informativeText = hint.map { Loc.f("Hint: %@", $0) } ?? Loc.t("Enter its password to open it.")
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        let remember = NSButton(checkboxWithTitle: Loc.t("Remember in Keychain"), target: nil, action: nil)
-        remember.state = .on
-        stack.addArrangedSubview(field)
-        stack.addArrangedSubview(remember)
-        stack.frame = NSRect(x: 0, y: 0, width: 260, height: 56)
-        alert.accessoryView = stack
+        let (field, remember) = Self.addPasswordField(to: alert)
         alert.addButton(withTitle: Loc.t("Open"))
         alert.addButton(withTitle: Loc.t("Close Document"))
         alert.window.initialFirstResponder = field
+        unlockSheet = alert.window
         alert.beginSheetModal(for: window) { [weak self] r in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.unlockSheet = nil
                 guard r == .alertFirstButtonReturn else {
                     self.document_.close()
                     return
@@ -404,6 +413,83 @@ extension DocumentWindowController {
                 }
             }
         }
+    }
+
+    private static func addPasswordField(to alert: NSAlert) -> (NSSecureTextField, NSButton) {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        let remember = NSButton(checkboxWithTitle: Loc.t("Remember in Keychain"), target: nil, action: nil)
+        remember.state = .on
+        stack.addArrangedSubview(field)
+        stack.addArrangedSubview(remember)
+        stack.frame = NSRect(x: 0, y: 0, width: 260, height: 56)
+        alert.accessoryView = stack
+        return (field, remember)
+    }
+
+    /// The file was changed elsewhere and can't be downloaded: as with another password, but there's nothing to
+    /// enter.
+    private func sayNotDownloaded(_ window: NSWindow) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = FilePassword.title(document_.displayName ?? Loc.t("This document"), document_.store)
+        alert.informativeText = FilePassword.message(hint: nil, document_.store)
+        alert.addButton(withTitle: FilePassword.saveAs)
+        alert.addButton(withTitle: Loc.t("Later")).keyEquivalent = "\u{1B}"
+        alert.addButton(withTitle: FilePassword.closeAnyway).hasDestructiveAction = true
+        filePasswordSheet = alert.window
+        alert.beginSheetModal(for: window) { [weak self] r in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.filePasswordSheet = nil
+                if r == .alertThirdButtonReturn { return self.document_.close() }
+                guard r == .alertFirstButtonReturn else { return }
+                // Once this sheet has gone.
+                DispatchQueue.main.async { self.document_.saveAs(nil) }
+            }
+        }
+        return true
+    }
+
+    /// The document's file was given another password elsewhere while it's open here (OPN-514). Later leaves
+    /// the window as it is, and nothing is saved; saving or closing asks again. False without a window.
+    func promptFilePassword() -> Bool {
+        guard let window else { return false }
+        if let asking = filePasswordSheet, window.sheets.contains(asking) { return true }
+        if document_.store.waitsForDownload { return sayNotDownloaded(window) }
+        let alert = NSAlert()
+        alert.messageText = FilePassword.title(document_.displayName ?? Loc.t("This document"))
+        alert.informativeText = FilePassword.message(hint: document_.filePasswordHint, document_.store)
+        let (field, remember) = Self.addPasswordField(to: alert)
+        alert.addButton(withTitle: Loc.t("Open"))
+        alert.addButton(withTitle: Loc.t("Later")).keyEquivalent = "\u{1B}"
+        alert.addButton(withTitle: FilePassword.closeAnyway).hasDestructiveAction = true
+        // The File menu has none, and with the file gone nothing else keeps the whole document.
+        if document_.store.isFileAway { alert.addButton(withTitle: FilePassword.saveAs) }
+        alert.window.initialFirstResponder = field
+        filePasswordSheet = alert.window
+        alert.beginSheetModal(for: window) { [weak self] r in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.filePasswordSheet = nil
+                if r == .alertThirdButtonReturn { return self.document_.close() }
+                if r.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1 {
+                    // Once this sheet has gone.
+                    return DispatchQueue.main.async { self.document_.saveAs(nil) }
+                }
+                // Also when a lock took the sheet down.
+                guard r == .alertFirstButtonReturn else { return }
+                do {
+                    try self.document_.unlockFile(password: field.stringValue, remember: remember.state == .on)
+                } catch {
+                    self.controller.showToast(String(describing: error))
+                    DispatchQueue.main.async { _ = self.document_.askForFilePassword() }
+                }
+            }
+        }
+        return true
     }
 }
 

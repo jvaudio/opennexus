@@ -22,7 +22,9 @@ public struct TouchQuickCaptureView: View {
                         .focused($focused)
                         .accessibilityIdentifier("capture-text")
                 } footer: {
-                    if let saved = model.saved {
+                    if let problem = model.problem {
+                        Text(verbatim: problem).accessibilityIdentifier("capture-problem")
+                    } else if let saved = model.saved {
                         Text(verbatim: saved).accessibilityIdentifier("capture-saved")
                     }
                 }
