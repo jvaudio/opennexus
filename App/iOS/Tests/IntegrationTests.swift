@@ -152,22 +152,32 @@ extension HostedTests {
             #expect(Set(saved.canvases["c1"]!.nodes.values.map(\.text)).isSuperset(of: both))
         }
 
-        /// An open map gets a password: the widgets' picture of it goes at once (OPN-380). The rest of what
-        /// goes is tested on the Mac (`SealedTracesTests`).
+        /// An open map that the widgets show gets a password: their picture of it goes at once (OPN-380). It's
+        /// one of the recent maps, and its file has a preview, so nothing but the password takes it away
+        /// (OPN-483). The rest of what goes is tested on the Mac (`SealedTracesTests`).
         @Test func aPasswordRemovesTheWidgetsPicture() async throws {
             let group = try #require(AppGroup.container, "the App Group's container")
             let url = FileManager.default.temporaryDirectory.appending(path: "sealed-\(UUID().uuidString).nexus")
-            let doc = try await TouchDocument.create(
-                at: url, model: nodeStyleSampleDocument(theme: "classic", style: "soft"))
-            Integrations.shared.documentOpened(TouchDocumentModel(document: doc))
-            let widgets = WidgetSnapshot.directory(in: group)
-            try FileManager.default.createDirectory(at: widgets, withIntermediateDirectories: true)
-            let picture = widgets.appending(path: "\(Integrations.token(url)).png")
-            try Data("picture".utf8).write(to: picture)
+            try NexusPackage.write(nodeStyleSampleDocument(theme: "classic", style: "soft"), to: url)
+            try Data("picture".utf8).write(to: url.appending(path: NexusPackage.previewName))
+            let scene = TouchScene()
+            Integrations.shared.attach(scene)
+            await scene.open(url)?.value
+            let doc = try #require(scene.document?.document)
+            let library = scene.library
+            defer { library.forget(url) }
+            let token = Integrations.token(doc.fileURL)
+            let picture = WidgetSnapshot.directory(in: group).appending(path: "\(token).png")
+            func shown() -> WidgetSnapshot.Map? {
+                WidgetSnapshot.read(from: group)?.recents.first { $0.token == token }
+            }
+            Integrations.shared.refreshWidgets()
+            try #require(FileManager.default.fileExists(atPath: picture.path) && shown()?.thumbnail != nil)
             let info = PackageCrypto.Info(salt: PackageCrypto.newInfo(hint: nil).salt, iterations: 1000)
             doc.store.fileSeal = .key(PackageCrypto.derive(password: "Correct horse", info: info))
             doc.store.onSealChange?()
             #expect(!FileManager.default.fileExists(atPath: picture.path))
+            #expect(shown() != nil && shown()?.thumbnail == nil, "it's still a recent map")
             await doc.close()
         }
 
