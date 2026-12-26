@@ -4,12 +4,14 @@ import NexusCore
 import NexusFormat
 import NexusInterchange
 import NexusKeys
+import Observation
 import SwiftUI
 import Testing
 import UIKit
 
 @testable import NexusCanvas
 @testable import NexusTouch
+@testable import OpenNexus
 
 extension HostedTests {
     /// OPN-305, D731: a file open in one window isn't opened in a second. Which window has a
@@ -666,6 +668,230 @@ extension HostedTests {
             for await _ in closed {}
             let saved = try NexusPackage.read(from: url).canvases["c2"]
             #expect(saved?.nodes[saved?.root ?? ""]?.text == (typing ? "Risks we kn" : "Risks"))
+        }
+
+        /// A document with these chats, open on the iPad.
+        func withChats(_ chats: [String]) async throws -> (TouchDocumentModel, URL) {
+            var doc = nodeStyleSampleDocument(theme: "classic", style: "soft")
+            doc.chats = chats.enumerated().map { i, text in
+                var chat = AIChat(id: "chat\(i + 1)", title: text)
+                chat.messages = [AIMessage(role: "user", text: text), AIMessage(role: "assistant", text: "Yes.")]
+                return chat
+            }
+            let url = FileManager.default.temporaryDirectory.appending(path: "chats-\(UUID().uuidString).nexus")
+            try NexusPackage.write(doc, to: url)
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            m.controller.useScriptedAI(ScriptedEngine())
+            return (m, url)
+        }
+
+        func ask(_ m: TouchDocumentModel, _ question: String) async {
+            m.controller.ask(question)
+            await m.controller.aiTask?.value
+        }
+
+        /// Asking, without an edit to the map, is saved when the document closes (OPN-434).
+        @Test func aChatIsSavedWithoutAnEdit() async throws {
+            // The app's own settings, which outlast a run: one that was stopped may have left another value.
+            let (prefs, key) = (Preferences.shared, "privacy.keepChats")
+            let before = prefs.defaults.string(forKey: key)
+            prefs.set(key, "document")
+            defer { if let before { prefs.set(key, before) } else { prefs.reset(key) } }
+            let (m, url) = try await withChats([])
+            #expect(!m.document.hasUnsavedChanges)
+            await ask(m, "Q?")
+            #expect(m.document.hasUnsavedChanges && m.document.undoManager?.canUndo != true)
+            let closed = closing(of: m)
+            m.close()
+            for await _ in closed {}
+            let chats = try NexusPackage.read(from: url).chats
+            #expect(chats.count == 1 && chats.first?.messages.first?.text == "Q?")
+            #expect(chats.first?.messages.count == 2, "and its answer")
+        }
+
+        /// A chat that can't be kept on this iPad would be lost with the window (D906): closing asks first, and the
+        /// document stays open. Once the chat can be kept, closing keeps it and asks nothing.
+        @Test func closingAsksWhenAChatWouldBeLost() async throws {
+            // As above: the app's own settings outlast a run.
+            let (prefs, key) = (Preferences.shared, "privacy.keepChats")
+            let before = prefs.defaults.string(forKey: key)
+            prefs.set(key, "mac")
+            let (m, url) = try await withChats([])
+            let folder = ChatStore.directory
+            func setWritable(_ on: Bool) throws {
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: on ? 0o755 : 0o555], ofItemAtPath: folder.path)
+            }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer {
+                try? setWritable(true)
+                if let before { prefs.set(key, before) } else { prefs.reset(key) }
+            }
+            try setWritable(false)
+            await ask(m, "Q?")
+            m.askToClose()
+            for _ in 0..<800 where !m.losingChats && !m.document.documentState.contains(.closed) {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            // Closed already, there's no second closing to wait for.
+            try #require(m.losingChats && !m.document.documentState.contains(.closed))
+            #expect(try NexusPackage.read(from: url).chats.isEmpty, "never put into the file unasked")
+            m.losingChats = false
+            try setWritable(true)
+            let closed = closing(of: m)
+            m.askToClose()
+            for await _ in closed {}
+            #expect(!m.losingChats)
+            guard case .string(let id)? = m.document.store.model.manifestExtra["documentID"] else {
+                Issue.record("it has no id")
+                return
+            }
+            #expect(ChatStore.load(documentID: id, seal: .plain).contains { $0.messages.first?.text == "Q?" })
+        }
+
+        /// Another document opens in the window of one whose chat can't be kept: it asks first, as closing does. Keep
+        /// Open leaves the first where it is; Close Anyway shows the other. Once the chat can be kept, the
+        /// other opens without a question.
+        @Test(arguments: [false, true])
+        func anotherDocumentAsksWhenAChatWouldBeLost(_ goes: Bool) async throws {
+            let unkept = try UnkeptChats()
+            defer { unkept.restore() }
+            let (scene, m, first) = try await withUnkeptChat(unkept)
+            let second = try sample()
+            let opening = scene.open(second)
+            try await untilAsked(m, or: opening)
+            #expect(scene.document === m)
+            answer(m, goes: goes)
+            await opening?.value
+            #expect(try NexusPackage.read(from: first).chats.isEmpty, "never put into the file unasked")
+            if !goes {
+                #expect(scene.document === m && !m.document.documentState.contains(.closed))
+                #expect(m.controller.toast?.text.contains("is ready") == true, "it says where the other is")
+                try unkept.setWritable(true)
+                await scene.open(second)?.value
+                #expect(!m.losingChats)
+                guard case .string(let id)? = m.document.store.model.manifestExtra["documentID"] else {
+                    Issue.record("it has no id")
+                    return
+                }
+                #expect(ChatStore.load(documentID: id, seal: .plain).contains { $0.messages.first?.text == "Q?" })
+            }
+            #expect(scene.document?.document.fileURL.lastPathComponent == second.lastPathComponent)
+            await scene.document?.document.close()
+        }
+
+        /// Quick Capture, from the widgets' link, makes a map of several lines in the window of a document whose
+        /// chat can't be kept. Whatever the person answers, the text is in a map: on screen, or in Home.
+        @Test(arguments: [false, true]) func aCapturedMapIsKeptWhateverIsAnswered(_ goes: Bool) async throws {
+            let unkept = try UnkeptChats(alsoSetting: ["integrations.captureMultiline": "map"])
+            defer { unkept.restore() }
+            let (scene, m, first) = try await withUnkeptChat(unkept)
+            Integrations.shared.attach(scene)
+            scene.handle(try #require(URL(string: "opennexus://inbox/add")))
+            let capture = try #require(scene.capture)
+            let idea = "Hotel \(UUID().uuidString.prefix(6))"
+            capture.text = "Trip\n\tFlights\n\t\(idea)"
+            capture.save()
+            let landing = try #require(scene.landing)
+            try await untilAsked(m, or: landing)
+            answer(m, goes: goes)
+            await landing.value
+            capture.onClose()
+            #expect(try NexusPackage.read(from: first).chats.isEmpty)
+            #expect((scene.document === m) == !goes)
+            if !goes { #expect(m.controller.toast?.text.contains("is ready") == true, "it says where it is") }
+            let shown = goes ? scene.document?.document.fileURL : scene.library.recents.first
+            let made = try #require(shown)
+            #expect(made != first)
+            let topics = try NexusPackage.read(from: made).orderedCanvases.flatMap { $0.nodes.values.map(\.text) }
+            #expect(topics.contains(idea) && topics.contains("Flights"))
+            await scene.document?.document.close()
+        }
+
+        /// While the document is saved, or the question is up, whoever else asks waits for the same answer: also when
+        /// it was the close button that asked.
+        @Test(arguments: [false, true], [false, true])
+        func aSecondRequestHasTheFirstsAnswer(_ closing: Bool, _ goes: Bool) async throws {
+            let unkept = try UnkeptChats()
+            defer { unkept.restore() }
+            let (_, m, _) = try await withUnkeptChat(unkept)
+            if closing { m.askToClose() }
+            let requests = (0..<2).map { _ in Task { await m.mayGo() } }
+            try await untilAsked(m, or: requests[0])
+            answer(m, goes: goes)
+            for request in requests { #expect(await request.value == goes) }
+            #expect(!m.losingChats && !m.document.documentState.contains(.closed), "whoever asked goes on from here")
+            await m.document.close()
+        }
+
+        /// Chats are to be kept on this iPad, and can't be: their folder can't be written. The settings are the
+        /// app's own and outlast a run, so they're put back.
+        @MainActor
+        final class UnkeptChats {
+            private var before: [String: String?] = [:]
+            init(alsoSetting others: [String: String] = [:]) throws {
+                try FileManager.default.createDirectory(at: ChatStore.directory, withIntermediateDirectories: true)
+                for (key, value) in others.merging(["privacy.keepChats": "mac"], uniquingKeysWith: { $1 }) {
+                    before[key] = .some(Preferences.shared.defaults.string(forKey: key))
+                    Preferences.shared.set(key, value)
+                }
+            }
+
+            func setWritable(_ on: Bool) throws {
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: on ? 0o755 : 0o555], ofItemAtPath: ChatStore.directory.path)
+            }
+
+            func restore() {
+                try? setWritable(true)
+                for (key, value) in before {
+                    if let value { Preferences.shared.set(key, value) } else { Preferences.shared.reset(key) }
+                }
+            }
+        }
+
+        func sample() throws -> URL {
+            let url = FileManager.default.temporaryDirectory.appending(path: "asks-\(UUID().uuidString).nexus")
+            try NexusPackage.write(nodeStyleSampleDocument(theme: "classic", style: "soft"), to: url)
+            return url
+        }
+
+        /// A window with a document in which something was asked that can't be kept.
+        func withUnkeptChat(_ unkept: UnkeptChats) async throws -> (TouchScene, TouchDocumentModel, URL) {
+            let url = try sample()
+            let scene = TouchScene()
+            await scene.open(url)?.value
+            let m = try #require(scene.document)
+            m.controller.useScriptedAI(ScriptedEngine())
+            try unkept.setWritable(false)
+            await ask(m, "Q?")
+            return (scene, m, url)
+        }
+
+        /// Until the document asks, or `request` has ended without that, which fails the test.
+        func untilAsked<T: Sendable>(_ m: TouchDocumentModel, or request: Task<T, Never>?) async throws {
+            let (settled, settle) = AsyncStream<Void>.makeStream()
+            if !m.losingChats {
+                withObservationTracking {
+                    _ = m.losingChats
+                } onChange: {
+                    settle.finish()
+                }
+                Task {
+                    _ = await request?.value
+                    settle.finish()
+                }
+                for await _ in settled {}
+            }
+            try #require(m.losingChats)
+        }
+
+        /// As the alert does it.
+        func answer(_ m: TouchDocumentModel, goes: Bool) {
+            m.losingChats = false
+            m.answerLosing(goes: goes)
         }
 
         /// A topic that goes and comes back while a word is half typed: the iPad's editor opens again

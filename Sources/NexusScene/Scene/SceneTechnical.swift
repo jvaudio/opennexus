@@ -228,7 +228,14 @@ extension SceneBuilder {
         for b in canvas.boundaries {
             var inside = Set<NodeID>()
             var topics: [NodeID] = []
+            inside.reserveCapacity(b.nodes.count)
+            topics.reserveCapacity(b.nodes.count)
             for n in b.nodes {
+                // Most have nothing under them.
+                if canvas.nodes[n]?.children.isEmpty == true {
+                    if inside.insert(n).inserted { topics.append(n) }
+                    continue
+                }
                 for id in canvas.subtree(n, includeFolded: false) where inside.insert(id).inserted { topics.append(id) }
             }
             guard topics.contains(where: isShown) else { continue }
@@ -238,7 +245,7 @@ extension SceneBuilder {
         for i in out.indices {
             out[i].level = sets.indices.count {
                 out[$0].boundary.id != out[i].boundary.id && sets[$0].count < sets[i].count
-                    && sets[$0].isSubset(of: sets[i])
+                    && sets[i].contains(out[$0].topics[0]) && sets[$0].isSubset(of: sets[i])
             }
         }
         return out

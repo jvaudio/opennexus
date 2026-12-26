@@ -208,7 +208,7 @@ private struct LibraryEditor: View {
                         try center.save(library, secret: secret.isEmpty ? nil : secret, recoveryKey: recovery)
                         onClose()
                     } catch {
-                        self.error = Loc.t("That isn’t a recovery key: check it for typos.")
+                        self.error = String(describing: error)
                     }
                 }
                 .keyboardShortcut(.defaultAction)

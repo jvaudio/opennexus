@@ -183,8 +183,11 @@ extension RankRouter {
     }
 
     /// `ends`: each link's two nodes by their place in `nodes`, -1 for one that isn't there.
-    static func plan(nodes: [Node], links: [Link], ends: [Int], options: Options) -> Plan {
+    static func plan(
+        nodes: [Node], links: [Link], ends: [Int], options: Options, boundaries: Boundaries? = nil
+    ) -> Plan {
         let planner = RankPlanner(nodes: nodes, links: links, ends: ends, options: options)
+        planner.boundaries = boundaries
         planner.run()
         return planner.plan
     }
@@ -245,6 +248,7 @@ final class RankPlanner {
     let ends: [Int]
     let options: RankRouter.Options
     let scratch = RankScratch()
+    @exclusivity(unchecked) var boundaries: RankRouter.Boundaries?
 
     // Nodes.
     let rank: Ints
@@ -744,6 +748,7 @@ final class RankPlanner {
         guard most > 1 else { return }
         findBlocks()
         let stepped = scratch.take(most)
+        let detours = boundaries.map { Detours($0.count, scratch) }
         l = 0
         while l < count {
             let passed = steps[l] - 1
@@ -817,9 +822,13 @@ final class RankPlanner {
                 r = near
                 i = 0
                 while i < passed {
-                    let v = ownPlaces ? stepped[i] : best
-                    place[first[l] + 1 + i] = v
-                    take(v, r)
+                    place[first[l] + 1 + i] = ownPlaces ? stepped[i] : best
+                    i += 1
+                }
+                if let boundaries, let detours { keepOff(boundaries, detours, l) }
+                i = 0
+                while i < passed {
+                    take(place[first[l] + 1 + i], r)
                     r += way[l]
                     i += 1
                 }
@@ -886,6 +895,7 @@ final class RankPlanner {
             if stub > stubs[a] { stubs[a] = stub }
             l += 1
         }
+        if let boundaries { clearBoxes(boundaries, stepPath, stepIndex, start, stubs) }
 
         // A gap no canvas has is bad input, like such a coordinate.
         let gap = options.rankGap > 0 && options.rankGap < RankRouter.limit ? options.rankGap : 0

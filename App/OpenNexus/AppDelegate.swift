@@ -74,12 +74,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Quitting asks only documents with unsaved edits, and text in a card or still being typed isn't
-    /// one yet: it goes in and is saved first (D882).
+    /// one yet: it goes in and is saved first (D882). Nor does AppKit know of chats that couldn't be kept on
+    /// this Mac: those documents are saved once more, and if that doesn't keep them the person is asked.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let changed = NSDocumentController.shared.documents.compactMap { $0 as? NexusDocument }
-            .filter { $0.keepTypedText() }
+        let open = NSDocumentController.shared.documents.compactMap { $0 as? NexusDocument }
+        let changed = open.filter { d in
+            let typed = d.keepTypedText()
+            return typed || d.fileURL != nil && SessionFile.mayLoseChats(d.store)
+        }
         guard !changed.isEmpty else { return .terminateNow }
-        let saves = SavesBeforeQuitting(changed.count)
+        let saves = SavesBeforeQuitting(changed.count) {
+            !changed.contains { $0.losesChatsOnClosing }
+                || LosingChats.alert(quitting: true).runModal() == .alertSecondButtonReturn
+        }
         for d in changed {
             d.autosave(withImplicitCancellability: false) { _ in Task { @MainActor in saves.ended() } }
         }
@@ -415,15 +422,16 @@ enum MainMenu {
     }
 }
 
-/// Lets the app quit once the last of these saves has ended, whatever came of it.
+/// Lets the app quit once the last of these saves has ended, whatever came of it, if `mayQuit` then says so.
 @MainActor
 private final class SavesBeforeQuitting {
     private var left: Int
+    private let mayQuit: @MainActor () -> Bool
 
-    init(_ count: Int) { left = count }
+    init(_ count: Int, mayQuit: @escaping @MainActor () -> Bool) { (left, self.mayQuit) = (count, mayQuit) }
 
     func ended() {
         left -= 1
-        if left == 0 { NSApp.reply(toApplicationShouldTerminate: true) }
+        if left == 0 { NSApp.reply(toApplicationShouldTerminate: mayQuit()) }
     }
 }

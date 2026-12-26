@@ -37,6 +37,7 @@ final class Integrations: NSObject {
         writeAgentPolicy()
         QuickCapture.shared.start()
         drainCaptures()
+        removeSealedItems()
         scheduleWidgetRefresh()
     }
 
@@ -68,6 +69,21 @@ final class Integrations: NSObject {
         scheduleWidgetRefresh()
     }
 
+    /// It was given a password, or rid of one, and again once its file says so: what Spotlight and the
+    /// widgets have of it goes, or comes back (OPN-380).
+    func passwordChanged(_ doc: NexusDocument) {
+        index(doc)
+        if doc.isSealed, let url = doc.fileURL {
+            if let group = AppGroup.container, WidgetSnapshot.removeThumbnail(token: Self.token(url), in: group) {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+            removeSealedItems()
+            // Now, not in a moment: a picture under a name it had before goes with this.
+            refreshWidgets()
+        }
+        scheduleWidgetRefresh()
+    }
+
     // MARK: Agent settings (`nexus mcp`)
 
     /// Written to the App Group, where the embedded `nexus` (signed by the same team)
@@ -88,18 +104,38 @@ final class Integrations: NSObject {
 
     // MARK: Spotlight
 
+    private let search = SearchItems { keys, done in
+        CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: keys) { @Sendable _ in
+            Task { @MainActor in done() }
+        }
+    }
+
     /// One item per topic; choosing one opens the map at that topic. Encrypted documents
-    /// are never indexed (D117).
+    /// are never indexed, and lose the items they had (D117, OPN-380).
     func index(_ doc: NexusDocument) {
-        guard prefs.bool("integrations.spotlight"), doc.cryptoKey == nil, doc.lockedFiles == nil,
-            let url = doc.fileURL
-        else { return }
-        // It gets an id if it has none.
-        _ = doc.documentID
-        guard let (domain, old) = SessionFile.searchKeys(doc.store, at: url) else { return }
-        rememberBookmark(url, for: domain, insteadOf: old)
-        let text = SpotlightText(doc.store.model, fileName: url.lastPathComponent)
-        let items = text.topics.prefix(5_000).map { t -> CSSearchableItem in
+        guard let url = doc.fileURL else { return }
+        SessionFile.index(
+            doc.store, at: url, isOn: prefs.bool("integrations.spotlight"), locked: doc.lockedFiles != nil,
+            in: search
+        ) { domain, old in
+            rememberBookmark(url, for: domain, insteadOf: old)
+            let items = Self.searchableItems(doc.store.model, url: url, domain: domain)
+            return { CSSearchableIndex.default().indexSearchableItems(items) { @Sendable _ in } }
+        }
+    }
+
+    /// Items left by documents that have a password now, open or not: `rememberBookmark` noted the file of
+    /// every one that was ever indexed.
+    func removeSealedItems() {
+        let known = UserDefaults.standard.dictionary(forKey: "integrations.bookmarks") as? [String: Data] ?? [:]
+        guard !known.isEmpty else { return }
+        Task { await search.removeSealed(among: known) }
+    }
+
+    /// A map's Spotlight items, at most 5,000: one per topic.
+    static func searchableItems(_ model: DocumentModel, url: URL, domain: String) -> [CSSearchableItem] {
+        let text = SpotlightText(model, fileName: url.lastPathComponent)
+        return text.topics.prefix(5_000).map { t -> CSSearchableItem in
             let a = CSSearchableItemAttributeSet(contentType: UTType.text)
             a.title = t.text
             a.displayName = t.text
@@ -111,10 +147,6 @@ final class Integrations: NSObject {
             return CSSearchableItem(
                 uniqueIdentifier: "\(domain)|\(t.canvas.rawValue)|\(t.node.rawValue)", domainIdentifier: domain,
                 attributeSet: a)
-        }
-        let index = CSSearchableIndex.default()
-        index.deleteSearchableItems(withDomainIdentifiers: [domain] + (old.map { [$0] } ?? [])) { _ in
-            index.indexSearchableItems(Array(items)) { _ in }
         }
     }
 
@@ -187,9 +219,9 @@ final class Integrations: NSObject {
     /// The inbox's newest items and the recent maps with their Quick Look previews.
     func refreshWidgets() {
         guard let group = AppGroup.container else { return }
-        let inboxCanvas = (try? NexusPackage.read(from: Inbox.url))?.orderedCanvases.first
-        let inbox =
-            inboxCanvas.map { c in c.nodes[c.root]?.children.reversed().compactMap { c.nodes[$0]?.text } ?? [] } ?? []
+        let openInbox = NSDocumentController.shared.document(for: Inbox.url) as? NexusDocument
+        let inbox = WidgetSnapshot.inbox(
+            of: try? NexusPackage.read(from: Inbox.url), sealed: openInbox?.isSealed == true)
         var tokens = UserDefaults.standard.dictionary(forKey: "widgets.tokens") as? [String: String] ?? [:]
         let dir = WidgetSnapshot.directory(in: group)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -197,12 +229,8 @@ final class Integrations: NSObject {
         for url in NSDocumentController.shared.recentDocumentURLs.prefix(4) {
             let token = Self.token(url)
             tokens[token] = url.path
-            var thumb: String?
-            let preview = url.appending(path: NexusPackage.previewName)
-            if let data = try? Data(contentsOf: preview) {
-                thumb = "\(token).png"
-                try? data.write(to: dir.appending(path: thumb!), options: .atomic)
-            }
+            let open = NSDocumentController.shared.document(for: url) as? NexusDocument
+            let thumb = WidgetSnapshot.thumbnail(of: url, token: token, sealed: open?.isSealed == true, in: group)
             let doc = try? NexusPackage.read(from: url)
             let detail =
                 doc.map {
@@ -216,10 +244,7 @@ final class Integrations: NSObject {
         }
         UserDefaults.standard.set(tokens, forKey: "widgets.tokens")
         let snap = WidgetSnapshot(inbox: Array(inbox.prefix(6)), inboxCount: inbox.count, recents: recents)
-        if !snap.showsTheSame(as: WidgetSnapshot.read(from: group)) {
-            try? snap.write(to: group)
-            WidgetCenter.shared.reloadAllTimelines()
-        }
+        if snap.publish(to: group) { WidgetCenter.shared.reloadAllTimelines() }
     }
 
     /// An opaque, stable token for a map (links carry this, never a path).

@@ -274,6 +274,13 @@ extension SecondFileTests {
         // The same words in two chats: each stays itself.
         let same = Self.asked("chat5", "A?", "A.")
         #expect(AIChat.updating([a, same], with: [same, a]) == [a, same])
+        // A plan applied in another window stays applied, also when this one's chat went on without it.
+        var applied = a
+        applied.messages[1].applied = true
+        #expect(AIChat.updating([applied], with: [a]) == [applied])
+        #expect(AIChat.updating([a], with: [applied]) == [applied])
+        let more = Self.asked("chat1", "A?", "A.", "More?")
+        #expect(AIChat.updating([applied], with: [more])[0].messages.map(\.applied) == [false, true, false])
     }
 
     /// Spotlight files each document's items under a key of its own, also while a copy still has its
@@ -300,10 +307,38 @@ extension SecondFileTests {
             URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/\(app)/Documents/\(name)")
         }
         let (old, new) = (UUID().uuidString, UUID().uuidString)
-        #expect(Places.sameInContainer(file(old, "Plan.nexus"), file(new, "Plan.nexus")))
-        #expect(!Places.sameInContainer(file(old, "Plan.nexus"), file(new, "Plan copy.nexus")))
+        let own = [URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/\(new)", isDirectory: true)]
+        func same(_ a: URL, _ b: URL, _ wasInThisApp: Bool? = true) -> Bool {
+            Places.sameInContainer(a, b, wasInThisApp: wasInThisApp, own: own)
+        }
+        #expect(same(file(old, "Plan.nexus"), file(new, "Plan.nexus")))
+        // A record from before it said whose folder it was.
+        #expect(same(file(old, "Plan.nexus"), file(new, "Plan.nexus"), nil))
+        #expect(!same(file(old, "Plan.nexus"), file(new, "Plan copy.nexus")))
         let elsewhere = URL(fileURLWithPath: "/Users/ana/Documents/Plan.nexus")
-        #expect(!Places.sameInContainer(elsewhere, URL(fileURLWithPath: "/Volumes/Disk/Plan.nexus")))
+        #expect(!same(elsewhere, URL(fileURLWithPath: "/Volumes/Disk/Plan.nexus")))
+    }
+
+    /// Another app's folder looks just like this app's own: a file of the same name in it isn't the
+    /// session's file, nor is one here when the session's was in another app's (OPN-418).
+    @Test func aFileInAnotherAppsFolderIsntWhereItWas() {
+        let (old, new, other) = (UUID().uuidString, UUID().uuidString, UUID().uuidString)
+        func file(_ app: String, _ kind: String = "Data/Application") -> URL {
+            URL(fileURLWithPath: "/var/mobile/Containers/\(kind)/\(app)/Documents/Plan.nexus")
+        }
+        let own = [
+            URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/\(new)", isDirectory: true),
+            URL(fileURLWithPath: "/var/mobile/Containers/Shared/AppGroup/\(new)", isDirectory: true),
+        ]
+        #expect(Places.sameInContainer(file(old), file(new), wasInThisApp: true, own: own))
+        #expect(!Places.sameInContainer(file(old), file(other), wasInThisApp: true, own: own), "opened there")
+        #expect(!Places.sameInContainer(file(other), file(new), wasInThisApp: false, own: own), "recorded there")
+        #expect(
+            !Places.sameInContainer(file(old), file(new, "Shared/AppGroup"), wasInThisApp: true, own: own),
+            "another kind of folder")
+        #expect(Places.isInThisApp(file(new), own: own) == true)
+        #expect(Places.isInThisApp(file(other), own: own) == false)
+        #expect(Places.isInThisApp(URL(fileURLWithPath: "/Users/ana/Plan.nexus"), own: own) == nil)
     }
 
     /// A password is forgotten only when nothing kept for any document is sealed with it (slice 7): not
