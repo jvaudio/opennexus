@@ -1,4 +1,5 @@
 import Foundation
+import NexusAI
 import NexusFormat
 import Testing
 
@@ -92,6 +93,61 @@ extension SecondFileTests {
         let saved = try Self.read(url, nil).chats
         #expect(saved.first { $0.id == mine.id } == mine)
         #expect(said(saved).contains(["B?", "B."]))
+    }
+
+    enum WaitsFor: CaseIterable { case listing, consent }
+
+    /// A question waits for a local server's listing or for the consent sheet, with nothing of it in its chat
+    /// yet, when another device's chat on the same canvas takes that chat's id. The question and its late answer
+    /// go into the chat it was asked in, once. When another canvas is shown meanwhile nothing is sent, and the
+    /// question and the reason go there too.
+    @Test(arguments: WaitsFor.allCases, [false, true])
+    func aQuestionThatWaitedGoesIntoItsOwnChat(_ wait: WaitsFor, _ leaves: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let reply = RecordedTransport.Response(text: DocumentAITests.reply)
+        let r =
+            wait == .listing
+            ? RoutedCanvas("ollama", model: "plain:latest", responses: [AIRoutingTests.tags, reply])
+            : RoutedCanvas(responses: [reply])
+        let (c, store) = (r.c, r.h.store)
+        r.prefs.set("privacy.keepChats", "document")
+        c.addCanvas(Canvas(id: "c2", title: "Two", rootText: "Two"))
+        c.switchCanvas(to: "c1")
+        c.aiPanelVisible = true
+        let own = c.newChat()
+        c.updateChat(own) { $0.messages = Self.asked("", "Mine?", "Mine.").messages }
+
+        c.ask("Summarize", action: .summarize)
+        #expect((c.aiConsent != nil) == (wait == .consent))
+        #expect(said(store.model.chats) == [["Mine?", "Mine."]], "it waits")
+        var disk = store.model
+        var theirs = Self.asked(own, "Theirs?", "Theirs.")
+        theirs.canvas = "c1"
+        disk.chats = [theirs]
+        let change = mac.use { SessionFile.diskChanged(store, disk, base: disk, focus: "c1") }
+        #expect(change == .chats)
+        if leaves {
+            c.switchCanvas(to: "c2")
+            c.dropStaleConsent()
+        } else if wait == .consent {
+            r.send()
+        }
+        await r.finish()
+
+        let end = leaves ? AIRoutingTests.unsent : ["Summarize", "Hello"]
+        #expect(said(store.model.chats) == [["Theirs?", "Theirs."], ["Mine?", "Mine."] + end])
+        let mine = try #require(store.model.chats.last)
+        #expect(mine.id != own && mine.canvas == "c1")
+        #expect(c.aiConsent == nil)
+        #expect(r.transport.requests.filter { $0.url.path() != "/api/tags" }.count == (leaves ? 0 : 1))
+        if leaves {
+            #expect(c.chats.isEmpty, "not with the canvas shown now")
+            c.switchCanvas(to: "c1")
+        }
+        #expect(c.currentChat?.id == mine.id)
+        let saved = mac.use { SessionFile.modelForSaving(store, documentID: id, fileURL: nil, prefs: r.prefs) }
+        #expect(saved.chats == store.model.chats)
     }
 
     /// A document whose type didn't load is never saved: what's asked in it is in its window only, wherever chats
