@@ -31,8 +31,12 @@ public enum XmindFormat {
                     name, isTooDeep(json) ? "it is nested too deep to be read" : "content.json is not valid JSON")
             }
             var z = Zen(files: files, report: report, zone: timeZone)
-            if let cj = files["comments.json"], let any = try? JSONSerialization.jsonObject(with: cj) {
-                z.pending = XmindComments.byTopic(json: any)
+            if let cj = files["comments.json"] {
+                if let any = try? JSONSerialization.jsonObject(with: cj) {
+                    z.pending = XmindComments.byTopic(json: any)
+                } else {
+                    z.report.skip("Comments in a file that can’t be read")
+                }
             }
             sheets = z.sheets(any)
             z.reportUnplaced()
@@ -424,7 +428,7 @@ public enum XmindFormat {
             case topic([String: Any], at: Int)
             /// A topic's boundaries, summaries and callouts, once what is under it is read.
             case elements([String: Any], at: Int, kids: [Int])
-            case summary([String: Any], of: [String: Any], at: Int, kids: [Int])
+            case summary([String: Any], own: [String: Any]?, at: Int, kids: [Int])
             case callout([String: Any], at: Int)
             /// A summary or a callout whose own topic, at `topic`, is read.
             case brace(ICanvas.Brace, [String: Any], topic: Int)
@@ -449,15 +453,19 @@ public enum XmindFormat {
                 case .elements(let t, let at, let kids):
                     boundaries(t, of: tree[at], kids: kids.map { tree[$0].ref ?? "" })
                     let children = t["children"] as? [String: Any] ?? [:]
+                    // The topics of summaries by their ids, the first with each.
+                    let own = Dictionary(
+                        ((children["summary"] as? [[String: Any]]) ?? []).map { ($0["id"] as? String, $0) },
+                        uniquingKeysWith: { first, _ in first })
                     let next =
-                        ((t["summaries"] as? [[String: Any]]) ?? []).map { Step.summary($0, of: t, at: at, kids: kids) }
+                        ((t["summaries"] as? [[String: Any]]) ?? []).map {
+                            Step.summary($0, own: own[$0["topicId"] as? String], at: at, kids: kids)
+                        }
                         + ((children["callout"] as? [[String: Any]]) ?? []).map { .callout($0, at: at) }
                     left += next.reversed()
-                case .summary(let s, let t, let at, let kids):
-                    let topics = ((t["children"] as? [String: Any])?["summary"] as? [[String: Any]]) ?? []
+                case .summary(let s, let st, let at, let kids):
                     guard let r = XmindFormat.range(s["range"] as? String, count: kids.count),
-                        let parent = tree[at].ref,
-                        let st = topics.first(where: { ($0["id"] as? String) == (s["topicId"] as? String) })
+                        let parent = tree[at].ref, let st
                     else {
                         report.skip("Summary with a missing range")
                         continue
@@ -759,7 +767,7 @@ public enum XmindFormat {
         private enum Step {
             case topic(MiniXMLElement, at: Int)
             case elements(MiniXMLElement, at: Int, kids: [Int])
-            case summary(MiniXMLElement, of: MiniXMLElement, at: Int, kids: [Int])
+            case summary(MiniXMLElement, own: MiniXMLElement?, at: Int, kids: [Int])
             case callout(MiniXMLElement, at: Int)
             case brace(ICanvas.Brace, [String: Any], topic: Int)
             case bubble(host: String, topic: Int)
@@ -795,12 +803,14 @@ public enum XmindFormat {
                 case .elements(let e, let at, let kids):
                     boundaries(e, of: tree[at], kids: kids.map { tree[$0].ref ?? "" })
                     let all = e.kid("summaries")?.kids("summary") ?? []
-                    left += all.reversed().map { .summary($0, of: e, at: at, kids: kids) }
-                case .summary(let s, let e, let at, let kids):
+                    guard !all.isEmpty else { continue }
                     let topics = (e.kid("children")?.kids("topics") ?? []).filter { $0.attr("type") == "summary" }
                         .flatMap { $0.kids("topic") }
+                    let own = Dictionary(topics.map { ($0.attr("id"), $0) }, uniquingKeysWith: { first, _ in first })
+                    left += all.reversed().map { .summary($0, own: own[$0.attr("topic-id")], at: at, kids: kids) }
+                case .summary(let s, let st, let at, let kids):
                     guard let r = XmindFormat.range(s.attr("range"), count: kids.count), let parent = tree[at].ref,
-                        let st = topics.first(where: { $0.attr("id") == s.attr("topic-id") })
+                        let st
                     else {
                         report.skip("Summary with a missing range")
                         continue
@@ -1139,8 +1149,9 @@ enum XmindComments {
     /// A top-level `comments.json`: `{topicId: [comments]}` or a list naming each topic.
     static func byTopic(json v: Any) -> [String: [TopicComment]] {
         var out: [String: [TopicComment]] = [:]
+        var v = v
+        while let o = v as? [String: Any], let inner = o["comments"] ?? o["items"] { v = inner }
         if let o = v as? [String: Any] {
-            if let inner = o["comments"] ?? o["items"] { return byTopic(json: inner) }
             for (k, list) in o.sorted(by: { $0.key < $1.key }) {
                 let cs = Self.list(list)
                 if !cs.isEmpty { out[k, default: []] += cs }
@@ -1231,35 +1242,42 @@ enum XmindTask {
         return TaskDate(Date(timeIntervalSince1970: seconds), in: zone)
     }
 
+    /// A name, one an object gives, or those in a list, lists in it too.
     static func names(_ v: Any) -> [String] {
-        if let s = v as? String { return s.trimmed.isEmpty ? [] : [s.trimmed] }
-        if let list = v as? [Any] {
-            return list.flatMap { item -> [String] in
-                if let o = item as? [String: Any] {
-                    return [o["name"], o["title"], o["email"], o["id"]].compactMap { $0 as? String }.prefix(1).map(
-                        \.trimmed)
-                }
-                return names(item)
-            }.filter { !$0.isEmpty }
+        var out: [String] = []
+        var left = [v]
+        while let v = left.popLast() {
+            if let s = v as? String {
+                out.append(s.trimmed)
+            } else if let list = v as? [Any] {
+                left += list.reversed()
+            } else if let o = v as? [String: Any] {
+                out += ["name", "title", "email", "id"].lazy.compactMap { o[$0] as? String }.prefix(1).map(\.trimmed)
+            }
         }
-        if let o = v as? [String: Any] { return names([o]) }
-        return []
+        return out.filter { !$0.isEmpty }
     }
 
+    /// Ids in a text, or the ids and objects in a list, lists in it too.
     static func dependencies(_ v: Any) -> [ITask.Dependency] {
-        if let s = v as? String {
-            return s.split(whereSeparator: { $0 == "," || $0 == " " }).map { ITask.Dependency(ref: String($0)) }
-        }
-        if let list = v as? [Any] {
-            return list.flatMap { item -> [ITask.Dependency] in
-                guard let o = item as? [String: Any] else { return dependencies(item) }
-                guard let ref = (o["id"] ?? o["topicId"] ?? o["taskId"] ?? o["target"]) as? String else { return [] }
+        var out: [ITask.Dependency] = []
+        // An object by itself is none.
+        var left = v is [String: Any] ? [] : [v]
+        while let v = left.popLast() {
+            if let s = v as? String {
+                out += s.split(whereSeparator: { $0 == "," || $0 == " " }).map { ITask.Dependency(ref: String($0)) }
+            } else if let list = v as? [Any] {
+                left += list.reversed()
+            } else if let o = v as? [String: Any],
+                let ref = (o["id"] ?? o["topicId"] ?? o["taskId"] ?? o["target"]) as? String
+            {
                 let type = DependencyType(rawValue: ((o["type"] as? String) ?? "FS").uppercased()) ?? .finishToStart
                 var lag = number(o["lag"] ?? 0) ?? 0
                 if abs(lag) >= 3_600_000 { lag /= 86_400_000 }
-                return [ITask.Dependency(ref: ref, type: type, lag: Int(max(-3650, min(3650, lag.rounded()))))]
+                out.append(
+                    ITask.Dependency(ref: ref, type: type, lag: Int(max(-3650, min(3650, lag.rounded())))))
             }
         }
-        return []
+        return out
     }
 }

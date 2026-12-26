@@ -63,8 +63,8 @@ import TimingBudget
             made = try Interchange.importFile(name: "f.xmind", data: data).canvases[0].summaries.count
         }
         #expect(made == n)
-        let measured = timed("\(n) summaries on one topic", ms, under: 6_000)
-        #expect(ms < 6_000, "\(measured)")
+        let measured = timed("\(n) summaries on one topic", ms, under: 3_000)
+        #expect(ms < 3_000, "\(measured)")
     }
 
     /// A branch in eight thousand trees more, put together to be written.

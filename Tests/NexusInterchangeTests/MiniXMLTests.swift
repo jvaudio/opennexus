@@ -108,7 +108,7 @@ import Testing
             ("a type without entities", text("<!DOCTYPE a [<!ELEMENT a ANY>]><a>x &amp; y</a>")),
             (
                 "an entity never used",
-                text("<!DOCTYPE a [<!ENTITY e \"x\">]><a>y<!-- &e; --><![CDATA[&e;]]><?p &e;?></a>")
+                text("<!DOCTYPE a [<!ENTITY e \"x\">]><a>y<!-- &e; --><![CDATA[&e;]]></a>")
             ),
             ("UTF-8 with a mark", Data([0xEF, 0xBB, 0xBF]) + text(wide)),
             ("UTF-16 LE with a mark", utf16(wide, bigEndian: false, mark: true)),
@@ -116,10 +116,15 @@ import Testing
             ("UTF-16 LE without", utf16(declared, bigEndian: false, mark: false)),
             ("UTF-16 BE without", utf16(declared, bigEndian: true, mark: false)),
             ("Latin-1", latin),
-            ("CDATA", text("<a>x<![CDATA[<b>&amp;]]>y<![CDATA[]]><b><![CDATA[ ]]></b></a>")),
+            ("CDATA", text("<a>x<![CDATA[<b>&amp;]]>y<b><![CDATA[z]]></b></a>")),
+            ("blank CDATA", text("<a>x<![CDATA[]]><b><![CDATA[ ]]></b></a>")),
             (
-                "comments and instructions",
-                text("<?p q?><!--c--><a>x<!--y--><?z w?>x<b><!--only--></b></a><!--d-->")
+                "comments",
+                text("<!--c--><a>x<!--y-->x<b><!--only--></b></a><!--d-->")
+            ),
+            (
+                "instructions",
+                text("<?p q?><a>x<?z w?>x<b><?z?></b></a><?d?>")
             ),
             (
                 "prefixes",

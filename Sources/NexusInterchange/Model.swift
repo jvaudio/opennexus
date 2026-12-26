@@ -677,11 +677,11 @@ enum XML {
 
     /// The root element of a file's XML (no network: external entities off).
     static func parse(_ data: Data, name: String) throws -> MiniXMLElement {
-        let (root, isTooDeep) = MiniXML.read(data)
-        guard let root else {
-            throw ImportError.invalid(name, isTooDeep ? "it is nested too deep to be read" : "not well-formed XML")
+        do {
+            return try MiniXML.read(data)
+        } catch let refusal as MiniXML.Refusal {
+            throw ImportError.invalid(name, refusal.why)
         }
-        return root
     }
 }
 

@@ -16,17 +16,28 @@ extension Canvas {
         let marked = relationships.filter(\.isContinuation)
         guard !marked.isEmpty else { return self }
         var c = self
-        var parents = parentMap()
+        // The top of the tree each topic is in, and where a tree that is joined has gone.
+        var tops: [NodeID: NodeID] = [:]
+        for top in self.tops { for id in subtree(top) { tops[id] = top } }
+        var above: [NodeID: NodeID] = [:]
+        /// The top over `id` as it stands, the way there made shorter.
+        func top(over id: NodeID) -> NodeID {
+            var at = tops[id] ?? id
+            while let next = above[at] {
+                if let further = above[next] { above[at] = further }
+                at = next
+            }
+            return at
+        }
         var floats = Set(floating)
         var joined = Set<String>()
         for r in marked {
             // One that has been moved, or is no longer the only tree there, is a relationship like any other.
             guard let (from, to) = r.topics, floats.contains(to), c.nodes[from] != nil else { continue }
-            var top = from
-            while let p = parents[top] { top = p }
+            let top = top(over: from)
             guard top != to else { continue }
             floats.remove(to)
-            parents[to] = from
+            above[to] = top
             joined.insert(r.id)
             c.nodes[from]?.children.append(to)
             c.nodes[to]?.kind = .topic

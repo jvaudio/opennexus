@@ -566,10 +566,12 @@ public enum MindNodeFormat {
         }
     }
 
-    /// The property list's top value. One that isn't XML is read by Foundation and written as XML first.
+    /// The property list's top value. One that isn't XML, which is known by its header, or in the oldest form
+    /// by not beginning as XML, is read by Foundation and written as XML first.
     private static func contents(_ data: Data) -> Value? {
         var xml = data
-        if !data.prefix(64).contains(UInt8(ascii: "<")) {
+        let start = data.prefix(64).first { !" \t\r\n".utf8.contains($0) }
+        if data.starts(with: Data("bplist".utf8)) || start == UInt8(ascii: "{") || start == UInt8(ascii: "(") {
             guard let any = try? PropertyListSerialization.propertyList(from: data, format: nil),
                 let written = try? PropertyListSerialization.data(fromPropertyList: any, format: .xml, options: 0)
             else { return nil }

@@ -120,20 +120,82 @@ public final class MiniXMLElement: MiniXMLNode {
 public enum MiniXML {
     /// The root element, or nil if the data isn't well-formed XML. External entities are
     /// never fetched.
-    public static func parse(_ data: Data) -> MiniXMLElement? { read(data).root }
+    public static func parse(_ data: Data) -> MiniXMLElement? { try? read(data) }
 
-    /// The root element; and without one, whether it is because the parser itself reads nothing so deep.
-    static func read(_ data: Data) -> (root: MiniXMLElement?, isTooDeep: Bool) {
+    /// Why a file isn't read.
+    struct Refusal: Error {
+        var why: String
+    }
+
+    /// The root element.
+    static func read(_ data: Data) throws -> MiniXMLElement {
+        if let name = ownEntity(data) { throw Refusal(why: "it uses “&\(name);”, a text of its own, which isn’t read") }
         let parser = XMLParser(data: data)
         let builder = Builder()
         parser.delegate = builder
         parser.shouldProcessNamespaces = true
         parser.shouldReportNamespacePrefixes = true
         parser.shouldResolveExternalEntities = false
-        if parser.parse() { return (builder.root, false) }
+        if parser.parse(), let root = builder.root { return root }
         // libxml2 stops at a depth of its own, as an internal error or as a limit reached.
         let code = (parser.parserError as NSError?)?.code
-        return (nil, builder.stack.count >= 200 && (code == 1 || code == 118))
+        let isTooDeep = builder.stack.count >= 200 && (code == 1 || code == 118)
+        throw Refusal(why: isTooDeep ? "it is nested too deep to be read" : "not well-formed XML")
+    }
+
+    /// The first entity a file uses that isn't one of XML's five or a character's number, in a file with a document
+    /// type, which is where one could be given a text. `XMLParser` may put the text in an attribute and leave it out
+    /// of an element without a word, as it does on Linux, so such a file is refused (D920). None of the apps whose files are read
+    /// here writes one; and one can stand for another ten times over, and so on, for more text than there is room for.
+    private static func ownEntity(_ data: Data) -> String? {
+        var data = data
+        let head = [UInt8](data.prefix(2))
+        // UTF-16 by its mark or by its first `<`. In any other encoding what is looked for here is ASCII.
+        if head == [0xFF, 0xFE] || head == [0x3C, 0] {
+            data = Data((String(data: data, encoding: head[0] == 0xFF ? .utf16 : .utf16LittleEndian) ?? "").utf8)
+        } else if head == [0xFE, 0xFF] || head == [0, 0x3C] {
+            data = Data((String(data: data, encoding: head[0] == 0xFE ? .utf16 : .utf16BigEndian) ?? "").utf8)
+        }
+        guard let type = data.range(of: Data("<!DOCTYPE".utf8)) else { return nil }
+        return data.withUnsafeBytes { bytes -> String? in
+            var at = 0
+            func begins(_ text: StaticString) -> Bool {
+                guard at + text.utf8CodeUnitCount <= bytes.count else { return false }
+                for i in 0..<text.utf8CodeUnitCount where bytes[at + i] != text.utf8Start[i] { return false }
+                return true
+            }
+            /// Goes past the next `end`, or to the end of the file.
+            func pass(_ end: StaticString) {
+                while at < bytes.count, !begins(end) { at += 1 }
+                at += end.utf8CodeUnitCount
+            }
+            // The type itself: to its `>`, but for one in quotes, in a comment or between its brackets.
+            at = type.upperBound - data.startIndex
+            var isInside = false
+            while at < bytes.count {
+                if begins("<!--") { pass("-->"); continue }
+                if begins("<?") { pass("?>"); continue }
+                let byte = bytes[at]
+                at += 1
+                if byte == UInt8(ascii: "\"") { pass("\"") }
+                if byte == UInt8(ascii: "'") { pass("'") }
+                if byte == UInt8(ascii: "[") { isInside = true }
+                if byte == UInt8(ascii: "]") { isInside = false }
+                if byte == UInt8(ascii: ">"), !isInside { break }
+            }
+            while at < bytes.count {
+                if begins("<!--") { pass("-->"); continue }
+                if begins("<![CDATA[") { pass("]]>"); continue }
+                if begins("<?") { pass("?>"); continue }
+                at += 1
+                guard bytes[at - 1] == UInt8(ascii: "&") else { continue }
+                let rest = bytes[at...].prefix(100)
+                guard let end = rest.firstIndex(of: UInt8(ascii: ";")) else { continue }
+                let name = String(decoding: rest[..<end], as: UTF8.self)
+                if !name.hasPrefix("#"), !["lt", "gt", "amp", "quot", "apos"].contains(name) { return name }
+            }
+            return nil
+        }
     }
 
     static func escape(_ s: String, attribute: Bool) -> String {

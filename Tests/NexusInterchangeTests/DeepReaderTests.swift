@@ -190,7 +190,8 @@ import Testing
             case "freemind note", "mindmanager note", "xmind kept", "xmind 8 note", "word", "draw.io", "opml comments",
                 "json", "nexus", "paste":
                 { _ in "1 topics" }
-            case "xmind comments file": { _ in "1 topics, 1 comments" }
+            // The file beside the topics can be too deep by itself, which the report says.
+            case "xmind comments file": { $0 > 505 ? "1 topics" : "1 topics, 1 comments" }
             case "xmind dependencies": { _ in "2 topics, 1 waits" }
             case "xmind assignees": { _ in "2 topics" }
             case "xmind comments": { "1 topics, \($0) comments" }
