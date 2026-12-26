@@ -460,6 +460,41 @@ extension SecondFileTests {
         #expect(try Self.read(url, nil).chats.isEmpty)
     }
 
+    /// Once a save has taken the cleared ones out, the file's own stay in it again: those said since are left
+    /// there when nothing can be kept on this Mac. A save that was under way when they were cleared wrote them
+    /// once more, so the next one still takes them out.
+    @Test(arguments: [false, true]) func chatsSaidAfterAClearStayInTheFile(_ duringASave: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = mac()
+        let url = try file([Self.asked("chat1", "B?", "B.")], nil)
+        prefs.set("privacy.keepChats", "document")
+        let w = try open(mac, url)
+        let new = Self.asked("chat2", "New?", "N.")
+        if duringASave {
+            let (ticket, made) = mac.use {
+                let ticket = SessionFile.willSave(w.store, inPlace: true)
+                return (ticket, SessionFile.modelForSaving(w.store, documentID: id, fileURL: url, prefs: prefs))
+            }
+            SessionFile.clearChats(w.store)
+            try Self.write(made, to: url, nil)
+            mac.use { SessionFile.wrote(w.store, ok: true, ticket: ticket, fileURL: url, center: mac.center) }
+            #expect(said(try Self.read(url, nil).chats) == [["B?", "B."]])
+        } else {
+            SessionFile.clearChats(w.store)
+            w.store.updateDocument { $0.chats = [new] }
+            try w.save()
+            #expect(said(try Self.read(url, nil).chats) == [["New?", "N."]])
+        }
+        prefs.set("privacy.keepChats", "mac")
+        let chats = mac.kept.appending(path: "Chats")
+        try FileManager.default.createDirectory(at: chats, withIntermediateDirectories: true)
+        try setWritable(chats, false)
+        edit(w, "One")
+        try w.save()
+        try setWritable(chats, true)
+        #expect(said(try Self.read(url, nil).chats) == (duringASave ? [] : [["New?", "N."]]))
+    }
+
     /// The same for a second file, which takes a copy of what's kept for the original with its first save. It
     /// keeps the id it has, and its own chats, until that can be read.
     @Test func aSecondFileWaitsForKeptChatsThatCantBeRead() throws {

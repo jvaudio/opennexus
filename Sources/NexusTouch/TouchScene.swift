@@ -198,9 +198,8 @@ public final class TouchScene: FileWindow {
             say(Loc.f("“%@” looks like the file already open here, so it wasn’t opened again", Self.name(url)))
             return nil
         case .here:
-            if let i = openings.firstIndex(where: {
-                FileIdentity.compare($0.file, url, marks: $0.marks) != .different
-            }) {
+            // One that only has its name is another file.
+            if let i = openings.firstIndex(where: { FileIdentity.compare($0.file, url, marks: $0.marks) == .same }) {
                 // Asked for again: it's what the person wants here now, whatever came between.
                 let o = openings.remove(at: i)
                 shown.changed()
