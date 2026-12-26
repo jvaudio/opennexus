@@ -360,6 +360,8 @@ public final class DocumentStore {
     /// and its flag is never used. Heard by step observers as a whole replacement. The undo and redo
     /// steps go first: each holds some of the content, and would put it over the placeholder (D921).
     public func seal(showing placeholder: DocumentModel) {
+        // Not a new document's own placeholder, before anything was read.
+        if ai.hasRead { isLocked = true }
         ai.contentSealed()
         forgetHistory()
         self.model = placeholder

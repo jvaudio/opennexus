@@ -557,6 +557,12 @@ public final class TouchDocumentModel {
     /// goes.
     func locked() {
         if request != nil { closeRequest() }
+        player?.stop()
+        player = nil
+        quickLook = nil
+        printing = nil
+        renaming = nil
+        confirmingDelete = nil
     }
 
     public func closeRequest() {

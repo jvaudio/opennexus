@@ -33,11 +33,21 @@ public struct PrivateFiles: Sendable {
     }
 
     /// Removes a file made with `url(named:)`, and its folder.
-    public func remove(_ url: URL) {}
+    public func remove(_ url: URL) { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
     /// At launch: what an earlier one left, also audio notes from before they had this place.
-    public func removeLeftovers() {}
+    public func removeLeftovers() {
+        let files = FileManager.default
+        for old in (try? files.contentsOfDirectory(at: all, includingPropertiesForKeys: nil)) ?? []
+        where old.lastPathComponent != folder.lastPathComponent {
+            try? files.removeItem(at: old)
+        }
+        for old in (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        where old.lastPathComponent.hasPrefix("opennexus-note-") && old.pathExtension == "m4a" {
+            try? files.removeItem(at: old)
+        }
+    }
 
     /// As the app quits: everything this launch made.
-    public func removeAll() {}
+    public func removeAll() { try? FileManager.default.removeItem(at: folder) }
 }

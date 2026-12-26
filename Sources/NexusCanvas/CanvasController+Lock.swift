@@ -7,7 +7,35 @@ extension CanvasController {
     /// put something into the placeholder. The views that draw the canvases (the Outline, the Gantt, the
     /// minimap, the Format panel, Present) show the placeholder like the canvas does. Popovers are the
     /// host's (`onLocked`), and texts being typed are `hideOrShowTexts`'.
-    func closeForLock() {}
+    func closeForLock() {
+        // Those that can write.
+        putOffResolve()
+        restoring?.cancel()
+        restoring = nil
+        syncHistory = nil
+        for read in mergeReads.values { read.cancel() }
+        mergeReads = [:]
+        mergeState = nil
+        taskEditor = nil
+        convert = nil
+        snapshots = nil
+        promptBar = nil
+        slash = nil
+        search = SearchState()
+        // Those that only show, or send out.
+        exportState = nil
+        printState = nil
+        mapShot = nil
+        shareState = nil
+        importReport = nil
+        passwordSheet = false
+        palette = nil
+        jump = nil
+        filterClauses = []
+        tagHighlight = []
+        focusedViolation = nil
+        focusRoot = nil
+    }
 
     // MARK: Commands from outside (Shortcuts, Siri)
 
@@ -20,7 +48,8 @@ extension CanvasController {
 
     /// The consent sheet's part of it.
     public var consentRefusal: String? {
-        nil
+        guard aiConsent != nil else { return nil }
+        return Loc.t("OpenNexus is asking whether to send an AI request. Answer that first.")
     }
 
     /// Runs `id` as Shortcuts asks for it; `window` runs the commands that are the window's. Why it

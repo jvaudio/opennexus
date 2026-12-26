@@ -117,7 +117,14 @@ public struct WaitingCaptures: Sendable {
         _ items: [CaptureComposer.Item], image: Data? = nil, in store: DocumentStore, at url: URL,
         locked: [String: Data]? = nil
     ) -> CaptureLanding {
-        Self.add(items, image: image, to: store) ? .added : .refused
+        guard store.isLocked || locked != nil else {
+            return Self.add(items, image: image, to: store) ? .added : .refused
+        }
+        let w = Waiting(
+            path: Self.path(url), marks: locked.map { FileIdentity.marks($0) } ?? [],
+            topics: items.map { Topic(text: $0.text, note: $0.note, link: $0.link, children: $0.children) },
+            image: image)
+        return keep(w) ? .waits : .refused
     }
 
     /// A map of its own for a capture that went nowhere else, so it isn't lost.
@@ -132,7 +139,22 @@ public struct WaitingCaptures: Sendable {
     /// The map in `store` was opened with its password: what waited for it goes in. Only into one that
     /// has a password: a plain file in an encrypted one's place doesn't get it (as in D877).
     @MainActor
-    func landWaiting(in store: DocumentStore, at url: URL?) {}
+    func landWaiting(in store: DocumentStore, at url: URL?) {
+        guard !store.isLocked, let key = store.fileSeal.key else { return }
+        let marks = FileIdentity.marks(manifest: store.model.manifestExtra, encryption: key.info)
+        var added = 0
+        for w in waiting(path: url.map(Self.path), marks: marks) {
+            let items = w.topics.map {
+                CaptureComposer.Item(text: $0.text, note: $0.note, link: $0.link, children: $0.children)
+            }
+            guard Self.add(items, image: w.image, to: store) else { continue }
+            remove(w)
+            added += 1
+        }
+        guard added > 0 else { return }
+        store.onNeedsSave?()
+        store.say(Loc.n("Added %lld capture that waited", "Added %lld captures that waited", added))
+    }
 
     @MainActor
     private static func add(_ items: [CaptureComposer.Item], image: Data?, to store: DocumentStore) -> Bool {

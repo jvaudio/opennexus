@@ -309,6 +309,7 @@ public enum SessionFile {
     /// shows this placeholder, and the app asks for the password.
     public static func openedLocked(_ store: DocumentStore, inWindow placeholder: DocumentModel? = nil) {
         guard let placeholder else {
+            store.isLocked = true
             return store.fileSeal = .withheld
         }
         locked(store, placeholder: placeholder)

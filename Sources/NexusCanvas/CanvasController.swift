@@ -638,6 +638,11 @@ public final class CanvasController {
             cancelRecording()
             recordingStopped = true
         }
+        if audioNote != nil {
+            cancelAudioNote()
+            recordingStopped = true
+        }
+        if aiLandings.contains(where: \.isTranscript) { recordingDropped = true }
         recordingCutOff = false
         recordingError = nil
         aiToastWaits = nil
@@ -1031,6 +1036,9 @@ public final class CanvasController {
 
     private func put(_ l: AILanding) {
         guard present == nil else { return aiLandings.append(l) }
+        guard store.canvas(l.canvas) != nil else {
+            return sayAI(Loc.t("The canvas is gone, so what was made for it wasn’t added."))
+        }
         l.land(self)
     }
 
@@ -1045,7 +1053,12 @@ public final class CanvasController {
     /// turned away.
     @discardableResult
     func perform(_ actionName: String, on id: CanvasID, _ body: (inout CanvasEditor) -> Void) -> Bool {
-        perform(actionName, body) != nil
+        if id == canvasID { return perform(actionName, body) != nil }
+        guard let c = store.canvas(id) else { return false }
+        var e = CanvasEditor(c)
+        body(&e)
+        let patch = e.patch(actionName: actionName)
+        return patch.isEmpty || commitOwn(patch)
     }
 
     /// Nothing of AI's shows over Present, which other people may be watching: its views look at
