@@ -585,7 +585,7 @@ extension HostedTests {
             let scene = TouchScene()
             await scene.open(url)?.value
             let m = try #require(scene.document)
-            m.controller.ai = ScriptedEngine()
+            m.controller.useScriptedAI(ScriptedEngine())
             return (m, url)
         }
 
@@ -766,7 +766,7 @@ extension HostedTests {
             let scene = TouchScene()
             await scene.open(url)?.value
             let m = try #require(scene.document)
-            m.controller.ai = ScriptedEngine()
+            m.controller.useScriptedAI(ScriptedEngine())
             try unkept.setWritable(false)
             await ask(m, "Q?")
             return (scene, m, url)
