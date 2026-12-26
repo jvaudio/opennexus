@@ -702,6 +702,7 @@ public final class CanvasController {
             let i = scene.relationships.firstIndex(where: { $0.relationship.id == id })
         {
             scene.relationships[i].relationship.label = e.text
+            scene.placeTitlesAgain()
         }
         signposter.endInterval("scene", s)
     }

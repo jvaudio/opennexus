@@ -183,6 +183,10 @@ package final class ElementRenderer {
     package let boundariesLayer = CALayer()
     package let summariesLayer = CALayer()
     package let relationshipsLayer = CALayer()
+    /// Boundary titles that can't get out from under lines, over them on a backing (D913).
+    package let titlesLayer = CALayer()
+    /// What an export draws behind the canvas, where that isn't the canvas's own colour.
+    package var backdrop: RGBA?
     package let pointersLayer = CALayer()
     package let overlayLayer = CALayer()
 
@@ -202,6 +206,8 @@ package final class ElementRenderer {
     }
     private var flaggedFlows = Set<String>()
     private var boundaryLayers: [String: CALayer] = [:]
+    private var titleLayers: [String: CALayer] = [:]
+    private var boundaryTitles: [String: BoundaryTitle] = [:]
     private var summaryLayers: [String: CAShapeLayer] = [:]
     private var zoneLayers: [String: CALayer] = [:]
     private var pointerLayers: [String: CAShapeLayer] = [:]
@@ -218,7 +224,9 @@ package final class ElementRenderer {
     private var drawnRelationships = Set<String>()
 
     package init() {
-        for l in [zonesLayer, boundariesLayer, summariesLayer, relationshipsLayer, pointersLayer, overlayLayer] {
+        for l in [
+            zonesLayer, boundariesLayer, summariesLayer, relationshipsLayer, titlesLayer, pointersLayer, overlayLayer,
+        ] {
             l.actions = NodeLayer.noActions
         }
         preview.fillColor = nil
@@ -321,6 +329,8 @@ package final class ElementRenderer {
 
     private func syncBoundaries(_ scene: Scene, selected: ElementRef?) {
         var seen = Set<String>()
+        var backed = Set<String>()
+        boundaryTitles = scene.boundaryTitles()
         for b in scene.boundaries {
             seen.insert(b.boundary.id)
             let g =
@@ -366,10 +376,40 @@ package final class ElementRenderer {
                     kern: technical ? 1.2 : nil))
             title.contentsScale = textScale
             title.frame = CGRect(x: b.rect.minX + 12, y: b.rect.minY + 6, width: max(10, b.rect.width - 24), height: 16)
+            guard let place = boundaryTitles[bd.id] else { continue }
+            if place.isBacked {
+                // Drawn over the lines instead, with the canvas's colour behind it.
+                title.isHidden = true
+                let over = titleLayers[bd.id] ?? makeGroup(in: titlesLayer) { titleLayers[bd.id] = $0 }
+                let back = over.sublayers![0] as! CAShapeLayer
+                back.path = CGPath(
+                    roundedRect: place.backing, cornerWidth: BoundaryTitle.cornerRadius,
+                    cornerHeight: BoundaryTitle.cornerRadius, transform: nil)
+                back.fillColor = (backdrop ?? scene.canvasColor).cgColor
+                let copy = over.sublayers![1] as! TextLayer
+                copy.attributed = title.attributed
+                copy.contentsScale = textScale
+                // A point more than the text is wide: narrower and it would wrap.
+                copy.frame = CGRect(
+                    x: place.rect.minX, y: place.rect.minY, width: place.rect.width + 1, height: place.rect.height)
+                over.mask = place.outsideLabels.map {
+                    let mask = CAShapeLayer()
+                    mask.path = $0
+                    return mask
+                }
+                backed.insert(bd.id)
+            } else if place.rect.minX != title.frame.minX {
+                title.frame.origin.x = place.rect.minX
+                title.frame.size.width = max(10, b.rect.maxX - 12 - place.rect.minX)
+            }
         }
         for (id, l) in boundaryLayers where !seen.contains(id) {
             l.removeFromSuperlayer()
             boundaryLayers[id] = nil
+        }
+        for (id, l) in titleLayers where !backed.contains(id) {
+            l.removeFromSuperlayer()
+            titleLayers[id] = nil
         }
     }
 
@@ -853,9 +893,23 @@ package final class ElementRenderer {
             return CGRect(x: z.rect.minX + 26, y: z.rect.minY + 10, width: max(140, z.rect.width - 60), height: 20)
         case .boundary(let id):
             guard let b = scene.boundaries.first(where: { $0.boundary.id == id }) else { return nil }
-            return CGRect(x: b.rect.minX + 12, y: b.rect.minY + 4, width: max(140, b.rect.width - 24), height: 18)
+            let x = boundaryTitles[id]?.rect.minX ?? b.rect.minX + 12
+            return CGRect(x: x, y: b.rect.minY + 4, width: max(140, b.rect.maxX - 12 - x), height: 18)
         default:
             return nil
+        }
+    }
+}
+
+extension BoundaryTitle {
+    /// What of a backed title is drawn where labels stand on it: all but them, their outline included.
+    package var outsideLabels: CGPath? {
+        guard !labels.isEmpty else { return nil }
+        return labels.reduce(CGPath(rect: backing.insetBy(dx: -2, dy: -2), transform: nil)) { path, label in
+            let hole = label.rect.insetBy(dx: -0.5, dy: -0.5)
+            let radius = min(label.cornerRadius + 0.5, hole.width / 2, hole.height / 2)
+            return path.subtracting(
+                CGPath(roundedRect: hole, cornerWidth: radius, cornerHeight: radius, transform: nil))
         }
     }
 }
