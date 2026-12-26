@@ -1177,6 +1177,9 @@ extension CanvasController {
         mergeState?.sources.removeAll { $0.name == name }
     }
 
+    /// Why no file of a merge was merged, as the toast says it.
+    private struct NotMerged: Error, CustomStringConvertible { let description: String }
+
     /// Merge · one undo.
     public func applyMerge() {
         guard let m = mergeState, !m.sources.isEmpty, !m.reading else { return }
@@ -1203,7 +1206,12 @@ extension CanvasController {
                         for f in c.floating { out.append(try e.graft(c, top: f, under: target)) }
                     }
                     // Measured with what it is joined to here, which its import couldn't do (D914, D924).
-                    try LongestChain.checkPaste(from: before, to: e.canvas, name: s.name)
+                    do {
+                        try LongestChain.checkPaste(from: before, to: e.canvas, name: s.name)
+                    } catch {
+                        // It names one file, and the others aren't merged either.
+                        throw NotMerged(description: Loc.f("%@. Nothing was merged.", String(describing: error)))
+                    }
                 }
                 return out
             }

@@ -1,4 +1,5 @@
 import Foundation
+import NexusCore
 
 /// The objects a library keeps under its prefix:
 ///
@@ -118,9 +119,11 @@ enum Coding {
 
     static func encode(_ v: some Encodable) throws -> Data { try encoder.encode(v) }
 
+    /// A record from the bucket. In a library that isn't encrypted whoever can write there wrote it, so it is looked over
+    /// first: the decoder crashes on some (`JSONValue.checked`).
     static func decode<T: Decodable>(_ t: T.Type, _ d: Data, _ what: String) throws -> T {
         do {
-            return try decoder.decode(t, from: d)
+            return try decoder.decode(t, from: JSONValue.checked(d))
         } catch {
             throw SyncError.damaged(what)
         }

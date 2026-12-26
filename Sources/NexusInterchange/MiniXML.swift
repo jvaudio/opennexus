@@ -129,60 +129,118 @@ public enum MiniXML {
 
     /// The root element.
     static func read(_ data: Data) throws -> MiniXMLElement {
-        let text = looked(data)
-        if let name = text.flatMap(ownEntity) {
+        let looked = Looked(data)
+        if let looked, let name = ownEntity(looked.text, isSure: looked.isSure) {
             throw Refusal(why: "it uses “&\(name);”, a text of its own, which isn’t read")
         }
+        let (root, builder, error) = parsed(looked?.file ?? data)
+        if let root {
+            // An entity of the file's own couldn't be looked for, and what it stands for may be left out.
+            guard looked != nil else { throw Refusal(why: "its text is in an encoding that isn’t read") }
+            return root
+        }
+        // libxml2 stops at a depth of its own, as an internal error or as a limit reached.
+        let code = (error as NSError?)?.code
+        let isTooDeep = builder.stack.count >= 200 && (code == 1 || code == 118)
+        throw Refusal(why: isTooDeep ? "it is nested too deep to be read" : "not well-formed XML")
+    }
+
+    /// What `XMLParser` makes of a file.
+    private static func parsed(_ data: Data) -> (root: MiniXMLElement?, builder: Builder, error: (any Error)?) {
         let parser = XMLParser(data: data)
         let builder = Builder()
         parser.delegate = builder
         parser.shouldProcessNamespaces = true
         parser.shouldReportNamespacePrefixes = true
         parser.shouldResolveExternalEntities = false
-        if parser.parse(), let root = builder.root {
-            // An entity of the file's own couldn't be looked for, and what it stands for may be left out.
-            guard text != nil else { throw Refusal(why: "its text is in an encoding that isn’t read") }
-            return root
-        }
-        // libxml2 stops at a depth of its own, as an internal error or as a limit reached.
-        let code = (parser.parserError as NSError?)?.code
-        let isTooDeep = builder.stack.count >= 200 && (code == 1 || code == 118)
-        throw Refusal(why: isTooDeep ? "it is nested too deep to be read" : "not well-formed XML")
+        return (parser.parse() ? builder.root : nil, builder, parser.parserError)
     }
 
-    /// The file with every `<` and `&` it has as that byte, and no other byte like them, so that `ownEntity` can look
-    /// through it; nil if that can't be said of its encoding (UTF-7, UTF-32, EBCDIC, and any that isn't known here).
-    private static func looked(_ data: Data) -> Data? {
-        var text = data
-        let head = [UInt8](data.prefix(2))
-        // UTF-16 by its mark or by its first `<`.
-        if head == [0xFF, 0xFE] || head == [0x3C, 0] {
-            let encoding = head[0] == 0xFF ? String.Encoding.utf16 : .utf16LittleEndian
-            guard let s = String(data: data, encoding: encoding) else { return nil }
-            text = Data(s.utf8)
-        } else if head == [0xFE, 0xFF] || head == [0, 0x3C] {
-            let encoding = head[0] == 0xFE ? String.Encoding.utf16 : .utf16BigEndian
-            guard let s = String(data: data, encoding: encoding) else { return nil }
-            text = Data(s.utf8)
+    /// A file in an encoding in which every `<` and `&` it has is that byte and no other byte is like them, so that
+    /// `ownEntity` can look through it. There is none for the others (UTF-7, UTF-32, ISO-2022, EBCDIC): D928.
+    private struct Looked {
+        /// What to look through: the file's bytes, or in UTF-8 what was in UTF-16.
+        var text: Data
+        /// What the parser is given.
+        var file: Data
+        /// Whether a `[` or `]` is always that too.
+        var isSure = true
+
+        init?(_ data: Data) {
+            let head = [UInt8](data.prefix(2))
+            // UTF-16 by its mark or by its first `<`.
+            let wide: String.Encoding? =
+                switch head {
+                case [0xFF, 0xFE], [0xFE, 0xFF]: .utf16
+                case [0x3C, 0]: .utf16LittleEndian
+                case [0, 0x3C]: .utf16BigEndian
+                default: nil
+                }
+            // Zeros at the end, which some apps leave, are no part of it. (The last `>` in UTF-16 may have one.)
+            var end = data.endIndex
+            while end > data.startIndex, data[end - 1] == 0 { end -= 1 }
+            if wide != nil, (end - data.startIndex) % 2 == 1, end < data.endIndex { end += 1 }
+            file = data[..<end]
+            text = file
+            if let wide {
+                guard let s = String(data: file, encoding: wide) else { return nil }
+                text = Data(s.utf8)
+            }
+            if text.starts(with: [0xEF, 0xBB, 0xBF]) { text = Data(text.dropFirst(3)) }
+            // One of XML's control characters would be the start of something else in ISO-2022.
+            guard !text.contains(where: { $0 < 0x20 && !isSpace($0) }),
+                text.first(where: { !isSpace($0) }) == UInt8(ascii: "<")
+            else { return nil }
+            guard text.starts(with: Data("<?xml".utf8)) else { return }
+            let declaration = text.prefix { $0 != UInt8(ascii: ">") }
+            let encodings = String(decoding: declaration, as: UTF8.self).matches(of: /encoding\s*=\s*["']([^"']*)/)
+                .map { String($0.1) }
+            for encoding in encodings {
+                let name = encoding.uppercased()
+                if ["UTF-8", "UTF8"].contains(name) || name.hasPrefix("UTF-16") { continue }
+                if name.contains("UCS-2") || name.contains("UCS2") {
+                    // UTF-16 by another name, but which way its bytes go the parser may take otherwise. So it gets
+                    // the text, which no longer is in what it says. (No file in bytes can be in it: it has no zeros.)
+                    if wide != nil { file = Data(text.dropFirst(declaration.count + 1)) }
+                    continue
+                }
+                guard writesASCII(encoding) else { return nil }
+                if wide == nil, text.range(of: Data("<!DOCTYPE".utf8)) != nil, takesBrackets(encoding, in: text) {
+                    isSure = false
+                }
+            }
         }
-        if text.starts(with: [0xEF, 0xBB, 0xBF]) { text = Data(text.dropFirst(3)) }
-        guard !text.contains(0), text.first(where: { !isSpace($0) }) == UInt8(ascii: "<") else { return nil }
-        guard text.starts(with: Data("<?xml".utf8)) else { return text }
-        let declaration = String(decoding: text.prefix { $0 != UInt8(ascii: ">") }, as: UTF8.self)
-        let encodings = declaration.matches(of: /encoding\s*=\s*["']([^"']*)/).map { $0.1.uppercased() }
-        return encodings.allSatisfy(isPlain) ? text : nil
     }
 
-    /// Whether a declared encoding writes ASCII's characters as ASCII does, and no part of another as one of them.
-    /// UTF-16 has been turned into UTF-8 by then, or isn't what the file is in.
-    private static func isPlain(_ encoding: String) -> Bool {
-        let names: Set = [
-            "UTF-8", "UTF8", "UTF-16", "UTF-16LE", "UTF-16BE", "US-ASCII", "ASCII", "LATIN1", "MACINTOSH",
-            "X-MAC-ROMAN", "SHIFT_JIS", "SHIFT-JIS", "SJIS", "X-SJIS", "EUC-JP", "EUC-KR", "EUC-CN", "EUC-TW",
-            "GB2312", "GBK", "GB18030", "BIG5", "BIG5-HKSCS", "KOI8-R", "KOI8-U", "TIS-620",
-        ]
-        return names.contains(encoding)
-            || ["ISO-8859-", "WINDOWS-", "CP125"].contains { encoding.hasPrefix($0) }
+    /// Whether the parser takes the bytes of ASCII's characters for those characters in an encoding, under the name a
+    /// file gives it. It is asked, with a file that has them: a list of names is never whole, and it is the parser
+    /// that must see an entity where `ownEntity` does. So UTF-7 and HZ show themselves by what they start with a `+`
+    /// or a `~`, and EBCDIC by everything.
+    private static func writesASCII(_ encoding: String) -> Bool {
+        // ISO-2022 does until an escape, which only its own files have.
+        guard !encoding.contains("2022") else { return false }
+        let shown = "ABCXYZabcxyz0189!\"'-./:;=?"
+        guard let text = read([UInt8]("\(shown)&lt;&amp;+ACY-~{VP~}".utf8), in: encoding) else { return false }
+        // Shift JIS may have another character for the `~`.
+        return text.hasPrefix("\(shown)<&+ACY-") && text.contains("VP")
+    }
+
+    /// Whether a bracket's byte in the text may be the second half of a character, as in Shift JIS, GBK and Big5, or is
+    /// another character, as in the seven-bit sets of some countries.
+    private static func takesBrackets(_ encoding: String, in text: Data) -> Bool {
+        let (open, close) = (UInt8(ascii: "["), UInt8(ascii: "]"))
+        guard read([open, close], in: encoding) == "[]" else { return true }
+        let isAfterAHalf = text.withUnsafeBytes { bytes in
+            bytes.indices.dropFirst().contains { (bytes[$0] == open || bytes[$0] == close) && bytes[$0 - 1] > 0x80 }
+        }
+        return isAfterAHalf
+            && (0x81...0xFE).contains { read([$0, close], in: encoding).map { !$0.contains("]") } ?? false }
+    }
+
+    /// The text the parser reads from bytes in an encoding, or nil if it doesn't.
+    private static func read(_ bytes: [UInt8], in encoding: String) -> String? {
+        let start = Data("<?xml version=\"1.0\" encoding=\"\(encoding)\"?><a>".utf8)
+        return parsed(start + Data(bytes) + Data("</a>".utf8)).root?.stringValue
     }
 
     private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09 }
@@ -194,7 +252,10 @@ public enum MiniXML {
     /// there is room for.
     ///
     /// The type comes before the root element, or it isn't one: a note may hold a web page's.
-    private static func ownEntity(_ data: Data) -> String? {
+    ///
+    /// Where a bracket may be half of a character (`isSure` is false), the end of the type and of a CDATA section can't
+    /// be told, so after the type's start an entity counts wherever it stands.
+    private static func ownEntity(_ data: Data, isSure: Bool) -> String? {
         data.withUnsafeBytes { bytes -> String? in
             var at = 0
             func begins(_ text: StaticString) -> Bool {
@@ -217,7 +278,7 @@ public enum MiniXML {
             }
             // The type itself: to its `>`, but for one in quotes, in a comment or between its brackets.
             var isInside = false
-            while at < bytes.count {
+            while isSure, at < bytes.count {
                 if pass("<!--", to: "-->") || pass("<?", to: "?>") { continue }
                 if pass("\"", to: "\"") || pass("'", to: "'") { continue }
                 let byte = bytes[at]
@@ -227,7 +288,7 @@ public enum MiniXML {
                 if byte == UInt8(ascii: ">"), !isInside { break }
             }
             while at < bytes.count {
-                if pass("<!--", to: "-->") || pass("<![CDATA[", to: "]]>") || pass("<?", to: "?>") { continue }
+                if isSure, pass("<!--", to: "-->") || pass("<![CDATA[", to: "]]>") || pass("<?", to: "?>") { continue }
                 at += 1
                 guard bytes[at - 1] == UInt8(ascii: "&") else { continue }
                 // To the `;`. An `&` before another, before a `<` or a space isn't well-formed, which the parser says.

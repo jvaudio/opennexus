@@ -301,7 +301,7 @@ import Testing
     }
 
     /// A document's styles are looked for each time it is drawn, on the main thread: one whose `themes` is hundreds of
-    /// lists deep crashed the iPad on every opening. What isn't a theme is left out, and what a theme has beside
+    /// lists deep is more than an iPad's stack held. What isn't a theme is left out, and what a theme has beside
     /// what is known doesn't matter, however deep.
     @Test func aDeepThemeIsLeftOut() async throws {
         #if os(macOS) && compiler(>=6.2)
