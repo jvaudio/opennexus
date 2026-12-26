@@ -289,6 +289,38 @@
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"
     },
+    "Close Anyway" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Close without keeping all AI chats?" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Don’t Quit" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Keep Open" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Quit Anyway" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Quit without keeping all AI chats?" : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Some chats couldn’t be kept on this Mac. They’ll be lost when OpenNexus quits." : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
+    "Some chats couldn’t be kept on this Mac. They’ll be lost when this document closes." : {
+      "comment" : "UI text (LosingChats.swift)",
+      "extractionState" : "migrated"
+    },
     "changed on disk" : {
       "comment" : "UI text (Collab.swift)",
       "extractionState" : "migrated"

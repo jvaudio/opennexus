@@ -128,6 +128,12 @@ public struct TouchDocumentScreen: View {
         } message: {
             Text(verbatim: passwordMessage)
         }
+        .alert(LosingChats.closeTitle, isPresented: $model.losingChats) {
+            Button(LosingChats.closeAnyway, role: .destructive) { model.answerLosing(goes: true) }
+            Button(LosingChats.keepOpen, role: .cancel) { model.answerLosing(goes: false) }
+        } message: {
+            Text(verbatim: LosingChats.closeMessage)
+        }
         .alert(
             model.errorTitle,
             isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })
@@ -205,7 +211,7 @@ public struct TouchDocumentScreen: View {
     @ToolbarContentBuilder var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Button {
-                model.close()
+                model.askToClose()
             } label: {
                 Label(Loc.t("Documents"), systemImage: "chevron.backward")
             }
@@ -276,7 +282,7 @@ public struct TouchDocumentScreen: View {
     @ToolbarContentBuilder var compactToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Button {
-                model.close()
+                model.askToClose()
             } label: {
                 Label(Loc.t("Documents"), systemImage: "chevron.backward")
             }

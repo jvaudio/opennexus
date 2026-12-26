@@ -18,6 +18,9 @@ final class CopiedDocument: SavingDocument {
     /// The contents are made, and what's kept is copied; writing them fails.
     static var failingToWrite = false
     static var prefs = Preferences.isolated()
+    /// What the person answers when closing loses chats, and how often they were asked.
+    static var losesChats = false
+    static var asked = 0
     static var chats: URL?
     static var snapshots: URL?
 
@@ -26,6 +29,38 @@ final class CopiedDocument: SavingDocument {
     }
 
     override func makeWindowControllers() { Self.opened.append(id) }
+
+    override var chatPrefs: Preferences { Self.prefs }
+
+    /// AppKit may ask outside the test's task, as for the contents.
+    override var losesChatsOnClosing: Bool {
+        ChatStore.$testDirectory.withValue(Self.chats) {
+            SnapshotStore.$testBase.withValue(Self.snapshots) { super.losesChatsOnClosing }
+        }
+    }
+
+    override func askToLoseChats(_ answer: @escaping @MainActor (Bool) -> Void) {
+        Self.asked += 1
+        answer(Self.losesChats)
+    }
+
+    /// What `canClose` answers, as a window's close button hears it.
+    func mayClose() async -> Bool {
+        // System Settings › "Ask to keep changes when closing documents" would have AppKit ask too, and wait
+        // for an answer: it's off for this process, whatever the person running the tests has chosen.
+        let defaults = UserDefaults.standard
+        let before = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defaults.setVolatileDomain(
+            before.merging(["NSCloseAlwaysConfirmsChanges": false]) { $1 }, forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(before, forName: UserDefaults.argumentDomain) }
+        let asker = CloseAsker()
+        return await withCheckedContinuation { done in
+            asker.answered = { done.resume(returning: $0) }
+            canClose(
+                withDelegate: asker, shouldClose: #selector(CloseAsker.document(_:shouldClose:contextInfo:)),
+                contextInfo: nil)
+        }
+    }
 
     override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
         if Self.failing { throw CocoaError(.fileWriteOutOfSpace) }
@@ -64,6 +99,13 @@ final class CopiedDocument: SavingDocument {
     }
 }
 
+final class CloseAsker: NSObject {
+    var answered: ((Bool) -> Void)?
+    @objc func document(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        answered?(shouldClose)
+    }
+}
+
 /// OPN-387, D876: where the app knows a document is a copy, it has an id of its own at once, and
 /// nothing kept beside the original changes.
 @MainActor
@@ -88,6 +130,7 @@ final class CopiedDocument: SavingDocument {
         CopiedDocument.remembered = nil
         CopiedDocument.failing = false
         CopiedDocument.failingToWrite = false
+        (CopiedDocument.losesChats, CopiedDocument.asked) = (false, 0)
         let classFor: @convention(block) (AnyObject, NSString) -> AnyClass? = { _, _ in CopiedDocument.self }
         let typeOf: @convention(block) (AnyObject, NSURL, UnsafeMutableRawPointer?) -> NSString? = { _, _, _ in
             "com.opennexus.document"

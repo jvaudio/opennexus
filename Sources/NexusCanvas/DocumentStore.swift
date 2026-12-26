@@ -107,11 +107,19 @@ public final class DocumentStore {
     @ObservationIgnored var shownChats: ShownChats?
     /// The chats its file holds as far as the window knows: when it was last read, or written (OPN-410).
     @ObservationIgnored var chatsOnDisk: [AIChat]?
+    /// The chats made or gone on with in this window while chats were to stay on this device (OPN-432).
+    @ObservationIgnored var chatsMadeHere: Set<String> = []
+    /// How many saves had been started when each of those last went on: a save that's under way hasn't got it.
+    @ObservationIgnored var chatsMadeAfter: [String: Int] = [:]
+    /// The id that its file has, once there is one: what's kept under it is found again.
+    @ObservationIgnored var idOnDisk: String?
     /// The save whose contents are being made, and the chats that the last one put into the file.
     @ObservationIgnored var savingChats: SaveTicket?
     @ObservationIgnored var savedChats: (ticket: SaveTicket, chats: [AIChat])?
     /// The save, by its number, in which the chats couldn't be kept on this device; nil once they are (OPN-427).
     @ObservationIgnored var chatsNotKept: Int?
+    /// Chats are kept for it that couldn't be read when the window asked for them, so it doesn't show them.
+    @ObservationIgnored var keptChatsUnread = false
     /// The chats the window shows that stay on this device, by id (D896).
     public internal(set) var heldChats: [String: HeldChat] = [:]
     /// The window's chats as they go into a file, or anywhere else but this device.
@@ -339,6 +347,7 @@ public final class DocumentStore {
         else { return }
         let inUse = chatsInUse
         heldChats[id] = nil
+        chatsMadeHere.remove(id)
         setChats(model.chats.filter { $0.id != id }, ids: [id: other.id], inUse: inUse)
     }
 
