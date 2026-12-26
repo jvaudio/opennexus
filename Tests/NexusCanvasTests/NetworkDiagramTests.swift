@@ -432,7 +432,7 @@ import Testing
         h.controller.paste()
         #expect(h.canvas.nodes.count == LongestChain.limit)
         h.controller.pasteboard.setString("One more", forType: .string)
-        for (name, isRefused) in [("a\(n)", true), ("a7", false), ("Branch", false)] {
+        for (name, isRefused) in [("a\(n)", true), ("a7", false), ("Central Topic", false)] {
             let parent = try #require(h.canvas.nodes.first { $0.value.text == name }?.key)
             h.controller.select(parent)
             let before = h.canvas
@@ -474,6 +474,69 @@ import Testing
                     #expect(pasted.members.count == n && h.canvas.relationships.count == n - 1)
                     #expect(h.controller.selectedElement == .zone(pasted.id))
                 }
+            }
+        }
+    }
+
+    /// A map whose central topic is the first of `n` in a row: the others are under it, each joined to the next.
+    static func chain(_ n: Int) throws -> Canvas {
+        var c = Canvas(id: "c1", title: "Steps", rootText: "s1")
+        var undo = UndoStack()
+        try c.edit("Steps", undo: &undo) { e in
+            var last: NodeID?
+            for i in 2...n {
+                let step = try e.addChild(of: e.canvas.root, text: "s\(i)")
+                if let last { e.connect(last, to: step) }
+                last = step
+            }
+        }
+        return c
+    }
+
+    /// Paste Canvas measures the canvas on the clipboard whole, as an import does: one at the limit becomes a canvas,
+    /// and one over it, which a document can bring, is refused and changes nothing.
+    @Test func aCanvasWithAChainTooLongIsNotPasted() throws {
+        for n in [LongestChain.limit, LongestChain.limit + 1] {
+            let h = CanvasHarness(width: 1200, height: 800)
+            h.controller.pasteboard = MemoryPasteboard()
+            h.controller.pasteboard.setData(CanonicalJSON.data(try Self.chain(n).json), forType: .nexusCanvas)
+            let before = h.store.model
+            h.controller.pasteCanvas()
+            if n > LongestChain.limit {
+                #expect(h.store.model == before && h.controller.canvasID == "c1")
+                #expect(h.controller.toast?.text == Self.tooLong)
+            } else {
+                #expect(h.store.model.canvasOrder.count == 2 && h.controller.canvasID != "c1")
+                #expect(h.canvas.nodes.count == n)
+            }
+        }
+    }
+
+    /// Merge into this canvas measures a file's topics with what they are joined to here, the topic they go under
+    /// among it. A file that makes a chain too long is named, nothing of any file is kept, and the sheet stays open.
+    @Test func aFileThatMakesAChainTooLongIsNotMerged() throws {
+        let short = Canvas(id: "c1", title: "Short", rootText: "Short")
+        // This map's central topic is one step more.
+        for n in [LongestChain.limit - 1, LongestChain.limit] {
+            let h = CanvasHarness(width: 1200, height: 800)
+            h.controller.openMerge()
+            h.controller.mergeState?.intoThisCanvas = true
+            for (name, c) in [("Short.nexus", short), ("Steps.nexus", try Self.chain(n))] {
+                let report = ImportReport(source: name, format: "OpenNexus")
+                h.controller.addMergeSource(
+                    name: name, Imported(canvases: [c], assets: ["\(name).png": Data([1])], report: report))
+            }
+            let before = h.store.model
+            h.controller.applyMerge()
+            if n == LongestChain.limit {
+                #expect(h.store.model == before)
+                #expect(h.controller.mergeState?.sources.map(\.name) == ["Short.nexus", "Steps.nexus"])
+                let why = "it has a chain of more than \(LongestChain.limit) topics, each joined to the next"
+                #expect(h.controller.toast?.text == "Steps.nexus: \(why)")
+            } else {
+                #expect(h.controller.mergeState == nil)
+                #expect(h.canvas.nodes.count == before.canvases["c1"]!.nodes.count + 1 + n)
+                #expect(h.store.model.assets.count == 2)
             }
         }
     }

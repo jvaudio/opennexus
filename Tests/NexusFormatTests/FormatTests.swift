@@ -205,6 +205,77 @@ func reviewDocument() -> DocumentModel {
             box.answers == ["100 101", "100 101", "256 257", "256 257", "500 501", "500 501", "5000 -1", "5000 -1"])
     }
 
+    /// What `parse` answers on a stack of 512 KB: "read", or the words it refuses in.
+    static func answers(_ texts: [Data]) -> [String] {
+        final class Box: @unchecked Sendable { var answers: [String] = [] }
+        let box = Box()
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            for text in texts {
+                do {
+                    _ = try CanonicalJSON.parse(text)
+                    box.answers.append("read")
+                } catch DecodingError.dataCorrupted(let c) {
+                    box.answers.append(c.debugDescription)
+                } catch { box.answers.append("\(error)") }
+            }
+            done.signal()
+        }
+        thread.stackSize = 512 << 10
+        thread.start()
+        done.wait()
+        return box.answers
+    }
+
+    /// `JSONDecoder` itself crashes on a text that ends with the bracket that opens its 513th level, so nothing nested
+    /// deeper than the 512 it reads gets to it.
+    static func openBrackets() {
+        let deep = "The given data was not valid JSON: it is nested too deep to be read."
+        let broken = "The given data was not valid JSON."
+        for open in ["[", "{\"a\":"] {
+            for n in [512, 513, 514, 100_000] {
+                let text = String(repeating: open, count: n)
+                let wide = Data(text.utf16.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] })
+                let expected = n > 512 ? deep : broken
+                #expect(answers([Data(text.utf8), wide]) == [expected, expected], "\(n) of \(open)")
+            }
+        }
+        // The last bracket may come after lists that are closed, and brackets in a text are none.
+        let shut = "[[\"]]]]\",\"\\\"]]\"]," + String(repeating: "[", count: 512)
+        #expect(answers([Data(shut.utf8)]) == [deep])
+        let brackets = String(repeating: "[{", count: 2_000)
+        #expect(answers([Data("[\"\(brackets)\\\"\(brackets)\"]".utf8)]) == ["read"])
+        for (n, answer) in [(512, "read"), (513, deep)] {
+            let text = String(repeating: "[", count: n) + String(repeating: "]", count: n)
+            #expect(answers([Data(text.utf8)]) == [answer], "\(n), closed")
+        }
+    }
+
+    @Test func openBracketsAreRefused() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { FormatTests.openBrackets() }
+        #else
+        Self.openBrackets()
+        #endif
+    }
+
+    /// What the reader leaves to the decoder (here a number too large) goes there only when it isn't deep, and a text
+    /// with closing brackets in it doesn't make it look less deep than it is.
+    static func hiddenDepth() {
+        for (open, close) in [("[\"]\",", "]"), ("{\"}\":0,\"a\":", "}")] {
+            let text = String(repeating: open, count: 500) + "1e999" + String(repeating: close, count: 500)
+            #expect(answers([Data(text.utf8)]) == ["The given data was not valid JSON."], "\(open)")
+        }
+    }
+
+    @Test func aTextDoesntHideHowDeepAFileIs() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { FormatTests.hiddenDepth() }
+        #else
+        Self.hiddenDepth()
+        #endif
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["REGENERATE_FIXTURES"] == "1"))
     func regenerateReviewFixture() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

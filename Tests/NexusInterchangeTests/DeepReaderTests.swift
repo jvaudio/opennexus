@@ -246,6 +246,61 @@ import Testing
         #endif
     }
 
+    // MARK: JSON that only opens
+
+    /// Files whose JSON is `text` alone, each on its own way in.
+    static func files(of text: String) -> [(name: String, data: Data)] {
+        let topic = "[{\"id\":\"s\",\"rootTopic\":{\"id\":\"1\",\"title\":\"t1\"}}]"
+        let style = "<extension provider=\"\(XmindStyle.provider)\"><content><![CDATA[\(text)]]></content></extension>"
+        let styled = "<topic id=\"1\"><title>t1</title><extensions>\(style)</extensions></topic>"
+        let sheet = "<sheet id=\"s\">\(styled)<extensions>\(style)</extensions></sheet>"
+        let opml =
+            "<opml version=\"2.0\" xmlns:nexus=\"https://opennexus.app/ns/opml\"><body><outline text=\"t1\" "
+            + "nexus:comments=\"\(XML.escape(text))\"/></body></opml>"
+        return [
+            ("f.json", Data(text.utf8)), ("f.nexus", zip([("manifest.json", text)])),
+            ("f.xmind", zip([("content.json", text)])),
+            ("comments.xmind", zip([("content.json", topic), ("comments.json", text)])),
+            ("style.xmind", zip([("content.xml", "<xmap-content>\(sheet)</xmap-content>")])), ("f.opml", Data(opml.utf8)),
+        ]
+    }
+
+    /// Foundation's `JSONDecoder` crashes on a text that ends as its 513th level opens. No way in for a file gets one
+    /// there: the file is refused in words, or, where the JSON is only beside the topics, read without it.
+    static func openBrackets() throws {
+        for open in ["[", "{\"a\":"] {
+            for n in [512, 513, 514, 100_000] {
+                for (name, data) in files(of: String(repeating: open, count: n)) {
+                    let made = SmallStack.run { () -> String in
+                        do {
+                            let im = try Interchange.importFile(name: name, data: data)
+                            return "\(im.canvases[0].nodes.count) topics"
+                        } catch let error as ImportError { return error.description }
+                    }
+                    let answer = try #require(made, "\(name) never ended").get()
+                    let expected =
+                        switch name {
+                        case "f.json": "f.json: not an OpenNexus JSON document"
+                        case "f.nexus": "f.nexus: manifest.json is not valid JSON."
+                        case "f.xmind":
+                            n > 512
+                                ? "f.xmind: it is nested too deep to be read" : "f.xmind: content.json is not valid JSON"
+                        default: "1 topics"
+                        }
+                    #expect(answer == expected, "\(name), \(n) of \(open)")
+                }
+            }
+        }
+    }
+
+    @Test func openBracketsAreRefused() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { try DeepReaderTests.openBrackets() }
+        #else
+        try Self.openBrackets()
+        #endif
+    }
+
     // MARK: MindNode's property lists
 
     /// A binary list is known by its header: a `<` early in one, here in a title, doesn't make it XML.

@@ -169,6 +169,108 @@ import Testing
         }
     }
 
+    // MARK: Where the document type is looked for
+
+    /// Files that hold a web page's text, document type and all, in a note.
+    static func withAPage(_ type: String = "", in kind: String) -> (name: String, data: Data) {
+        let page = "<![CDATA[<!DOCTYPE html><p>Bread&nbsp;and &copy; butter</p>]]>"
+        switch kind {
+        case "opml":
+            let topic = "<outline text=\"t1\">\(page)</outline>"
+            return ("f.opml", Data("\(type)<opml version=\"2.0\"><body>\(topic)</body></opml>".utf8))
+        case "freemind":
+            let note = "<richcontent TYPE=\"NOTE\">\(page)</richcontent>"
+            return ("f.mm", Data("\(type)<map version=\"1.0.1\"><node TEXT=\"t1\">\(note)</node></map>".utf8))
+        case "xmind 8":
+            let topic = "<topic id=\"1\"><title>t1</title><notes><plain>\(page)</plain></notes></topic>"
+            var z = ZipWriter()
+            z.add("content.xml", "\(type)<xmap-content><sheet id=\"s\">\(topic)</sheet></xmap-content>")
+            return ("f.xmind", z.finish())
+        default:
+            let cell = "<mxCell id=\"a\" vertex=\"1\" value=\"t1\">\(page)</mxCell>"
+            return ("f.drawio", Data("\(type)<mxGraphModel><root>\(cell)</root></mxGraphModel>".utf8))
+        }
+    }
+
+    /// Only what comes before the root element can be the file's document type. One in a note is text, and the file is
+    /// read; with a type of its own and an entity of that, it is refused as before (D923).
+    @Test(arguments: ["opml", "freemind", "xmind 8", "draw.io"]) func aPageInANoteIsText(_ kind: String) throws {
+        for type in ["", "<!-- <!DOCTYPE a> -->", "<!DOCTYPE a [<!ENTITY e \"x\">]>"] {
+            let (name, data) = Self.withAPage(type, in: kind)
+            let c = try Interchange.importFile(name: name, data: data).canvases[0]
+            #expect(c.nodes.values.contains { $0.text == "t1" }, "\(kind)")
+            if kind == "freemind" || kind == "xmind 8" {
+                let note = c.nodes.values.compactMap(\.note?.text).joined()
+                #expect(note.contains("Bread") && note.contains("butter"), "\(kind): \(note)")
+            }
+        }
+        let own = "<!DOCTYPE a [<!ENTITY nbsp \"x\">]>"
+        let (name, data) = Self.withAPage(own, in: kind)
+        let swap = { (d: Data) in
+            Data(String(decoding: d, as: UTF8.self).replacingOccurrences(of: "<![CDATA[", with: "&nbsp;<![CDATA[").utf8)
+        }
+        var used = data
+        if kind == "xmind 8" {
+            var z = ZipWriter()
+            z.add("content.xml", String(decoding: swap(try #require(try Zip.read(data)["content.xml"])), as: UTF8.self))
+            used = z.finish()
+        } else {
+            used = swap(data)
+        }
+        let why = "it uses “&nbsp;”, a text of its own, which isn’t read"
+        #expect(throws: ImportError.invalid(name, why)) { try Interchange.importFile(name: name, data: used) }
+    }
+
+    /// What stands before the document type, or in a comment, doesn't hide an entity of the file's own, however long
+    /// its name is.
+    @Test func nothingHidesAnEntityOfTheFilesOwn() {
+        let long = String(repeating: "n", count: 200)
+        let type = "<!DOCTYPE a [<!ENTITY co \"Acme\"><!ENTITY \(long) \"Acme\">]>"
+        for (before, inside, name) in [
+            ("<!-- <!DOCTYPE \" -->", "", "co"), ("<?p <!DOCTYPE \" ?>", "", "co"),
+            ("<!--> <!DOCTYPE \" -->", "", "co"),
+            ("<?xml version=\"1.0\"?>\n<!--'-->\n", "", "co"), ("", "<!--><![CDATA[-->", "co"), ("", "", long),
+        ] {
+            let text = "\(before)\(type)<a>x \(inside)&\(name); y</a>"
+            let shown = name == long ? String(repeating: "n", count: 40) + "…" : name
+            for data in [Data(text.utf8), Data([0xEF, 0xBB, 0xBF]) + Data(text.utf8)] {
+                #expect(
+                    throws: ImportError.invalid("f", "it uses “&\(shown);”, a text of its own, which isn’t read"),
+                    "\(text.prefix(60))"
+                ) { try XML.parse(data, name: "f") }
+            }
+        }
+        // The same without one, read.
+        #expect(MiniXML.parse(Data("<!-- <!DOCTYPE \" -->\(type)<a>x <!--><![CDATA[&co;-->y</a>".utf8)) != nil)
+    }
+
+    /// In UTF-7, UTF-32 or EBCDIC an entity can't be seen in the bytes, and its text was left out: such a file is
+    /// refused in words.
+    @Test func anEncodingThatHidesAnEntityIsRefused() {
+        let type = "<!DOCTYPE a [<!ENTITY co \"Acme\">]>"
+        let seven = "<?xml version=\"1.0\" encoding=\"utf-7\"?>"
+        func wide(_ s: String, bigEndian: Bool) -> Data {
+            Data(s.utf8.flatMap { bigEndian ? [0, 0, 0, $0] : [$0, 0, 0, 0] })
+        }
+        // `<a>` and so on in EBCDIC, which XML's readers know by its first bytes.
+        let ebcdic = Data([0x4C, 0x6F, 0xA7, 0x94, 0x93, 0x40]) + Data([0x6F, 0x6E, 0x4C, 0x81, 0x61, 0x6E])
+        for data in [
+            Data("\(seven)\(type)<a>x +ACY-co; y</a>".utf8), Data("\(seven)<a>+AOk-</a>".utf8),
+            wide("\(type)<a>x &co; y</a>", bigEndian: false), wide("\(type)<a>x &co; y</a>", bigEndian: true), ebcdic,
+        ] {
+            // Not every system's reader knows every one of these: then it isn't well-formed.
+            let refusals = ["its text is in an encoding that isn’t read", "not well-formed XML"].map {
+                ImportError.invalid("f", $0)
+            }
+            do {
+                let root = try XML.parse(data, name: "f")
+                Issue.record("read as \(root.xmlString)")
+            } catch {
+                #expect(refusals.contains { $0 == error as? ImportError }, "\(error)")
+            }
+        }
+    }
+
     @Test func rejectsWhatFoundationRejects() {
         for bad in ["<a><b></a>", "", "not xml", "<a x=\"1\" x=\"2\"/>"] {
             let data = Data(bad.utf8)

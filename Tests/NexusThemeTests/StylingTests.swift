@@ -52,6 +52,22 @@ import Testing
         #expect(Contrast.adjusted(RGBA(hex: "#17171C"), on: bg) == RGBA(hex: "#17171C"))
     }
 
+    static func themeThatOnlyOpens() {
+        for n in [512, 513, 514, 100_000] {
+            let text = String(repeating: "[", count: n)
+            #expect(throws: DecodingError.self, "\(n)") { try ThemeCodec.decode(Data(text.utf8)) }
+        }
+    }
+
+    /// `JSONDecoder` crashes on a text that ends as its 513th level opens: a theme file that does is refused first.
+    @Test func aThemeThatOnlyOpensIsRefused() async throws {
+        #if os(macOS) && compiler(>=6.2)
+        await #expect(processExitsWith: .success) { ThemeSetTests.themeThatOnlyOpens() }
+        #else
+        Self.themeThatOnlyOpens()
+        #endif
+    }
+
     @Test func nexusthemeRoundTrip() throws {
         for t in Theme.builtIn {
             // Colours are stored as 8-bit hex, so the codec is exact after one pass.
