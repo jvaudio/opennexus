@@ -253,10 +253,14 @@ public enum MermaidState {
 
     /// Reads `stateDiagram` text (its header line already read) as a state machine. Nil when
     /// no such type is loaded: the caller reports the diagram as unsupported.
-    static func parse(_ lines: [String], title: String, report: inout ImportReport) -> ICanvas? {
+    static func parse(_ lines: [String], title: String, report: inout ImportReport) throws -> ICanvas? {
         guard let type = self.type else { return nil }
         var reader = Reader(rest: lines.joined(separator: "\n")[...], report: report)
         reader.read()
+        if reader.isTooDeep {
+            throw ImportError.invalid(
+                title, "its composite states are more than \(MermaidFlowReader.maxDepth) deep")
+        }
         report = reader.report
 
         let edge = DiagramDescriptor[type].kit?.edgeKinds.first
@@ -321,6 +325,8 @@ public enum MermaidState {
         /// The composite states open here, outermost first.
         var open: [String] = []
         var place = 0
+        /// Whether more composite states are open at once than are read (D908).
+        var isTooDeep = false
 
         /// Takes `pattern` from the start of the text.
         mutating func take<T>(_ pattern: Regex<T>) -> T? {
@@ -399,7 +405,7 @@ public enum MermaidState {
         }
 
         mutating func read() {
-            while true {
+            while !isTooDeep {
                 rest = rest.drop { $0.isWhitespace || $0 == ";" }
                 if rest.isEmpty { return }
                 if !keyword(), !stateStatement(), !noteStatement() { transition() }
@@ -476,6 +482,10 @@ public enum MermaidState {
             if let text { states[ref]?.text.append(text) }
             if let more = colonText() { states[ref]?.text.append(more) }
             if take(/[ \t]*\{/) != nil {
+                guard open.count < MermaidFlowReader.maxDepth else {
+                    isTooDeep = true
+                    return true
+                }
                 states[ref]?.isComposite = true
                 open.append(ref)
             } else {
@@ -540,5 +550,5 @@ extension MermaidFormat.Flavour {
     public static let state = MermaidFormat.Flavour(
         "state", headers: ["stateDiagram", "stateDiagram-v2"], opens: { $0.hasPrefix("statediagram") },
         write: { MermaidState.export($0) },
-        read: { MermaidState.parse($0, title: $1, report: &$2) })
+        read: { try MermaidState.parse($0, title: $1, report: &$2) })
 }

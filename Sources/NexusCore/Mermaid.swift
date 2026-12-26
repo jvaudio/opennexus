@@ -4,13 +4,9 @@ import FoundationEssentials
 import Foundation
 #endif
 
-/// Mermaid text for "Copy as Mermaid" (artboard 23). M7 adds the full exporter set; the
-/// same generators back it.
+/// A sequence diagram as Mermaid text, for "Copy as Mermaid" (artboard 23) and the export. The other
+/// kinds are NexusInterchange's.
 public enum Mermaid {
-    public static func quote(_ s: String) -> String {
-        "\"" + s.replacingOccurrences(of: "\"", with: "#quot;").replacingOccurrences(of: "\n", with: "<br/>") + "\""
-    }
-
     public static func label(_ s: String) -> String {
         s.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: ";", with: "#59;")
             .replacingOccurrences(of: "|", with: "#124;")
@@ -42,50 +38,6 @@ public enum Mermaid {
             lines.append("    \(alias[m.from.topic!]!)\(arrow)\(alias[m.to.topic!]!): \(label(m.label))")
         }
         return lines.joined(separator: "\n") + "\n"
-    }
-
-    /// The canvas's topics, joined as they are drawn. Where the central topic is the diagram's title
-    /// it isn't one of them, and every boundary is a subgraph (OPN-388).
-    public static func flowchart(_ canvas: Canvas) -> String {
-        let title = DiagramCatalog.hasTitle(canvas.type) ? canvas.root : nil
-        let parents = canvas.parentMap()
-        var lines = ["flowchart TD"]
-        var edges: [String] = []
-        let ids = canvas.tops.flatMap { canvas.subtree($0) }.filter { $0 != title }
-        for id in ids {
-            guard let n = canvas.nodes[id] else { continue }
-            let t = DiagramCatalog.effectiveType(id, in: canvas, parents: parents)
-            let q = quote(n.text)
-            let shape: String =
-                switch t {
-                case .start?, .end?: "([\(q)])"
-                case .decision?: "{\(q)}"
-                case .io?: "[/\(q)/]"
-                case .document?: "[\(q)]"
-                default: "[\(q)]"
-                }
-            lines.append("    \(id.rawValue)\(shape)")
-            if let p = parents[id], p != title {
-                let l = n.edgeLabel.map { $0.isEmpty ? "" : "|\(label($0))|" } ?? ""
-                edges.append("    \(p.rawValue) -->\(l) \(id.rawValue)")
-            }
-        }
-        // Zones, and boundaries that relationships end on, are subgraphs holding their
-        // branches (nested when one holds another), so relationships can end on them.
-        func group(_ g: EndGroup, _ depth: Int) {
-            let pad = String(repeating: "    ", count: depth)
-            lines.append("\(pad)subgraph \(g.ref) [\(quote(g.title.isEmpty ? " " : g.title))]")
-            lines += g.nodes.filter { $0 != title }.map { "\(pad)    \($0.rawValue)" }
-            for inner in g.groups { group(inner, depth + 1) }
-            lines.append("\(pad)end")
-        }
-        for g in canvas.endGroups(all: title != nil) { group(g, 1) }
-        for r in canvas.relationships where canvas.has(r.from) && canvas.has(r.to) {
-            if let title, [r.from, r.to].contains(.topic(title)) { continue }
-            let l = r.label.isEmpty ? "" : "|\(label(r.label))|"
-            edges.append("    \(canvas.textRef(r.from)) -.->\(l) \(canvas.textRef(r.to))")
-        }
-        return (lines + edges).joined(separator: "\n") + "\n"
     }
 }
 

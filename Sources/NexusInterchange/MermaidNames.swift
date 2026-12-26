@@ -2,9 +2,9 @@ import Foundation
 import NexusCore
 
 /// One rule for every Mermaid flavour that has names (OPN-351): which words its text may use as
-/// a name, how any other text a person types is written, and how it reads back. The class, ER
-/// and state exporters and importers all go through it. Where the grammars differ each
-/// flavour says how, beside its own code. See `docs/plans/0.6-mermaid-names.md`.
+/// a name, how any other text a person types is written, and how it reads back. The exporters and
+/// importers of every kind but sequences go through it. Where the grammars differ each flavour
+/// says how, beside its own code. See `docs/plans/0.6-mermaid-names.md`.
 ///
 /// Each list and each coded character was found by running texts through the parsers of Mermaid
 /// 11.17.2 and 13.0.0.
@@ -170,7 +170,7 @@ struct MermaidNames: Sendable {
         switch c {
         case "\"": return place != .member || i == 0
         case "#": return Self.isReference(u, from: i + 1)
-        case "&": return Self.isReference(u, from: after == "#" ? i + 2 : i + 1)
+        case "&": return Self.isReference(u, from: after == "#" ? i + 2 : i + 1) || Self.isOldEntity(u, from: i + 1)
         // Markup, and a member that would read as an annotation (`<<interface>>`).
         case "<":
             if place == .member { return i == 0 && after == "<" }
@@ -228,6 +228,30 @@ struct MermaidNames: Sendable {
         while i < u.count, isWord(u[i]) { i += 1 }
         return i > start && i < u.count && u[i] == ";"
     }
+
+    /// Whether what follows an `&` is a character to a browser without a `;` after it, as Mermaid draws
+    /// it: `&#60`, `&lt`, `&copy` and the rest of HTML's oldest names, whatever comes next
+    /// (OPN-404). `R&D` and `&hellip` aren't.
+    private static func isOldEntity(_ u: [Unicode.Scalar], from start: Int) -> Bool {
+        let rest = u[start...]
+        if rest.first == "#" {
+            let digits = rest.dropFirst()
+            let isHex = digits.first == "x" || digits.first == "X"
+            guard let digit = isHex ? digits.dropFirst().first : digits.first else { return false }
+            return digit.isASCII && (isHex ? digit.properties.isASCIIHexDigit : ("0"..."9").contains(digit))
+        }
+        return oldEntities.contains { rest.starts(with: $0.unicodeScalars) }
+    }
+
+    /// The entities HTML reads without a `;`.
+    private static let oldEntities = """
+        AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc Egrave Euml GT Iacute Icirc \
+        Igrave Iuml LT Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml QUOT REG THORN Uacute Ucirc Ugrave Uuml Yacute \
+        aacute acirc acute aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy curren deg divide eacute \
+        ecirc egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot \
+        nbsp not ntilde oacute ocirc ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 \
+        sup2 sup3 szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml
+        """.split(separator: " ")
 
     /// Whether a class's member with a `)` is a method to Mermaid, which wants a name before its
     /// `(`: `+area()` is one, `(none)` and `a)` aren't.

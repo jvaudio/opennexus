@@ -37,16 +37,13 @@ public enum MermaidNetwork {
     static let meanings: Set<String> = ["zone", "region", "vpc", "subnet", "trust"]
 
     /// What a name and a text may be, as every flavour's are decided (D785).
-    static let rule = MermaidNames(
-        reserved: [
-            "_blank", "_parent", "_self", "_top", "accdescr", "acctitle", "call", "class", "classdef", "click",
-            "default", "end", "flowchart", "graph", "href", "interpolate", "linkstyle", "style", "subgraph",
-        ],
-        separator: "", readsLineBreaks: true)
+    static let rule = MermaidNames(reserved: MermaidFlow.words, separator: "", readsLineBreaks: true)
 
     /// Whether a flowchart's lines, after its header, are a network's.
     static func claims(_ lines: [String]) -> Bool {
-        lines.contains { $0.trimmed.prefixMatch(of: /classDef[ \t]+openNexusNetwork(?![\w\-])/) != nil }
+        // Asked of every flowchart, so the pattern is made once and few lines get to it.
+        let ours = /classDef[ \t]+openNexusNetwork(?![\w\-])/
+        return lines.contains { $0.contains(mark) && $0.trimmed.prefixMatch(of: ours) != nil }
     }
 
     // MARK: Export
@@ -124,75 +121,81 @@ public enum MermaidNetwork {
     static var emptyGroup: String { CoreText.t("Subnets and zones with nothing in them") }
     static var arrows: String { CoreText.t("Arrows on a network’s links (the links are kept)") }
 
-    /// A device while its text is read.
-    private struct Device {
-        var text: String?
-        var kind: NodeType?
-        var place: Int
-        /// The subgraph it is in; nil in the diagram itself.
-        var parent: String?
-    }
-
-    private struct Subgraph {
-        var title: String
-        var meaning: String?
-        var place: Int
-        var parent: String?
-    }
-
     /// Reads a network's flowchart text (its header line already read). Nil when no such type is
     /// loaded: it is then a flowchart.
-    static func parse(_ lines: [String], title: String, report: inout ImportReport) -> ICanvas? {
+    static func parse(_ lines: [String], title: String, report: inout ImportReport) throws -> ICanvas? {
         guard let type = self.type else { return nil }
-        var reader = Reader(rest: lines.joined(separator: "\n")[...], report: report)
-        reader.read()
-        reader.classify()
+        let words = MermaidFlowReader.Dialect(
+            classPrefix: classPrefix, mark: mark, statement: statement, styling: StateDiagramReport.styling)
+        let reader = try MermaidFlowReader(lines, words, title: title, report: report)
         report = reader.report
+        if reader.arrows > 0 { report.approximate(arrows, reader.arrows) }
 
         // A name that is a subgraph's is never a device, wherever it was first read.
-        let devices = reader.devices.filter { reader.subgraphs[$0.key] == nil }
+        let devices = reader.vertices.filter { reader.subgraphs[$0.key] == nil }
+        // Each device's kind and each subgraph's meaning, now that all are read.
+        var kinds: [String: NodeType] = [:]
+        var meaning: [String: String] = [:]
+        for (ref, name) in reader.classes {
+            if reader.subgraphs[ref] != nil, meanings.contains(name) {
+                meaning[ref] = name
+            } else if devices[ref] != nil {
+                kinds[ref] = NodeType(rawValue: name)
+            } else {
+                report.skip(StateDiagramReport.styling)
+            }
+        }
+        // What is in each subgraph, and under nil what is in none, as placed.
+        var held: [String?: [(place: Int, ref: String, isGroup: Bool)]] = [:]
+        for (ref, d) in devices { held[d.parent, default: []].append((d.place, ref, false)) }
+        for (ref, s) in reader.subgraphs { held[s.parent, default: []].append((s.place, ref, true)) }
         var groups: [ICanvas.Group] = []
-        /// The topics in `parent`, as placed, those of each subgraph where that is; its own
-        /// group comes before the ones in it.
-        func topics(in parent: String?) -> [ITopic] {
-            var here: [(place: Int, ref: String, isGroup: Bool)] = []
-            for (ref, d) in devices where d.parent == parent { here.append((d.place, ref, false)) }
-            for (ref, s) in reader.subgraphs where s.parent == parent { here.append((s.place, ref, true)) }
-            var out: [ITopic] = []
-            for item in here.sorted(by: { $0.place < $1.place }) {
-                if let s = reader.subgraphs[item.ref], item.isGroup {
-                    let at = groups.count
-                    var g = ICanvas.Group(refs: [], title: s.title, ref: item.ref)
-                    g.meaning = s.meaning
-                    groups.append(g)
-                    let inside = topics(in: item.ref)
-                    if inside.isEmpty {
-                        // A boundary is around something; the ones in this one were empty too.
-                        groups.removeSubrange(at...)
-                        report.skip(emptyGroup)
-                    } else {
-                        groups[at].refs = inside.compactMap(\.ref)
-                        out += inside
-                    }
-                } else if let d = devices[item.ref] {
-                    var t = ITopic(d.text ?? item.ref, ref: item.ref)
-                    t.nodeType = d.kind
-                    out.append(t)
+        var topics: [ITopic] = []
+        // The topics as placed, those of each subgraph where that is; its own group comes before the
+        // ones in it. A list of what is still to do, not a function that calls itself: a hundred
+        // subgraphs deep, that ran out of a background thread's stack.
+        enum Step {
+            case enter(ref: String, isGroup: Bool)
+            /// The end of a subgraph, whose group and first topic are these.
+            case leave(group: Int, first: Int)
+        }
+        func steps(in parent: String?) -> [Step] {
+            (held[parent] ?? []).sorted { $0.place > $1.place }.map { .enter(ref: $0.ref, isGroup: $0.isGroup) }
+        }
+        var todo = steps(in: nil)
+        while let step = todo.popLast() {
+            switch step {
+            case .enter(let ref, isGroup: true):
+                var g = ICanvas.Group(refs: [], title: reader.subgraphs[ref]?.title ?? "", ref: ref)
+                g.meaning = meaning[ref]
+                todo.append(.leave(group: groups.count, first: topics.count))
+                todo += steps(in: ref)
+                groups.append(g)
+            case .enter(let ref, isGroup: false):
+                var t = ITopic(devices[ref]?.text ?? ref, ref: ref)
+                t.nodeType = kinds[ref]
+                topics.append(t)
+            case .leave(let group, let first):
+                if first == topics.count {
+                    // A boundary is around something; the ones in this one were empty too.
+                    groups.removeSubrange(group...)
+                    report.skip(emptyGroup)
+                } else {
+                    groups[group].refs = topics[first...].compactMap(\.ref)
                 }
             }
-            return out
         }
         var root = ITopic(title)
-        root.children = topics(in: nil)
+        root.children = topics
         var ic = ICanvas(title: title, root: root)
         // The title isn't a device: pasting leaves it out.
         ic.synthesizedRoot = true
         ic.type = type
         ic.groups = groups
-        let kinds = DiagramDescriptor[type].kit?.edgeKinds ?? []
+        let lineKinds = DiagramDescriptor[type].kit?.edgeKinds ?? []
         ic.links = reader.links.map { l in
-            var link = l
-            let kind = kinds.first { $0.id == l.kind } ?? kinds.first
+            var link = ICanvas.Link(from: l.from, to: l.to, label: l.label)
+            let kind = lineKinds.first { $0.id == l.kind } ?? lineKinds.first
             link.kind = kind?.id
             link.line = kind?.line
             link.ends = kind?.ends
@@ -204,279 +207,6 @@ public enum MermaidNetwork {
         }
         return ic
     }
-
-    /// Reads statements one after another. Text in quotes is read whole, so a `;` or a bracket
-    /// in it ends nothing.
-    private struct Reader {
-        var rest: Substring
-        var report: ImportReport
-        var devices: [String: Device] = [:]
-        var subgraphs: [String: Subgraph] = [:]
-        var links: [ICanvas.Link] = []
-        /// Our classes, by what they were given to; it may be named only later.
-        var classes: [(ref: String, name: String)] = []
-        /// The subgraphs open here, outermost first.
-        var open: [String] = []
-        var place = 0
-
-        /// A node as one statement names it.
-        struct Named {
-            var ref: String
-            var text: String?
-        }
-
-        /// Takes `pattern` from the start of the text.
-        mutating func take<T>(_ pattern: Regex<T>) -> T? {
-            guard let m = rest.prefixMatch(of: pattern) else { return nil }
-            rest = rest[m.range.upperBound...]
-            return m.output
-        }
-
-        mutating func take(_ text: String) -> Bool {
-            guard rest.hasPrefix(text) else { return false }
-            rest = rest.dropFirst(text.count)
-            return true
-        }
-
-        mutating func refuse() {
-            report.skip(MermaidNetwork.statement)
-            rest = rest.drop { $0 != "\n" }
-        }
-
-        /// Whether a whole statement ends here: at a line's end, a semicolon or a comment.
-        var isAtEnd: Bool { rest.prefixMatch(of: /[ \t]*(?:\n|;|%%|$)/) != nil }
-
-        mutating func read() {
-            while true {
-                rest = rest.drop { $0.isWhitespace || $0 == ";" }
-                if rest.isEmpty { return }
-                if !keyword(), !subgraph() { chain() }
-            }
-        }
-
-        /// A statement that isn't about a device or a link: reported, but for a subgraph's end,
-        /// comments and our own classes.
-        mutating func keyword() -> Bool {
-            if take(/%%[^\n]*/) != nil { return true }
-            if take(/end(?=[ \t]*(?:\n|;|%%|$))/) != nil {
-                if open.popLast() == nil { report.skip(MermaidNetwork.statement) }
-                return true
-            }
-            if take(/direction[ \t]+(?:TB|TD|BT|LR|RL)\b[^\n;]*/) != nil {
-                report.skip(StateDiagramReport.styling)
-                return true
-            }
-            if let m = take(/classDef[ \t]+([^\s]+)[^\n]*/) {
-                if m.1 != MermaidNetwork.mark { report.skip(StateDiagramReport.styling) }
-                return true
-            }
-            if let m = take(/class[ \t]+([^\s,;]+(?:[ \t]*,[ \t]*[^\s,;]+)*)[ \t]+([\w\-]+)[^\n;]*/) {
-                for ref in m.1.split(separator: ",") { style(ref.trimmed, String(m.2)) }
-                return true
-            }
-            if take(/(?:style|linkStyle|click)[ \t]+[^\n]*/) != nil {
-                report.skip(StateDiagramReport.clicks)
-                return true
-            }
-            if take(/acc(?:Title|Descr)[ \t]*:[^\n]*/) != nil || take(/accDescr[ \t]*\{[^}]*\}?/) != nil {
-                report.skip(StateDiagramReport.accessibility)
-                return true
-            }
-            return false
-        }
-
-        mutating func style(_ ref: String, _ name: String) {
-            if name.hasPrefix(MermaidNetwork.classPrefix) {
-                classes.append((ref, String(name.dropFirst(MermaidNetwork.classPrefix.count))))
-            } else {
-                report.skip(StateDiagramReport.styling)
-            }
-        }
-
-        /// Gives each device its kind and each subgraph its meaning, now that all are read.
-        mutating func classify() {
-            for (ref, name) in classes {
-                if subgraphs[ref] != nil {
-                    if MermaidNetwork.meanings.contains(name) {
-                        subgraphs[ref]?.meaning = name
-                    } else {
-                        report.skip(StateDiagramReport.styling)
-                    }
-                } else if devices[ref] != nil {
-                    devices[ref]?.kind = NodeType(rawValue: name)
-                } else {
-                    report.skip(StateDiagramReport.styling)
-                }
-            }
-        }
-
-        /// `subgraph name["Title"]`, `subgraph name [Title]`, `subgraph "Title"` or
-        /// `subgraph Title`.
-        mutating func subgraph() -> Bool {
-            guard take(/subgraph(?![\w\-])[ \t]*/) != nil else { return false }
-            place += 1
-            // Never a name Mermaid reads: it has a space.
-            var ref = "subgraph \(place)"
-            var title = ""
-            if let m = take(/([^\s\[\];"]+)[ \t]*\[[ \t]*(?:"([^"]*)"|([^\]\n]*))[ \t]*\]/) {
-                ref = String(m.1)
-                title = m.2.map(MermaidNetwork.quoted) ?? MermaidNetwork.decoded((m.3 ?? "").trimmed[...])
-            } else if let m = take(/"([^"]*)"/) {
-                title = MermaidNetwork.quoted(m.1)
-            } else if let m = take(/[^\n;]+/) {
-                title = MermaidNetwork.decoded(m.trimmed[...])
-                if !m.trimmed.contains(where: \.isWhitespace) { ref = m.trimmed }
-            }
-            if subgraphs[ref] == nil {
-                subgraphs[ref] = Subgraph(title: title, place: place, parent: open.last)
-            }
-            open.append(ref)
-            if !isAtEnd { refuse() }
-            return true
-        }
-
-        /// `A["Text"]:::class --- B & C ---|label| D`. A line that isn't one is reported before
-        /// anything in it is taken for a device.
-        mutating func chain() {
-            let known = classes.count
-            guard var from = nodes() else { return refuse() }
-            var named = from
-            var made: [ICanvas.Link] = []
-            var bent = 0
-            var hidden = false
-            while !isAtEnd {
-                let isHidden = take(/[ \t]*~{3,}/) != nil
-                let line = isHidden ? nil : self.line()
-                guard isHidden || line != nil, let to = nodes() else {
-                    classes.removeSubrange(known...)
-                    return refuse()
-                }
-                if let line {
-                    for a in from {
-                        for b in to {
-                            made.append(ICanvas.Link(from: a.ref, to: b.ref, label: line.label, kind: line.kind))
-                            if line.isDirected { bent += 1 }
-                        }
-                    }
-                } else {
-                    hidden = true
-                }
-                named += to
-                from = to
-            }
-            for n in named {
-                place += 1
-                var d = devices[n.ref] ?? Device(place: place)
-                if d.parent == nil, let here = open.last, here != n.ref { d.parent = here }
-                if let text = n.text { d.text = text }
-                devices[n.ref] = d
-            }
-            links += made
-            if bent > 0 { report.approximate(MermaidNetwork.arrows, bent) }
-            if hidden { report.skip(StateDiagramReport.styling) }
-        }
-
-        /// Nodes joined with `&`.
-        mutating func nodes() -> [Named]? {
-            guard let first = node() else { return nil }
-            var out = [first]
-            while take(/[ \t]*&/) != nil {
-                guard let next = node() else { return nil }
-                out.append(next)
-            }
-            return out
-        }
-
-        /// A name, its shape with its text, and its classes. A hyphen is a name's unless a line
-        /// begins with it (`web-1---db`), and so are the other characters Mermaid takes there
-        /// (`sw#1`, `A:x`, `A'`, OPN-397): not a `&` before a space, which joins two nodes, `:::`,
-        /// which begins a class, or `%%`, a comment.
-        mutating func node() -> Named? {
-            guard
-                let m = take(
-                    /[ \t]*((?:[\p{L}\p{N}\p{M}_.\/!#$'*+,?`\\]|-(?![\-.])|&(?=[^\s&])|:(?!::)|%(?!%))+)/)
-            else { return nil }
-            var out = Named(ref: String(m.1))
-            if let m = take(/@\{((?:"[^"]*"|[^"}])*)\}/) {
-                if let label = m.1.firstMatch(of: /label[ \t]*:[ \t]*"([^"]*)"/) {
-                    out.text = MermaidNetwork.quoted(label.1)
-                }
-            } else {
-                out.text = shape()
-            }
-            while let m = take(/:::([\w\-]+)/) { style(out.ref, String(m.1)) }
-            return out
-        }
-
-        /// Mermaid's shapes, the longer openings first.
-        static let brackets: [(open: String, close: [String])] = [
-            ("(((", [")))"]), ("((", ["))"]), ("([", ["])"]), ("(", [")"]), ("[[", ["]]"]), ("[(", [")]"]),
-            ("[/", ["/]", "\\]"]), ("[\\", ["\\]", "/]"]), ("[", ["]"]), ("{{", ["}}"]), ("{", ["}"]), (">", ["]"]),
-        ]
-
-        /// The text in a node's shape; nil, with nothing taken, when it has none.
-        mutating func shape() -> String? {
-            let start = rest
-            for b in Self.brackets where rest.hasPrefix(b.open) {
-                _ = take(b.open)
-                if let m = take(/[ \t]*"([^"]*)"[ \t]*/) {
-                    for close in b.close where take(close) { return MermaidNetwork.quoted(m.1) }
-                } else {
-                    let line = rest.prefix { $0 != "\n" }
-                    let ends = b.close.compactMap { line.range(of: $0) }
-                    if let end = ends.min(by: { $0.lowerBound < $1.lowerBound }) {
-                        rest = rest[end.upperBound...]
-                        return MermaidNetwork.decoded(String(line[..<end.lowerBound]).trimmed[...])
-                    }
-                }
-                rest = start
-            }
-            return nil
-        }
-
-        /// A line between nodes: its kind by its look, whether it has an arrow or another end a
-        /// link has none of, and its label (`---|label|` or `-- label ---`).
-        mutating func line() -> (kind: String, isDirected: Bool, label: String)? {
-            var kind = "link"
-            var ends: [Substring] = []
-            var label: String?
-            // An edge's own name (`A e1@--- B`).
-            _ = take(/[ \t]*\w+@(?=[<ox]?[\-=])/)
-            if let m = take(/[ \t]*([<ox]?)(?:-{2,}|(={2,})|(-\.+-))([>ox]?)/) {
-                kind = m.2 != nil ? "trunk" : m.3 != nil ? "wireless" : "link"
-                ends = [m.1, m.4]
-                let drawn = m.0.trimmed
-                if m.4.isEmpty, drawn.hasSuffix("--"), !drawn.hasSuffix("---"), m.3 == nil {
-                    guard let m = take(/[ \t]*(?:"([^"]*)"|((?:(?!--)[^\n"])+))[ \t]*-{2,}([>ox]?)/) else { return nil }
-                    label = m.1.map(MermaidNetwork.quoted) ?? MermaidNetwork.decoded((m.2 ?? "").trimmed[...])
-                    ends[1] = m.3
-                } else if m.4.isEmpty, drawn.hasSuffix("=="), !drawn.hasSuffix("===") {
-                    guard let m = take(/[ \t]*(?:"([^"]*)"|((?:(?!==)[^\n"])+))[ \t]*={2,}([>ox]?)/) else { return nil }
-                    label = m.1.map(MermaidNetwork.quoted) ?? MermaidNetwork.decoded((m.2 ?? "").trimmed[...])
-                    ends[1] = m.3
-                }
-            } else if let m = take(/[ \t]*([<ox]?)-\.[ \t]*(?:"([^"]*)"|((?:(?!\.-)[^\n"])+))[ \t]*\.+-([>ox]?)/) {
-                kind = "wireless"
-                ends = [m.1, m.4]
-                label = m.2.map(MermaidNetwork.quoted) ?? MermaidNetwork.decoded((m.3 ?? "").trimmed[...])
-            } else {
-                return nil
-            }
-            if label == nil, let m = take(/[ \t]*\|[ \t]*(?:"([^"]*)"|([^|\n]*))[ \t]*\|/) {
-                label = m.1.map(MermaidNetwork.quoted) ?? MermaidNetwork.decoded((m.2 ?? "").trimmed[...])
-            }
-            if kind == "wireless", ends == ["o", "o"] { return ("vpn", false, label ?? "") }
-            return (kind, ends.contains { !$0.isEmpty }, label ?? "")
-        }
-    }
-
-    static func decoded(_ s: Substring) -> String { rule.decoded(String(s)) }
-
-    /// A text in quotes. In backticks too it is Markdown to Mermaid, which doesn't draw them.
-    static func quoted(_ s: Substring) -> String {
-        let isMarkdown = s.count > 1 && s.hasPrefix("`") && s.hasSuffix("`")
-        return decoded(isMarkdown ? s.dropFirst().dropLast() : s)
-    }
 }
 
 extension MermaidFormat.Flavour {
@@ -487,5 +217,5 @@ extension MermaidFormat.Flavour {
         opens: { $0.hasPrefix("flowchart") || $0.hasPrefix("graph") },
         claims: { MermaidNetwork.claims($0) },
         write: { MermaidNetwork.export($0) },
-        read: { MermaidNetwork.parse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.graph($0) })
+        read: { try MermaidNetwork.parse($0, title: $1, report: &$2) }, plantUML: { PlantUMLFormat.graph($0) })
 }

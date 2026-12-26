@@ -546,6 +546,6 @@ import Testing
         }
         // The texts are the ones Mermaid's parsers accepted. When the export changes on purpose, run
         // the new ones through them as the plan says, then change the hash.
-        #expect(MermaidNamesTests.hash(texts.joined()) == "70a77ea895a4bea1")
+        #expect(MermaidNamesTests.hash(texts.joined()) == "163c275674fcbceb")
     }
 }
