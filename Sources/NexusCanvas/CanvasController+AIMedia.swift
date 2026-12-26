@@ -18,13 +18,18 @@ extension CanvasController {
         if mode == .edit { commitEdit() }
         switch s {
         case .translate, .mask, .removeBackground: break
-        // These use Apple's frameworks, whatever provider is chosen.
+        // Speech recognition isn't the model: without it there are only no key points.
+        case .record: aiNotice = nil
+        // The rest use Apple's model, whatever provider is chosen.
         default: guard aiCanRun(onDevice: true) else { return }
         }
         aiSheet = s
     }
 
     public func closeAISheet() { aiSheet = nil }
+
+    /// Whether a recording's key points can be made: by the model that answers what nobody asked for.
+    var keyPointsCanRun: Bool { ownAIAvailability.canRun }
 
     // MARK: Translate map
 

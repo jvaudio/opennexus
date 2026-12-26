@@ -288,4 +288,15 @@ private enum FirstGhostBudget {
         #expect(Masker.cut("see T-1234 secret plans", to: 12, options: o) == "see ")
         #expect(Masker.cut("on Project Falcon today", to: 13, options: o) == "on ")
     }
+
+    /// A key's type prefix that a pattern of the person's own hides, where that pattern needs text
+    /// the cut takes away: the key's own match doesn't stand in for it, as it leaves the prefix.
+    @Test func aKeysMatchDoesntStandInForAPattern() {
+        let o = Self.options([.keys, .emails], custom: ["(?<=token=)sk_live_(?=abcdefghijklmnop secret)"])
+        let text = "token=sk_live_abcdefghijklmnop secret@example.com now"
+        #expect(!Masker.mask(text, options: o).contains("sk_live_"))
+        let cut = Masker.cut(text, to: 40, options: o)
+        #expect(cut == "token=")
+        #expect(!Masker.mask(cut, options: o).contains("sk_live_"))
+    }
 }

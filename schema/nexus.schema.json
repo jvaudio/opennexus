@@ -513,6 +513,7 @@
           "description": "What answered (OPN-125): the provider's name, where its model runs, and how many items were masked before the request left the device. Absent from a question, and from a request that was refused before it was sent.",
           "properties": {
             "masked": {
+              "maximum": 1000000,
               "minimum": 0,
               "type": "integer"
             },

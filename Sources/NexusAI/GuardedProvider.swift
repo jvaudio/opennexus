@@ -179,14 +179,16 @@ public struct GuardedProvider: ModelProvider {
     /// Whether the next request has to wait for the server's listing (D753): a provider that's
     /// on, on this device, that can mark cloud models, with a model its name doesn't mark, and
     /// a listing not read in this launch.
-    var needsListing: Bool { onLoopback && mark == .unknown && preset?.marksCloudModels == true && policy.isOn() }
+    package var needsListing: Bool {
+        onLoopback && mark == .unknown && preset?.marksCloudModels == true && policy.isOn()
+    }
 
     /// Reads the server's listing if the next request needs it. This is a request of its own,
     /// to the same server on this device: it passes the on-off check, the provider's host list
     /// and the network's gate (which lets loopback through), it's in the network log, and it
     /// carries no document content, so it asks neither the lock nor consent. A read that fails
     /// leaves the model unknown, and the next request tries again.
-    func readListing() async {
+    package func readListing() async {
         guard needsListing else { return }
         await policy.cloudListing.read { [self] in try? await cloudMarks() }
     }
