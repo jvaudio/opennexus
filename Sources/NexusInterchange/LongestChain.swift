@@ -18,56 +18,78 @@ public enum LongestChain {
         if length(c, rootIsStep: rootIsStep) > limit { throw ImportError.invalid(name, reason) }
     }
 
-    /// The same for a paste. A canvas that was over the limit before can still be pasted into, if its longest
-    /// chain gets no longer.
+    /// The same for a paste. What counts is all in `after` that is joined to a topic `before` didn't have,
+    /// whichever way the lines go, so a chain on the canvas made longer counts and a part the paste doesn't touch
+    /// doesn't, even one over the limit. Comparing the two canvases' lengths wouldn't do: a ring elsewhere can
+    /// count for more than the new chain does, and hide it.
     public static func checkPaste(from before: Canvas, to after: Canvas) throws {
-        let made = length(after)
-        if made > limit, made > length(before) { throw ImportError.invalid("Clipboard", reason) }
+        let joins = Joins(after)
+        let part = joins.reached(from: joins.topics.filter { before.nodes[$0] == nil })
+        if joins.longest(part) > limit { throw ImportError.invalid("Clipboard", reason) }
     }
 
-    /// The topics on the longest way along children and relationships, each counted once.
+    /// The topics on the longest way along children and relationships, each counted once, or more than that: never
+    /// fewer.
     ///
-    /// Where no lines go round, it is exact. Through a ring (topics that can all be reached from one another) it
-    /// is the length of a way that was found, not surely the longest, which can't be searched for in any
-    /// reasonable time. A ring is come into where the way so far is longest, so what was counted before it is never lost.
+    /// Where no lines go round, it is exact. A ring (topics that can all be reached from one another) counts at
+    /// its full size, as if one way went through all of it. The longest way through a ring can't be searched for in
+    /// any reasonable time, and a count that can come out short lets a file made on purpose past the limit, into a
+    /// map that crashes the iPad on every opening. So a map with large rings can be refused though its chains are
+    /// short, which is the safe side (D916).
     static func length(_ c: Canvas, rootIsStep: Bool = true) -> Int {
-        let skipped = rootIsStep && !DiagramCatalog.hasTitle(c.type) ? nil : c.root
-        let order = c.tops.flatMap { c.subtree($0) }.filter { $0 != skipped }
-        var after: [NodeID: [NodeID]] = [:]
-        var before: [NodeID: [NodeID]] = [:]
-        func join(_ a: NodeID, _ b: NodeID) {
-            guard a != b, a != skipped, b != skipped else { return }
-            after[a, default: []].append(b)
-            before[b, default: []].append(a)
-        }
-        for id in order { for ch in c.nodes[id]?.children ?? [] { join(id, ch) } }
-        for r in c.relationships { if let (a, b) = r.topics { join(a, b) } }
+        let joins = Joins(c, rootIsStep: rootIsStep)
+        return joins.longest(joins.topics)
+    }
+}
 
-        let rings = rings(order, after: after, before: before)
+/// A canvas's topics and what joins them: children and relationships between topics. A title, or a root made up
+/// to hold several, isn't among them. Nothing here calls itself, and all of it is in step with topics and lines.
+private struct Joins {
+    let topics: [NodeID]
+    private var after: [NodeID: [NodeID]] = [:]
+    private var before: [NodeID: [NodeID]] = [:]
+
+    init(_ c: Canvas, rootIsStep: Bool = true) {
+        let skipped = rootIsStep && !DiagramCatalog.hasTitle(c.type) ? nil : c.root
+        topics = c.tops.flatMap { c.subtree($0) }.filter { $0 != skipped }
+        for id in topics { for ch in c.nodes[id]?.children ?? [] { join(id, ch, but: skipped) } }
+        for r in c.relationships { if let (a, b) = r.topics { join(a, b, but: skipped) } }
+    }
+
+    private mutating func join(_ a: NodeID, _ b: NodeID, but skipped: NodeID?) {
+        guard a != b, a != skipped, b != skipped else { return }
+        after[a, default: []].append(b)
+        before[b, default: []].append(a)
+    }
+
+    /// `start` and every topic joined to one of them, however far and whichever way the lines go.
+    func reached(from start: [NodeID]) -> [NodeID] {
+        var out = start
+        var seen = Set(start)
+        var i = 0
+        while i < out.count {
+            for id in after[out[i]] ?? [] where seen.insert(id).inserted { out.append(id) }
+            for id in before[out[i]] ?? [] where seen.insert(id).inserted { out.append(id) }
+            i += 1
+        }
+        return out
+    }
+
+    /// The most topics on a way through `part`, a ring counted at its full size. No line may lead out of `part`
+    /// or into it.
+    func longest(_ part: [NodeID]) -> Int {
+        let rings = rings(part)
         var ringOf: [NodeID: Int] = [:]
         for (i, ring) in rings.enumerated() { for id in ring { ringOf[id] = i } }
-        /// How far along the longest way found to it each topic is.
-        var place: [NodeID: Int] = [:]
-        var done = Set<NodeID>()
+        // Each ring is before those its lines lead to, so the longest way to it is known when it is come to.
+        var into = Array(repeating: 0, count: rings.count)
         var longest = 0
         for (i, ring) in rings.enumerated() {
-            /// The lines from inside the ring that each of its topics still waits for.
-            var waiting: [NodeID: Int] = [:]
-            for id in ring { waiting[id] = (before[id] ?? []).count { ringOf[$0] == i } }
-            // All in it wait for one another. Begin where the longest way comes in, then go on with what waits for
-            // nothing more, or else with what was come to last.
-            var first = ring[0]
-            for id in ring where place[id] ?? 1 > place[first] ?? 1 { first = id }
-            var (ready, reached) = ([first], [NodeID]())
-            while let id = ready.popLast() ?? reached.popLast() {
-                guard done.insert(id).inserted else { continue }
-                let at = place[id] ?? 1
-                longest = max(longest, at)
-                for next in after[id] ?? [] where !done.contains(next) {
-                    place[next] = max(place[next] ?? 1, at + 1)
-                    guard ringOf[next] == i, let left = waiting[next] else { continue }
-                    waiting[next] = left - 1
-                    if left == 1 { ready.append(next) } else { reached.append(next) }
+            let through = into[i] + ring.count
+            longest = max(longest, through)
+            for id in ring {
+                for next in after[id] ?? [] {
+                    if let to = ringOf[next], to != i { into[to] = max(into[to], through) }
                 }
             }
         }
@@ -76,13 +98,11 @@ public enum LongestChain {
 
     /// The topics in rings: those that can all be reached from one another are in one, and a topic that no line
     /// comes back to is one by itself. Each ring is before those its lines lead to.
-    private static func rings(
-        _ order: [NodeID], after: [NodeID: [NodeID]], before: [NodeID: [NodeID]]
-    ) -> [[NodeID]] {
+    private func rings(_ part: [NodeID]) -> [[NodeID]] {
         // Kosaraju's way, with lists for the stack: a topic is finished after all that is first reached from it.
         var seen = Set<NodeID>()
         var finished: [NodeID] = []
-        for start in order where seen.insert(start).inserted {
+        for start in part where seen.insert(start).inserted {
             var way = [(id: start, line: 0)]
             while let (id, line) = way.last {
                 guard let lines = after[id], line < lines.count else {
