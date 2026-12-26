@@ -252,6 +252,13 @@ import Testing
         #endif
     }
 
+    /// The other tests follow the limit wherever it goes, so this one holds it down. What the iPad's main thread
+    /// can draw is why it is 500 (D916): a flowchart's chain of 1,200 was drawn with 1 MB in debug on Linux, and
+    /// 1,400 crashed. When building a scene no longer uses stack in step with the chain (OPN-489), this goes.
+    @Test func theLimitIsWhatAnIPadCanDraw() {
+        #expect(LongestChain.limit <= 1_000)
+    }
+
     /// The longest way is along children and relationships; a ring counts each topic once, a line to itself
     /// nothing, and of two ways to a topic the longer counts.
     @Test func howLongAChainIs() throws {
