@@ -117,6 +117,8 @@ public final class DocumentStore {
     }
     /// The file wasn't there when it was last looked at.
     @ObservationIgnored public internal(set) var isFileAway = false
+    /// The AI lock was turned off in this window, and hasn't been on since.
+    @ObservationIgnored private var lockIsOffByChoice = false
     /// The AI lock was turned off here, and the document locked before that was in the file for certain.
     @ObservationIgnored var lockWasTurnedOff = false
     /// The file as it was when the window last took what it holds, or saved it.
@@ -188,7 +190,7 @@ public final class DocumentStore {
     private func sayLockCameWithAChange() {
         sayNext(
             Loc.t(
-                "AI requests for this document use only on-device models again. You had turned that off, but its file was changed somewhere else, where it’s still on. You can turn it off again."
+                "AI requests for this document use only on-device models again. You had turned that off, but its file was changed somewhere else, where it’s on. You can turn it off again."
             ))
     }
 
@@ -631,14 +633,21 @@ public final class DocumentStore {
     /// file only says again what was known of it.
     func takeLock(from disk: DocumentModel, base: DocumentModel) {
         guard disk.aiLocalOnly, !model.aiLocalOnly, !ai.sealed else { return }
-        guard base.aiLocalOnly else {
-            lockCopy()
-            return
-        }
-        guard disk.chats != chatsOnDisk ?? [] || !SessionFile.isSameContent(disk, base) else { return }
+        let wasInFile = base.aiLocalOnly
+        if wasInFile, disk.chats == chatsOnDisk ?? [], SessionFile.isSameContent(disk, base) { return }
+        let wasTurnedOff = wasInFile || lockIsOffByChoice
         lockCopy()
         // After an unlock there are words of its own (`sayLockIsBack`).
-        if !lockWasTurnedOff { sayLockCameWithAChange() }
+        if wasTurnedOff, !lockWasTurnedOff { sayLockCameWithAChange() }
+    }
+
+    /// A file that keeps AI on the device was merged into this document, which does from here on (D937).
+    func takeLockOfMergedFile() {
+        guard lockCopy() else { return }
+        sayNext(
+            Loc.t(
+                "AI requests for this document use only on-device models now, because that’s on in a file merged into it. You can turn it off."
+            ))
     }
 
     /// Locks this copy to on-device AI because the live session or its file says so, not the
@@ -655,6 +664,7 @@ public final class DocumentStore {
             $0.aiLocalOnly = true
             $0.aiLockReason = why?.rawValue
         }
+        lockIsOffByChoice = false
         onEditedOutsideUndo?()
         return true
     }
@@ -871,6 +881,7 @@ public final class DocumentStore {
         }
         guard model.aiLocalOnly != on else { return true }
         updateDocument { $0.aiLocalOnly = on }
+        lockIsOffByChoice = !on
         onEditedOutsideUndo?()
         if !on {
             fileHasLock = false

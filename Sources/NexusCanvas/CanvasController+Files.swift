@@ -175,10 +175,12 @@ public struct MergeSource: Identifiable, Equatable, Sendable {
     public var progress: Double?
     /// What its import converted, for the report after Merge (OPN-360); nil while it's read.
     public var report: ImportReport?
+    /// The document it's from keeps AI on the device, and what it's merged into does then (D937).
+    public var isLocked = false
 
     public static func == (a: MergeSource, b: MergeSource) -> Bool {
         a.name == b.name && a.detail == b.detail && a.progress == b.progress && a.canvases == b.canvases
-            && a.report == b.report
+            && a.report == b.report && a.isLocked == b.isLocked
     }
 }
 
@@ -1157,7 +1159,7 @@ extension CanvasController {
             }
         let source = MergeSource(
             name: name, kind: Self.mergeKind(name), detail: detail, canvases: im.canvases, assets: im.assets,
-            report: im.report)
+            report: im.report, isLocked: im.isLocked)
         if let i = mergeState?.sources.firstIndex(where: { $0.name == name }) {
             mergeState?.sources[i] = source
         } else {
@@ -1225,6 +1227,7 @@ extension CanvasController {
                 if !brought.isEmpty { store.updateDocument { d in for k in brought { d.assets[k] = nil } } }
                 return
             }
+            if m.sources.contains(where: \.isLocked) { store.takeLockOfMergedFile() }
             mergeState = nil
             showMergeReport(m)
             showToast(
@@ -1254,6 +1257,7 @@ extension CanvasController {
             }
         }
         guard merged != nil else { return }
+        if m.sources.contains(where: \.isLocked) { store.takeLockOfMergedFile() }
         mergeState = nil
         showMergeReport(m)
         if focus != canvasID { switchCanvas(to: focus) }

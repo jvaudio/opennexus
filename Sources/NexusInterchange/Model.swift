@@ -379,7 +379,11 @@ public struct Imported: Sendable {
         self.report = report
     }
 
-    public var document: DocumentModel { DocumentModel(canvases: canvases, assets: assets) }
+    public var document: DocumentModel {
+        var doc = DocumentModel(canvases: canvases, assets: assets)
+        if isLocked { doc.aiLocalOnly = true }
+        return doc
+    }
 }
 
 public enum ImportError: Error, Equatable, CustomStringConvertible {
