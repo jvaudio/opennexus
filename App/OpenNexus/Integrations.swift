@@ -298,7 +298,7 @@ final class Integrations: NSObject {
         if let data = pb.data(forType: .init("com.opennexus.capture")) {
             let dec = JSONDecoder()
             dec.dateDecodingStrategy = .iso8601
-            if let c = try? dec.decode([Capture].self, from: data) { captures += c }
+            if let c = try? dec.decode([Capture].self, from: JSONValue.checked(data)) { captures += c }
             pb.clearContents()
         }
         for c in captures { Task { await receive(c) } }

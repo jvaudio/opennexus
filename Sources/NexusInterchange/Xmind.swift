@@ -26,13 +26,13 @@ public enum XmindFormat {
         var assets: [String: Data] = [:]
         var sheets: [ICanvas]
         if let json = files["content.json"] {
-            guard let any = try? JSONSerialization.jsonObject(with: json) else {
+            guard let any = try? JSONSerialization.jsonObject(with: JSONValue.checked(json)) else {
                 throw ImportError.invalid(
                     name, isTooDeep(json) ? "it is nested too deep to be read" : "content.json is not valid JSON")
             }
             var z = Zen(files: files, report: report, zone: timeZone)
             if let cj = files["comments.json"] {
-                if let any = try? JSONSerialization.jsonObject(with: cj) {
+                if let any = try? JSONSerialization.jsonObject(with: JSONValue.checked(cj)) {
                     z.pending = XmindComments.byTopic(json: any)
                 } else {
                     z.report.skip("Comments in a file that can’t be read")
@@ -701,7 +701,7 @@ public enum XmindFormat {
                 }),
                 let text = x.kid("content")?.stringValue
             else { return nil }
-            return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+            return (try? JSONSerialization.jsonObject(with: JSONValue.checked(Data(text.utf8)))) as? [String: Any]
         }
 
         mutating func sheets(_ xml: Data, name: String) throws -> [ICanvas] {

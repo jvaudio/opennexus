@@ -261,7 +261,8 @@ import Testing
             ("f.json", Data(text.utf8)), ("f.nexus", zip([("manifest.json", text)])),
             ("f.xmind", zip([("content.json", text)])),
             ("comments.xmind", zip([("content.json", topic), ("comments.json", text)])),
-            ("style.xmind", zip([("content.xml", "<xmap-content>\(sheet)</xmap-content>")])), ("f.opml", Data(opml.utf8)),
+            ("style.xmind", zip([("content.xml", "<xmap-content>\(sheet)</xmap-content>")])),
+            ("f.opml", Data(opml.utf8)),
         ]
     }
 
@@ -283,8 +284,8 @@ import Testing
                         case "f.json": "f.json: not an OpenNexus JSON document"
                         case "f.nexus": "f.nexus: manifest.json is not valid JSON."
                         case "f.xmind":
-                            n > 512
-                                ? "f.xmind: it is nested too deep to be read" : "f.xmind: content.json is not valid JSON"
+                            "f.xmind: "
+                                + (n > 512 ? "it is nested too deep to be read" : "content.json is not valid JSON")
                         default: "1 topics"
                         }
                     #expect(answer == expected, "\(name), \(n) of \(open)")

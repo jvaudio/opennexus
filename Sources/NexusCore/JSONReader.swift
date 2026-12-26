@@ -5,24 +5,50 @@ import Foundation
 #endif
 
 extension JSONValue {
-    /// Reads a JSON text: exactly what `JSONDecoder` makes of it as a `JSONValue`, and refused with exactly its error.
+    /// Reads a JSON text: exactly what `JSONDecoder` makes of it as a `JSONValue`, and refused with exactly its error,
+    /// but for one nested deeper than the decoder reads, which is refused before it gets there (`checked`).
     ///
     /// Decoding calls itself several times for each level, and a document 256 levels deep ran out of a 512 KB
     /// stack (OPN-499). So the decoder only looks the text over, which finds nearly every mistake and stops
     /// at the 512 levels it reads, and the values are made here with a list of what is open. What this
     /// doesn't make as it is written (a number too large, half of a character, a key twice) the decoder still decides.
     public static func parse(_ data: Data) throws -> JSONValue {
+        let text = try checked(data)
+        // As it came: whether an encoding is read is the decoder's to say.
         _ = try JSONDecoder().decode(Looked.self, from: data)
-        let bytes = utf8(data)
-        let value = bytes?.withUnsafeBytes { text in
-            var reader = JSONReader(bytes: text)
+        let value = text.withUnsafeBytes { bytes in
+            var reader = JSONReader(bytes: bytes)
             return reader.read()
         }
         if let value { return value }
-        if nesting(bytes ?? data) <= decodable { return try JSONDecoder().decode(JSONValue.self, from: data) }
-        throw DecodingError.dataCorrupted(
-            .init(codingPath: [], debugDescription: "The given data was not valid JSON."))
+        if nesting(text) <= decodable { return try JSONDecoder().decode(JSONValue.self, from: data) }
+        throw refusal("The given data was not valid JSON.")
     }
+
+    /// A stranger's JSON text as `JSONDecoder` and `JSONSerialization` may be given it: in UTF-8, and nested no deeper
+    /// than the 512 levels they read. Any other is refused here.
+    ///
+    /// They refuse a deeper one themselves, but `JSONDecoder` crashes where the text ends as its 513th level opens,
+    /// looking for the place to tell of. Whatever a file, a link or the clipboard brings goes through this, or
+    /// through `parse`, first.
+    public static func checked(_ data: Data) throws -> Data {
+        // What starts with a mark or a zero, or has one next, once it is in UTF-8 isn't JSON, and could be taken for
+        // another encoding, in which it nests otherwise than was counted.
+        guard let text = utf8(data), !text.starts(with: [0xEF, 0xBB, 0xBF]), !text.prefix(2).contains(0) else {
+            throw refusal("The given data was not valid JSON.")
+        }
+        guard nesting(text) <= readable else {
+            throw refusal("The given data was not valid JSON: it is nested too deep to be read.")
+        }
+        return text
+    }
+
+    private static func refusal(_ why: String) -> DecodingError {
+        .dataCorrupted(.init(codingPath: [], debugDescription: why))
+    }
+
+    /// Levels Foundation's readers go through.
+    private static let readable = 512
 
     /// Levels the decoder can go through on a small stack.
     private static let decodable = 64
@@ -62,16 +88,30 @@ extension JSONValue {
         return String(data: Data(data.dropFirst(mark)), encoding: encoding).map { Data($0.utf8) }
     }
 
-    /// How deep the lists and objects go. Never less than it is, whatever the text's encoding.
-    private static func nesting(_ data: Data) -> Int {
-        var depth = 0
-        var deepest = 0
-        for byte in data {
-            if byte == UInt8(ascii: "[") || byte == UInt8(ascii: "{") { depth += 1 }
-            deepest = max(deepest, depth)
-            if byte == UInt8(ascii: "]") || byte == UInt8(ascii: "}") { depth = max(0, depth - 1) }
+    /// How deep the lists and objects of a text in UTF-8 go, up to its first mistake at least. Brackets in a string
+    /// are none.
+    private static func nesting(_ text: Data) -> Int {
+        text.withUnsafeBytes { bytes in
+            var depth = 0
+            var deepest = 0
+            var at = 0
+            while at < bytes.count {
+                switch bytes[at] {
+                case UInt8(ascii: "\""):
+                    at += 1
+                    while at < bytes.count, bytes[at] != UInt8(ascii: "\"") {
+                        at += bytes[at] == UInt8(ascii: "\\") ? 2 : 1
+                    }
+                case UInt8(ascii: "["), UInt8(ascii: "{"):
+                    depth += 1
+                    deepest = max(deepest, depth)
+                case UInt8(ascii: "]"), UInt8(ascii: "}"): depth = max(0, depth - 1)
+                default: break
+                }
+                at += 1
+            }
+            return deepest
         }
-        return deepest
     }
 }
 

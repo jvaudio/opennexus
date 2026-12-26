@@ -1184,22 +1184,33 @@ extension CanvasController {
         // turned away (read-only), it keeps what was chosen.
         if m.intoThisCanvas {
             let target = canvas.root
-            let incoming = m.sources.flatMap(\.canvases)
+            var brought: [String] = []
             for s in m.sources {
-                for (k, v) in s.assets where store.model.assets[k] == nil { store.updateDocument { $0.assets[k] = v } }
+                for (k, v) in s.assets where store.model.assets[k] == nil {
+                    store.updateDocument { $0.assets[k] = v }
+                    brought.append(k)
+                }
             }
             let grafted = perform(
                 Loc.t("Merge Documents"),
                 selectionAfter: { (ids: [NodeID]) in Selection(primary: ids.first ?? target, nodes: ids) }
             ) { e in
                 var out: [NodeID] = []
-                for c in incoming {
-                    out.append(try e.graft(c, top: c.root, under: target))
-                    for f in c.floating { out.append(try e.graft(c, top: f, under: target)) }
+                for s in m.sources {
+                    let before = e.canvas
+                    for c in s.canvases {
+                        out.append(try e.graft(c, top: c.root, under: target))
+                        for f in c.floating { out.append(try e.graft(c, top: f, under: target)) }
+                    }
+                    // Measured with what it is joined to here, which its import couldn't do (D914, D924).
+                    try LongestChain.checkPaste(from: before, to: e.canvas, name: s.name)
                 }
                 return out
             }
-            guard grafted != nil else { return }
+            guard grafted != nil else {
+                if !brought.isEmpty { store.updateDocument { d in for k in brought { d.assets[k] = nil } } }
+                return
+            }
             mergeState = nil
             showMergeReport(m)
             showToast(
@@ -1321,6 +1332,13 @@ extension CanvasController {
         guard let data = pasteboard.data(forType: .nexusCanvas), let v = try? CanonicalJSON.parse(data),
             let c = try? Canvas(json: v, path: "clipboard")
         else { return }
+        // Whole, as an import is: it becomes a canvas of its own, joined to nothing here (D914).
+        do {
+            try LongestChain.check(c, name: "Clipboard")
+        } catch {
+            showToast(String(describing: error))
+            return
+        }
         var target = CanvasID("")
         let added = commitDocument(Loc.t("Paste Canvas"), focus: canvasID) { d in
             target = d.add([c], after: d.canvasOrder.firstIndex(of: canvasID))[0]
